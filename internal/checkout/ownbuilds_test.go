@@ -88,6 +88,9 @@ fi
 if [ -e "$FAKE_BUILDS/build-fails" ]; then echo "fake: a RUN step failed"; exit 1; fi
 printf '{"containerimage.digest": "%s"}' "` + fakeDigest + `" > "$meta"
 echo "fake: built"`,
+		// The pauses between the tries of a push (qits-5117), cut short.
+		"sleep": `case "$1" in 5 | 10 | 20 | 40) set -- 0.01 ;; esac
+exec /usr/bin/sleep "$@"`,
 		"skopeo": `id=$$-$RANDOM
 printf '%s\n' "$@" > "$FAKE_BUILDS/skopeo-args.$id"
 env > "$FAKE_BUILDS/skopeo-env.$id"

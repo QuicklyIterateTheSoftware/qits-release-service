@@ -967,6 +967,9 @@ func (r registry) publishContractDocs(spec *ContractDocsSpec, m Manifest, baseTg
 	if m.Repository != "" {
 		headers["X-Artifacts-Meta-git.repository.name"] = m.Repository
 	}
+	if m.ProjectSlug != "" {
+		headers["X-Artifacts-Meta-qits.project.slug"] = m.ProjectSlug
+	}
 	url := r.base + "/artifacts/docs/docs/" + site + "/-/" + m.Version
 	status, _, answer, err := r.doWithHeaders(http.MethodPut, url, tgz, "application/gzip", headers)
 	if err != nil {

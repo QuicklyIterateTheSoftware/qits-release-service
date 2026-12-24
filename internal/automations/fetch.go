@@ -34,39 +34,75 @@ var fetchPauses = []time.Duration{3 * time.Second, 6 * time.Second, 12 * time.Se
 var (
 	projectRule  = regexp.MustCompile(`^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$`)
 	repoNameRule = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$`)
-	// refusedRule is an answer that stays: a refusal, a repository or a ref
-	// that is not there, a full disk.
-	refusedRule = regexp.MustCompile(`(?i)returned error: 4(0[0-79]|1\d|2[0-8])|authentication failed|repository .* not found|couldn't find remote ref|no space left`)
+	// refusedRule is an answer that stays: a refusal, a repository, a ref
+	// or a commit that is not there, a full disk.
+	refusedRule = regexp.MustCompile(`(?i)returned error: 4(0[0-79]|1\d|2[0-8])|authentication failed|repository .* not found|couldn't find remote ref|not our ref|no space left`)
 	// cutOffRule is a connection or a githost that went away meanwhile:
 	// qits_retry's rule (dsl, retry.sh), and index-pack cut short.
 	cutOffRule = regexp.MustCompile(`(?i)returned error: (5\d\d|429|408)|service unavailable|bad gateway|gateway time-?out|could not resolve host|failed to connect|connection (refused|reset|timed out)|operation timed out|early eof|invalid index-pack output|rpc failed|empty reply|remote end hung up|unexpected disconnect|ssl_error_syscall|curl: \((6|7|28|35|52|55|56)\)`)
 )
 
 // fetchFold fetches the githost's branch src into the store's ref dst, and
-// tries again after a cut-off, all within r.timeout.
+// tries again after a cut-off, all within r.timeout. Where the store borrowed
+// from a mirror that is not here, it first makes the store whole without it
+// (qits-5090, lost.go).
 func (r *repo) fetchFold(getenv func(string) string, withToken []string, remote, src, dst string, stderr io.Writer) error {
-	args := []string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head"}
+	r.end = time.Now().Add(r.timeout)
+	defer func() { r.end, r.intact = time.Time{}, nil }()
+	fetch := func(what string, opts ...string) error {
+		args := append([]string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head"}, opts...)
+		return r.fetchAgain(withToken, append(args, remote, what), stderr)
+	}
+
+	tried, err := r.restoreLost()
+	if err != nil {
+		return err
+	}
 	shallow, err := r.prepareStore(getenv)
 	if err != nil {
 		return err
 	}
+	var opts []string
 	if shallow {
-		args = append(args, foldDepth)
+		opts = append(opts, foldDepth)
 	}
-	args = append(args, remote, "+"+src+":"+dst)
+	gone := r.mirrorGone()
+	if !gone && !tried {
+		return fetch("+"+src+":"+dst, opts...)
+	}
 
-	limit := r.timeout
-	defer func() { r.timeout = limit }()
-	end := time.Now().Add(limit)
+	if gone {
+		fmt.Fprintln(stderr, "qits-release: the node mirror's objects are not mounted here; the store fetches what it borrowed")
+		opts = append(opts, "--refetch")
+	}
+	lost, err := r.takeOut()
+	if err != nil {
+		return err
+	}
+	if err := fetch("+"+src+":"+dst, opts...); err != nil {
+		return err
+	}
+	if err := r.bringBack(lost, dst, func(commit string) error { return fetch(commit) }, stderr); err != nil {
+		return err
+	}
+	// The record first: with the line still there, a step killed in between
+	// repairs again. A record alone would put back what the githost lacks.
+	if err := r.remove(filepath.Join(r.dir, lostFile)); err != nil || !gone {
+		return err
+	}
+	return r.remove(r.alternates())
+}
+
+// fetchAgain runs a fetch, again after a cut-off.
+func (r *repo) fetchAgain(withToken, args []string, stderr io.Writer) error {
 	for try := 0; ; try++ {
 		_, err := r.gitWith(withToken, args...)
-		if err == nil || !cutOff(err) || try == len(fetchPauses) || time.Until(end) <= fetchPauses[try] {
+		if err == nil || !cutOff(err) || try == len(fetchPauses) || time.Until(r.end) <= fetchPauses[try] {
 			return err
 		}
 		fmt.Fprintf(stderr, "qits-release: the fetch from the githost was cut off; trying again in %s: %s\n",
 			fetchPauses[try], redact(err.Error()))
 		time.Sleep(fetchPauses[try])
-		r.timeout = time.Until(end)
 	}
 }
 
@@ -75,7 +111,8 @@ func (r *repo) fetchFold(getenv func(string) string, withToken []string, remote,
 // empty store borrows the mirror where it is there. A store with history is
 // left alone: a depth would cut it.
 func (r *repo) prepareStore(getenv func(string) string) (shallow bool, err error) {
-	refs, err := r.git(nil, "for-each-ref", "--count=1")
+	// The default format reads the object, which the store may lack (qits-5090).
+	refs, err := r.git(nil, "for-each-ref", "--count=1", "--format=%(refname)")
 	if err != nil {
 		return false, nil // no store: the fetch says so
 	}
@@ -83,7 +120,7 @@ func (r *repo) prepareStore(getenv func(string) string) (shallow bool, err error
 		fi, err := os.Stat(filepath.Join(r.dir, "shallow"))
 		shallow = err == nil && fi.Size() > 0
 	} else {
-		alternates := filepath.Join(r.dir, "objects", "info", "alternates")
+		alternates := r.alternates()
 		if mirror := mirrorOf(getenv); mirror != "" {
 			if err := os.MkdirAll(filepath.Dir(alternates), 0o755); err != nil {
 				return false, err

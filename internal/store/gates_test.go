@@ -254,7 +254,28 @@ func TestApprovals(t *testing.T) {
 	// At s1: its own decisions and the REQUEST decision of another fold
 	// (c1), never another fold's SHA decision (a3, c2) nor another
 	// request's (x).
-	fold, err := q.ListApprovalsStanding(ctx, store.ListApprovalsStandingParams{RequestID: "1", MergedSha: "s1"})
+	// Each comes with the content of its own fold's config-directory
+	// requirement, if it has one (qits-5125): never another requirement's,
+	// another fold's or another request's.
+	for _, r := range []store.InsertRequirementParams{
+		{RequestID: "1", Sha: "s0", RequirementID: "config-directory", Content: ptr("c-s0")},
+		{RequestID: "1", Sha: "s0", RequirementID: "manual-review", Content: ptr("other")},
+		{RequestID: "1", Sha: "s2", RequirementID: "config-directory", Content: ptr("c-s2")},
+		{RequestID: "2", Sha: "s1", RequirementID: "config-directory", Content: ptr("c-2")},
+	} {
+		r.Admits, r.Detail = []string{}, []string{}
+		if err := q.InsertRequirement(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	standing, err := q.ListApprovalsStanding(ctx, store.ListApprovalsStandingParams{RequestID: "1", MergedSha: "s1"})
+	fold := []store.ReleaseApproval{}
+	for i, r := range standing {
+		fold = append(fold, r.ReleaseApproval)
+		if (r.ConfigContent != nil) != (i == 0) || i == 0 && *r.ConfigContent != "c-s0" {
+			t.Fatalf("%s has the content %v", r.ReleaseApproval.ID, r.ConfigContent)
+		}
+	}
 	if err != nil || !slices.Equal(approvalIDs(fold), []string{"c1", "a1", "a2", "b1"}) || !slices.Equal(fold[2].Roles, []string{"agent"}) ||
 		fold[0].Kind != "REQUEST" || fold[1].Kind != "SHA" {
 		t.Fatalf("%v %v", err, approvalIDs(fold))

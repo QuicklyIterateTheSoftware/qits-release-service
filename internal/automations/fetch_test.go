@@ -192,10 +192,10 @@ func TestAFilledStoreStaysWhole(t *testing.T) {
 }
 
 // front stands before the fixture's githost and answers the posts of its
-// packs: cut of them are cut off within the pack, and every request gets
-// status where it is not 0. It counts the requests.
+// packs: after the first pass of them, cut are cut off within the pack, and
+// every request gets status where it is not 0. It counts the requests.
 type front struct {
-	cut, status, seen atomic.Int32
+	pass, cut, status, seen atomic.Int32
 }
 
 func (f *releaseFixture) behind() *front {
@@ -224,7 +224,7 @@ func (f *releaseFixture) behind() *front {
 		// The post that asks for the pack, not the one that lists the refs.
 		body, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		if bytes.Contains(body, []byte("command=fetch")) && fr.cut.Add(-1) >= 0 {
+		if bytes.Contains(body, []byte("command=fetch")) && fr.pass.Add(-1) < 0 && fr.cut.Add(-1) >= 0 {
 			out.limit = 300
 		}
 		proxy.ServeHTTP(out, r)
@@ -310,6 +310,7 @@ func TestWhatIsACutOff(t *testing.T) {
 		"fatal: couldn't find remote ref refs/heads/x":                                                                 false,
 		"fatal: write error: No space left on device\nfatal: fetch-pack: invalid index-pack output":                    false,
 		"fatal: Authentication failed for 'https://x/'":                                                                false,
+		"fatal: remote error: upload-pack: not our ref 12\nfatal: the remote end hung up unexpectedly":                 false,
 		"error: RPC failed; HTTP 429 curl 22 The requested URL returned error: 429\nfatal: expected 'acknowledgments'": true,
 	} {
 		if got := cutOff(&gitError{"git fetch: exit status 128", says}); got != want {

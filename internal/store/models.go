@@ -59,6 +59,7 @@ type ReleaseApprovalRequirement struct {
 	Admits          []string
 	ExcludesAuthors bool
 	Detail          []string
+	Content         *string
 }
 
 type ReleaseAutomation struct {

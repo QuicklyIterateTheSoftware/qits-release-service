@@ -20,7 +20,8 @@ import (
 // A decision names one fold (mergedSha). A SHA decision counts only for it:
 // a new fold reads WAITING again, and nothing is deleted. A REQUEST approval
 // (qits-4032, carry.go) counts at every later fold too, while the
-// ApprovalCarryPolicy keeps it.
+// ApprovalCarryPolicy keeps it; for config-directory only while the changes
+// under .config/qits/ stay the ones it approved (qits-5125).
 //
 // Where this differs from Java, it is stricter:
 //   - {repoId} is checked: Java ignores it for a uuid (C:589, 633, 675, 701).
@@ -121,7 +122,7 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 		if err != nil {
 			return err
 		}
-		st := standingOf(reqs, decisions, authors)
+		st := standingOf(mergedSha, reqs, decisions, authors)
 		held := a.relative(cur)
 		consider := reqs
 		if decision == DecisionApproved {
@@ -153,7 +154,8 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 		}
 		// The requirements already announced on this fold move at once
 		// (Java ApprovalNotices.reconcile, gateReached=false).
-		st = standingOf(reqs, append(decisions, store.ReleaseApproval{Actor: a.name, Roles: held, Decision: decision, Note: note, Kind: kind, MergedSha: mergedSha}), authors)
+		st = standingOf(mergedSha, reqs, append(decisions, decided{ReleaseApproval: store.ReleaseApproval{
+			Actor: a.name, Roles: held, Decision: decision, Note: note, Kind: kind, MergedSha: mergedSha}}), authors)
 		return s.reconcile(ctx, q, cur, reqs, st, authors, &box)
 	})
 	if err != nil {
@@ -183,7 +185,7 @@ func past(verb string) string { return verb + "d" }
 // decline: approving then lifts it, though every requirement is satisfied.
 // As in Java (ReleaseRequests.java:2993-2998), the actor's name alone is
 // compared, not its aliases.
-func liftsOwnDecline(decisions []store.ReleaseApproval, actor string) bool {
+func liftsOwnDecline(decisions []decided, actor string) bool {
 	for i := len(decisions) - 1; i >= 0; i-- {
 		if decisions[i].Actor == actor {
 			return decisions[i].Decision == DecisionDeclined

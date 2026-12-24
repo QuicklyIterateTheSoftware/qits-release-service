@@ -1155,3 +1155,34 @@ func TestAnotherRepositorysFailedStageStillFailsTheRelease(t *testing.T) {
 		t.Fatalf("stage-artifacts is %s\n%s", st, f.describe())
 	}
 }
+
+// The manifest names the request's project by its slug (qits-5116), which a
+// docs site is published under, and none where the request holds none: never
+// the project's id.
+func TestTheManifestNamesTheProjectOfTheRequest(t *testing.T) {
+	f := newFixture(t)
+	f.s.Releases = tagReads{gitGithost: f.gh}
+	r := f.open(requests.Pending)
+	sha := f.fold(r, requests.Released, nil)
+	rel := f.released(r, sha, true)
+
+	blank := " "
+	for _, c := range []struct {
+		name string
+		slug *string
+		want string
+	}{
+		{"the request's slug", r.ProjectSlug, "qits"},
+		{"no slug", nil, ""},
+		{"a blank slug", &blank, ""},
+	} {
+		r.ProjectSlug = c.slug
+		m, _, _, err := checkout.Manifest(f.s, f.ctx, r, rel)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if m.ProjectSlug != c.want {
+			t.Errorf("%s: the manifest names the project %q, want %q", c.name, m.ProjectSlug, c.want)
+		}
+	}
+}

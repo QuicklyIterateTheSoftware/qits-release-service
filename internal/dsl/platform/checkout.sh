@@ -149,6 +149,52 @@ qits_githost_git() {
     qits_git -c "credential.https://${qits_githost:-none}.helper=${qits_git_helper:-}" -c core.alternateRefsCommand=true "$@"
   fi
 }
+# What the checkout keeps for itself while it repairs a store whose mirror has gone (qits-5090): a
+# line "<commit> <name>" for each ref, by its full name, and each worktrees/<entry>/HEAD that it
+# took out of git's way. It outlives a try that fails or is killed, and the next checkout reads it.
+# The release commit step (internal/automations) writes and reads the same file.
+lost=$git_dir/qits-lost
+qits_lost_line() {
+  case "$1" in *[!0-9a-f]*) return 1 ;; esac
+  [ "${#1}" -eq 40 ] || return 1
+  case "$2" in
+    *..*) return 1 ;;
+    refs/*) git check-ref-format "$2" ;;
+    worktrees/*/HEAD)
+      qits_entry=${2#worktrees/}
+      case "${qits_entry%/HEAD}" in '' | .* | *[!A-Za-z0-9._-]*) return 1 ;; esac ;;
+    *) return 1 ;;
+  esac
+}
+# What worktrees/<entry>/HEAD holds; nothing where it is no plain file of a plain directory.
+qits_head() {
+  [ ! -L "$git_dir/${1%/HEAD}" ] && [ -f "$git_dir/$1" ] && [ ! -L "$git_dir/$1" ] && head -c 100 -- "$git_dir/$1"
+}
+# Writes a ref or a HEAD by its .lock and a rename, as git does. git itself writes none whose commit
+# the store lacks.
+qits_set() (
+  qits_into "$git_dir" "${1%/*}" make && printf '%s\n' "$2" > "./${1##*/}.lock" && mv -f -- "./${1##*/}.lock" "./${1##*/}"
+)
+# Puts commit $1 back as $2, unless something was written there since.
+qits_put_back() {
+  rm -f -- "$git_dir/$2.lock" # one step writes the store at a time: a killed one left it
+  case "$2" in
+    refs/*) qits_git -C "$git_dir" rev-parse --verify --quiet "$2" > /dev/null 2>&1 || qits_set "$2" "$1" ;;
+    *) [ "$(qits_head "$2")" != "ref: refs/qits/lost" ] || qits_set "$2" "$1" ;;
+  esac
+}
+# Whether the store holds the whole history of commit $1. What was found whole is not walked again.
+qits_whole() {
+  { echo "$1" && cat -- "$QITS_STEP_TMP/whole"; } |
+    qits_git -C "$git_dir" rev-list --objects --quiet --stdin 2> /dev/null && echo "^$1" >> "$QITS_STEP_TMP/whole"
+}
+# Runs git without its word, on each call, that the kept line names no directory.
+qits_unmounted() {
+  qits_unmounted_status=0
+  "$@" 2> "$QITS_STEP_TMP/unmounted" || qits_unmounted_status=$?
+  grep -v 'unable to normalize alternate object path' "$QITS_STEP_TMP/unmounted" >&2 || :
+  return "$qits_unmounted_status"
+}
 qits_objects() {
   qits_git -C "$git_dir" count-objects -v 2>/dev/null | sed -n 's/^in-pack: //p'
 }
@@ -192,6 +238,13 @@ fi
 mkdir -p -- "$git_dir/objects/info" || exit 1
 alternates=$git_dir/objects/info/alternates
 refetch=
+if [ -f "$lost" ]; then
+  echo "qits-release: an earlier checkout did not finish fetching what the store had borrowed; its refs are put back first"
+  while read -r o r; do
+    qits_lost_line "$o" "$r" || continue
+    qits_put_back "$o" "$r" || exit 1
+  done < "$lost"
+fi
 if [ -n "$qits_borrow" ]; then
   printf '%s\n' "$qits_borrow" > "$alternates" || exit 1
   if [ -f "$qits_mirror_repo/HEAD" ]; then
@@ -199,12 +252,34 @@ if [ -n "$qits_borrow" ]; then
   else
     echo "qits-release: borrowing the node mirror's objects of $repo_name"
   fi
-elif [ -s "$alternates" ]; then
+  rm -f -- "$lost" "$lost.new" || exit 1
+elif [ -s "$alternates" ] || [ -f "$lost" ]; then
   # The store borrowed where the mirror was mounted, and it is not here: what it borrowed is
-  # fetched again from the githost.
+  # fetched again from the githost. The line stays until all of it is there, so that a try that
+  # fails is repeated in full (qits-5090).
   echo "qits-release: the node mirror's objects are not mounted here; the store fetches what it borrowed"
-  rm -f -- "$alternates"
   refetch=--refetch
+  qits_git_by=qits_unmounted
+  # A fetch reads every ref and every worktree's HEAD, and fails at one whose history is not whole.
+  # So those are written down, then taken out of its way.
+  : > "$QITS_STEP_TMP/whole"
+  qits_git -C "$git_dir" for-each-ref --format='%(objectname) %(refname) %(symref)' > "$QITS_STEP_TMP/refs" || exit 1
+  for head in "$git_dir"/worktrees/*/HEAD; do
+    head=${head#"$git_dir"/}
+    printf '%s %s\n' "$(qits_head "$head")" "$head" >> "$QITS_STEP_TMP/refs"
+  done
+  : > "$lost.new" || exit 1
+  while read -r o r; do
+    qits_lost_line "$o" "$r" || continue # what names a ref, no commit
+    qits_whole "$o" || printf '%s %s\n' "$o" "$r" >> "$lost.new" || exit 1
+  done < "$QITS_STEP_TMP/refs"
+  mv -f -- "$lost.new" "$lost" || exit 1
+  while read -r o r; do
+    case "$r" in
+      refs/*) qits_git -C "$git_dir" update-ref --no-deref -d "$r" || exit 1 ;;
+      *) qits_set "$r" "ref: refs/qits/lost" || exit 1 ;;
+    esac
+  done < "$lost"
 fi
 
 # --- A shallow store (qits-5087). ---
@@ -231,7 +306,7 @@ if [ -n "$qits_mirror_url" ] && [ -z "$qits_borrow" ] && [ -z "$main_depth" ]; t
     qits_mirror_timeout=
     command -v timeout > /dev/null 2>&1 && qits_mirror_timeout="timeout $qits_mirror_seconds"
     # shellcheck disable=SC2086 # the timeout prefix is two words or none
-    $qits_mirror_timeout git -c credential.helper= -c gc.auto=0 -c fetch.unpackLimit=1 -c http.followRedirects=false \
+    $qits_git_by $qits_mirror_timeout git -c credential.helper= -c gc.auto=0 -c fetch.unpackLimit=1 -c http.followRedirects=false \
       -c http.lowSpeedLimit=1000 -c "http.lowSpeedTime=$qits_mirror_stall" -c core.alternateRefsCommand=true "$@"
   }
   # The worktree's branch where the mirror has it, else its default branch, which holds most of
@@ -271,10 +346,40 @@ if [ -n "$mirrored" ]; then
 elif [ -n "$qits_borrow" ]; then
   echo "qits-release: fetched $(($(qits_objects) - start)) objects from the git host"
 fi
-if ! qits_git -C "$git_dir" cat-file -e "$sha^{commit}" 2>/dev/null; then
+if ! qits_git -C "$git_dir" cat-file -e "$sha^{commit}" 2>/dev/null || { [ -n "$refetch" ] && ! qits_whole "$sha"; }; then
   echo "qits-release: $branch moved past $sha; fetching the commit itself"
   qits_githost_git -C "$git_dir" fetch --quiet --no-tags --no-write-fetch-head -- "$url" "$sha" ||
     qits_refuse "the githost no longer has $sha of $branch; a newer move checks out its new commit"
+fi
+if [ -n "$refetch" ]; then
+  # What was taken out goes back, each fetched by its commit where the branch did not bring it. This
+  # worktree's own ref and main are set anew. A commit the store made itself is on no githost, but
+  # may be whole once the ones it stands on are here: those the githost lacks are looked at again.
+  : > "$QITS_STEP_TMP/missing"
+  while read -r o r; do
+    case "$r" in "$ref" | "$fetched" | refs/qits/migration-check-main) continue ;; esac
+    if ! qits_whole "$o" &&
+      ! qits_retry qits_githost_git -C "$git_dir" fetch --quiet --no-tags --no-write-fetch-head -- "$url" "$o" 2> "$QITS_STEP_TMP/fetch"; then
+      # Only the githost's word that it lacks the commit counts; any other failure is the step's.
+      grep -Eq 'not our ref|unadvertised object' "$QITS_STEP_TMP/fetch" || {
+        cat -- "$QITS_STEP_TMP/fetch" >&2
+        exit 1
+      }
+      printf '%s %s\n' "$o" "$r" >> "$QITS_STEP_TMP/missing"
+      continue
+    fi
+    qits_put_back "$o" "$r" || exit 1
+  done < "$lost"
+  while read -r o r; do
+    if qits_whole "$o"; then
+      qits_put_back "$o" "$r" || exit 1
+    else
+      echo "qits-release: the githost no longer has $o ($r); the store goes on without it"
+    fi
+  done < "$QITS_STEP_TMP/missing"
+  # The line goes last: a step killed before that finds it, and a store that is whole.
+  rm -f -- "$lost" && rm -f -- "$alternates" || exit 1
+  qits_git_by=
 fi
 qits_git -C "$git_dir" update-ref -d "$fetched"
 

@@ -58,8 +58,8 @@ on conflict (request_id, sha, kind) do update
 set state = excluded.state, detail = excluded.detail, updated_at = excluded.updated_at, checks = excluded.checks;
 
 -- name: InsertRequirement :exec
-insert into release_approval_requirement (request_id, sha, requirement_id, position, reason, admits, excludes_authors, detail)
-values ($1, $2, $3, $4, $5, $6, $7, $8)
+insert into release_approval_requirement (request_id, sha, requirement_id, position, reason, admits, excludes_authors, detail, content)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 on conflict do nothing;
 
 -- name: ListRequirements :many
@@ -84,9 +84,14 @@ select * from release_approval where request_id = $1 order by decided_at desc, i
 -- on that fold, and every REQUEST decision on any other fold of the
 -- request. Whether such a carried decision still holds is the approval
 -- carry policy's to say (internal/requests, qits-4032), not this query's.
-select * from release_approval
-where request_id = $1 and (merged_sha = $2 or kind = 'REQUEST')
-order by decided_at, id;
+-- config_content is what the decision's own fold changed under .config/qits/
+-- (qits-5125); null when it changed nothing there or that is not known.
+select sqlc.embed(a), q.content as config_content
+from release_approval a
+left join release_approval_requirement q
+  on q.request_id = a.request_id and q.sha = a.merged_sha and q.requirement_id = 'config-directory'
+where a.request_id = $1 and (a.merged_sha = $2 or a.kind = 'REQUEST')
+order by a.decided_at, a.id;
 
 -- name: InsertNotice :one
 -- Records an announcement; answers false when it was made before.

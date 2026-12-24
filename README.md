@@ -403,7 +403,11 @@ roles.
   fold `mergedSha` names and lapses on a re-fold (a join, a dependency bump, an automation commit);
   `REQUEST` holds at every later fold of the same request too. Whether a carried `REQUEST`
   approval still holds is decided in one place, `ApprovalCarryPolicy` (`internal/requests/carry.go`,
-  default: always), and every reader of the decisions goes through `Service.decisionsAt`. Only
+  default: always), and every reader of the decisions goes through `Service.decisionsAt`. For the
+  requirement `config-directory` a carried approval counts only while the fold's changes under
+  `.config/qits/` are the approved ones (qits-5125): the hash of their paths, modes and blobs is stored
+  with the requirement (`release_approval_requirement.content`), and a hash that differs or is not known (a
+  cut-off list of changes, a fold read before `V0058`) asks for an approval again. Only
   the decision carries: the build verdict, the automations and every other gate stay per fold. A
   decline is always `SHA`.
 - **One driver at a time, across replicas.** `internal/pglock` keeps Postgres session advisory

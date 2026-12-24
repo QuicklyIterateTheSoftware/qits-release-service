@@ -465,6 +465,9 @@ func (r registry) publishDocs(a Artifact, m Manifest, files map[string][]byte, h
 	if m.Repository != "" {
 		headers["X-Artifacts-Meta-git.repository.name"] = m.Repository
 	}
+	if m.ProjectSlug != "" {
+		headers["X-Artifacts-Meta-qits.project.slug"] = m.ProjectSlug
+	}
 	if a.IfChanged {
 		headers["X-Artifacts-Meta-content.hash"] = hash
 	}

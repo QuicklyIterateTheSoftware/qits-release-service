@@ -1154,8 +1154,10 @@ type ApproveReleaseRequest struct {
 // fold mergedSha names only; the request folds again (a join, a dependency bump, an
 // automation commit) and the approval lapses. REQUEST: that fold and every later fold of the
 // same release request, for as long as the service's approval carry policy keeps it (today it
-// always does). Only the approval decision carries: the build, the automations and every
-// other gate run again on each fold. A decline is always SHA.
+// always does); the requirement config-directory asks again once the changes under
+// .config/qits/ are not the approved ones (qits-5125). Only the approval decision carries:
+// the build, the automations and every other gate run again on each fold. A decline is always
+// SHA.
 type ApprovalKind struct{ isApprovalKind string }
 
 // The values of ApprovalKind. There are no others: the zero ApprovalKind is no value, and is not written.
@@ -2166,8 +2168,9 @@ type SatisfiedBy struct {
 
 // SetReleaseRequestDeployHold is the document's schema.
 type SetReleaseRequestDeployHold struct {
-	// true holds the deploy for a person's approval once the request releases; false (--off)
-	// releases the hold, and the request deploys as soon as it releases.
+	// true is a manual deployment: once the request releases, its version deploys only when
+	// somebody starts it. false (--off) lifts that, and the request deploys as soon as it
+	// releases.
 	Hold *bool `json:"hold,omitempty"`
 	// Why, in one line of at most 120 characters; absent or blank for none. It is stored with who
 	// switched the hold and quoted in the issue qits-deployments files for the held deploy.
@@ -2660,7 +2663,8 @@ func (c ListProjectReleaseRequestsCall) Last() (*bool, error) {
 }
 
 // Limit is the query parameter limit. At most this many requests, the first of the list's
-// order. Left out: all.
+// order. Left out: all, except that a list of the whole project (no repository) answers at
+// most the 200 newest ended requests (FINALIZED, OBSOLETE, WITHDRAWN), and every open one.
 func (c ListProjectReleaseRequestsCall) Limit() (*int32, error) {
 	return apicall.Optional(c.isListProjectReleaseRequestsCall, "query", "limit", apicall.Int32)
 }
@@ -6545,7 +6549,7 @@ type ReleaseRequestControllerEndpoints interface {
 	// What the dependency bumps in this request's fold moved
 	ListReleaseRequestDependencyChanges(ctx context.Context, call ListReleaseRequestDependencyChangesCall) (ListReleaseRequestDependencyChangesAnswer, error)
 	// SetReleaseRequestDeployHold answers PUT /release/api/repositories/{repoId}/release-requests/{requestId}/deploy-hold.
-	// Hold this request's deploy for a person's approval, or release the hold
+	// Deploy this request's release by hand (a manual deployment), or by itself again
 	SetReleaseRequestDeployHold(ctx context.Context, call SetReleaseRequestDeployHoldCall) (SetReleaseRequestDeployHoldAnswer, error)
 	// RerunReleasePipelinePhase answers POST /release/api/repositories/{repoId}/release-requests/{requestId}/pipeline/{phase}/rerun.
 	// Run one phase of this release again

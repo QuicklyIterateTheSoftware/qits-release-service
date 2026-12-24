@@ -138,8 +138,8 @@ func (q *Queries) InsertNotice(ctx context.Context, arg InsertNoticeParams) (boo
 }
 
 const insertRequirement = `-- name: InsertRequirement :exec
-insert into release_approval_requirement (request_id, sha, requirement_id, position, reason, admits, excludes_authors, detail)
-values ($1, $2, $3, $4, $5, $6, $7, $8)
+insert into release_approval_requirement (request_id, sha, requirement_id, position, reason, admits, excludes_authors, detail, content)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 on conflict do nothing
 `
 
@@ -152,6 +152,7 @@ type InsertRequirementParams struct {
 	Admits          []string
 	ExcludesAuthors bool
 	Detail          []string
+	Content         *string
 }
 
 func (q *Queries) InsertRequirement(ctx context.Context, arg InsertRequirementParams) error {
@@ -164,6 +165,7 @@ func (q *Queries) InsertRequirement(ctx context.Context, arg InsertRequirementPa
 		arg.Admits,
 		arg.ExcludesAuthors,
 		arg.Detail,
+		arg.Content,
 	)
 	return err
 }
@@ -204,9 +206,12 @@ func (q *Queries) ListApprovals(ctx context.Context, requestID string) ([]Releas
 }
 
 const listApprovalsStanding = `-- name: ListApprovalsStanding :many
-select id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind from release_approval
-where request_id = $1 and (merged_sha = $2 or kind = 'REQUEST')
-order by decided_at, id
+select a.id, a.request_id, a.merged_sha, a.decision, a.actor, a.roles, a.note, a.decided_at, a.kind, q.content as config_content
+from release_approval a
+left join release_approval_requirement q
+  on q.request_id = a.request_id and q.sha = a.merged_sha and q.requirement_id = 'config-directory'
+where a.request_id = $1 and (a.merged_sha = $2 or a.kind = 'REQUEST')
+order by a.decided_at, a.id
 `
 
 type ListApprovalsStandingParams struct {
@@ -214,29 +219,37 @@ type ListApprovalsStandingParams struct {
 	MergedSha string
 }
 
+type ListApprovalsStandingRow struct {
+	ReleaseApproval ReleaseApproval
+	ConfigContent   *string
+}
+
 // The decisions that may count at one fold, oldest first: every decision
 // on that fold, and every REQUEST decision on any other fold of the
 // request. Whether such a carried decision still holds is the approval
 // carry policy's to say (internal/requests, qits-4032), not this query's.
-func (q *Queries) ListApprovalsStanding(ctx context.Context, arg ListApprovalsStandingParams) ([]ReleaseApproval, error) {
+// config_content is what the decision's own fold changed under .config/qits/
+// (qits-5125); null when it changed nothing there or that is not known.
+func (q *Queries) ListApprovalsStanding(ctx context.Context, arg ListApprovalsStandingParams) ([]ListApprovalsStandingRow, error) {
 	rows, err := q.db.Query(ctx, listApprovalsStanding, arg.RequestID, arg.MergedSha)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ReleaseApproval
+	var items []ListApprovalsStandingRow
 	for rows.Next() {
-		var i ReleaseApproval
+		var i ListApprovalsStandingRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.RequestID,
-			&i.MergedSha,
-			&i.Decision,
-			&i.Actor,
-			&i.Roles,
-			&i.Note,
-			&i.DecidedAt,
-			&i.Kind,
+			&i.ReleaseApproval.ID,
+			&i.ReleaseApproval.RequestID,
+			&i.ReleaseApproval.MergedSha,
+			&i.ReleaseApproval.Decision,
+			&i.ReleaseApproval.Actor,
+			&i.ReleaseApproval.Roles,
+			&i.ReleaseApproval.Note,
+			&i.ReleaseApproval.DecidedAt,
+			&i.ReleaseApproval.Kind,
+			&i.ConfigContent,
 		); err != nil {
 			return nil, err
 		}
@@ -684,7 +697,7 @@ func (q *Queries) ListRequestsToEvaluate(ctx context.Context, states []string) (
 }
 
 const listRequirements = `-- name: ListRequirements :many
-select request_id, sha, requirement_id, position, reason, admits, excludes_authors, detail from release_approval_requirement where request_id = $1 and sha = $2 order by position, requirement_id
+select request_id, sha, requirement_id, position, reason, admits, excludes_authors, detail, content from release_approval_requirement where request_id = $1 and sha = $2 order by position, requirement_id
 `
 
 type ListRequirementsParams struct {
@@ -710,6 +723,7 @@ func (q *Queries) ListRequirements(ctx context.Context, arg ListRequirementsPara
 			&i.Admits,
 			&i.ExcludesAuthors,
 			&i.Detail,
+			&i.Content,
 		); err != nil {
 			return nil, err
 		}

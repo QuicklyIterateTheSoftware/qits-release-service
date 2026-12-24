@@ -145,7 +145,7 @@ func NewIdp(t testing.TB) *Idp {
 		case CIRunToken:
 			tok, _ = idp.sign(map[string]any{"sub": "ci-run-subject"}, "qits:ci-run")
 		default:
-			http.Error(w, "unknown token", http.StatusNotFound)
+			http.Error(w, `{"error":"not_found"}`, http.StatusNotFound)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"accessToken": tok, "expiresIn": 3600})

@@ -47,6 +47,7 @@ func publishRows(t *testing.T, gm *contracts.GoldenMasters) []contracts.GoldenRo
 	const do = "internal/publish.registry.doContext"
 	const withHeaders = "internal/publish.registry.doWithHeaders"
 	trigger := contracts.Trigger{Kind: "command", Key: "command", Value: publish.PublishCommand}
+	const docsRepository, docsProject = "contract-docs-repository", "qits"
 	hashRow := func(state, operationID, which string, found bool) contracts.GoldenRow {
 		r := contracts.GoldenRow{Trigger: trigger, State: state, OperationID: operationID, Client: do,
 			Call: func(_ context.Context, base string, op contracts.Operation) error {
@@ -119,8 +120,13 @@ func publishRows(t *testing.T, gm *contracts.GoldenMasters) []contracts.GoldenRo
 				return err
 			}},
 		{Trigger: trigger, State: "no docs bundle published for the coordinate", OperationID: "putDocs", Client: withHeaders,
+			// Whose site it is (qits-5116); the recording holds neither.
+			RequestHeaders: map[string]string{
+				"X-Artifacts-Meta-git.repository.name": docsRepository,
+				"X-Artifacts-Meta-qits.project.slug":   docsProject,
+			},
 			Call: func(_ context.Context, base string, op contracts.Operation) error {
-				outcome, err := publish.PactPublishDocs(base, op.Params["site"], op.Params["version"], op.BinaryBody)
+				outcome, err := publish.PactPublishDocs(base, docsRepository, docsProject, op.Params["site"], op.Params["version"], op.BinaryBody)
 				if err == nil && outcome != publish.OutcomePublished {
 					err = fmt.Errorf("outcome %s", outcome)
 				}

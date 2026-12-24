@@ -257,8 +257,21 @@ in the container, the checkout:
   push) goes to the store, and the mount is read-only.
 
 Where the path is not there (a node without the mirror, a lease made before the mirror held the
-repository) and the store borrowed before, the line is taken away and the branch is fetched again
-in full (`git fetch --refetch`), so the store holds what it borrowed.
+repository) and the store borrowed before, the store is made whole without the mirror (qits-5090):
+
+- the checkout looks for every ref and every worktree's `HEAD` whose history is not whole. It writes
+  them to `qits-lost` in the store, a line `<commit> <ref or worktrees/<entry>/HEAD>` each, and takes
+  them out, since git's fetch fails at one that is not whole;
+- it fetches the branch again in full (`git fetch --refetch`), and `main` for a release. Then it
+  fetches each commit in `qits-lost` that is still not whole by its id, and puts its ref or `HEAD`
+  back. This worktree's own ref and the release's `main` are not put back but set anew;
+- a commit the githost no longer has is logged and left out. The next checkout of that worktree says
+  `moved from an unknown commit` and keeps the installed packages;
+- `qits-lost` and then the line are removed last. Where a fetch fails or the step is killed, the next
+  checkout puts back what `qits-lost` names, with the mirror or without it. If the mirror is still
+  not there, it repairs the store again from the start.
+
+The search reads the whole history, so it runs only here and at no ordinary checkout.
 
 A request's container that does not see a path the store borrows (one made while its runner
 updated, qits-4030) would fail every git read, on every rerun. Every step outside the preparer
@@ -1276,7 +1289,12 @@ once every name answered the build's digest, which is stored with the push. So a
 0 and whose log cannot be read is `BUILT` with that stored digest: qits-system withholds the log
 of a command that took a secret once its target's runner restarted (`EXEC_LOG_WITHHELD`), and a
 runner upgrade during a large image's push did that to qwoeo-rr-30 and qprod-rr-40 (qits-4267).
-A push that exits 0 with a readable log that names no digest fails, and says so. A failed push
+A push that exits 0 with a readable log that names no digest fails, and says so. A copy
+that fails is tried again (qits-5117), at most five times in all, 5, 10, 20 and 40 seconds apart,
+and no try begins once two thirds of the push's 30 minutes are gone; the log has each try's error
+and its number. Not tried again is what no later try can change: a refusal (401, 403, denied), a
+name, manifest, digest or size the registry does not take, a layout that cannot be read or no
+longer matches its digest, a full disk, a killed skopeo, a push that landed under another digest. A failed push
 fails with the last lines of its log, skopeo's or the registry's error, or, when that log cannot
 be read, with why. The preparer shows every request's directory and holds other requests' secret
 files, so the push reads no layout through a link, and it copies none (qits-4285: qits-4259's push

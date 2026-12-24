@@ -52,6 +52,8 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
   It pushes a hard-link snapshot in the request's git store, read-only to the container, never a
   copy, and removes the layout and the snapshot when the push ends; a failed build removes its
   own layout, and a push out of disk names the disk error (qits-4285).
+  A copy that fails is tried again, at most five times, unless no later try can change the error
+  (`lasting` in the script; qits-5117); skopeo's own `--retry-times` stays off.
   The push exits 0 only once it pushed the build's digest, which is stored with it, so a push
   log qits-system withholds after a runner restart never fails a pushed image (qits-4267).
   The `CREDENTIAL_IN_CONTAINER` guard has no exception for image builds. The node's shared builder

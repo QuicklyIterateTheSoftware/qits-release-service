@@ -23,6 +23,9 @@ type Requirement struct {
 	ExcludesAuthors bool     `json:"excludesAuthors"`
 	// Detail names what made it: the paths, as Java's detail list.
 	Detail []string `json:"detail"`
+	// Content is the hash of the changes that made it, for config-directory
+	// alone; nil when they could not be read whole (qits-5125).
+	Content *string `json:"-"`
 	// Position orders the requirements, as Java's source order.
 	Position int `json:"-"`
 }
@@ -70,10 +73,15 @@ func (s *Service) requirementsOf(ctx context.Context, r store.ReleaseRequest, sh
 	}
 	out := make([]Requirement, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, Requirement{ID: row.RequirementID, Reason: row.Reason, Admits: row.Admits,
-			ExcludesAuthors: row.ExcludesAuthors, Detail: row.Detail, Position: int(row.Position)})
+		out = append(out, requirementOf(row))
 	}
 	return out, nil
+}
+
+// requirementOf is a stored requirement.
+func requirementOf(row store.ReleaseApprovalRequirement) Requirement {
+	return Requirement{ID: row.RequirementID, Reason: row.Reason, Admits: row.Admits, ExcludesAuthors: row.ExcludesAuthors,
+		Detail: row.Detail, Content: row.Content, Position: int(row.Position)}
 }
 
 func (s *Service) storeRequirements(ctx context.Context, id, sha string, reqs []Requirement) error {
@@ -86,7 +94,7 @@ func (s *Service) storeRequirements(ctx context.Context, id, sha string, reqs []
 	for _, r := range reqs {
 		if err := q.InsertRequirement(ctx, store.InsertRequirementParams{RequestID: id, Sha: sha, RequirementID: r.ID,
 			Position: int32(r.Position), Reason: r.Reason, Admits: r.Admits, ExcludesAuthors: r.ExcludesAuthors,
-			Detail: nonNil(r.Detail)}); err != nil {
+			Detail: nonNil(r.Detail), Content: r.Content}); err != nil {
 			return err
 		}
 	}
@@ -154,7 +162,7 @@ func (s *Service) readRequirements(ctx context.Context, r store.ReleaseRequest, 
 			touched = append(touched, "(the list of changes is cut off)")
 		}
 		reqs = append(reqs, Requirement{ID: reqConfigDirectory, Reason: "changes " + configDir + ", which decides how the repository releases",
-			Admits: admitDesk([]string{rolePerson}, !changes.Truncated && deskApproves[reqConfigDirectory]), Detail: touched, Position: 200})
+			Admits: admitDesk([]string{rolePerson}, !changes.Truncated && deskApproves[reqConfigDirectory]), Detail: touched, Content: configContent(changes), Position: 200})
 	}
 	if len(paths) == 0 && !changes.Truncated {
 		reqs = append(reqs, Requirement{ID: reqNoChanges, Reason: "the fold adds nothing to " + r.MainBranch,
