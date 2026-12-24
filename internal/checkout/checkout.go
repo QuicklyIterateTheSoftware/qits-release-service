@@ -29,6 +29,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
@@ -63,28 +64,33 @@ const (
 	VolumeReleased      = "RELEASED"
 )
 
-// The worktree kinds and states.
+// The worktree kinds.
 const (
 	KindFold       = "FOLD"
 	KindSource     = "SOURCE"
 	KindAutomation = "AUTOMATION"
+)
 
+// The worktree states, by the document's enum: one it lacks does not compile
+// (qits-5146).
+var (
 	// Waiting: moved; its steps are not planned yet.
-	Waiting = "WAITING"
-	// InCheckout, InDependencies and InBuild: a step of that phase is next
-	// or runs. Only the fold's worktree builds.
-	InCheckout     = "CHECKOUT"
-	InDependencies = "DEPENDENCIES"
-	InBuild        = "BUILD"
+	Waiting = apigen.ReleaseWorktreeDtoStateWaiting.String()
+	// InCheckout, InDependencies, InBuild and InAutomation: a step of that
+	// phase is next or runs. Only the fold's worktree builds.
+	InCheckout     = apigen.ReleaseWorktreeDtoStateCheckout.String()
+	InDependencies = apigen.ReleaseWorktreeDtoStateDependencies.String()
+	InBuild        = apigen.ReleaseWorktreeDtoStateBuild.String()
+	InAutomation   = apigen.ReleaseWorktreeDtoStateAutomation.String()
 	// Ready: every step of its newest move is done.
-	Ready = "READY"
+	Ready = apigen.ReleaseWorktreeDtoStateReady.String()
 	// Failed: a step of its newest move failed, or it cannot be planned.
-	Failed = "FAILED"
+	Failed = apigen.ReleaseWorktreeDtoStateFailed.String()
 	// Left: the source left the request; its steps ended.
-	Left = "LEFT"
+	Left = apigen.ReleaseWorktreeDtoStateLeft.String()
 	// Lent: the fold's directory is its release's (qits-4251). The worktree
 	// is done and keeps its commit until a new fold takes it back.
-	Lent = "LENT"
+	Lent = apigen.ReleaseWorktreeDtoStateLent.String()
 )
 
 // The step run states.

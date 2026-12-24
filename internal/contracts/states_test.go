@@ -37,6 +37,7 @@ const (
 	stateFailed       = "a mirrored release request whose build failed"
 	stateVolume       = "a mirrored release request waiting for its volume"
 	stateBuilding     = "a mirrored release request building on release memory"
+	stateAutomation   = "a mirrored release request whose automation runs"
 	stateMemory       = "a mirrored release request waiting for release memory"
 	stateBlocked      = "a mirrored release request blocked by a step it cannot run"
 	stateProjectFinal = "a project with a finalized release request"
@@ -66,9 +67,10 @@ const (
 	digest    = "5e1f0c3a9d8b7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f"
 
 	// The step runs of the fold's worktree; failedStep is the stepRunId param.
-	foldWorktree   = 11
-	sourceWorktree = 12
-	failedStep     = 104
+	foldWorktree       = 11
+	sourceWorktree     = 12
+	automationWorktree = 13
+	failedStep         = 104
 )
 
 // at is when this service's fold landed; every other instant is an offset
@@ -128,6 +130,10 @@ func (s *states) handlers() map[string]func() params {
 		// (qits-3961).
 		stateBuilding: func() params {
 			s.building(checkout.StepRunning, 2048, true)
+			return with(mirrored, params{"qualifiedId": qualifiedID})
+		},
+		stateAutomation: func() params {
+			s.automation()
 			return with(mirrored, params{"qualifiedId": qualifiedID})
 		},
 		stateMemory: func() params {
@@ -315,10 +321,12 @@ func (s *states) worktrees(foldState string, foldDetail *string) {
 type step struct {
 	id, position int
 	generation   int
-	phase, name  string
-	owner        dsl.Owner
-	state        string
-	memoryMB     *int
+	// worktree is the fold's when it is 0.
+	worktree    int
+	phase, name string
+	owner       dsl.Owner
+	state       string
+	memoryMB    *int
 	// leased: the step holds a lease at qits-system; placed: on a target.
 	leased, placed bool
 	exitCode       *int
@@ -333,6 +341,10 @@ func (s *states) steps(steps ...step) {
 		generation := st.generation
 		if generation == 0 {
 			generation = 2
+		}
+		worktree := st.worktree
+		if worktree == 0 {
+			worktree = foldWorktree
 		}
 		var lease, target any
 		var started, finished any
@@ -355,7 +367,7 @@ func (s *states) steps(steps ...step) {
 			state, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, failure,
 			log_tail, memory_mb, target_id) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, $13, $14, $15, $16,
 			$17, $18, $16, $19, $20, $21, $22)`,
-			st.id, requestID, foldWorktree, generation, st.position, st.phase, st.name, string(st.owner), foldSHA, digest,
+			st.id, requestID, worktree, generation, st.position, st.phase, st.name, string(st.owner), foldSHA, digest,
 			st.state, lease, st.exitCode, st.oomKilled, st.detail, instant(60), started, finished, st.failure, st.logTail,
 			st.memoryMB, target)
 	}
@@ -463,6 +475,32 @@ func (s *states) building(state string, memoryMB int, placed bool) {
 	s.steps(append(steps, prepared()...)...)
 	s.gates(requests.GatePending, "Building {sha}.", requests.GatePending, waitsForGates)
 	s.verdict(requests.VerdictRunning, 120, nil, nil, nil)
+}
+
+// automation: an automation of the fold runs in its own worktree, and the
+// fold's build waits for it (qits-5146).
+func (s *states) automation() {
+	const kind = "screenshot-baselines"
+	waiting := "Waiting for: " + kind + "."
+	branch := "rel/" + qualifiedID + "/auto/" + kind
+	s.insertRequest(folded(requests.Folded, ptr(waiting)))
+	s.volume(true)
+	s.worktrees(checkout.InBuild, nil)
+	s.exec(`insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state,
+		updated_at) values ($1, $2, $3, $4, $5, $6, $7, 1, 1, $7, $8, $9)`,
+		automationWorktree, requestID, checkout.KindAutomation, kind, dsl.AutomationWorktree(kind), branch, foldSHA, checkout.InAutomation, at)
+	s.steps(append([]step{
+		{id: 104, position: 2, phase: string(dsl.Build), name: "npm test", owner: dsl.OwnerArchetype, state: checkout.StepQueued, memoryMB: ptr(2048)},
+		{id: 108, position: 2, generation: 1, worktree: automationWorktree, phase: string(dsl.Automation), name: "publish " + kind,
+			owner: dsl.OwnerPlatform, state: checkout.StepQueued},
+		{id: 107, position: 1, generation: 1, worktree: automationWorktree, phase: string(dsl.Automation), name: "run " + kind,
+			owner: dsl.OwnerPlatform, state: checkout.StepRunning, memoryMB: ptr(6000), leased: true, placed: true},
+		{id: 106, position: 0, generation: 1, worktree: automationWorktree, phase: string(dsl.Checkout), name: "checkout",
+			owner: dsl.OwnerPlatform, state: checkout.StepSucceeded, memoryMB: ptr(0), placed: true, exitCode: ptr(0), oomKilled: ptr(false)},
+	}, prepared()...)...)
+	s.gates(requests.GatePending, "Waiting for the build of {sha} to start.", requests.GatePending, waitsForGates)
+	s.exec(`update release_gate set state = $1, detail = $2 where request_id = $3 and kind = $4`,
+		requests.GatePending, waiting, requestID, requests.KindAutomations)
 }
 
 // blocked: the build reached a step a build step cannot run yet (an image
