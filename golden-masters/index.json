@@ -7,6 +7,7 @@
       "slug": "a-mirrored-release-request-with-a-green-build",
       "params": {
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000011"
       },
@@ -80,6 +81,7 @@
       "slug": "a-mirrored-release-request-whose-build-failed",
       "params": {
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000011",
         "stepRunId": "104"
@@ -189,6 +191,7 @@
       "slug": "a-mirrored-release-request-waiting-for-its-volume",
       "params": {
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000011"
       },
@@ -448,6 +451,7 @@
       "slug": "a-mirrored-release-request-blocked-by-a-step-it-cannot-run",
       "params": {
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000011"
       },
@@ -486,6 +490,7 @@
       "slug": "a-project-with-a-finalized-release-request",
       "params": {
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000011"
       },
@@ -632,6 +637,7 @@
       "slug": "a-released-request-whose-deploy-is-held-for-a-ticket",
       "params": {
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "csa-rr-1"
       },
@@ -1114,6 +1120,7 @@
       "slug": "a-release-request-named-by-its-readable-ids",
       "params": {
         "projectId": "contract",
+        "qualifiedId": "csa-rr-1",
         "repoId": "contract-suite-app",
         "requestId": "csa-rr-1"
       },
@@ -1240,6 +1247,7 @@
       "params": {
         "mergedSha": "0000000000000000000000000000000000000001",
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000011"
       },
@@ -1316,6 +1324,7 @@
       "params": {
         "commentId": "00000000-0000-4000-8000-000000000032",
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000011",
         "threadId": "00000000-0000-4000-8000-000000000031"
@@ -1416,6 +1425,7 @@
       "params": {
         "commentId": "00000000-0000-4000-8000-000000000032",
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000011",
         "threadId": "00000000-0000-4000-8000-000000000031"
@@ -1452,6 +1462,7 @@
       "params": {
         "foldSha": "0000000000000000000000000000000000000001",
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000011"
       },
@@ -1560,6 +1571,7 @@
       "params": {
         "foldSha": "0000000000000000000000000000000000000001",
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000011"
       },
@@ -1826,6 +1838,7 @@
       "slug": "a-release-request-whose-build-ran-as-a-pipeline",
       "params": {
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000011"
       },
@@ -1859,6 +1872,7 @@
       "slug": "a-release-request-folded-again-after-its-release-failed",
       "params": {
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000011"
       },
@@ -1904,6 +1918,7 @@
       "slug": "a-finalized-release-request-that-kept-the-preparation-of-its-fold",
       "params": {
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000011"
       },
@@ -1975,6 +1990,7 @@
       "slug": "a-release-request-held-by-an-upstream-request",
       "params": {
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000011",
         "upstreamRequestId": "csl-rr-1"
@@ -2011,6 +2027,7 @@
       "slug": "a-release-request-waiting-for-an-upstream-request",
       "params": {
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000011",
         "upstreamRequestId": "csl-rr-1"
@@ -2043,6 +2060,7 @@
       "slug": "a-project-with-steps-running-next-and-waiting",
       "params": {
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-3",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000023",
         "stepRunId": "322"
@@ -2179,6 +2197,7 @@
       "slug": "a-project-with-the-steps-of-a-rejected-request",
       "params": {
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-5",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000003"
       },
@@ -2388,6 +2407,7 @@
       "params": {
         "cliRepoId": "00000000-0000-4000-8000-000000000005",
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-2",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000043"
       },
@@ -2506,6 +2526,7 @@
       "params": {
         "cliRepoId": "00000000-0000-4000-8000-000000000005",
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-2",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000043"
       },
@@ -2540,6 +2561,7 @@
       "params": {
         "cliRepoId": "00000000-0000-4000-8000-000000000005",
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-2",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000043"
       },
@@ -2572,6 +2594,7 @@
       "params": {
         "cliRepoId": "00000000-0000-4000-8000-000000000005",
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-2",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000043"
       },
@@ -2603,6 +2626,7 @@
       "slug": "a-release-request-whose-fold-has-no-parity-report",
       "params": {
         "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
         "repoId": "00000000-0000-4000-8000-000000000002",
         "requestId": "00000000-0000-4000-8000-000000000011"
       },

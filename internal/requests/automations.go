@@ -415,7 +415,8 @@ func (s *Service) OweFold(ctx context.Context, requestID string) error {
 // AskBump is qits-maintenance asking for a request that carries an owed
 // dependency bump (Java's open with changes): the branch goes on the
 // active request as Open puts it, and the request owes the bump its
-// changes name. Only the platform (qits:system) asks.
+// changes name. Only the platform (qits:system) asks, and always by
+// itself: the request is automatic.
 func (s *Service) AskBump(ctx context.Context, repoID, rawBranch, rawPriority string, changes json.RawMessage, c Caller) (Asked, error) {
 	if !c.has(roleSystem) {
 		return Asked{}, refuse(http.StatusForbidden, "Only the platform (qits:system) asks for a dependency bump.")
@@ -442,7 +443,7 @@ func (s *Service) AskBump(ctx context.Context, repoID, rawBranch, rawPriority st
 	// A REQUEST THE ASK OPENS IS NEVER SEEN WITHOUT IT (qits-3995): its ask
 	// is stored in the transaction that creates it, so no automations pass
 	// decides its fold as "asked for no bump" in between.
-	a, err := s.open(ctx, repoID, rawBranch, rawPriority, c, func(ctx context.Context, q *store.Queries, id string) error {
+	a, err := s.open(ctx, repoID, rawBranch, rawPriority, c, true, func(ctx context.Context, q *store.Queries, id string) error {
 		_, err := q.UpsertDependencyBump(ctx, store.UpsertDependencyBumpParams{RequestID: id, Changes: stored, AskedBy: c.name(),
 			AskedAt: now(), Opened: true})
 		return err

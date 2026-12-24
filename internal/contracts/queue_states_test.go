@@ -66,8 +66,9 @@ var queueNow = at.Add(100 * time.Second)
 // (qits-3964).
 const otherTargetID = "00000000-0000-4000-8000-000000000099"
 
-// targetName is the recorded target's name at qits-system.
-const targetName = "workstation"
+// targetName is the recorded target's name at qits-system, as in its own
+// recordings: consumers join both by it (qits-4923).
+const targetName = "lab"
 
 // namedTargets names the recorded target.
 type namedTargets struct{}

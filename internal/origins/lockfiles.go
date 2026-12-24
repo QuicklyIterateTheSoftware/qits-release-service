@@ -186,7 +186,7 @@ func (c *checker) lockfile(p, name string) {
 	if name == "pnpm-lock.yaml" {
 		foreign, err = c.pnpm(data)
 	} else {
-		foreign, err = c.npm(data)
+		foreign, err = c.npm(path.Dir(p), data)
 	}
 	if err != nil {
 		c.refuse(p, "the lockfile cannot be checked: "+err.Error())
@@ -233,7 +233,7 @@ func (c *checker) foreign(v string) bool {
 // "packages" and in the old nested "dependencies". Only these may name the
 // sources' registry: every npm ci here replaces the host, and pnpm fetches a
 // lockfile's tarball from the host it names.
-func (c *checker) npm(data []byte) ([]string, error) {
+func (c *checker) npm(dir string, data []byte) ([]string, error) {
 	var doc map[string]any
 	if err := strictJSON(data, &doc); err != nil {
 		return nil, err
@@ -252,7 +252,7 @@ func (c *checker) npm(data []byte) ([]string, error) {
 			return nil, errors.New(`"packages" is no object`)
 		}
 		for _, k := range sortedKeys(m) {
-			f, err := c.npmEntry("packages."+k, m[k], false)
+			f, err := c.npmEntry(dir, "packages."+k, m[k], false)
 			if err != nil {
 				return nil, err
 			}
@@ -260,7 +260,7 @@ func (c *checker) npm(data []byte) ([]string, error) {
 		}
 	}
 	if deps, ok := doc["dependencies"]; ok {
-		f, err := c.npmDependencies("dependencies", deps)
+		f, err := c.npmDependencies(dir, "dependencies", deps)
 		if err != nil {
 			return nil, err
 		}
@@ -271,14 +271,14 @@ func (c *checker) npm(data []byte) ([]string, error) {
 
 // npmDependencies reads the nested "dependencies" of lockfileVersion 1 (and
 // 2's copy of it): name → entry, each entry with its own "dependencies".
-func (c *checker) npmDependencies(where string, deps any) ([]string, error) {
+func (c *checker) npmDependencies(dir, where string, deps any) ([]string, error) {
 	m, ok := deps.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("%s is no object", where)
 	}
 	var foreign []string
 	for _, k := range sortedKeys(m) {
-		f, err := c.npmEntry(where+"."+k, m[k], true)
+		f, err := c.npmEntry(dir, where+"."+k, m[k], true)
 		if err != nil {
 			return nil, err
 		}
@@ -287,7 +287,25 @@ func (c *checker) npmDependencies(where string, deps any) ([]string, error) {
 	return foreign, nil
 }
 
-func (c *checker) npmEntry(where string, entry any, nested bool) ([]string, error) {
+// goldenMasters matches the entry of a provider's released recordings.
+var goldenMasters = regexp.MustCompile(`@qits/[a-z0-9-]+-golden-masters$`)
+
+// leaves says whether v is a path out of the checkout (qits-5150), as a
+// lockfile in dir names it: npm writes `../x` for a linked directory and
+// `file:../x.tgz` for a tarball, both from the lockfile's directory.
+func leaves(dir, v string) bool {
+	p, file := strings.CutPrefix(v, "file:")
+	if strings.Contains(v, "://") || !file && !strings.HasPrefix(p, ".") && !path.IsAbs(p) {
+		return false
+	}
+	if path.IsAbs(p) || strings.HasPrefix(p, "~") {
+		return true
+	}
+	at := path.Join(dir, p)
+	return at == ".." || strings.HasPrefix(at, "../")
+}
+
+func (c *checker) npmEntry(dir, where string, entry any, nested bool) ([]string, error) {
 	e, ok := entry.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("%s is no object", where)
@@ -302,6 +320,14 @@ func (c *checker) npmEntry(where string, entry any, nested bool) ([]string, erro
 		if !ok {
 			return nil, fmt.Errorf("%s.%s is no string", where, field)
 		}
+		if leaves(dir, s) {
+			return nil, fmt.Errorf("%s.%s is %s, a path outside this checkout: npm ci links or skips what is not there and still succeeds. "+
+				"Depend on a released version; an override for local tests is never committed (qits help guide)", where, field, s)
+		}
+		if link, _ := e["link"].(bool); (link || strings.HasPrefix(s, "file:")) && goldenMasters.MatchString(where) {
+			return nil, fmt.Errorf("%s.%s is %s, a directory or file of this checkout: golden masters come only from their provider's release. "+
+				"An override for local tests is never committed (qits help guide)", where, field, s)
+		}
 		if c.foreign(s) && (c.sources == "" || !strings.HasPrefix(s, c.sources)) {
 			foreign = append(foreign, s)
 		}
@@ -313,7 +339,7 @@ func (c *checker) npmEntry(where string, entry any, nested bool) ([]string, erro
 	}
 	if nested {
 		if deps, ok := e["dependencies"]; ok {
-			f, err := c.npmDependencies(where+".dependencies", deps)
+			f, err := c.npmDependencies(dir, where+".dependencies", deps)
 			if err != nil {
 				return nil, err
 			}

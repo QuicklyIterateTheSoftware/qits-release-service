@@ -1052,7 +1052,8 @@ type ReleaseFoldBuildDto struct {
 	Release      *ReleaseDto             `json:"release"`
 	// QA, PUBLISH and (when the release deploys) DEPLOY at this fold. The current fold's are the
 	// request's pipeline phases; an earlier fold's phase that never ran is SKIPPED, one cut short
-	// CANCELLED.
+	// CANCELLED. A DEPLOY phase is also SKIPPED, at any fold, when the release was not deployed
+	// on purpose; its detail says why.
 	Phases []ReleasePhaseDto `json:"phases"`
 	// The fold's one pipeline, as getReleaseRequestPipelines answers it (qits-4251); null when
 	// nothing ran for the fold.
@@ -1295,6 +1296,10 @@ type CreateReleaseRequest struct {
 	Branch string `json:"branch"`
 	// LOWEST, LOW, MEDIUM, HIGH, HIGHER or BLOCKING. Left out: MEDIUM.
 	Priority string `json:"priority,omitempty"`
+	// The platform opens this by itself and nobody asked for it, such as a memory limit
+	// qits-maintenance sets. Only qits:system may set it; anybody else gets 403. A create with
+	// changes is always automatic. Left out: false.
+	Automatic *bool `json:"automatic,omitempty"`
 	// The dependency bump qits-maintenance asks for: what it moves, one entry each. Only its
 	// maintenance/* branches take it.
 	Changes json.RawMessage `json:"changes,omitempty"`
@@ -1940,14 +1945,19 @@ type ReleaseRequestDto struct {
 	QueuedNextQualifiedID *string `json:"queuedNextQualifiedId"`
 	SupersededBy          string  `json:"supersededBy,omitempty"`
 	// The qualified id of the request supersededBy names; left out when that is.
-	SupersededByQualifiedID string                        `json:"supersededByQualifiedId,omitempty"`
-	FeatureFreeze           FeatureFreezeDto              `json:"featureFreeze"`
-	Participants            []string                      `json:"participants"`
-	SourceMoves             []ReleaseRequestSourceMoveDto `json:"sourceMoves"`
-	CreatedAt               Instant                       `json:"createdAt"`
-	UpdatedAt               Instant                       `json:"updatedAt"`
-	AttemptStartedAt        Instant                       `json:"attemptStartedAt"`
-	AttemptFinishedAt       Instant                       `json:"attemptFinishedAt"`
+	SupersededByQualifiedID string           `json:"supersededByQualifiedId,omitempty"`
+	FeatureFreeze           FeatureFreezeDto `json:"featureFreeze"`
+	Participants            []string         `json:"participants"`
+	// Nobody asked for this request: it has a participant, and the platform opened or joined it
+	// by itself for every one of them (a dependency bump, a memory limit). False as soon as
+	// anybody asks for it or adds a branch to it. qits-deployments does not deploy an automatic
+	// release of a retired application.
+	Automatic         bool                          `json:"automatic"`
+	SourceMoves       []ReleaseRequestSourceMoveDto `json:"sourceMoves"`
+	CreatedAt         Instant                       `json:"createdAt"`
+	UpdatedAt         Instant                       `json:"updatedAt"`
+	AttemptStartedAt  Instant                       `json:"attemptStartedAt"`
+	AttemptFinishedAt Instant                       `json:"attemptFinishedAt"`
 	// The release time of the latest attempt in seconds (qits-3996): from its latest trigger (a
 	// fold that landed, a rerun, a retry) until main took the release, or until the attempt
 	// ended. Time in the queue for a turn or for room, and time waiting for a person's approval,
@@ -2025,13 +2035,17 @@ type ReleaseDto struct {
 	TaggedAt      Instant         `json:"taggedAt"`
 	PublishState  *string         `json:"publishState"`
 	PublishDetail *string         `json:"publishDetail"`
-	DeployState   *string         `json:"deployState"`
-	DeployDetail  *string         `json:"deployDetail"`
-	MergedSha     *string         `json:"mergedSha"`
-	MergedAt      Instant         `json:"mergedAt"`
-	Detail        *string         `json:"detail"`
-	CreatedAt     Instant         `json:"createdAt"`
-	UpdatedAt     Instant         `json:"updatedAt"`
+	// The deployment's verdict: PENDING, PASSED once it went live, FAILED, or SKIPPED when it is
+	// not deployed on purpose, as an automatic release of a retired application; deployDetail
+	// says why. A SKIPPED release is merged into main and finalized like a PASSED one. Null when
+	// the release declares no deployment.
+	DeployState  *string `json:"deployState"`
+	DeployDetail *string `json:"deployDetail"`
+	MergedSha    *string `json:"mergedSha"`
+	MergedAt     Instant `json:"mergedAt"`
+	Detail       *string `json:"detail"`
+	CreatedAt    Instant `json:"createdAt"`
+	UpdatedAt    Instant `json:"updatedAt"`
 }
 
 // ReleaseBuildVerdictDto: The build verdict of the request's fold (new; Java reads

@@ -29,6 +29,9 @@ const (
 	GatePassed  = "PASSED"
 	GateFailed  = "FAILED"
 	GateUnknown = "UNKNOWN"
+	// GateSkipped: only the deployment gate of a release that is not deployed
+	// on purpose (PhaseSkipped).
+	GateSkipped = "SKIPPED"
 )
 
 // Automations is the automations gate and the approvals automations need

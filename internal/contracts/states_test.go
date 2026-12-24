@@ -3,11 +3,15 @@ package contracts_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
@@ -164,7 +168,31 @@ func (s *states) handlers() map[string]func() params {
 	for name, setup := range s.parityStates() {
 		all[name] = setup
 	}
+	for name, setup := range all {
+		all[name] = func() params { return s.named(setup()) }
+	}
 	return all
+}
+
+// named adds qualifiedId, the readable id of the state's request, to p: a
+// consumer's pact names the request by it (qits-4926). A state without a
+// request, or whose request is not there, has none.
+func (s *states) named(p params) params {
+	id, ok := p["requestId"].(string)
+	if !ok {
+		return p
+	}
+	var qualified string
+	err := s.env.Deps.DB.QueryRow(context.Background(), `select qualified_id from release_request where $1 in (id, qualified_id)`, id).Scan(&qualified)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p
+	}
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	p = maps.Clone(p)
+	p["qualifiedId"] = qualified
+	return p
 }
 
 // reset empties every table, so each state starts from nothing and its

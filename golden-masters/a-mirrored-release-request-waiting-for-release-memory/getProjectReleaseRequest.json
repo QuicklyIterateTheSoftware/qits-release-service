@@ -48,6 +48,7 @@
     "participants": [
       "a-person"
     ],
+    "automatic": false,
     "sourceMoves": [],
     "createdAt": "2026-01-01T00:00:00Z",
     "updatedAt": "2026-01-01T00:00:00Z",
@@ -204,7 +205,7 @@
     },
     "placement": {
       "targetId": "00000000-0000-4000-8000-000000000001",
-      "node": "workstation",
+      "node": "lab",
       "volume": "HELD",
       "containerId": null,
       "containerState": null,
@@ -215,16 +216,16 @@
       "step": "npm test",
       "since": null,
       "wait": "MEMORY",
-      "waitNode": "workstation",
+      "waitNode": "lab",
       "detail": "build/npm test: Waiting for a target with room for it."
     },
-    "now": "MEMORY on workstation: build/npm test: Waiting for a target with room for it."
+    "now": "MEMORY on lab: build/npm test: Waiting for a target with room for it."
   },
   "checkout": {
     "volume": {
       "workKey": "rel-csa-rr-1",
       "state": "HELD",
-      "targetName": "workstation",
+      "targetName": "lab",
       "syncedSha": "0000000000000000000000000000000000000003",
       "attempts": 0,
       "detail": null,
@@ -296,7 +297,7 @@
         "leaseId": "00000000-0000-4000-8000-000000000013",
         "jobId": null,
         "memoryMb": 0,
-        "targetName": "workstation",
+        "targetName": "lab",
         "exitCode": 0,
         "oomKilled": false,
         "detail": null,
@@ -319,7 +320,7 @@
         "leaseId": "00000000-0000-4000-8000-000000000014",
         "jobId": null,
         "memoryMb": 0,
-        "targetName": "workstation",
+        "targetName": "lab",
         "exitCode": 0,
         "oomKilled": false,
         "detail": null,
@@ -342,7 +343,7 @@
         "leaseId": "00000000-0000-4000-8000-000000000015",
         "jobId": null,
         "memoryMb": 0,
-        "targetName": "workstation",
+        "targetName": "lab",
         "exitCode": 0,
         "oomKilled": false,
         "detail": null,

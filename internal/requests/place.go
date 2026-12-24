@@ -72,7 +72,18 @@ func (s *Service) repository(ctx context.Context, repoID string) (githost.Reposi
 // that request. main is a source of every request, so naming main asks for
 // a main-only request.
 func (s *Service) Open(ctx context.Context, repoID, rawBranch, rawPriority string, c Caller) (Asked, error) {
-	return s.open(ctx, repoID, rawBranch, rawPriority, c, nil)
+	return s.open(ctx, repoID, rawBranch, rawPriority, c, false, nil)
+}
+
+// OpenAutomatic is Open for a request the platform opens by itself, with
+// nobody asking for it (qits-5142). Only the platform (qits:system) may say
+// so, and it has to: its role alone does not mean it, since it also opens
+// requests that somebody asked for.
+func (s *Service) OpenAutomatic(ctx context.Context, repoID, rawBranch, rawPriority string, c Caller) (Asked, error) {
+	if !c.has(roleSystem) {
+		return Asked{}, refuse(http.StatusForbidden, "Only the platform (qits:system) opens an automatic release request.")
+	}
+	return s.open(ctx, repoID, rawBranch, rawPriority, c, true, nil)
 }
 
 // created runs in the transaction that creates a request, before anything
@@ -80,9 +91,9 @@ func (s *Service) Open(ctx context.Context, repoID, rawBranch, rawPriority strin
 // at one commit.
 type created func(ctx context.Context, q *store.Queries, requestID string) error
 
-// open is Open; created, when set, runs in the transaction of a request the
-// branch creates.
-func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority string, c Caller, onCreate created) (Asked, error) {
+// open is Open; automatic says that nobody asked for it; created, when set,
+// runs in the transaction of a request the branch creates.
+func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority string, c Caller, automatic bool, onCreate created) (Asked, error) {
 	if err := c.early(ruleOpen); err != nil {
 		return Asked{}, err
 	}
@@ -134,7 +145,7 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 				}
 			}
 			placement = Placement{Outcome: Present, Queued: r.QueuedBehind != nil, Detail: fmt.Sprintf("%s is already a source of %s; nothing was added", branch, r.QualifiedID)}
-			return s.participate(ctx, q, r.ID, c.principal())
+			return s.participate(ctx, q, r.ID, c.principal(), automatic)
 		}
 		// A queue left waiting for a request that concluded is promoted
 		// first, so a new branch never opens a request past it.
@@ -147,7 +158,7 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 		}
 		active := activeOf(rows)
 		if active == nil {
-			r, err := s.mint(ctx, q, repo, nil, c.principal(), &box)
+			r, err := s.mint(ctx, q, repo, nil, c.principal(), automatic, &box)
 			if err != nil {
 				return err
 			}
@@ -179,7 +190,7 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 			if err := s.addSource(ctx, q, *active, branch, priority, c.principal(), feature, false, &box); err != nil {
 				return err
 			}
-			return s.participate(ctx, q, active.ID, c.principal())
+			return s.participate(ctx, q, active.ID, c.principal(), automatic)
 		}
 		frozen := fmt.Sprintf("%s is frozen at %d of %d counted branches", active.QualifiedID, counted, freeze.Threshold)
 		for _, r := range rows {
@@ -189,10 +200,10 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 				if err := s.addSource(ctx, q, r, branch, priority, c.principal(), feature, false, &box); err != nil {
 					return err
 				}
-				return s.participate(ctx, q, r.ID, c.principal())
+				return s.participate(ctx, q, r.ID, c.principal(), automatic)
 			}
 		}
-		r, err := s.mint(ctx, q, repo, &active.ID, c.principal(), &box)
+		r, err := s.mint(ctx, q, repo, &active.ID, c.principal(), automatic, &box)
 		if err != nil {
 			return err
 		}
@@ -272,7 +283,7 @@ func (s *Service) Join(ctx context.Context, repoID, ref, rawBranch, rawPriority 
 				}
 			}
 			placement = Placement{Outcome: Present, Queued: r.QueuedBehind != nil, Detail: fmt.Sprintf("%s is already a source of %s; nothing was added", branch, r.QualifiedID)}
-			return s.participate(ctx, q, r.ID, c.principal())
+			return s.participate(ctx, q, r.ID, c.principal(), false)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -296,7 +307,7 @@ func (s *Service) Join(ctx context.Context, repoID, ref, rawBranch, rawPriority 
 		if err := s.addSource(ctx, q, r, branch, priority, c.principal(), feature, explicit, &box); err != nil {
 			return err
 		}
-		return s.participate(ctx, q, r.ID, c.principal())
+		return s.participate(ctx, q, r.ID, c.principal(), false)
 	})
 	if err != nil {
 		return Asked{}, err
@@ -415,11 +426,17 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 		if err != nil {
 			return err
 		}
+		// Whoever added the branch asked for the next request as much as for
+		// this one.
+		automatic, err := automaticOn(ctx, q, r.ID, src.AddedBy)
+		if err != nil {
+			return err
+		}
 		minted := len(queued) == 0
 		var next store.ReleaseRequest
 		if minted {
 			repo.ShortSlug = &r.ShortSlug
-			if next, err = s.mint(ctx, q, repo, &r.ID, src.AddedBy, &box); err != nil {
+			if next, err = s.mint(ctx, q, repo, &r.ID, src.AddedBy, automatic, &box); err != nil {
 				return err
 			}
 		} else {
@@ -435,7 +452,7 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 		if err := q.DeleteSource(ctx, store.DeleteSourceParams{RequestID: r.ID, Branch: branch}); err != nil {
 			return err
 		}
-		if err := s.participate(ctx, q, next.ID, src.AddedBy); err != nil {
+		if err := s.participate(ctx, q, next.ID, src.AddedBy, automatic); err != nil {
 			return err
 		}
 		at := now()
@@ -473,8 +490,9 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 }
 
 // Withdraw ends an open request, or (for a person) a RELEASED request whose
-// deployment has not gone live. The request queued behind it, if any,
-// becomes the active one and folds, and any waiting release is kicked.
+// deployment is not settled (deploymentSettled). The request queued behind
+// it, if any, becomes the active one and folds, and any waiting release is
+// kicked.
 func (s *Service) Withdraw(ctx context.Context, repoID, ref, reason string, c Caller) (View, error) {
 	r, err := resolve(ctx, s.queries(), repoID, ref)
 	if err != nil {
@@ -508,8 +526,8 @@ func (s *Service) Withdraw(ctx context.Context, repoID, ref, reason string, c Ca
 				return err
 			}
 			if err == nil {
-				if rel.Stage == StageFinalized || rel.Stage == StageMerging || (rel.DeployState != nil && *rel.DeployState == PhasePassed) {
-					return s.closed(ctx, q, r, "a release that has gone live cannot be withdrawn")
+				if rel.Stage == StageFinalized || rel.Stage == StageMerging || deploymentSettled(rel) {
+					return s.closed(ctx, q, r, "a release that is past its deployment cannot be withdrawn")
 				}
 				if rel.Stage != StageSuperseded && rel.Stage != StageFailed {
 					from := rel.Stage
@@ -664,8 +682,9 @@ func (s *Service) closed(ctx context.Context, q *store.Queries, r store.ReleaseR
 }
 
 // mint opens a request with main as its one source. queuedBehind makes it
-// a queued one; else it is pending and owes its first fold.
-func (s *Service) mint(ctx context.Context, q *store.Queries, repo githost.Repository, queuedBehind *string, by *string, box *outbox) (store.ReleaseRequest, error) {
+// a queued one; else it is pending and owes its first fold. automatic says
+// that by opens it for the platform, with nobody asking.
+func (s *Service) mint(ctx context.Context, q *store.Queries, repo githost.Repository, queuedBehind *string, by *string, automatic bool, box *outbox) (store.ReleaseRequest, error) {
 	n, err := q.NextNumber(ctx, repo.ID)
 	if err != nil {
 		return store.ReleaseRequest{}, err
@@ -700,7 +719,7 @@ func (s *Service) mint(ctx context.Context, q *store.Queries, repo githost.Repos
 	}); err != nil {
 		return store.ReleaseRequest{}, err
 	}
-	if err := s.participate(ctx, q, p.ID, by); err != nil {
+	if err := s.participate(ctx, q, p.ID, by, automatic); err != nil {
 		return store.ReleaseRequest{}, err
 	}
 	r, err := q.GetRequest(ctx, p.ID)
@@ -747,11 +766,26 @@ func (s *Service) sourcesChanged(ctx context.Context, q *store.Queries, r store.
 	return q.OweFold(ctx, r.ID)
 }
 
-func (s *Service) participate(ctx context.Context, q *store.Queries, id string, principal *string) error {
+// participate names principal as a participant of the request. automatic
+// says that it takes part for the platform, with nobody asking; one that
+// asked once stays one that asked.
+func (s *Service) participate(ctx context.Context, q *store.Queries, id string, principal *string, automatic bool) error {
 	if principal == nil || *principal == "" {
 		return nil
 	}
-	return q.AddParticipant(ctx, store.AddParticipantParams{RequestID: id, Principal: *principal})
+	return q.AddParticipant(ctx, store.AddParticipantParams{RequestID: id, Principal: *principal, Automatic: automatic})
+}
+
+// automaticOn says whether principal takes part in the request only
+// automatically. One that does not take part is not automatic.
+func automaticOn(ctx context.Context, q *store.Queries, id string, principal *string) (bool, error) {
+	participants, err := q.ListParticipantsOf(ctx, []string{id})
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(participants, func(p store.ReleaseRequestParticipant) bool {
+		return p.Principal == text(principal) && p.Automatic
+	}), nil
 }
 
 // isAttemptFinish reports whether state concludes a release attempt ($finish):

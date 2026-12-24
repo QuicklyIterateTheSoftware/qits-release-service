@@ -286,12 +286,14 @@ func TestSources(t *testing.T) {
 	}
 }
 
-// A participant is named once, however often it takes part.
+// A participant is named once, however often it takes part, and is automatic
+// only while every time was: asking wins, before or after.
 func TestParticipants(t *testing.T) {
 	q := store.New(testkit.Database(t))
 	put(t, q, row("1", "a", 1, "FOLDED", at(0)))
 	put(t, q, row("2", "a", 2, "FOLDED", at(1)))
-	for _, p := range []store.AddParticipantParams{{"1", "zoe"}, {"1", "al"}, {"1", "zoe"}, {"2", "al"}} {
+	for _, p := range []store.AddParticipantParams{
+		{"1", "zoe", true}, {"1", "al", false}, {"1", "zoe", false}, {"1", "al", true}, {"2", "al", true}, {"2", "al", true}} {
 		if err := q.AddParticipant(ctx, p); err != nil {
 			t.Fatal(err)
 		}
@@ -300,7 +302,7 @@ func TestParticipants(t *testing.T) {
 		t.Fatalf("a participant of no request: %v", err)
 	}
 	rows, err := q.ListParticipantsOf(ctx, []string{"1", "2"})
-	if err != nil || !slices.Equal(rows, []store.ReleaseRequestParticipant{{"1", "al"}, {"1", "zoe"}, {"2", "al"}}) {
+	if err != nil || !slices.Equal(rows, []store.ReleaseRequestParticipant{{"1", "al", false}, {"1", "zoe", false}, {"2", "al", true}}) {
 		t.Fatalf("%v %+v", err, rows)
 	}
 }

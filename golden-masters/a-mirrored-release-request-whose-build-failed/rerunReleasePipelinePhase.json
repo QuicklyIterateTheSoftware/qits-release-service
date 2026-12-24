@@ -48,6 +48,7 @@
     "participants": [
       "a-person"
     ],
+    "automatic": false,
     "sourceMoves": [],
     "createdAt": "2026-01-01T00:00:00Z",
     "updatedAt": "2026-01-01T00:00:00Z",
@@ -179,7 +180,7 @@
     },
     "placement": {
       "targetId": "00000000-0000-4000-8000-000000000001",
-      "node": "workstation",
+      "node": "lab",
       "volume": "HELD",
       "containerId": null,
       "containerState": null,

@@ -65,6 +65,13 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   githost's repository row field (`GET /githost/api/repository-records/{id}`). A repository with no
   short slug yet cannot open a request: 409 `NO_SHORT_SLUG`.
 - **Its sources** are main and the branches put on it. A branch is on at most one open request.
+- **Its participants** are the callers that opened it, joined it or put a branch on it. The platform
+  also opens requests by itself, with nobody asking: qits-maintenance for a dependency bump (a create
+  with `changes`) or a memory limit (`"automatic": true`, which only `qits:system` may send). Such a
+  participant is automatic, until it asks for the request itself. The request reads
+  `automatic: true` while every participant is (qits-5142): one person or branch that joins later
+  makes it false. A participant keeps its mark when its branch moves to another request. The role
+  alone never marks one, since the platform also opens requests for somebody.
 - **The fold** is `rel/<qualified id>/fold`. The githost makes it with its merge API
   (`POST /githost/api/repositories/{id}/merges`, `rebuild: true`): main first, then the branches in
   the order they joined.
@@ -498,17 +505,20 @@ pass every `QITS_RELEASE_FOLD_INTERVAL`, and the hand-over at READY runs one at 
   release with no artifact passes.
 - **The deploy gate.** A tag with `.config/qits/deployments.yml` waits in `DEPLOYING` for its
   deployment verdict; one without goes on. The listener `release-deployments` (storage: never
-  rename it) hears qits-deployments' `DeploymentActive` and `DeploymentFailed` (unprefixed, Java's
+  rename it) hears qits-deployments' `DeploymentActive`, `DeploymentFailed` and `DeploymentSkipped` (unprefixed, Java's
   fields: `applicationName`, `version`, `status`, `detail`, `variant`) and matches the release by
   application (`deployments.yml`'s `application:`, else the repository's name) and version (the
   tag). A verdict counts until one went live, as in Java (`ReleaseFinalization.java:378-393`,
   `474-481`): a failure is recorded while nothing went live, and a live verdict after a failure
   clears it (qits-1690). It is written in the listener's own transaction with the event's claim,
-  conditional on application, tag and a verdict that is not `PASSED`. After a live verdict nothing
+  conditional on application, tag and a verdict that is neither `PASSED` nor `SKIPPED`. After one of those nothing
   counts; one for another version or with no version changes nothing. The environment is not bound:
   the release names none, and Java's rule stands (any environment counts, the first one wins). Active lets the next release pass merge the
   tag into main; failed moves the request to `FAILED`, `retryable`, with `<status>: <first line of
-  detail>`. A variant's verdict is not read (Java also waits for every declared variant). Any
+  detail>`. **Skipped** (qits-5142): the deployer does not deploy an automatic release of a retired
+  application and says so with `DeploymentSkipped`. The deploy state, the deployment gate and the
+  DEPLOY phase read `SKIPPED`, with "Not deployed: <first line of detail>"; it is as final as a live
+  verdict, and the tag is merged into main and the request finalized all the same. A variant's verdict is not read (Java also waits for every declared variant). Any
   environment counts, as in Java. The bus does not bind an event's `publisher` to who sent it
   (qits-events takes `PUT` from `qits:system` and `POST` from admins and desks, and the publisher
   is the sender's own word), so the listener does not trust a publisher name: it trusts the plain
