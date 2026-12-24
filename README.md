@@ -933,6 +933,11 @@ its id fails. The rules are in `internal/requests/names.go`:
   the step.
 - **`?project=`** on the repository routes narrows the names to one project.
 
+The githost's row of a repository names its project by the slug. The project's id, which a request is
+stored with and a caller's token names, comes from the repository's own requests and branches, else
+from qits-projects by that slug: the first request of a repository is 503 `PROJECTS_UNAVAILABLE`
+without it, and 409 when neither knows the project. A pushed branch is then not recorded, and a warning says so.
+
 A name that nobody has is 404 and the message has it; a name of several is 409 and the message has
 the choices. A text that has not the form of a name goes into no query and no call: it is 404. With ids alone the service asks nobody.
 `mergedSha: current` approves or declines the fold the request is on when the call arrives, and the

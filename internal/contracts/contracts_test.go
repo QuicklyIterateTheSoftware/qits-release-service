@@ -591,7 +591,7 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 	return gm.Pact(t, "qits-release-service", nil,
 		contracts.GoldenRow{
 			Trigger: open, State: "a project with repository rows", OperationID: "getRepositoryRecord", Client: client,
-			Consumes: []string{"repository.id", "repository.projectId", "repository.projectSlug", "repository.name",
+			Consumes: []string{"repository.id", "repository.projectSlug", "repository.name",
 				"repository.mainBranch", "repository.archetype", "repository.shortSlug", "repository.archived"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				r, err := on(base).Repository(ctx, op.Params["repositoryId"])
@@ -605,7 +605,7 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 			// The fields every recorded row fills: the second row has no name,
 			// which the Go kit cannot bind yet.
 			Trigger: open, State: "a project with repository rows", OperationID: "listProjectRepositoryRecords", Client: client,
-			Consumes: []string{"repositories[].id", "repositories[].projectId", "repositories[].archetype"},
+			Consumes: []string{"repositories[].id", "repositories[].projectSlug", "repositories[].archetype"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				rows, err := on(base).ProjectRepositories(ctx, op.Params["projectId"])
 				if err == nil && len(rows) == 0 {
@@ -765,7 +765,7 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 			Client: client,
 			// An added file has no old side, which the Go kit cannot bind yet:
 			// the files' fields every recorded element fills.
-			Consumes: append([]string{"path", "repositoryId", "name", "oldSha", "newSha", "truncated",
+			Consumes: append([]string{"path", "repositoryName", "name", "oldSha", "newSha", "truncated",
 				"files[].path", "files[].changeType", "files[].newMode", "files[].newSha"}, commit...),
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				_, err := on(base).Submodule(ctx, op.Params["repositoryId"], op.Params["commit"], op.Params["parent"], op.Params["path"])

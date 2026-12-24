@@ -1519,7 +1519,6 @@
               "id": "00000000-0000-4000-8000-000000000002",
               "mainBranch": "main",
               "name": "contract-service",
-              "projectId": "00000000-0000-4000-8000-000000000001",
               "projectSlug": "contract",
               "shortSlug": "ccons"
             }
@@ -1572,15 +1571,6 @@
               "matchers": [
                 {
                   "match": "type"
-                }
-              ]
-            },
-            "$.repository.projectId": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                 }
               ]
             },
@@ -1673,12 +1663,12 @@
               {
                 "archetype": "SERVICE",
                 "id": "00000000-0000-4000-8000-000000000002",
-                "projectId": "00000000-0000-4000-8000-000000000001"
+                "projectSlug": "contract"
               },
               {
                 "archetype": "SERVICE",
                 "id": "00000000-0000-4000-8000-000000000002",
-                "projectId": "00000000-0000-4000-8000-000000000001"
+                "projectSlug": "contract"
               }
             ]
           },
@@ -1725,16 +1715,14 @@
                 }
               ]
             },
-            "$.repositories[*].projectId": {
+            "$.repositories[*].projectSlug": {
               "combine": "AND",
               "matchers": [
                 {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                  "match": "type"
                 },
                 {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                  "match": "type"
                 }
               ]
             }
@@ -2051,7 +2039,7 @@
             "newSha": "0000000000000000000000000000000000000004",
             "oldSha": "0000000000000000000000000000000000000003",
             "path": "components/qits-ci/qits-ci-service",
-            "repositoryId": "00000000-0000-4000-8000-000000000003",
+            "repositoryName": "qits-ci-service",
             "truncated": false
           },
           "contentType": "application/json",
@@ -2248,12 +2236,11 @@
                 }
               ]
             },
-            "$.repositoryId": {
+            "$.repositoryName": {
               "combine": "AND",
               "matchers": [
                 {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                  "match": "type"
                 }
               ]
             },

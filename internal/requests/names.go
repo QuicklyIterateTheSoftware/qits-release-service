@@ -82,8 +82,7 @@ func (s *Service) ResolveProject(ctx context.Context, ref string) (string, error
 		var err error
 		if all, err = s.Projects.Projects(ctx); err != nil {
 			s.log().Warn("the projects could not be read", "error", err)
-			return "", &Problem{Status: http.StatusServiceUnavailable, Code: "PROJECTS_UNAVAILABLE",
-				Message: "qits-projects could not be read to find the project " + ref + "; ask again shortly."}
+			return "", projectsUnavailable(ref)
 		}
 	}
 	// An id or a slug is one project's alone, so it wins over a name.
@@ -111,6 +110,11 @@ func (s *Service) ResolveProject(ctx context.Context, ref string) (string, error
 	return "", refuse(http.StatusConflict, "%s is the name of more than one project: %s. Name it by its slug.", ref, strings.Join(which, ", "))
 }
 
+func projectsUnavailable(ref string) error {
+	return &Problem{Status: http.StatusServiceUnavailable, Code: "PROJECTS_UNAVAILABLE",
+		Message: "qits-projects could not be read to find the project " + ref + "; ask again shortly."}
+}
+
 // ResolveRepository is the id of the repository with this name or id, in the
 // project with this id when it is not "".
 //
@@ -134,7 +138,11 @@ func (s *Service) ResolveRepository(ctx context.Context, projectID, ref string) 
 			return "", err
 		}
 	}
-	var found []githost.Repository
+	type match struct {
+		githost.Repository
+		project string // the id it was found under
+	}
+	var found []match
 	for _, project := range in {
 		rows, err := s.Githost.ProjectRepositories(ctx, project)
 		if err != nil {
@@ -145,7 +153,7 @@ func (s *Service) ResolveRepository(ctx context.Context, projectID, ref string) 
 				return r.ID, nil
 			}
 			if text(r.Name) == ref {
-				found = append(found, r)
+				found = append(found, match{r, project})
 			}
 		}
 	}
@@ -157,7 +165,7 @@ func (s *Service) ResolveRepository(ctx context.Context, projectID, ref string) 
 		for _, r := range found {
 			project := r.ProjectSlug
 			if project == "" {
-				project = r.ProjectID
+				project = r.project
 			}
 			which = append(which, project+"/"+ref)
 		}

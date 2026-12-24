@@ -373,7 +373,7 @@ func (s *Service) SubmoduleOf(ctx context.Context, repoID, ref, path string) (Su
 		return SubmoduleChanges{}, failed(f.r, err)
 	}
 	out := SubmoduleChanges{
-		Path: sub.Path, RepositoryID: sub.RepositoryID, RepositoryName: sub.RepositoryName, Name: sub.Name, OldSha: sub.OldSha, NewSha: sub.NewSha,
+		Path: sub.Path, RepositoryID: s.submoduleID(ctx, f.r, sub.RepositoryName), RepositoryName: sub.RepositoryName, Name: sub.Name, OldSha: sub.OldSha, NewSha: sub.NewSha,
 		Commits: make([]Commit, 0, len(sub.Commits)), Files: make([]FileChange, 0, len(sub.Files)),
 		Truncated: sub.Truncated, Detail: sub.Detail,
 	}
@@ -384,6 +384,26 @@ func (s *Service) SubmoduleOf(ctx context.Context, repoID, ref, path string) (Su
 		out.Files = append(out.Files, changeOf(file))
 	}
 	return out, nil
+}
+
+// submoduleID is the id of the submodule's repository, by its name among the
+// repositories of the request's project. The answer still carries it beside
+// the name; when it cannot be found the name stands alone.
+func (s *Service) submoduleID(ctx context.Context, r store.ReleaseRequest, name *string) *string {
+	if name == nil {
+		return nil
+	}
+	rows, err := s.Githost.ProjectRepositories(ctx, repositoryOf(r).project())
+	if err != nil {
+		s.log().Warn("the id of a submodule's repository could not be read", "request", r.QualifiedID, "repository", *name, "error", err)
+		return nil
+	}
+	for _, row := range rows {
+		if text(row.Name) == *name {
+			return ptr(row.ID)
+		}
+	}
+	return nil
 }
 
 // SubmoduleDiffOf reads the patch of file inside the submodule at path,

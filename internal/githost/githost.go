@@ -23,9 +23,9 @@ import (
 )
 
 // Repository is the githost's repository row, as far as this service reads it.
+// ProjectSlug is "" when the githost knows none.
 type Repository struct {
 	ID          string  `json:"id"`
-	ProjectID   string  `json:"projectId"`
 	ProjectSlug string  `json:"projectSlug"`
 	Name        *string `json:"name"`
 	MainBranch  *string `json:"mainBranch"`
@@ -565,8 +565,7 @@ type FileDiff struct {
 // the submodule's own commits and files. Detail says where the githost's
 // chain stopped, if it did.
 type Submodule struct {
-	Path         string  `json:"path"`
-	RepositoryID *string `json:"repositoryId"`
+	Path string `json:"path"`
 	// RepositoryName is the name of the submodule's repository, Name what
 	// .gitmodules calls the submodule.
 	RepositoryName *string      `json:"repositoryName"`

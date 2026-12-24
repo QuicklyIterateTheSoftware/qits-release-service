@@ -338,6 +338,11 @@ func (s *Service) recordBranchPushed(ctx context.Context, repoID, branch string)
 	if !trackedBranch(branch, mainBranch) {
 		return
 	}
+	of, err := s.projectOf(ctx, repo)
+	if err != nil {
+		s.log().Warn("a pushed branch is not recorded: its project is not known", "repository", nameOf(repo), "branch", branch, "error", err)
+		return
+	}
 	repoName := text(repo.Name)
 	if repoName == "" {
 		repoName = repoID
@@ -347,7 +352,7 @@ func (s *Service) recordBranchPushed(ctx context.Context, repoID, branch string)
 		slug = ptr(repo.ProjectSlug)
 	}
 	_ = q.UpsertBranchDelivery(ctx, store.UpsertBranchDeliveryParams{
-		ProjectID:   repo.ProjectID,
+		ProjectID:   of.ProjectID,
 		ProjectSlug: slug,
 		RepoID:      repo.ID,
 		RepoName:    repoName,

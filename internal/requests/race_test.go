@@ -48,7 +48,7 @@ func replica(t *testing.T, s *requests.Service) *requests.Service {
 	t.Cleanup(pool.Close)
 	return &requests.Service{DB: pool, Githost: s.Githost, Events: s.Events, Log: s.Log, GoModulePrefix: s.GoModulePrefix,
 		Automations: s.Automations, Downstream: s.Downstream, Releaser: s.Releaser, Releases: s.Releases,
-		Publish: s.Publish}
+		Publish: s.Publish, Projects: s.Projects}
 }
 
 // outOnce says the githost holds exactly one tag and one release commit.

@@ -1552,6 +1552,32 @@ func (q *Queries) ProjectIDOf(ctx context.Context, project string) (string, erro
 	return project_id, err
 }
 
+const projectIDOfRepository = `-- name: ProjectIDOfRepository :one
+select project_id from (
+  select r.project_id, r.created_at as at from release_request r
+  where r.repo_id = $1 and ($2::text = '' or r.project_slug = $2::text)
+  union all
+  select d.project_id, d.changed_at as at from branch_delivery d
+  where d.repo_id = $1 and ($2::text = '' or d.project_slug = $2::text)
+) named
+order by at desc
+limit 1
+`
+
+type ProjectIDOfRepositoryParams struct {
+	RepoID string
+	Slug   string
+}
+
+// The id of a repository's project, from the repository's newest request or
+// branch. With a slug, only from one written under it.
+func (q *Queries) ProjectIDOfRepository(ctx context.Context, arg ProjectIDOfRepositoryParams) (string, error) {
+	row := q.db.QueryRow(ctx, projectIDOfRepository, arg.RepoID, arg.Slug)
+	var project_id string
+	err := row.Scan(&project_id)
+	return project_id, err
+}
+
 const qualifiedIDsOf = `-- name: QualifiedIDsOf :many
 select id, qualified_id from release_request where id = any($1::text[])
 `
