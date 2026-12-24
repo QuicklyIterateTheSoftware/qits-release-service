@@ -208,11 +208,10 @@ func TestAHeldReadyRequestNamesItsHolder(t *testing.T) {
 	if got = get(t, s, second.ID); got.State != requests.Released || got.Detail != nil || got.Version == nil {
 		t.Fatalf("second after holder failed publish: %s %q %+v", got.State, text(got.Detail), got.Release)
 	}
-	if ob := get(t, s, first.ID); ob.State != requests.Obsolete || ob.SupersededBy != second.ID ||
-		ob.SupersededByQualifiedID != second.QualifiedID || ob.Release.Stage != requests.StageSuperseded ||
+	if ob := get(t, s, first.ID); ob.State != requests.Obsolete || ob.SupersededByQualifiedID != second.QualifiedID || ob.Release.Stage != requests.StageSuperseded ||
 		ob.AttemptFinishedAt == nil {
-		t.Fatalf("first not marked OBSOLETE: %s sup=%v/%v stage=%s fin=%v detail=%q",
-			ob.State, ob.SupersededBy, ob.SupersededByQualifiedID, ob.Release.Stage, ob.AttemptFinishedAt, text(ob.Detail))
+		t.Fatalf("first not marked OBSOLETE: %s sup=%v stage=%s fin=%v detail=%q",
+			ob.State, ob.SupersededByQualifiedID, ob.Release.Stage, ob.AttemptFinishedAt, text(ob.Detail))
 	}
 }
 

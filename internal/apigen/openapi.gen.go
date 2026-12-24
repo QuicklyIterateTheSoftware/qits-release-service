@@ -1667,10 +1667,9 @@ type ParityActionDto struct {
 	Kind   ParityActionDtoKind  `json:"kind"`
 	State  ParityActionDtoState `json:"state"`
 	Ticket *string              `json:"ticket"`
-	RepoID *string              `json:"repoId"`
-	// The name of the repository repoId names, as the request that carries the ignore has it.
-	// Null for add and remove, while the state is pending, and when that repository had no name
-	// at the githost.
+	// The name of the repository an ignore changed, as the request that carries it has it. Null
+	// for add and remove, while the state is pending, and when that repository had no name at the
+	// githost.
 	RepoName *string   `json:"repoName"`
 	Branch   *string   `json:"branch"`
 	Commit   *string   `json:"commit"`
@@ -1945,8 +1944,7 @@ type ReleaseRequestDto struct {
 	QueuedNext              *string `json:"queuedNext"`
 	// The qualified id of the request queuedNext names; null when that is.
 	QueuedNextQualifiedID *string `json:"queuedNextQualifiedId"`
-	SupersededBy          string  `json:"supersededBy,omitempty"`
-	// The qualified id of the request supersededBy names; left out when that is.
+	// The qualified id of the later request that supersedes this one; left out when none does.
 	SupersededByQualifiedID string           `json:"supersededByQualifiedId,omitempty"`
 	FeatureFreeze           FeatureFreezeDto `json:"featureFreeze"`
 	Participants            []string         `json:"participants"`

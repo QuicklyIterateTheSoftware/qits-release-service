@@ -176,7 +176,7 @@ func TestACarryOverKeepsTheMark(t *testing.T) {
 		other := requests.Caller{Principal: "other", Roles: []string{"qits:system"}}
 		a, err = s.OpenAutomatic(ctx, repo, "main", "", other)
 		second := asked(t, a, err, requests.Created)
-		if got := get(t, s, first.ID); got.SupersededBy != second.ID || !slices.Contains(second.Participants, by.Principal) ||
+		if got := get(t, s, first.ID); got.SupersededByQualifiedID != second.QualifiedID || !slices.Contains(second.Participants, by.Principal) ||
 			!slices.Contains(sources(second), "maintenance/bump") {
 			t.Fatalf("not carried over: %s, %v %v", got.State, second.Participants, sources(second))
 		}
