@@ -459,7 +459,7 @@ func (a API) getReleaseRequestStepLog(ctx context.Context, call apigen.GetReleas
 }
 
 // badCursor refuses an after that is no cursor of the step's log.
-const badCursor = "after is the next of the page before, as it answered it: a byte offset for a command's log, an RFC 3339 instant for a lease's own, stored:<offset> for the log kept when it ended."
+const badCursor = "after is the next of the page before, as it answered it: a byte offset for a command's log, an RFC 3339 instant for a lease's own, stored:<offset> for the log kept when it ended, image:<command>:<offset> for the image build a waiting step shows."
 
 // logWithheld answers a log withheld from a step that has not ended
 // (qits-4763). It promises no log for later: the read at the step's end asks
@@ -502,9 +502,10 @@ func emptyLive(p checkout.LogPage, err error) bool {
 }
 
 // logCursor says whether after has the form of a step log's cursor: a
-// non-negative byte offset, an RFC 3339 instant or a stored log's.
+// non-negative byte offset, an RFC 3339 instant, a stored log's or an image
+// build's.
 func logCursor(after string) bool {
-	if _, ok := checkout.StoredCursor(after); ok {
+	if _, ok := checkout.StoredCursor(after); ok || checkout.IsImageCursor(after) {
 		return true
 	}
 	if n, err := strconv.ParseInt(after, 10, 64); err == nil {

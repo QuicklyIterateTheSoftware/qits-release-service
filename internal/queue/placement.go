@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -27,6 +28,8 @@ import (
 // While a step runs, Wait is null and Phase, Step and Since name that
 // step. While the request waits, Wait is the kind of what it waits for and
 // Detail says it; Phase and Step name the step that waits, if one does.
+// While a release image builds, Step names that build and StepRunID the
+// publish artifacts step that waits for it, whose log is the build's.
 type Placement = apigen.ReleasePlacementDto
 
 // Now is p in one line for a table: "build/build image" while a step
@@ -194,6 +197,10 @@ func PlacementOf(f Facts, sum Summary, live bool, wait Wait) Placement {
 	}
 	if step, since, imgWait, ok := activeImageBuild(f, p.Node); ok {
 		p.Phase, p.Step = ptr("publish"), ptr(step)
+		if live && sum.Step != nil && sum.Step.Step.Phase == string(dsl.Publish) && sum.Step.Step.Step == dsl.PublishArtifactsStep {
+			// The step that waits for the image shows its log (qits-5234).
+			p.StepRunID = ptr(sum.Step.Step.ID)
+		}
 		if imgWait == nil {
 			p.Since = &since
 			return p

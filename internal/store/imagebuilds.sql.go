@@ -114,6 +114,32 @@ func (q *Queries) GetImageBuild(ctx context.Context, ownerRef string) (ReleaseIm
 	return i, err
 }
 
+const getImageBuildByLease = `-- name: GetImageBuildByLease :one
+select owner_ref, request_id, version, generation, name, lease_id, credential_id, state, detail, digest, created_at, updated_at from release_image_build where lease_id = $1::text order by updated_at desc limit 1
+`
+
+// The image build whose lease or command is lease_id now (qits-5234): a
+// reader's log cursor names it, and only a request's own is read.
+func (q *Queries) GetImageBuildByLease(ctx context.Context, leaseID string) (ReleaseImageBuild, error) {
+	row := q.db.QueryRow(ctx, getImageBuildByLease, leaseID)
+	var i ReleaseImageBuild
+	err := row.Scan(
+		&i.OwnerRef,
+		&i.RequestID,
+		&i.Version,
+		&i.Generation,
+		&i.Name,
+		&i.LeaseID,
+		&i.CredentialID,
+		&i.State,
+		&i.Detail,
+		&i.Digest,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const listBuildingImageBuilds = `-- name: ListBuildingImageBuilds :many
 select owner_ref, request_id, version, generation, name, lease_id, credential_id, state, detail, digest, created_at, updated_at from release_image_build where request_id = $1 and state = 'BUILDING' order by owner_ref
 `

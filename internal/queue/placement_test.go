@@ -184,8 +184,21 @@ func TestPlacementOfActiveImageBuild(t *testing.T) {
 			t.Fatalf("place = %+v, ok = %t", place, ok)
 		}
 		got := queue.PlacementOf(f, sum, true, queue.Wait{Kind: apigen.ReleasePlacementDtoWaitDeploy.String()})
-		if got.Wait != nil || got.Detail != nil || got.StepRunID != nil {
-			t.Fatalf("running image build waits or names a step run: %+v", got)
+		if got.Wait != nil || got.Detail != nil {
+			t.Fatalf("running image build waits: %+v", got)
+		}
+		// qits-5234: the step that waits for it, whose log is the build's.
+		if got.StepRunID == nil || *got.StepRunID != 9 {
+			t.Fatalf("the image build does not name the step that waits: %+v", got)
+		}
+		// No other step is named, and none when none is live.
+		other := row(8, "a", 30, 1, "stage artifacts", "QUEUED", 90)
+		other.Step.Phase = "publish"
+		if got := queue.PlacementOf(f, queue.Compute([]queue.Row{other}, queue.Durations{}, at(100)).Requests()["a"], true, queue.Wait{}); got.StepRunID != nil {
+			t.Fatalf("another step is named: %+v", got)
+		}
+		if got := queue.PlacementOf(f, sum, false, queue.Wait{}); got.StepRunID != nil {
+			t.Fatalf("a step that is not live is named: %+v", got)
 		}
 		if got.Phase == nil || *got.Phase != "publish" || got.Step == nil || *got.Step != "build image qits/app" {
 			t.Fatalf("phase/step = %v/%v", got.Phase, got.Step)

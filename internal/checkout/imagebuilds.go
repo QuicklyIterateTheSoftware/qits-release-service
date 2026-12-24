@@ -375,14 +375,13 @@ func (sb *SystemImageBuilds) followLease(ctx context.Context, b ImageBuild, owne
 			if l.OOMKilled {
 				detail += " (OOM killed)"
 			}
-			if page, perr := sb.System.LogPage(ctx, l.ID, ""); perr == nil && page.Text != "" {
-				if tail := lastLines(logTail(page.Text), 10); tail != "" {
-					detail += ": " + tail
-				}
-			} else if perr != nil {
-				// Why it failed is in the log; say why that is not read
-				// (qits-4267), never only the exit code.
+			// Why it failed is at the end of its log; say why that is not
+			// read (qits-4267), never only the exit code.
+			tail, perr := lastLogLines(ctx, sb.System, l.ID, 10)
+			if perr != nil {
 				detail += "; its log could not be read: " + perr.Error()
+			} else if tail != "" {
+				detail += ": " + tail
 			}
 		}
 		if ok && l.Layout != "" && b.pushes() {

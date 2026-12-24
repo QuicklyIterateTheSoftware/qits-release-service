@@ -40,3 +40,8 @@ select * from release_image_build where request_id = $1 and state = 'BUILDING' o
 -- publish phase asks each of them again from the start. BUILT and FAILED
 -- rows stay.
 delete from release_image_build where request_id = $1 and state = 'BUILDING' returning *;
+
+-- name: GetImageBuildByLease :one
+-- The image build whose lease or command is lease_id now (qits-5234): a
+-- reader's log cursor names it, and only a request's own is read.
+select * from release_image_build where lease_id = @lease_id::text order by updated_at desc limit 1;

@@ -301,7 +301,8 @@ to 8 MiB, past that its head, its error lines and its end, a line marking each c
 also keeps what its summary and failure are read from (`log_tail`). `GET …/steps/{stepRunId}/log`
 pages the live log while the container lives and the kept one after (`stored:<offset>`); with
 `wait` (1 to 20 s) it holds an empty page of a live step until the step writes lines, so a reader
-follows the log by asking again. A step that took a secret has its log withheld by qits-system for
+follows the log by asking again. The `publish artifacts` step answers the running image build's log
+while it waits for it (`image:<command>:<offset>`, qits-5234). A step that took a secret has its log withheld by qits-system for
 good once its node's runner restarted (`EXEC_LOG_WITHHELD`, qits-4763): once it ended, the kept log
 is answered though the container lives; while it runs, a 503 says it is withheld, and with none kept
 the answer is 410 `LOG_GONE`. A step that ends while its log is withheld keeps a log that says so.
