@@ -3011,6 +3011,19 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "rerunReleasePipelinePhase",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/pipeline/QA/rerun",
+          "status": 409,
+          "file": "a-release-request-one-source-branch-of-which-is-not-in-the-githost/rerunReleasePipelinePhase.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     }

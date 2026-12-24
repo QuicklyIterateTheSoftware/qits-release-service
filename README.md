@@ -913,7 +913,7 @@ operation's own words.
 |---|---|---|
 | `…/repositories/{repoId}/release-requests` (create, list, get, sources, priority, move, withdraw, commits, changes, changes/diff, changes/submodule, changes/submodule/diff), `…/projects/{projectId}/release-requests…` | 14 | qits-3375, served |
 | `…/{requestId}/checkout`, `…/{requestId}/steps` (new; Java has no such reads) | 2 | qits-3376, served |
-| `…/{requestId}/approve`, `/decline`, `/approval-eligibility`, `/approvals`, `/pipeline/{phase}/rerun` (QA; PUBLISH runs a failed publish phase again, DEPLOY re-arms a failed deployment verdict, both under the request's release lock, qits-3379), `/upstream-overrides` | 6 | qits-3377, served |
+| `…/{requestId}/approve`, `/decline`, `/approval-eligibility`, `/approvals`, `/pipeline/{phase}/rerun` (QA, a 409 while the request is SOURCE_MISSING or CONFLICTED, qits-5232; PUBLISH runs a failed publish phase again, DEPLOY re-arms a failed deployment verdict, both under the request's release lock, qits-3379), `/upstream-overrides` | 6 | qits-3377, served |
 | `…/{requestId}/steps/{stepRunId}/log` (new: one page of a step's log, redacted) | 1 | qits-3377, served |
 | `…/{requestId}/dependency-changes`, `…/automations/{kind}/runs`, `…/automations/waivers`, `GET …/{requestId}/automations` (new here: Java reads it from qits-maintenance) | 4 | qits-3378, served |
 | `…/{requestId}/deploy-hold`, `…/{requestId}/artifacts` `…/branch-deliveries` | 3 | qits-3379, served |
@@ -1183,7 +1183,7 @@ from `internal/contracts`:
     one carrying a dependency bump with a failed automation, a pipeline runner's build, a finalized release whose steps were kept from its fold (qits-4253), a merged
     request that still answers its commits and changes (qits-5176), a folded request with a branch
     merged into another one and an automation's commit as its fold (qits-5178), one in state
-    SOURCE_MISSING, a branch of which left the githost before it folded again (qits-5217), and an unknown request id (the 404 of every request
+    SOURCE_MISSING, a branch of which left the githost before it folded again (qits-5217; its QA rerun is a 409, qits-5232), and an unknown request id (the 404 of every request
     read and of two writes). Only what another component decides, a build's verdict or an
     automation's run, is written straight into its table.
 

@@ -1,0 +1,3 @@
+{
+  "message": "Release request csa-rr-1 is SOURCE_MISSING: its sources do not fold, so nothing of it can be run again. The sources could not be folded: ticket/qits-13 is not in the githost. A push of it folds again. Push the missing branch again, or take it out of the request."
+}
