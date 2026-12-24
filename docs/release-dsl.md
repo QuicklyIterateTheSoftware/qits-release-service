@@ -1372,6 +1372,18 @@ the images. The hold is decided from the stored builds (`release_image_build`), 
 a restart holds or releases the step the same way; a Republish's new generation is held for its own
 builds.
 
+**The log of a running image build** (qits-5234) is read at the step that waits for it: the log of
+`publish artifacts` (`qits release-request step <id> --logs` or `--follow`, the step page) answers
+the command that runs now (a check, the build, its push, the SBOM export), each led by a line
+`--- build of the image <name> <version>, command <id> ---`. A reader that follows it is taken from
+one command to the next, each read to its end first, and at last to the step's own log. Reading
+changes nothing. Output that qits-system withholds, no longer has or cannot give now is a line or an
+empty page. The shared builder's lines carry their time in brackets. Nothing of it is stored: once
+the step runs, its log is its own, and a build that ended is read only by who followed it, while its
+container lives. A failed build's detail holds the last 10 lines of its whole log. That read is
+bounded: the end is found by seeking, 64 KiB of it are read, and after 30 seconds it is given up and
+the detail says so.
+
 ### The `build:` map of a docker artifact
 
 qits-3883. A `docker` artifact of `release.yml` says how its image is built in an optional `build:`

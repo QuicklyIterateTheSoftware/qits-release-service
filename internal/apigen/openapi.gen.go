@@ -467,10 +467,12 @@ func (e *ReleasePlacementDtoWait) UnmarshalText(text []byte) (err error) {
 // the qits-system target that holds its work volume, else the one its running step or
 // container runs on. While a step runs, wait is null and phase, step and since name it; while
 // the request waits, wait is the kind of what it waits for and detail says it, and phase and
-// step name the step that waits, if one does. wait: MEMORY (release memory on waitNode, or on
-// any node when it is null), NODE (a node to hold its volume, place its container or start
-// its command), BUILDER (an image builder), PREPARER (its node's preparer), TURN (its turn in
-// the scheduler's queue), STEP (the step before it), REQUEST (a request it is queued behind),
+// step name the step that waits, if one does. While a release image builds, step names that
+// build and stepRunId the publish artifacts step that waits for it, whose log read answers
+// the build's log (qits-5234). wait: MEMORY (release memory on waitNode, or on any node when
+// it is null), NODE (a node to hold its volume, place its container or start its command),
+// BUILDER (an image builder), PREPARER (its node's preparer), TURN (its turn in the
+// scheduler's queue), STEP (the step before it), REQUEST (a request it is queued behind),
 // FOLD, SOURCES (a source conflicts or is missing), BUILD (its build has not started), GATE
 // (a gate pending or failed), UPSTREAM (an upstream request in flight), APPROVAL (a person),
 // RELEASE, DEPLOY, PUSH (a push or rerun after a failure), RETRY (a failed release tried
@@ -786,9 +788,10 @@ type ReleasePreparerCommandDto struct {
 	MemoryMb *int32 `json:"memoryMb"`
 }
 
-// ReleaseStepLogPageDtoSource: LEASE: read from the step's container now, the page after the
-// cursor asked. STORED: the log kept when the step ended, paged by stored:<offset>; its first
-// page for any other cursor, never a continuation of LEASE pages (qits-4003).
+// ReleaseStepLogPageDtoSource: LEASE: read from the step's container now, or from the image
+// build the step waits for, the page after the cursor asked. STORED: the log kept when the
+// step ended, paged by stored:<offset>; its first page for any other cursor, never a
+// continuation of LEASE pages (qits-4003).
 type ReleaseStepLogPageDtoSource struct{ isReleaseStepLogPageDtoSource string }
 
 // The values of ReleaseStepLogPageDtoSource. There are no others: the zero ReleaseStepLogPageDtoSource is no value, and is not written.
@@ -836,12 +839,13 @@ type ReleaseStepLogPageDto struct {
 	Text string `json:"text"`
 	// More of the log follows this page now; next names it.
 	Truncated bool `json:"truncated"`
-	// The after of the next page, opaque (a byte offset, an RFC 3339 instant or stored:<offset>);
-	// empty when there is none.
+	// The after of the next page, opaque (a byte offset, an RFC 3339 instant,
+	// image:<command>:<offset> or stored:<offset>); empty when there is none.
 	Next string `json:"next"`
-	// LEASE: read from the step's container now, the page after the cursor asked. STORED: the log
-	// kept when the step ended, paged by stored:<offset>; its first page for any other cursor,
-	// never a continuation of LEASE pages (qits-4003).
+	// LEASE: read from the step's container now, or from the image build the step waits for, the
+	// page after the cursor asked. STORED: the log kept when the step ended, paged by
+	// stored:<offset>; its first page for any other cursor, never a continuation of LEASE pages
+	// (qits-4003).
 	Source ReleaseStepLogPageDtoSource `json:"source"`
 	// A STORED log had lines left out (qits-3944, qits-4008), each place marked by a line of its
 	// own; false for a LEASE page.

@@ -343,7 +343,9 @@ var ErrLogLost = errors.New("the step's log is withheld and none was kept")
 // step from before keeps only a failure's tail), paged by storedCursor and
 // read from its start for any other cursor: a lease's cursor is no
 // position in the stored log, and a reader that paged the lease until it
-// ended must still be answered how it ended (qits-4003). A log qits-system
+// ended must still be answered how it ended (qits-4003). A publish artifacts
+// step that waits for the release's images answers the log of the image
+// build it waits for (qits-5234, imageLog). A log qits-system
 // withholds is answered from the store as well once the step ended, though
 // its container lives (a preparer's does for hours); before that it is
 // ErrLogWithheld, and ErrLogLost when none was stored (qits-4763). Every page
@@ -378,6 +380,26 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 	if _, ok := StoredCursor(after); ok {
 		// A reader paging the stored log: the container is gone.
 		return stored()
+	}
+	images := false
+	if IsImageCursor(after) || waitsForImages(run) {
+		page, answered, err := s.imageLog(ctx, run, after)
+		if err != nil {
+			return LogPage{}, err
+		}
+		if answered {
+			if !page.Truncated && !slices.Contains(liveStates, run.State) {
+				// It ended and never ran: what was stored of it, if anything.
+				if own, found, err := kept(); err != nil || found {
+					return own, err
+				}
+			}
+			return page, nil
+		}
+		if IsImageCursor(after) {
+			// The images' commands are read; the step's own log starts.
+			images, after = true, ""
+		}
 	}
 	if run.LeaseID == nil {
 		if run.State == apigen.ReleaseStepStateQueued.String() || run.State == apigen.ReleaseStepStateStarting.String() {
@@ -426,5 +448,10 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 			p.Next = strconv.FormatInt(from+int64(len(p.Text)), 10)
 		}
 	}
-	return LogPage{StepRunID: run.ID, Text: redact(p.Text), Truncated: p.Truncated, Next: p.Next, Source: apigen.ReleaseStepLogPageDtoSourceLease, Cut: false}, nil
+	text := redact(p.Text)
+	if images && p.Next != "" {
+		// Without a next this page is answered again, and so would the line be.
+		text = "\n" + imageLogLine(run.Phase+"/"+run.Step+": the step's own output") + text
+	}
+	return LogPage{StepRunID: run.ID, Text: text, Truncated: p.Truncated, Next: p.Next, Source: apigen.ReleaseStepLogPageDtoSourceLease, Cut: false}, nil
 }

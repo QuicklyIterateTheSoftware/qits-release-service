@@ -354,6 +354,30 @@ func (a API) listReleaseRequestDependencyChanges(ctx context.Context, call apige
 	return apigen.ListReleaseRequestDependencyChanges200(v), nil
 }
 
+// foldless refuses a QA rerun of a request whose sources do not fold
+// (qits-5232): no step of it starts before a new fold lands
+// (checkout.worktreeRunnable), so a rerun would only restart its release
+// time. The state is the one v was read in: a fold that lands meanwhile
+// makes the refusal old, and the caller asks again; a fold that fails
+// right after the check leaves the rerun taken, and it runs with the next
+// fold.
+func foldless(v requests.View) error {
+	var repair string
+	switch v.State {
+	case requests.SourceMissing:
+		repair = "Push the missing branch again, or take it out of the request."
+	case requests.Conflicted:
+		repair = "Solve the conflict and push the branch."
+	default:
+		return nil
+	}
+	why := strings.TrimSpace(text(v.Detail))
+	if why != "" {
+		why += " "
+	}
+	return &requests.Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s is %s: its sources do not fold, so nothing of it can be run again. %s%s", v.QualifiedID, v.State, why, repair)}
+}
+
 // rerunReleasePipelinePhase runs a phase of the request's fold again (Java
 // ReleaseRequests.java:3640-3725). QA asks the fold's failed automations
 // again and runs the fold's build again on its standing checkout; PUBLISH runs a failed publish phase again; DEPLOY
@@ -368,6 +392,9 @@ func (a API) rerunReleasePipelinePhase(ctx context.Context, call apigen.RerunRel
 	}
 	switch strings.ToUpper(strings.TrimSpace(call.Phase())) {
 	case "QA":
+		if err := foldless(v); err != nil {
+			return none, err
+		}
 	case "PUBLISH":
 		v, err := a.Requests.RerunPublish(ctx, call.RepoID(), v.ID, requests.CallerFrom(ctx))
 		if err != nil {
@@ -459,7 +486,7 @@ func (a API) getReleaseRequestStepLog(ctx context.Context, call apigen.GetReleas
 }
 
 // badCursor refuses an after that is no cursor of the step's log.
-const badCursor = "after is the next of the page before, as it answered it: a byte offset for a command's log, an RFC 3339 instant for a lease's own, stored:<offset> for the log kept when it ended."
+const badCursor = "after is the next of the page before, as it answered it: a byte offset for a command's log, an RFC 3339 instant for a lease's own, stored:<offset> for the log kept when it ended, image:<command>:<offset> for the image build a waiting step shows."
 
 // logWithheld answers a log withheld from a step that has not ended
 // (qits-4763). It promises no log for later: the read at the step's end asks
@@ -502,9 +529,10 @@ func emptyLive(p checkout.LogPage, err error) bool {
 }
 
 // logCursor says whether after has the form of a step log's cursor: a
-// non-negative byte offset, an RFC 3339 instant or a stored log's.
+// non-negative byte offset, an RFC 3339 instant, a stored log's or an image
+// build's.
 func logCursor(after string) bool {
-	if _, ok := checkout.StoredCursor(after); ok {
+	if _, ok := checkout.StoredCursor(after); ok || checkout.IsImageCursor(after) {
 		return true
 	}
 	if n, err := strconv.ParseInt(after, 10, 64); err == nil {
