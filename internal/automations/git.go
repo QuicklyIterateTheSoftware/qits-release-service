@@ -56,10 +56,16 @@ func (r *repo) git(stdin []byte, args ...string) ([]byte, error) {
 	var out, errs bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errs
 	if err := cmd.Run(); err != nil {
-		return out.Bytes(), fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(lastLine(errs.String())))
+		return out.Bytes(), &gitError{fmt.Sprintf("git %s: %v: %s", args[0], err, strings.TrimSpace(lastLine(errs.String()))), errs.String()}
 	}
 	return out.Bytes(), nil
 }
+
+// gitError is a failed git call: says ends in git's last line, stderr is all
+// git said.
+type gitError struct{ says, stderr string }
+
+func (e *gitError) Error() string { return e.says }
 
 func lastLine(s string) string {
 	s = strings.TrimSpace(s)
