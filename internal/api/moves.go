@@ -26,7 +26,6 @@ type relocateBody struct {
 }
 
 type relocateAnswer struct {
-	RequestID   string `json:"requestId"`
 	QualifiedID string `json:"qualifiedId"`
 	// From is the node that holds the request now, To the node it moves to.
 	From string `json:"from"`
@@ -73,7 +72,7 @@ func (h handlers) relocate(r *http.Request) (int, any, error) {
 	case err != nil:
 		return 0, nil, err
 	}
-	a := relocateAnswer{RequestID: v.ID, QualifiedID: v.QualifiedID, From: got.From, To: got.To, WaitsForStep: got.Waits}
+	a := relocateAnswer{QualifiedID: v.QualifiedID, From: got.From, To: got.To, WaitsForStep: got.Waits}
 	if got.Waits {
 		a.Detail = "It moves from " + got.From + " to " + got.To + " once the step that runs ended; no other step starts before."
 	} else {

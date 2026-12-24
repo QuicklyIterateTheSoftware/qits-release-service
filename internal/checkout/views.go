@@ -22,10 +22,10 @@ type View struct {
 
 // VolumeView is the request's volume.
 type VolumeView struct {
-	WorkKey  string  `json:"workKey"`
-	State    string  `json:"state"`
-	TargetID *string `json:"targetId"`
-	// TargetName is that target's name; null when it is not known.
+	WorkKey string `json:"workKey"`
+	State   string `json:"state"`
+	// TargetName is the name of the target that holds it; null before one
+	// does, and when the name is not known.
 	TargetName *string   `json:"targetName"`
 	SyncedSha  *string   `json:"syncedSha"`
 	Attempts   int32     `json:"attempts"`
@@ -65,11 +65,10 @@ type StepView struct {
 	// planned before jobs were.
 	JobID *int64 `json:"jobId"`
 	// MemoryMB is the release memory the lease asks for (0: a checkout or
-	// dependency step); TargetID the target qits-system placed it on. Both
-	// are null until the step asks for its lease, or is placed.
-	MemoryMB *int32  `json:"memoryMb"`
-	TargetID *string `json:"targetId"`
-	// TargetName is that target's name; null when it is not known.
+	// dependency step); TargetName the name of the target qits-system placed
+	// it on. Both are null until the step asks for its lease, or is placed;
+	// the name also when it is not known.
+	MemoryMB   *int32  `json:"memoryMb"`
 	TargetName *string `json:"targetName"`
 	ExitCode   *int32  `json:"exitCode"`
 	OOMKilled  *bool   `json:"oomKilled"`
@@ -97,7 +96,7 @@ func (s *Service) Read(ctx context.Context, requestID string) (View, error) {
 		if v.TargetID != nil {
 			names = s.targetNames(ctx)
 		}
-		view.Volume = &VolumeView{WorkKey: v.WorkKey, State: v.State, TargetID: v.TargetID, TargetName: targetNamed(names, v.TargetID), SyncedSha: v.SyncedSha,
+		view.Volume = &VolumeView{WorkKey: v.WorkKey, State: v.State, TargetName: targetNamed(names, v.TargetID), SyncedSha: v.SyncedSha,
 			Attempts: v.Attempts, Detail: v.Detail, UpdatedAt: v.UpdatedAt}
 	}
 	worktrees, err := q.ListWorktrees(ctx, requestID)
@@ -141,7 +140,7 @@ func (s *Service) Steps(ctx context.Context, requestID string) ([]StepView, erro
 	for _, r := range runs {
 		steps = append(steps, StepView{ID: r.ID, WorktreeID: r.WorktreeID, Generation: r.Generation, Position: r.Position,
 			Phase: r.Phase, Step: r.Step, Owner: r.Owner, Sha: r.Sha, State: r.State, Attempt: r.Attempt, LeaseID: r.LeaseID, JobID: r.JobID,
-			MemoryMB: r.MemoryMb, TargetID: r.TargetID, TargetName: targetNamed(names, r.TargetID), ExitCode: r.ExitCode, OOMKilled: r.OomKilled, Detail: r.Detail, Failures: failures.Of(r.State == StepFailed, r.Failures), CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
+			MemoryMB: r.MemoryMb, TargetName: targetNamed(names, r.TargetID), ExitCode: r.ExitCode, OOMKilled: r.OomKilled, Detail: r.Detail, Failures: failures.Of(r.State == StepFailed, r.Failures), CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
 			FinishedAt: r.FinishedAt})
 	}
 	return steps, nil

@@ -99,7 +99,7 @@ func TestAStepItsNodeDoesNotStartSaysSoAndNeverMoves(t *testing.T) {
 				!strings.Contains(detail(s.Detail), c.says) {
 				t.Fatalf("%+v: %s", s, detail(s.Detail))
 			}
-			if v := f.view(id).Volume; v.State != checkout.VolumeHeld || *v.TargetID != "target-1" {
+			if v := f.view(id).Volume; v.State != checkout.VolumeHeld || *v.TargetName != "target-1" {
 				t.Fatalf("moved for room it did not wait for: %+v\n%s", v, f.describe())
 			}
 

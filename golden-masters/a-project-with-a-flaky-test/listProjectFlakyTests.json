@@ -1,14 +1,12 @@
 {
   "tests": [
     {
-      "repoId": "00000000-0000-4000-8000-000000000002",
       "repoName": "contract-suite-app",
       "name": "qits.wohlben.eu/contract-suite/internal/server.TestLease/a_waiting_lease_is_ended",
       "failures": 2,
       "firstFailedAt": "2026-01-01T00:00:00Z",
       "lastFailedAt": "2026-01-01T00:00:00Z",
       "sha": "0000000000000000000000000000000000000001",
-      "requestId": "00000000-0000-4000-8000-000000000003",
       "requestQualifiedId": "csa-rr-1",
       "step": "build",
       "lines": [

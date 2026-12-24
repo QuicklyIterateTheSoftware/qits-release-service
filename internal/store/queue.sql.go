@@ -101,7 +101,7 @@ func (q *Queries) GetQueueStep(ctx context.Context, arg GetQueueStepParams) (Get
 
 const listPreparerLastCommands = `-- name: ListPreparerLastCommands :many
 select distinct on (s.target_id) s.id, s.phase, s.step, s.state, s.detail, s.started_at, s.finished_at, s.memory_mb,
-       s.target_id, r.qualified_id, r.project_id, r.project_slug, coalesce(r.repo_name, '')::text as repo_name
+       s.target_id, r.qualified_id, r.project_slug, coalesce(r.repo_name, '')::text as repo_name
 from (select n.id, n.request_id, n.job_id, n.phase, n.step, n.state, n.detail, n.started_at, n.finished_at, n.memory_mb, n.target_id
       from release_step_run n
       order by n.id desc
@@ -124,7 +124,6 @@ type ListPreparerLastCommandsRow struct {
 	MemoryMb    *int32
 	TargetID    *string
 	QualifiedID string
-	ProjectID   string
 	ProjectSlug *string
 	RepoName    string
 }
@@ -153,7 +152,6 @@ func (q *Queries) ListPreparerLastCommands(ctx context.Context, newest int32) ([
 			&i.MemoryMb,
 			&i.TargetID,
 			&i.QualifiedID,
-			&i.ProjectID,
 			&i.ProjectSlug,
 			&i.RepoName,
 		); err != nil {
@@ -169,7 +167,7 @@ func (q *Queries) ListPreparerLastCommands(ctx context.Context, newest int32) ([
 
 const listPreparerLiveCommands = `-- name: ListPreparerLiveCommands :many
 select s.id, s.phase, s.step, s.state, s.detail, s.created_at, s.granted_at, s.started_at, s.memory_mb,
-       coalesce(s.target_id, v.target_id) as target_id, r.qualified_id, r.project_id, r.project_slug, coalesce(r.repo_name, '')::text as repo_name
+       coalesce(s.target_id, v.target_id) as target_id, r.qualified_id, r.project_slug, coalesce(r.repo_name, '')::text as repo_name
 from release_step_run s
 join release_job j on j.id = s.job_id
 join release_request r on r.id = s.request_id
@@ -192,7 +190,6 @@ type ListPreparerLiveCommandsRow struct {
 	MemoryMb    *int32
 	TargetID    *string
 	QualifiedID string
-	ProjectID   string
 	ProjectSlug *string
 	RepoName    string
 }
@@ -222,7 +219,6 @@ func (q *Queries) ListPreparerLiveCommands(ctx context.Context) ([]ListPreparerL
 			&i.MemoryMb,
 			&i.TargetID,
 			&i.QualifiedID,
-			&i.ProjectID,
 			&i.ProjectSlug,
 			&i.RepoName,
 		); err != nil {

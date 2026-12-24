@@ -1374,6 +1374,10 @@ func serialFixtureOf(t *testing.T, name string) *fixture {
 	s := &checkout.Service{
 		DB: pool, Githost: gh, System: sys, Events: &events.Publisher{Bus: b, Log: log},
 		Credentials: cr, Platform: platform, Log: log, Gates: &gates{}, ToolsImage: "qits/build-images/release-tools:test",
+		// A node is named as its id is.
+		TargetNames: func(context.Context) map[string]string {
+			return map[string]string{"target-1": "target-1", "target-2": "target-2", "target-3": "target-3"}
+		},
 	}
 	return &fixture{t: t, ctx: context.Background(), s: s, q: store.New(pool), sys: sys, gh: gh, srv: srv, repo: repo, bus: b, creds: cr, name: name}
 }

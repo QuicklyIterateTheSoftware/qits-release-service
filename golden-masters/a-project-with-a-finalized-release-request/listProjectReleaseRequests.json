@@ -3,7 +3,6 @@
     {
       "id": "00000000-0000-4000-8000-000000000012",
       "qualifiedId": "csa-rr-2",
-      "projectId": "00000000-0000-4000-8000-000000000001",
       "projectSlug": "contract",
       "repoId": "00000000-0000-4000-8000-000000000002",
       "repoName": "contract-suite-app",
@@ -108,7 +107,6 @@
     {
       "id": "00000000-0000-4000-8000-000000000011",
       "qualifiedId": "csa-rr-1",
-      "projectId": "00000000-0000-4000-8000-000000000001",
       "projectSlug": "contract",
       "repoId": "00000000-0000-4000-8000-000000000002",
       "repoName": "contract-suite-app",

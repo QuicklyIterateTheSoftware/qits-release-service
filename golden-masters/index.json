@@ -21,11 +21,8 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId",
-              "$.checkout.volume.targetId",
-              "$.checkout.steps[*].leaseId",
-              "$.checkout.steps[*].targetId"
+              "$.checkout.steps[*].leaseId"
             ],
             "instants": [
               "$.request.createdAt",
@@ -48,9 +45,7 @@
           "status": 200,
           "file": "a-mirrored-release-request-with-a-green-build/getReleaseRequestCheckout.json",
           "frozen": {
-            "ids": [
-              "$.volume.targetId"
-            ],
+            "ids": [],
             "instants": [
               "$.volume.updatedAt",
               "$.worktrees[*].updatedAt"
@@ -67,8 +62,7 @@
           "file": "a-mirrored-release-request-with-a-green-build/getReleaseRequestSteps.json",
           "frozen": {
             "ids": [
-              "$.steps[*].leaseId",
-              "$.steps[*].targetId"
+              "$.steps[*].leaseId"
             ],
             "instants": [
               "$.steps[*].createdAt",
@@ -101,11 +95,8 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId",
-              "$.checkout.volume.targetId",
-              "$.checkout.steps[*].leaseId",
-              "$.checkout.steps[*].targetId"
+              "$.checkout.steps[*].leaseId"
             ],
             "instants": [
               "$.request.createdAt",
@@ -143,7 +134,6 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId"
             ],
             "instants": [
@@ -213,7 +203,6 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId"
             ],
             "instants": [
@@ -267,7 +256,6 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId"
             ],
             "instants": [
@@ -288,11 +276,8 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId",
-              "$.checkout.volume.targetId",
-              "$.checkout.steps[*].leaseId",
-              "$.checkout.steps[*].targetId"
+              "$.checkout.steps[*].leaseId"
             ],
             "instants": [
               "$.request.createdAt",
@@ -346,7 +331,6 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId"
             ],
             "instants": [
@@ -367,11 +351,8 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId",
-              "$.checkout.volume.targetId",
-              "$.checkout.steps[*].leaseId",
-              "$.checkout.steps[*].targetId"
+              "$.checkout.steps[*].leaseId"
             ],
             "instants": [
               "$.request.createdAt",
@@ -397,9 +378,7 @@
           "status": 202,
           "file": "a-mirrored-release-request-waiting-for-release-memory/relocateReleaseRequest.json",
           "frozen": {
-            "ids": [
-              "$.requestId"
-            ],
+            "ids": [],
             "instants": [],
             "strings": [],
             "listFilteredTo": null
@@ -426,11 +405,8 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId",
-              "$.checkout.volume.targetId",
-              "$.checkout.steps[*].leaseId",
-              "$.checkout.steps[*].targetId"
+              "$.checkout.steps[*].leaseId"
             ],
             "instants": [
               "$.request.createdAt",
@@ -470,7 +446,6 @@
           "frozen": {
             "ids": [
               "$.requests[*].id",
-              "$.requests[*].projectId",
               "$.requests[*].repoId"
             ],
             "instants": [
@@ -498,7 +473,6 @@
           "frozen": {
             "ids": [
               "$.requests[*].id",
-              "$.requests[*].projectId",
               "$.requests[*].repoId"
             ],
             "instants": [
@@ -529,7 +503,6 @@
           "frozen": {
             "ids": [
               "$.requests[*].id",
-              "$.requests[*].projectId",
               "$.requests[*].repoId"
             ],
             "instants": [
@@ -616,7 +589,6 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId"
             ],
             "instants": [
@@ -655,7 +627,6 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId"
             ],
             "instants": [
@@ -726,7 +697,6 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId"
             ],
             "instants": [
@@ -782,7 +752,6 @@
           "frozen": {
             "ids": [
               "$.requests[*].id",
-              "$.requests[*].projectId",
               "$.requests[*].repoId"
             ],
             "instants": [
@@ -802,7 +771,6 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId"
             ],
             "instants": [
@@ -825,7 +793,6 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId"
             ],
             "instants": [
@@ -849,7 +816,6 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId"
             ],
             "instants": [
@@ -873,11 +839,9 @@
           "frozen": {
             "ids": [
               "$.from.id",
-              "$.from.projectId",
               "$.from.repoId",
               "$.from.queuedNext",
               "$.to.id",
-              "$.to.projectId",
               "$.to.repoId",
               "$.to.queuedBehind"
             ],
@@ -905,7 +869,6 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId"
             ],
             "instants": [
@@ -1019,7 +982,6 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId"
             ],
             "instants": [
@@ -1252,7 +1214,6 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId"
             ],
             "instants": [
@@ -1279,7 +1240,6 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId"
             ],
             "instants": [
@@ -1489,9 +1449,7 @@
           "status": 200,
           "file": "a-release-request-carrying-a-dependency-bump/listReleaseRequestAutomations.json",
           "frozen": {
-            "ids": [
-              "$.requestId"
-            ],
+            "ids": [],
             "instants": [
               "$.automations[*].updatedAt"
             ],
@@ -1527,7 +1485,6 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId"
             ],
             "instants": [
@@ -1825,8 +1782,7 @@
           "file": "a-release-request-whose-build-ran-as-a-pipeline/getReleaseRequestPipelines.json",
           "frozen": {
             "ids": [
-              "$.pipelines[*].jobs[*].steps[*].leaseId",
-              "$.pipelines[*].jobs[*].steps[*].targetId"
+              "$.pipelines[*].jobs[*].steps[*].leaseId"
             ],
             "instants": [
               "$.pipelines[*].createdAt",
@@ -1860,9 +1816,7 @@
           "frozen": {
             "ids": [
               "$.folds[*].pipeline.jobs[*].steps[*].leaseId",
-              "$.folds[*].pipeline.jobs[*].steps[*].targetId",
-              "$.folds[*].pipelines[*].jobs[*].steps[*].leaseId",
-              "$.folds[*].pipelines[*].jobs[*].steps[*].targetId"
+              "$.folds[*].pipelines[*].jobs[*].steps[*].leaseId"
             ],
             "instants": [
               "$.folds[*].foldedAt",
@@ -1907,9 +1861,7 @@
           "frozen": {
             "ids": [
               "$.folds[*].pipeline.jobs[*].steps[*].leaseId",
-              "$.folds[*].pipeline.jobs[*].steps[*].targetId",
-              "$.folds[*].pipelines[*].jobs[*].steps[*].leaseId",
-              "$.folds[*].pipelines[*].jobs[*].steps[*].targetId"
+              "$.folds[*].pipelines[*].jobs[*].steps[*].leaseId"
             ],
             "instants": [
               "$.folds[*].foldedAt",
@@ -1985,7 +1937,6 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId"
             ],
             "instants": [
@@ -2018,7 +1969,6 @@
           "frozen": {
             "ids": [
               "$.request.id",
-              "$.request.projectId",
               "$.request.repoId"
             ],
             "instants": [
@@ -2099,7 +2049,6 @@
           "frozen": {
             "ids": [
               "$.requests[*].id",
-              "$.requests[*].projectId",
               "$.requests[*].repoId",
               "$.requests[*].queuedBehind",
               "$.requests[*].queuedNext"
@@ -2124,7 +2073,6 @@
           "frozen": {
             "ids": [
               "$.requests[*].id",
-              "$.requests[*].projectId",
               "$.requests[*].repoId",
               "$.requests[*].queuedBehind",
               "$.requests[*].queuedNext"
@@ -2224,9 +2172,7 @@
           "frozen": {
             "ids": [
               "$.preparers[*].targetId",
-              "$.preparers[*].leaseId",
-              "$.preparers[*].commands[*].projectId",
-              "$.preparers[*].lastCommand.projectId"
+              "$.preparers[*].leaseId"
             ],
             "instants": [
               "$.preparers[*].startedAt",
@@ -2259,8 +2205,7 @@
           "frozen": {
             "ids": [
               "$.preparers[*].targetId",
-              "$.preparers[*].leaseId",
-              "$.preparers[*].lastCommand.projectId"
+              "$.preparers[*].leaseId"
             ],
             "instants": [
               "$.preparers[*].startedAt",
@@ -2461,8 +2406,7 @@
           "file": "a-project-whose-mirrored-apps-released-parity-reports/ignoreParityEntry.json",
           "frozen": {
             "ids": [
-              "$.repoId",
-              "$.requestId"
+              "$.repoId"
             ],
             "instants": [
               "$.at"
@@ -2488,10 +2432,7 @@
           "status": 200,
           "file": "a-project-with-a-flaky-test/listProjectFlakyTests.json",
           "frozen": {
-            "ids": [
-              "$.tests[*].repoId",
-              "$.tests[*].requestId"
-            ],
+            "ids": [],
             "instants": [
               "$.tests[*].firstFailedAt",
               "$.tests[*].lastFailedAt"

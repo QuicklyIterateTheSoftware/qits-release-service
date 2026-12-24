@@ -75,11 +75,10 @@ type ParityAction struct {
 	Ticket *string `json:"ticket"`
 	// An ignore's commit: the repository (id) whose release.yml it
 	// changes, the branch and commit, and the request that carries it.
-	RepoID    *string `json:"repoId"`
-	Branch    *string `json:"branch"`
-	Commit    *string `json:"commit"`
-	RequestID *string `json:"requestId"`
-	Request   *string `json:"request"`
+	RepoID  *string `json:"repoId"`
+	Branch  *string `json:"branch"`
+	Commit  *string `json:"commit"`
+	Request *string `json:"request"`
 	// Reason is an ignore's reason.
 	Reason *string   `json:"reason"`
 	Actor  string    `json:"actor"`
@@ -103,7 +102,7 @@ type ParityEntryView struct {
 
 func actionOf(row store.ReleaseParityAction) ParityAction {
 	return ParityAction{Kind: row.Kind, State: row.State, Ticket: row.Ticket, RepoID: row.RepoID, Branch: row.Branch, Commit: row.CommitSha,
-		RequestID: row.RequestID, Request: row.RequestQualifiedID, Reason: row.Reason, Actor: row.Actor, At: row.UpdatedAt}
+		Request: row.RequestQualifiedID, Reason: row.Reason, Actor: row.Actor, At: row.UpdatedAt}
 }
 
 func (a *ParityActions) set(row store.ReleaseParityAction) {

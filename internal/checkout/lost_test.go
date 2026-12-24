@@ -45,7 +45,7 @@ func TestANodeThatDropsMidBuildMovesTheRequest(t *testing.T) {
 	f.until("the request is ready", f.all(id, checkout.Ready))
 
 	v := f.view(id).Volume
-	if v.State != checkout.VolumeHeld || v.TargetID == nil || *v.TargetID != "target-2" {
+	if v.State != checkout.VolumeHeld || v.TargetName == nil || *v.TargetName != "target-2" {
 		t.Fatalf("the volume is not held on the online node: %+v", v)
 	}
 	f.sys.mu.Lock()
@@ -100,7 +100,7 @@ func TestALostVolumeIsFoundWithoutALostStep(t *testing.T) {
 	c.add(time.Minute)
 	f.pass()
 	v := f.view(id).Volume
-	if v.State == checkout.VolumeHeld && (v.TargetID == nil || *v.TargetID != "target-2") {
+	if v.State == checkout.VolumeHeld && (v.TargetName == nil || *v.TargetName != "target-2") {
 		t.Fatalf("the lost volume is still taken as held: %+v", v)
 	}
 	f.until("held on target-2", f.heldOnTarget2(id))
@@ -115,7 +115,7 @@ func TestALostVolumeIsFoundWithoutALostStep(t *testing.T) {
 func (f *fixture) heldOnTarget2(id string) func() bool {
 	return func() bool {
 		v := f.view(id).Volume
-		return v.State == checkout.VolumeHeld && v.TargetID != nil && *v.TargetID == "target-2"
+		return v.State == checkout.VolumeHeld && v.TargetName != nil && *v.TargetName == "target-2"
 	}
 }
 

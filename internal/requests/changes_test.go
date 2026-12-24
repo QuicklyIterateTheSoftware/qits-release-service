@@ -193,7 +193,7 @@ func TestGitlinksAreLabelled(t *testing.T) {
 		return ""
 	}
 	ci := c.Files[1].Submodule
-	if *ci.RepositoryID != "r-ci" || *ci.Name != "qits-ci" || *ci.OldSha != "o" || *ci.NewSha != "n" || ci.Detail != nil {
+	if *ci.Name != "qits-ci" || *ci.OldSha != "o" || *ci.NewSha != "n" || ci.Detail != nil {
 		t.Fatalf("%+v", ci)
 	}
 	for i, want := range map[int]string{

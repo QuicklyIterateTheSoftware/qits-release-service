@@ -140,7 +140,7 @@ func TestAVolumeHoldThatFailsIsAskedAgain(t *testing.T) {
 	c.add(time.Hour)
 	f.pass()
 	v = f.view(r.ID).Volume
-	if v.State != checkout.VolumeHeld || v.Attempts != 0 || v.Detail != nil || *v.TargetID != "target-1" {
+	if v.State != checkout.VolumeHeld || v.Attempts != 0 || v.Detail != nil || *v.TargetName != "target-1" {
 		t.Fatalf("%+v", v)
 	}
 	if w := f.worktree(r.ID, checkout.KindFold); w.State != checkout.InCheckout || w.Path != "/workspace/fold" {

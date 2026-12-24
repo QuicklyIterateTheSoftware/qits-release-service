@@ -20,9 +20,11 @@ import (
 // names for what this model has. The gate, approval, automation and release
 // fields come with their features.
 type View struct {
-	ID                      string        `json:"id"`
-	QualifiedID             string        `json:"qualifiedId"`
-	ProjectID               string        `json:"projectId"`
+	ID          string `json:"id"`
+	QualifiedID string `json:"qualifiedId"`
+	// ProjectID is for this service only: the answer names the project by its
+	// slug.
+	ProjectID               string        `json:"-"`
 	ProjectSlug             *string       `json:"projectSlug"`
 	RepoID                  string        `json:"repoId"`
 	RepoName                *string       `json:"repoName"`
