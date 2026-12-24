@@ -27,9 +27,6 @@ type AutomationRules interface {
 	Rules(ctx context.Context, r store.ReleaseRequest, a store.ReleaseAutomation) (automations.Rules, error)
 }
 
-// InAutomation: a step of the automation phase is next or runs.
-const InAutomation = "AUTOMATION"
-
 // RunAutomation moves the kind's worktree to sha, a new move even at the same sha,
 // and answers its generation.
 func (s *Service) RunAutomation(ctx context.Context, requestID, kind, sha string) (int64, error) {

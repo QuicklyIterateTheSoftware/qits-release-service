@@ -1091,7 +1091,7 @@ from `internal/contracts`:
   (qits-3669).
   - `internal/contracts/states_test.go`: the states qits-landing-app and the qits CLI name, for the
     reads they make (`getReleaseRequest`, `getProjectReleaseRequest` with its placement in the two
-    release memory states (qits-3961), `getReleaseRequestStepLog`, `listShadowPairs`,
+    release memory states (qits-3961) and while an automation runs (qits-5146), `getReleaseRequestStepLog`, `listShadowPairs`,
     `getShadowSummary`, `listProjectReleaseRequests`, `listProjectLastReleases`), written straight into the tables at fixed
     ids and instants (the Java request, its repository and project and the target at the ids the
     consumers' stand-ins used). Each state's own repository reads `listShadowPairs?repoId=`; the

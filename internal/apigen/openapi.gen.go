@@ -196,6 +196,7 @@ var (
 	ReleaseWorktreeDtoStateCheckout     = ReleaseWorktreeDtoState{"CHECKOUT"}
 	ReleaseWorktreeDtoStateDependencies = ReleaseWorktreeDtoState{"DEPENDENCIES"}
 	ReleaseWorktreeDtoStateBuild        = ReleaseWorktreeDtoState{"BUILD"}
+	ReleaseWorktreeDtoStateAutomation   = ReleaseWorktreeDtoState{"AUTOMATION"}
 	ReleaseWorktreeDtoStateReady        = ReleaseWorktreeDtoState{"READY"}
 	ReleaseWorktreeDtoStateFailed       = ReleaseWorktreeDtoState{"FAILED"}
 	ReleaseWorktreeDtoStateLeft         = ReleaseWorktreeDtoState{"LEFT"}
@@ -213,6 +214,8 @@ func ParseReleaseWorktreeDtoState(s string) (ReleaseWorktreeDtoState, error) {
 		return ReleaseWorktreeDtoStateDependencies, nil
 	case "BUILD":
 		return ReleaseWorktreeDtoStateBuild, nil
+	case "AUTOMATION":
+		return ReleaseWorktreeDtoStateAutomation, nil
 	case "READY":
 		return ReleaseWorktreeDtoStateReady, nil
 	case "FAILED":

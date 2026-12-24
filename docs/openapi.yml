@@ -169,7 +169,7 @@ components:
         sha: {type: [string, "null"]}
         state:
           type: string
-          enum: [WAITING, CHECKOUT, DEPENDENCIES, BUILD, READY, FAILED, LEFT, LENT]
+          enum: [WAITING, CHECKOUT, DEPENDENCIES, BUILD, AUTOMATION, READY, FAILED, LEFT, LENT]
         detail: {type: [string, "null"]}
         updatedAt: {type: string, format: date-time}
     ReleaseCheckoutDto:
