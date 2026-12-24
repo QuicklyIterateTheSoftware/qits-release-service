@@ -806,9 +806,10 @@ type SetReleaseDeployParams struct {
 }
 
 // A deployment verdict counts for the release waiting for exactly this
-// application at exactly this version, until one went live (Java
-// ReleaseFinalization.java:378-393 and 474-481): a live verdict clears an
-// earlier failure, and nothing counts after a live one.
+// application at exactly this version, until one settled it: it went live
+// (PASSED; Java ReleaseFinalization.java:378-393 and 474-481) or is not
+// deployed on purpose (SKIPPED). Either clears an earlier failure, and
+// nothing counts after it.
 func (q *Queries) SetReleaseDeploy(ctx context.Context, arg SetReleaseDeployParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setReleaseDeploy,
 		arg.ID,

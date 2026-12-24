@@ -94,7 +94,7 @@
           }
         }
       },
-      "description": "eventstream.Bus.CatchUp(release-deployments): listEvents (2 names)",
+      "description": "eventstream.Bus.CatchUp(release-deployments): listEvents (3 names)",
       "pending": false,
       "providerStates": [
         {
@@ -109,7 +109,7 @@
             "200"
           ],
           "name": [
-            "DeploymentActive,DeploymentFailed"
+            "DeploymentActive,DeploymentFailed,DeploymentSkipped"
           ],
           "order": [
             "stored"
@@ -529,7 +529,7 @@
           }
         }
       },
-      "description": "eventstream.Bus.initialize(release-deployments): listEvents (2 names)",
+      "description": "eventstream.Bus.initialize(release-deployments): listEvents (3 names)",
       "pending": false,
       "providerStates": [
         {
@@ -544,7 +544,7 @@
             "1"
           ],
           "name": [
-            "DeploymentActive,DeploymentFailed"
+            "DeploymentActive,DeploymentFailed,DeploymentSkipped"
           ]
         }
       },

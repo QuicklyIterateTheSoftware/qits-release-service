@@ -53,6 +53,9 @@ const (
 	// PhaseBlocked: the publish phase cannot run what the release declares
 	// (an image, a link: entry); the reason is on the request.
 	PhaseBlocked = "BLOCKED"
+	// PhaseSkipped: the release is not deployed on purpose; the reason is its
+	// deploy detail. Only a deployment is skipped.
+	PhaseSkipped = "SKIPPED"
 )
 
 // The release's githost author: the service's own name, as Java names
@@ -818,7 +821,7 @@ func (s *Service) liveRedDeployments(ctx context.Context, repoID, exceptID strin
 			continue
 		}
 		rel, err := currentRelease(ctx, q, other)
-		if err != nil || rel.Stage != StageDeploying || text(rel.DeployState) == PhasePassed || text(rel.DeployState) == PhaseFailed || strings.TrimSpace(rel.Tag) == "" {
+		if err != nil || rel.Stage != StageDeploying || deploymentSettled(rel) || text(rel.DeployState) == PhaseFailed || strings.TrimSpace(rel.Tag) == "" {
 			continue
 		}
 		reqs, err := s.Deployments.ForRelease(ctx, other.RepoID, rel.Tag)
@@ -871,7 +874,7 @@ func (s *Service) classifySiblings(ctx context.Context, q *store.Queries, repoID
 			return nil, nil, err
 		}
 		why := redReleaseReason(rel)
-		if why == "" && rel.Stage == StageDeploying && text(rel.DeployState) != PhasePassed {
+		if why == "" && rel.Stage == StageDeploying && !deploymentSettled(rel) {
 			why = liveRed[other.ID]
 		}
 		if why == "" && taggedFailed(other) {
@@ -948,7 +951,7 @@ func (s *Service) carryOverFromSuperseded(ctx context.Context, q *store.Queries,
 		return err
 	}
 	for _, p := range participants {
-		if err := s.participate(ctx, q, successor.ID, &p.Principal); err != nil {
+		if err := s.participate(ctx, q, successor.ID, &p.Principal, p.Automatic); err != nil {
 			return err
 		}
 	}
@@ -1398,7 +1401,7 @@ func (s *Service) failPostTag(ctx context.Context, r store.ReleaseRequest, detai
 
 // resumePostTag moves a post-tag FAILED request back to RELEASED when its
 // publish or deploy phase resumes or passes (e.g. after a step rerun or a
-// subsequent DeploymentActive).
+// subsequent DeploymentActive or DeploymentSkipped).
 func (s *Service) resumePostTag(ctx context.Context, r store.ReleaseRequest) error {
 	var box outbox
 	err := s.tx(ctx, r.RepoID, func(q *store.Queries) error {
@@ -1463,11 +1466,11 @@ func (s *Service) deploys(ctx context.Context, r store.ReleaseRequest, rel store
 	return content, err == nil, err
 }
 
-// deploying moves a release whose deployment verdict came in: LIVE merges
-// it into main; FAILED moves the request to FAILED (retryable by a DEPLOY
+// deploying moves a release whose deployment verdict came in: a settled one
+// (live, or skipped) merges it into main; FAILED moves the request to FAILED (retryable by a DEPLOY
 // rerun or superseded by a successor).
 func (s *Service) deploying(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) error {
-	if rel.DeployState == nil || *rel.DeployState != PhasePassed {
+	if !deploymentSettled(rel) {
 		if rel.DeployState != nil && *rel.DeployState == PhaseFailed && r.State == Released {
 			why := "The deployment failed"
 			if rel.DeployDetail != nil && *rel.DeployDetail != "" {
@@ -1500,6 +1503,10 @@ func (s *Service) mergeToMain(ctx context.Context, r store.ReleaseRequest, rel s
 	var consumed []store.ReleaseRequestSource
 	var repoName string
 	var mainBranch string
+	is := "is deployed"
+	if text(rel.DeployState) == PhaseSkipped {
+		is = "is not deployed"
+	}
 	err := s.tx(ctx, r.RepoID, func(q *store.Queries) error {
 		cur, err := q.GetRequest(ctx, r.ID)
 		if err != nil {
@@ -1514,7 +1521,7 @@ func (s *Service) mergeToMain(ctx context.Context, r store.ReleaseRequest, rel s
 		// the merge landed (another release finalized, a bump) is read again
 		// and merged into again, a few times at most, then a later pass.
 		m, err := s.mergeAt(ctx, cur.RepoID, cur.MainBranch, githost.Merge{Sources: []string{*rel.ReleaseSha},
-			Message: "Release " + rel.Tag + " is deployed; finalizing " + target, Author: releaseAuthor,
+			Message: "Release " + rel.Tag + " " + is + "; finalizing " + target, Author: releaseAuthor,
 			ProjectID: cur.ProjectID, RepoName: text(cur.RepoName)})
 		if err != nil || m.SHA == "" {
 			why := fmt.Sprintf("the githost did not merge %s into main (%s)", rel.Tag, m.Outcome)

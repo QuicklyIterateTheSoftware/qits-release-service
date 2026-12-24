@@ -593,7 +593,7 @@ components:
             - $ref: "#/components/schemas/ReleaseDto"
             - type: "null"
         phases:
-          description: "QA, PUBLISH and (when the release deploys) DEPLOY at this fold. The current fold's are the request's pipeline phases; an earlier fold's phase that never ran is SKIPPED, one cut short CANCELLED."
+          description: "QA, PUBLISH and (when the release deploys) DEPLOY at this fold. The current fold's are the request's pipeline phases; an earlier fold's phase that never ran is SKIPPED, one cut short CANCELLED. A DEPLOY phase is also SKIPPED, at any fold, when the release was not deployed on purpose; its detail says why."
           type: array
           items:
             $ref: "#/components/schemas/ReleasePhaseDto"
@@ -896,6 +896,9 @@ components:
         priority:
           description: "LOWEST, LOW, MEDIUM, HIGH, HIGHER or BLOCKING. Left out: MEDIUM."
           type: string
+        automatic:
+          description: "The platform opens this by itself and nobody asked for it, such as a memory limit qits-maintenance sets. Only qits:system may set it; anybody else gets 403. A create with changes is always automatic. Left out: false."
+          type: boolean
         changes:
           # Read by the dependency bump, which refuses a wrong one in its words.
           x-qits-raw: true
@@ -1589,7 +1592,7 @@ components:
       type: object
       required: [id, qualifiedId, projectSlug, repoId, repoName, backingBranch, sources, priority,
         mergedSha, state, detail, conflict, queuedBehind, queuedBehindQualifiedId, queuedNext,
-        queuedNextQualifiedId, featureFreeze, participants, sourceMoves, createdAt, updatedAt,
+        queuedNextQualifiedId, featureFreeze, participants, automatic, sourceMoves, createdAt, updatedAt,
         attemptStartedAt, attemptFinishedAt, releaseSeconds, p95ReleaseSeconds, timing,
         qualityGates, buildVerdict, approvalRequired, approvalState, approvedBy, approvedAt,
         approvalNote, approvalRequirements, version, releasedSha, mergedToMainAt, retryable,
@@ -1647,6 +1650,9 @@ components:
           type: array
           items:
             type: string
+        automatic:
+          type: boolean
+          description: "Nobody asked for this request: it has a participant, and the platform opened or joined it by itself for every one of them (a dependency bump, a memory limit). False as soon as anybody asks for it or adds a branch to it. qits-deployments does not deploy an automatic release of a retired application."
         sourceMoves:
           type: array
           items:
@@ -1801,7 +1807,9 @@ components:
         taggedAt: {oneOf: [{$ref: "#/components/schemas/Instant"}, {type: "null"}]}
         publishState: {type: [string, "null"]}
         publishDetail: {type: [string, "null"]}
-        deployState: {type: [string, "null"]}
+        deployState:
+          type: [string, "null"]
+          description: "The deployment's verdict: PENDING, PASSED once it went live, FAILED, or SKIPPED when it is not deployed on purpose, as an automatic release of a retired application; deployDetail says why. A SKIPPED release is merged into main and finalized like a PASSED one. Null when the release declares no deployment."
         deployDetail: {type: [string, "null"]}
         mergedSha: {type: [string, "null"]}
         mergedAt: {oneOf: [{$ref: "#/components/schemas/Instant"}, {type: "null"}]}

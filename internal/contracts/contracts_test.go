@@ -226,7 +226,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			Newest: eventstream.PactNewest, After: eventstream.PactAfter, PageSize: eventstream.PactPageSize,
 			Listeners: []contracts.CatchUpListener{
 				{ConsumerID: requests.ListenerID, Names: []string{requests.NamePublishCommit, requests.NameDeleteBranch}},
-				{ConsumerID: requests.DeploymentsListenerID, Names: []string{requests.NameDeploymentActive, requests.NameDeploymentFailed}},
+				{ConsumerID: requests.DeploymentsListenerID, Names: []string{requests.NameDeploymentActive, requests.NameDeploymentFailed, requests.NameDeploymentSkipped}},
 				// The review threads (qits-3639).
 				{ConsumerID: requests.UnattendedListenerID, Names: []string{requests.NameThreadUnattended}},
 				{ConsumerID: requests.ReadsGCListenerID, Names: []string{requests.NameAgentRemoved}},

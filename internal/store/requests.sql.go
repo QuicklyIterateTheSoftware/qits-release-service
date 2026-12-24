@@ -11,16 +11,21 @@ import (
 )
 
 const addParticipant = `-- name: AddParticipant :exec
-insert into release_request_participant (request_id, principal) values ($1, $2) on conflict do nothing
+insert into release_request_participant (request_id, principal, automatic) values ($1, $2, $3)
+on conflict (request_id, principal) do update
+set automatic = release_request_participant.automatic and excluded.automatic
 `
 
 type AddParticipantParams struct {
 	RequestID string
 	Principal string
+	Automatic bool
 }
 
+// Asking for the request wins and stays: a participant is automatic only
+// while every time it took part was.
 func (q *Queries) AddParticipant(ctx context.Context, arg AddParticipantParams) error {
-	_, err := q.db.Exec(ctx, addParticipant, arg.RequestID, arg.Principal)
+	_, err := q.db.Exec(ctx, addParticipant, arg.RequestID, arg.Principal, arg.Automatic)
 	return err
 }
 
@@ -758,7 +763,7 @@ func (q *Queries) ListOwedFolds(ctx context.Context, states []string) ([]string,
 }
 
 const listParticipantsOf = `-- name: ListParticipantsOf :many
-select request_id, principal from release_request_participant where request_id = any($1::text[]) order by request_id, principal
+select request_id, principal, automatic from release_request_participant where request_id = any($1::text[]) order by request_id, principal
 `
 
 func (q *Queries) ListParticipantsOf(ctx context.Context, ids []string) ([]ReleaseRequestParticipant, error) {
@@ -770,7 +775,7 @@ func (q *Queries) ListParticipantsOf(ctx context.Context, ids []string) ([]Relea
 	var items []ReleaseRequestParticipant
 	for rows.Next() {
 		var i ReleaseRequestParticipant
-		if err := rows.Scan(&i.RequestID, &i.Principal); err != nil {
+		if err := rows.Scan(&i.RequestID, &i.Principal, &i.Automatic); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

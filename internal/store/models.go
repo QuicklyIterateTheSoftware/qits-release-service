@@ -316,6 +316,7 @@ type ReleaseRequestFold struct {
 type ReleaseRequestParticipant struct {
 	RequestID string
 	Principal string
+	Automatic bool
 }
 
 type ReleaseRequestReport struct {
