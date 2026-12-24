@@ -213,7 +213,7 @@ func TestSteps(t *testing.T) {
 	if all.Counts != (queue.Counts{Running: 1, Next: 1, Waiting: 1, Stopped: 2, Finished: 3}) {
 		t.Errorf("counts with a rejected request %+v", all.Counts)
 	}
-	if s := all.Steps[4]; s.RequestState != "REJECTED" || s.Queue.Group != queue.Stopped ||
+	if s := all.Steps[4]; string(s.RequestState) != `"REJECTED"` || s.Queue.Group != queue.Stopped ||
 		*s.Queue.Reason != "The request is REJECTED: An automation failed on abc1234: Golden recordings (maven)" {
 		t.Errorf("stopped step %+v %+v", s, s.Queue)
 	}

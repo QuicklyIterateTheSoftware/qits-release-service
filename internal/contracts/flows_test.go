@@ -69,6 +69,9 @@ const (
 	// A branch merged into another one of the request (qits-5178): the fold
 	// names no commit for it, its source keeps its head.
 	stateContained = "a folded release request with a branch merged into another"
+	// A request one branch of which is gone from the githost when it folds
+	// again (qits-5217): state SOURCE_MISSING, its earlier fold kept.
+	stateSourceMissing = "a release request one source branch of which is not in the githost"
 	// containedBumpID is the dependency bump of that request's fold.
 	containedBumpID = "00000000-0000-4000-8000-000000000023"
 	// earlierSHA is stateRefolded's earlier fold.
@@ -205,7 +208,8 @@ func (s *states) flows() map[string]func() params {
 			s.kept()
 			return params{"projectId": projectID, "repoId": repoID, "requestId": requestID}
 		},
-		stateContained: s.contained,
+		stateContained:     s.contained,
+		stateSourceMissing: s.sourceMissing,
 		stateMerged: func() params {
 			return params{"projectId": projectID, "repoId": repoID, "requestId": s.merged()}
 		},
@@ -309,6 +313,31 @@ func (s *states) kept() {
 			st.id, requestID, worktree, st.position, st.phase, st.name, string(st.owner), foldSHA, digest, apigen.ReleaseStepStateSucceeded.String(),
 			fmt.Sprintf("00000000-0000-4000-8000-%012d", 100+st.id), instant(400), instant(st.started), instant(st.finished), targetID, st.job)
 	}
+}
+
+// sourceMissing is a folded request that folds again after one of its two
+// branches left the githost, before the push event that takes the branch off
+// the request was read.
+func (s *states) sourceMissing() params {
+	id, _ := s.opened(branchA, branchB)
+	s.env.Githost.Delete(repoID, branchB)
+	ctx := context.Background()
+	if err := s.env.Deps.Requests.BranchMoved(ctx, repoID, branchB); err != nil {
+		s.t.Fatal(err)
+	}
+	if retry, err := s.env.Deps.Requests.Fold(ctx, id); err != nil || retry {
+		s.t.Fatalf("contracts: the request did not fold again: retry %v, %v", retry, err)
+	}
+	var state string
+	if err := s.env.Deps.DB.QueryRow(ctx, `select state from release_request where id = $1`, id).Scan(&state); err != nil {
+		s.t.Fatal(err)
+	}
+	if state != requests.SourceMissing {
+		s.t.Fatalf("contracts: the request without its branch is %s", state)
+	}
+	// The recorded release time does not depend on how long the setup took.
+	s.exec(`update release_request set attempt_finished_at = attempt_started_at + interval '20 seconds' where id = $1`, id)
+	return params{"projectId": projectID, "repoId": repoID, "requestId": id}
 }
 
 // merged is a request whose one branch, two commits ahead of main, folded,

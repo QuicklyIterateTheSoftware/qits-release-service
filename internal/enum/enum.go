@@ -2,7 +2,10 @@
 // values of the document's enums.
 package enum
 
-import "log/slog"
+import (
+	"encoding/json"
+	"log/slog"
+)
 
 // Of is the value of the document's enum that a stored text names. One the
 // document lacks is no value, and an answer with it is a 500, not a word the
@@ -22,6 +25,13 @@ func Ptr[E any](parse func(string) (E, error), text *string) *E {
 	}
 	e := Of(parse, *text)
 	return &e
+}
+
+// Raw is a stored word as an enum the document marks x-qits-raw: one the
+// document lacks is answered as it is stored, where Of makes the answer a 500.
+func Raw(word string) json.RawMessage {
+	raw, _ := json.Marshal(word) // a string always encodes
+	return raw
 }
 
 // Or is what p points to, and the zero value for nil.

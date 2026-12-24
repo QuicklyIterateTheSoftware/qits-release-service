@@ -206,3 +206,45 @@ func TestAMissingRequestOrStepRunIsNamedByItsCode(t *testing.T) {
 		t.Errorf("a path that is no route = %d %v, want no code", code, body)
 	}
 }
+
+// A stored state the API document lacks is answered as it is stored
+// (qits-5217): after a rollback to this version a newer one's state must not
+// make a 500 of the request, or of the whole list of steps it is in.
+func TestAStateTheDocumentLacksIsHandedOn(t *testing.T) {
+	env := testkit.Start(t)
+	env.Githost.AddRepository(testkit.Repo{ID: "r1", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-ci-service", ShortSlug: "ci"})
+	env.Githost.Push("r1", "ticket/qits-1")
+	sys := client{t, env, env.Idp.MintWith(t, map[string]any{"preferred_username": "alice"}, "qits:system")}
+	code, body := sys.do("POST", base, `{"branch":"refs/heads/ticket/qits-1"}`)
+	if code != http.StatusOK {
+		t.Fatalf("open: %d %v", code, body)
+	}
+	id := field(body, "request", "id").(string)
+	for _, sql := range []string{
+		`update release_request set state = 'NAPPING' where id = $1`,
+		`insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, state, updated_at)
+			values (901, $1, 'FOLD', 'rel/ci-rr-1/fold', '/workspace/fold', 'rel/ci-rr-1/fold', 'sha', 1, 1, 'BUILD', now())`,
+		`insert into release_step_run (id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state,
+			attempt, created_at, updated_at) values (1, $1, 901, 1, 0, 'build', 'test', 'archetype', 'sha', 'd', 'QUEUED', 1, now(), now())`,
+	} {
+		if _, err := env.Deps.DB.Exec(context.Background(), sql, id); err != nil {
+			t.Fatalf("%v\n%s", err, sql)
+		}
+	}
+
+	for _, path := range []string{base + "/" + id, "/release/api/projects/p1/release-requests/ci-rr-1"} {
+		if code, body := sys.do("GET", path, ""); code != http.StatusOK || field(body, "request", "state") != "NAPPING" {
+			t.Errorf("%s: %d %v", path, code, body)
+		}
+	}
+	code, body = sys.do("GET", "/release/api/projects/p1/steps", "")
+	steps, _ := body["steps"].([]any)
+	if code != http.StatusOK || len(steps) != 1 || steps[0].(map[string]any)["requestState"] != "NAPPING" {
+		t.Errorf("the project's steps: %d %v", code, body)
+	}
+	for _, list := range []string{base, "/release/api/projects/p1/release-requests"} {
+		if code, body := sys.do("GET", list+"?state=all", ""); code != http.StatusOK {
+			t.Errorf("%s: %d %v", list, code, body)
+		}
+	}
+}

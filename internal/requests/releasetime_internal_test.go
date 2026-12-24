@@ -31,7 +31,7 @@ func secondsOf(t *testing.T, got *int64) int64 {
 // their turn; the rest, about 9 minutes, was step work and provisioning. Only
 // those count.
 func TestAReleaseTimeLeavesOutTheQueue(t *testing.T) {
-	v := View{ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "qpubs-rr-9", State: Finalized, AttemptStartedAt: instant(at(11, 27, 54)), MergedToMainAt: instant(at(12, 11, 54))}}
+	v := View{State: Finalized, ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "qpubs-rr-9", AttemptStartedAt: instant(at(11, 27, 54)), MergedToMainAt: instant(at(12, 11, 54))}}
 	f := timingFacts{
 		folded: map[string]time.Time{v.ID: at(11, 27, 56)},
 		queued: map[string][]openSpan{v.ID: {
@@ -58,7 +58,7 @@ func TestAReleaseTimeLeavesOutTheQueue(t *testing.T) {
 // A step that waits in the queue while another step of the request works
 // costs time: the request is not idle.
 func TestAQueueWaitDuringWorkCounts(t *testing.T) {
-	v := View{ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "r", State: Finalized, AttemptStartedAt: instant(at(10, 0, 0)), MergedToMainAt: instant(at(10, 20, 0))}}
+	v := View{State: Finalized, ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "r", AttemptStartedAt: instant(at(10, 0, 0)), MergedToMainAt: instant(at(10, 20, 0))}}
 	f := timingFacts{
 		queued: map[string][]openSpan{v.ID: {closed(at(10, 5, 0), at(10, 15, 0)), closed(at(10, 12, 0), at(10, 16, 0))}},
 		busy:   map[string][]openSpan{v.ID: {closed(at(10, 4, 0), at(10, 10, 0))}},
@@ -74,7 +74,7 @@ func TestAQueueWaitDuringWorkCounts(t *testing.T) {
 // 10:30 (an automation's output, a push, main moved) only that attempt
 // counts, and the first attempt's queue waits with it.
 func TestOnlyTheLatestAttemptCounts(t *testing.T) {
-	v := View{ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "r", State: Finalized, AttemptStartedAt: instant(at(10, 0, 0)), MergedToMainAt: instant(at(10, 38, 0))}}
+	v := View{State: Finalized, ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "r", AttemptStartedAt: instant(at(10, 0, 0)), MergedToMainAt: instant(at(10, 38, 0))}}
 	f := timingFacts{
 		folded: map[string]time.Time{v.ID: at(10, 30, 0)},
 		queued: map[string][]openSpan{v.ID: {closed(at(10, 5, 0), at(10, 25, 0)), closed(at(10, 31, 0), at(10, 33, 0))}},
@@ -98,7 +98,7 @@ func TestOnlyTheLatestAttemptCounts(t *testing.T) {
 // qworo-rr-30 (2026-12-15): its publish phase was run again in the morning
 // after it sat overnight; the night is in an earlier attempt.
 func TestARerunAfterANightCountsFromTheRerun(t *testing.T) {
-	v := View{ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "qworo-rr-30", State: Finalized, AttemptStartedAt: apigen.Instant(`"2026-12-15T21:47:32.852811Z"`), MergedToMainAt: instant(at(11, 12, 19)),
+	v := View{State: Finalized, ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "qworo-rr-30", AttemptStartedAt: apigen.Instant(`"2026-12-15T21:47:32.852811Z"`), MergedToMainAt: instant(at(11, 12, 19)),
 		ApprovalRequired: true, ApprovedAt: apigen.Instant(`"2026-12-15T23:20:36.316718Z"`), BuildVerdict: &VerdictView{UpdatedAt: apigen.Instant(`"2026-12-15T21:49:25.455592Z"`)}}}
 	f := timingFacts{folded: map[string]time.Time{v.ID: time.Date(2026, 12, 15, 21, 47, 33, 0, time.UTC)}, rerun: map[string]time.Time{v.ID: at(11, 9, 24)}}
 	if got := secondsOf(t, releaseSeconds(v, f)); got != 175 {
@@ -109,7 +109,7 @@ func TestARerunAfterANightCountsFromTheRerun(t *testing.T) {
 // The wait for a person's approval is left out, as before, and not twice
 // where a queue wait overlaps it.
 func TestAnApprovalWaitIsLeftOut(t *testing.T) {
-	v := View{ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "r", State: Finalized, AttemptStartedAt: instant(at(10, 0, 0)), MergedToMainAt: instant(at(11, 0, 0)),
+	v := View{State: Finalized, ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "r", AttemptStartedAt: instant(at(10, 0, 0)), MergedToMainAt: instant(at(11, 0, 0)),
 		ApprovalRequired: true, ApprovedAt: instant(at(10, 40, 0)), BuildVerdict: &VerdictView{UpdatedAt: instant(at(10, 10, 0))}}}
 	f := timingFacts{queued: map[string][]openSpan{v.ID: {closed(at(10, 35, 0), at(10, 45, 0))}}}
 	// 10:10-10:45 left out.
@@ -121,7 +121,7 @@ func TestAnApprovalWaitIsLeftOut(t *testing.T) {
 // A request whose attempt runs has no release time; a rejected one has
 // the time until it was rejected.
 func TestAReleaseTimeOnlyOnceTheAttemptEnded(t *testing.T) {
-	v := View{ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "r", State: Folded, AttemptStartedAt: instant(at(10, 0, 0))}}
+	v := View{State: Folded, ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "r", AttemptStartedAt: instant(at(10, 0, 0))}}
 	if got := releaseSeconds(v, timingFacts{}); got != nil {
 		t.Fatalf("a running attempt has %d", *got)
 	}
@@ -155,7 +155,7 @@ func TestLiveTimingAcrossWorkQueueApprovalAndDeploy(t *testing.T) {
 	// 10:00:00..10:02:00 active (checkout step 10:00:05..10:01:55, 110s)
 	// 10:02:00..10:05:00 queue wait (paused!)
 	// 10:05:00..10:07:00 active (build step running from 10:05:00)
-	v := View{ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "r", State: Folded, AttemptStartedAt: instant(at(10, 0, 0))}}
+	v := View{State: Folded, ReleaseRequestDto: apigen.ReleaseRequestDto{ID: "r", AttemptStartedAt: instant(at(10, 0, 0))}}
 	oldStart, oldEnd := at(9, 50, 0), at(9, 55, 0)
 	step1Start, step1End := at(10, 0, 5), at(10, 1, 55)
 	step2Start := at(10, 5, 0)

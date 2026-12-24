@@ -619,9 +619,9 @@ type ReleaseProjectStepRunDto struct {
 	ID                 int64  `json:"id"`
 	RequestID          string `json:"requestId"`
 	RequestQualifiedID string `json:"requestQualifiedId"`
-	// The request's state (QUEUED, PENDING, FOLDED, REJECTED, …): a STOPPED step's request is
-	// one that does not move by itself (qits-3973).
-	RequestState string `json:"requestState"`
+	// The request's state: a STOPPED step's request is one that does not move by itself
+	// (qits-3973).
+	RequestState ReleaseRequestState `json:"requestState"`
 	// The project's slug; null when it is not known.
 	ProjectSlug *string `json:"projectSlug"`
 	RepoID      string  `json:"repoId"`
@@ -1921,6 +1921,17 @@ type ReleaseRequestDependencyChangesDto struct {
 	Detail       *string                      `json:"detail"`
 }
 
+// ReleaseRequestState: Where a release request stands. QUEUED: it waits behind a frozen
+// request and folds nothing. PENDING: no fold has landed since its sources changed. FOLDED:
+// its fold is made. CONFLICTED: its branches do not merge. SOURCE_MISSING: one of its
+// branches is not in the githost; a push of it folds again. REJECTED: a build or an
+// automation of its fold failed, or an approver declined it. READY: its fold passed every
+// gate and waits for its release. FAILED: its release failed. RELEASED: its tag is cut;
+// publish, deploy or the merge into main are still to come. FINALIZED: it is in main, done.
+// OBSOLETE: a later request of the repository superseded it. WITHDRAWN: taken back. A later
+// version may add a state: take one you do not know as it comes.
+type ReleaseRequestState = json.RawMessage
+
 // ReleaseRequestDto is the document's schema.
 type ReleaseRequestDto struct {
 	ID          string `json:"id"`
@@ -1935,7 +1946,7 @@ type ReleaseRequestDto struct {
 	Sources       []ReleaseRequestSourceDto `json:"sources"`
 	Priority      string                    `json:"priority"`
 	MergedSha     *string                   `json:"mergedSha"`
-	State         string                    `json:"state"`
+	State         ReleaseRequestState       `json:"state"`
 	Detail        *string                   `json:"detail"`
 	Conflict      *MergeConflictDto         `json:"conflict"`
 	QueuedBehind  *string                   `json:"queuedBehind"`
@@ -2706,9 +2717,10 @@ func (c ListProjectReleaseRequestsCall) ProjectID() string {
 	return c.isListProjectReleaseRequestsCall.Text("path", "projectId")
 }
 
-// State is the query parameter state. Only this state (PENDING, READY, RELEASED, FINALIZED,
-// REJECTED, FAILED, CONFLICTED, WITHDRAWN, OBSOLETE), or all for every request. Left out: the
-// open ones, and without repository the last 10 FINALIZED too.
+// State is the query parameter state. Only this state (QUEUED, PENDING, FOLDED, CONFLICTED,
+// SOURCE_MISSING, REJECTED, READY, FAILED, RELEASED, FINALIZED, OBSOLETE, WITHDRAWN), or all
+// for every request. Left out: the open ones, and without repository the last 10 FINALIZED
+// too.
 func (c ListProjectReleaseRequestsCall) State() string {
 	return c.isListProjectReleaseRequestsCall.Text("query", "state")
 }
@@ -3147,9 +3159,9 @@ func (c ListRepositoryReleaseRequestsCall) RepoID() string {
 	return c.isListRepositoryReleaseRequestsCall.Text("path", "repoId")
 }
 
-// State is the query parameter state. Only this state (PENDING, READY, RELEASED, FINALIZED,
-// REJECTED, FAILED, CONFLICTED, WITHDRAWN, OBSOLETE), or all for every request. Left out: the
-// open ones.
+// State is the query parameter state. Only this state (QUEUED, PENDING, FOLDED, CONFLICTED,
+// SOURCE_MISSING, REJECTED, READY, FAILED, RELEASED, FINALIZED, OBSOLETE, WITHDRAWN), or all
+// for every request. Left out: the open ones.
 func (c ListRepositoryReleaseRequestsCall) State() string {
 	return c.isListRepositoryReleaseRequestsCall.Text("query", "state")
 }
