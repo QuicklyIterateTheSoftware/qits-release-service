@@ -394,7 +394,12 @@ func (s *states) contained() params {
 	if sha != gh.Head(repoID, branch) {
 		s.t.Fatalf("contracts: the fold %s is not the bump's commit", sha)
 	}
-	return params{"projectId": projectID, "repoId": repoID, "requestId": id, "qualifiedId": qualifiedID, "mergedSha": sha}
+	// The sources' heads are params because params are frozen first, in key
+	// order: so every recording of this state gives a commit the same number,
+	// and a consumer can find a source's head in the list of commits.
+	return params{"projectId": projectID, "repoId": repoID, "requestId": id, "qualifiedId": qualifiedID, "mergedSha": sha,
+		"sourceShaMain": gh.Head(repoID, "main"), "sourceShaQits12": gh.Head(repoID, branchA),
+		"sourceShaQits13": gh.Head(repoID, branchB), "sourceShaQits14": gh.Head(repoID, branchC)}
 }
 
 // upstreamHeld is a folded request whose upstream request, csl-rr-1 of
