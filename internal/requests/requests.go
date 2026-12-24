@@ -78,6 +78,12 @@ var (
 // listing appends behind the open ones (Java ReleaseRequests.RECENT_RELEASED).
 const RecentFinalizedLimit = 10
 
+// ProjectEndedLimit is how many ended requests (FINALIZED, OBSOLETE,
+// WITHDRAWN), the newest, a project-wide list answers without a limit
+// (qits-5112); its open requests are never cut. A limit, or a repository,
+// reads further.
+const ProjectEndedLimit = 200
+
 // Priorities, lowest first. A source that states none is MEDIUM.
 var Priorities = queue.Priorities
 

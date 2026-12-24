@@ -1,6 +1,7 @@
 package requests
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -348,6 +349,8 @@ type ProjectList struct {
 // ListProject reads a project's requests (its id or slug), most recently
 // changed first. Without a state it is the open ones (including RELEASED) plus
 // the last RecentFinalizedLimit finalized requests (Java ReleaseRequests.listByProject).
+// Without a limit or a repository it answers at most the ProjectEndedLimit
+// newest ended requests, and every open one.
 func (s *Service) ListProject(ctx context.Context, project string, l ProjectList) ([]View, error) {
 	var views []View
 	if l.Last {
@@ -378,7 +381,15 @@ func (s *Service) ListProject(ctx context.Context, project string, l ProjectList
 		if err != nil {
 			return nil, err
 		}
-		if views, err = s.render(ctx, s.queries(), filterListing(rows, keep, recentFinalized), false); err != nil {
+		rows = filterListing(rows, keep, recentFinalized)
+		wanted := -1 // every ended request
+		switch {
+		case l.Limit > 0:
+			wanted = l.Limit
+		case l.Repository == "":
+			wanted = ProjectEndedLimit
+		}
+		if views, err = s.render(ctx, s.queries(), keepEnded(rows, wanted, l.Limit > 0), false); err != nil {
 			return nil, err
 		}
 		queueOrder(views)
@@ -401,6 +412,42 @@ func (s *Service) LastReleases(ctx context.Context, project string) ([]View, err
 		return nil, err
 	}
 	return s.render(ctx, s.queries(), rows, false)
+}
+
+// keepEnded keeps every open row of rows and, of the ended ones, the
+// newest wanted (all of them when wanted is negative), so that only what a
+// list answers is rendered (qits-5112). An ended request's place is
+// Finished, last in execution order and newest first there, which its row
+// alone decides; with limited, wanted counts the open rows as well, which
+// come first. The rows keep their input order.
+func keepEnded(rows []store.ReleaseRequest, wanted int, limited bool) []store.ReleaseRequest {
+	if wanted < 0 {
+		return rows
+	}
+	var open, ended []store.ReleaseRequest
+	for _, r := range rows {
+		if slices.Contains(ListedOpenStates, r.State) {
+			open = append(open, r)
+		} else {
+			ended = append(ended, r)
+		}
+	}
+	if limited {
+		wanted = max(0, wanted-len(open))
+	}
+	if len(ended) <= wanted {
+		return rows
+	}
+	slices.SortStableFunc(ended, func(a, b store.ReleaseRequest) int {
+		return cmp.Or(b.UpdatedAt.Compare(a.UpdatedAt), cmp.Compare(a.ID, b.ID))
+	})
+	kept := make(map[string]bool, wanted)
+	for _, r := range ended[:wanted] {
+		kept[r.ID] = true
+	}
+	return slices.DeleteFunc(slices.Clone(rows), func(r store.ReleaseRequest) bool {
+		return !slices.Contains(ListedOpenStates, r.State) && !kept[r.ID]
+	})
 }
 
 func stateFilter(state string) (states []string, recentFinalized bool, err error) {
