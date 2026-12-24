@@ -1,7 +1,7 @@
 {
   "qualifiedId": "csa-rr-1",
-  "from": "workstation",
+  "from": "lab",
   "to": "laptop",
   "waitsForStep": false,
-  "detail": "It moves from workstation to laptop now; its steps run there from the first one whose output its volume held."
+  "detail": "It moves from lab to laptop now; its steps run there from the first one whose output its volume held."
 }

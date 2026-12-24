@@ -2,7 +2,7 @@
   "preparers": [
     {
       "targetId": "00000000-0000-4000-8000-000000000001",
-      "targetName": "workstation",
+      "targetName": "lab",
       "leaseId": "00000000-0000-4000-8000-000000000041",
       "state": "RUNNING",
       "detail": null,

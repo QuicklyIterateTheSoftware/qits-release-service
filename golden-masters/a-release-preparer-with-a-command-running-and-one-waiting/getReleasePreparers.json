@@ -2,10 +2,10 @@
   "preparers": [
     {
       "targetId": "00000000-0000-4000-8000-000000000001",
-      "targetName": "workstation",
+      "targetName": "lab",
       "leaseId": "00000000-0000-4000-8000-000000000041",
       "state": "RUNNING",
-      "detail": "waits for 2000 MB: target workstation has 500 of 10000 MB free",
+      "detail": "waits for 2000 MB: target lab has 500 of 10000 MB free",
       "memoryHeldMb": 1000,
       "memoryAskedMb": 2000,
       "memoryLimitMb": 1000,

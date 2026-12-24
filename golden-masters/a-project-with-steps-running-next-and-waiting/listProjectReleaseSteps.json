@@ -30,7 +30,7 @@
         "predictedFinishAt": "2026-01-01T00:00:00Z"
       },
       "targetId": "00000000-0000-4000-8000-000000000001",
-      "targetName": "workstation",
+      "targetName": "lab",
       "memoryMb": 6000,
       "memoryHeldMb": 6000,
       "exitCode": null,
@@ -70,18 +70,18 @@
       "queue": {
         "group": "NEXT",
         "position": 1,
-        "reason": "Waiting: target workstation has 4000 of 10000 MB free",
+        "reason": "Waiting: target lab has 4000 of 10000 MB free",
         "predictedStartAt": "2026-01-01T00:00:00Z",
         "predictedFinishAt": "2026-01-01T00:00:00Z"
       },
       "targetId": "00000000-0000-4000-8000-000000000001",
-      "targetName": "workstation",
+      "targetName": "lab",
       "memoryMb": 6000,
       "memoryHeldMb": 0,
       "exitCode": null,
       "oomKilled": null,
       "failure": null,
-      "detail": "Waiting: target workstation has 4000 of 10000 MB free",
+      "detail": "Waiting: target lab has 4000 of 10000 MB free",
       "failures": [],
       "queuedAt": "2026-01-01T00:00:00Z",
       "startedAt": null,
@@ -165,7 +165,7 @@
         "predictedFinishAt": null
       },
       "targetId": "00000000-0000-4000-8000-000000000001",
-      "targetName": "workstation",
+      "targetName": "lab",
       "memoryMb": 0,
       "memoryHeldMb": 0,
       "exitCode": 0,
@@ -210,7 +210,7 @@
         "predictedFinishAt": null
       },
       "targetId": "00000000-0000-4000-8000-000000000001",
-      "targetName": "workstation",
+      "targetName": "lab",
       "memoryMb": 0,
       "memoryHeldMb": 0,
       "exitCode": 0,
@@ -255,7 +255,7 @@
         "predictedFinishAt": null
       },
       "targetId": "00000000-0000-4000-8000-000000000001",
-      "targetName": "workstation",
+      "targetName": "lab",
       "memoryMb": 6000,
       "memoryHeldMb": 0,
       "exitCode": 0,
@@ -300,7 +300,7 @@
         "predictedFinishAt": null
       },
       "targetId": "00000000-0000-4000-8000-000000000001",
-      "targetName": "workstation",
+      "targetName": "lab",
       "memoryMb": 0,
       "memoryHeldMb": 0,
       "exitCode": 0,
@@ -345,7 +345,7 @@
         "predictedFinishAt": null
       },
       "targetId": "00000000-0000-4000-8000-000000000001",
-      "targetName": "workstation",
+      "targetName": "lab",
       "memoryMb": 6000,
       "memoryHeldMb": 0,
       "exitCode": 1,

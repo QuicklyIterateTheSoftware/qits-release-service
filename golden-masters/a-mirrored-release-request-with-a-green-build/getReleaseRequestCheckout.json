@@ -2,7 +2,7 @@
   "volume": {
     "workKey": "rel-csa-rr-1",
     "state": "HELD",
-    "targetName": "workstation",
+    "targetName": "lab",
     "syncedSha": "0000000000000000000000000000000000000001",
     "attempts": 0,
     "detail": null,
