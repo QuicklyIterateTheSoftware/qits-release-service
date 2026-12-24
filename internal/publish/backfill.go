@@ -29,7 +29,8 @@ import (
 //
 // Nor may it hold the release up: each request has backfillRequestTimeout
 // rather than the publish path's five minutes, the whole backfill has
-// backfillBudget, and the first request the store does not answer at all
+// backfillBudget (less when the step's own time ends before), nothing is
+// sent twice, and the first request the store does not answer at all
 // (a transport error or a timeout, not an answered status) stops it, since
 // a store that does not answer one will not answer the next. What is not
 // reached is left for the next release.
@@ -100,7 +101,7 @@ type backfill struct {
 
 // backfillSboms runs the backfill for every contract package of m.
 func (r registry) backfillSboms(m Manifest, log io.Writer) {
-	b := &backfill{r: r, deadline: time.Now().Add(backfillBudget), log: log}
+	b := &backfill{r: r, deadline: r.within(backfillBudget), log: log}
 	for _, a := range m.Artifacts {
 		if b.stopped {
 			return
@@ -130,9 +131,9 @@ func (b *backfill) do(method, url string, body []byte, ctype string) (int, []byt
 	defer cancel()
 	ctx, cancelBudget := context.WithDeadline(ctx, b.deadline)
 	defer cancelBudget()
-	status, answer, err := b.r.doContext(ctx, method, url, body, ctype, nil)
+	a, err := b.r.once(ctx, method, url, body, ctype, nil)
 	var se storeError
-	if status == 0 && errors.As(err, &se) {
+	if a.status == 0 && errors.As(err, &se) {
 		if !time.Now().Before(b.deadline) {
 			b.stop(nil)
 		} else {
@@ -140,7 +141,7 @@ func (b *backfill) do(method, url string, body []byte, ctype string) (int, []byt
 		}
 		return 0, nil, errBackfillStopped
 	}
-	return status, answer, err
+	return a.status, a.body, err
 }
 
 // stop ends the backfill, saying why: the store's failure, or with nil

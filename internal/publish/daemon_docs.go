@@ -255,33 +255,10 @@ func checkDocs(a Artifact, read map[string][]byte) (string, error) {
 	return DocsHash(entries)
 }
 
+// doWithHeaders is do with the answer's headers.
 func (r registry) doWithHeaders(method, url string, body []byte, ctype string, headers map[string]string) (int, http.Header, []byte, error) {
-	var reader io.Reader
-	if body != nil {
-		reader = bytes.NewReader(body)
-	}
-	req, err := http.NewRequest(method, url, reader)
-	if err != nil {
-		return 0, nil, nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+r.token)
-	req.Header.Set("User-Agent", "qits-release-service")
-	if ctype != "" {
-		req.Header.Set("Content-Type", ctype)
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0, nil, nil, storeError{fmt.Sprintf("%s %s did not answer: %v", method, url, err)}
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode >= 500 {
-		return resp.StatusCode, resp.Header, b, storeError{fmt.Sprintf("%s %s answered %d", method, url, resp.StatusCode)}
-	}
-	return resp.StatusCode, resp.Header, b, nil
+	a, err := r.send(method, url, body, ctype, headers)
+	return a.status, a.header, a.body, err
 }
 
 // normalizeSha256 normalizes Docker-Content-Digest / ETag values to "sha256:<64 hex>".
@@ -334,6 +311,11 @@ func (r registry) publishDaemon(a Artifact, m Manifest, files map[string][]byte,
 			fmt.Fprintf(log, "qits-release: daemon %s@%s: the store holds %s from an earlier attempt of this release (%s); keeping those bytes, this attempt's rebuild %s is not uploaded\n", a.Name, m.Version, stored, why, hash)
 		} else if !ok {
 			fmt.Fprintf(log, "qits-release: warning: daemon %s@%s already exists and HEAD returned no comparable digest\n", a.Name, m.Version)
+		}
+		if ok && stored == hash {
+			// These bytes, so on record as this release's: the answer to
+			// their upload may have been lost, and a rerun rebuilds others.
+			r.recordStored(Stored{Type: TypeDaemon, Name: a.Name, Version: m.Version, Digest: hash})
 		}
 		p.Outcome = OutcomePresent
 		if err := r.sbom(a, m.Version, files); err != nil {
@@ -484,7 +466,7 @@ func (r registry) publishDocs(a Artifact, m Manifest, files map[string][]byte, h
 	case http.StatusConflict:
 		// The store explodes docs tarballs into per-file blobs and keeps no
 		// archive digest; probe the existing version and adopt with a warning.
-		_, _, _, _ = r.doWithHeaders(http.MethodGet, url, nil, "", nil)
+		_, _ = r.once(r.context(), http.MethodGet, url, nil, "", nil)
 		fmt.Fprintf(log, "qits-release: warning: docs %s@%s already exists (bytes not verified)\n", a.Name, m.Version)
 		p.Outcome = OutcomePresent
 		return p, nil

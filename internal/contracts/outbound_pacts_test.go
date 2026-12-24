@@ -44,12 +44,11 @@ func recordedText(t *testing.T, op contracts.Operation) string {
 // second request of a 409 (the daemon's HEAD, the docs' GET), which no row
 // of one request can hold.
 func publishRows(t *testing.T, gm *contracts.GoldenMasters) []contracts.GoldenRow {
-	const do = "internal/publish.registry.doContext"
-	const withHeaders = "internal/publish.registry.doWithHeaders"
+	const once = "internal/publish.registry.once"
 	trigger := contracts.Trigger{Kind: "command", Key: "command", Value: publish.PublishCommand}
 	const docsRepository, docsProject = "contract-docs-repository", "qits"
 	hashRow := func(state, operationID, which string, found bool) contracts.GoldenRow {
-		r := contracts.GoldenRow{Trigger: trigger, State: state, OperationID: operationID, Client: do,
+		r := contracts.GoldenRow{Trigger: trigger, State: state, OperationID: operationID, Client: once,
 			Call: func(_ context.Context, base string, op contracts.Operation) error {
 				at := op.Params["version"]
 				if which == "newest" {
@@ -72,7 +71,7 @@ func publishRows(t *testing.T, gm *contracts.GoldenMasters) []contracts.GoldenRo
 		return r
 	}
 	put := func(state, operationID, path string, ctype string) contracts.GoldenRow {
-		return contracts.GoldenRow{Trigger: trigger, State: state, OperationID: operationID, Client: do,
+		return contracts.GoldenRow{Trigger: trigger, State: state, OperationID: operationID, Client: once,
 			Call: func(_ context.Context, base string, op contracts.Operation) error {
 				body := op.BinaryBody
 				if body == nil {
@@ -93,7 +92,7 @@ func publishRows(t *testing.T, gm *contracts.GoldenMasters) []contracts.GoldenRo
 		hashRow("no maven artifact published at the version", "getContentHash", "version", false),
 		hashRow("a content hash recorded for the coordinate", "getNewestContentHash", "newest", true),
 		hashRow("no maven artifact published at the version", "getNewestContentHash", "newest", false),
-		{Trigger: trigger, State: "a release origin recorded for a version", OperationID: "listReleaseOrigins", Client: do,
+		{Trigger: trigger, State: "a release origin recorded for a version", OperationID: "listReleaseOrigins", Client: once,
 			Consumes: []string{"origins[].version", "origins[].repositoryName"},
 			Call: func(_ context.Context, base string, op contracts.Operation) error {
 				why, err := publish.PactForeign(base, op.Params["packageType"], op.Params["packageName"], op.Params["version"], "qits-contract-origin-service")
@@ -107,11 +106,11 @@ func publishRows(t *testing.T, gm *contracts.GoldenMasters) []contracts.GoldenRo
 		goMod,
 		put("a go module version with its go.mod published and no zip yet", "putGoModuleZip", "/artifacts/go/go/{module}/@v/{version}.zip", "application/zip"),
 		put("an npm package published at a version", "putNpmDistTag", "/artifacts/npm/npm/-/package/{package}/dist-tags/{tag}", "application/json"),
-		{Trigger: trigger, State: "no sbom published for the coordinate", OperationID: "putSbom", Client: do,
+		{Trigger: trigger, State: "no sbom published for the coordinate", OperationID: "putSbom", Client: once,
 			Call: func(_ context.Context, base string, op contracts.Operation) error {
 				return publish.PactSbom(base, op.Params["packageType"], op.Params["packageName"], op.Params["version"], op.Body)
 			}},
-		{Trigger: trigger, State: "a daemon nothing has published", OperationID: "putDaemon", Client: withHeaders,
+		{Trigger: trigger, State: "a daemon nothing has published", OperationID: "putDaemon", Client: once,
 			Call: func(_ context.Context, base string, op contracts.Operation) error {
 				outcome, err := publish.PactPublishDaemon(base, op.Params["daemon"], op.Params["version"], []byte(recordedText(t, op)))
 				if err == nil && outcome != publish.OutcomePublished {
@@ -119,7 +118,7 @@ func publishRows(t *testing.T, gm *contracts.GoldenMasters) []contracts.GoldenRo
 				}
 				return err
 			}},
-		{Trigger: trigger, State: "no docs bundle published for the coordinate", OperationID: "putDocs", Client: withHeaders,
+		{Trigger: trigger, State: "no docs bundle published for the coordinate", OperationID: "putDocs", Client: once,
 			// Whose site it is (qits-5116); the recording holds neither.
 			RequestHeaders: map[string]string{
 				"X-Artifacts-Meta-git.repository.name": docsRepository,
@@ -132,7 +131,7 @@ func publishRows(t *testing.T, gm *contracts.GoldenMasters) []contracts.GoldenRo
 				}
 				return err
 			}},
-		{Trigger: trigger, State: "a docs site published with a content hash", OperationID: "listDocsVersions", Client: withHeaders,
+		{Trigger: trigger, State: "a docs site published with a content hash", OperationID: "listDocsVersions", Client: once,
 			// The metadata whole: its key content.hash holds a dot, which no
 			// path can name.
 			Consumes: []string{"versions[].version", "versions[].metadata"},
@@ -143,7 +142,7 @@ func publishRows(t *testing.T, gm *contracts.GoldenMasters) []contracts.GoldenRo
 				}
 				return err
 			}},
-		{Trigger: trigger, State: "no docs bundle published for the coordinate", OperationID: "listDocsVersions", Client: withHeaders,
+		{Trigger: trigger, State: "no docs bundle published for the coordinate", OperationID: "listDocsVersions", Client: once,
 			Call: func(_ context.Context, base string, op contracts.Operation) error {
 				_, _, found, err := publish.PactNewestDocs(base, op.Params["site"])
 				if err == nil && found {
