@@ -49,7 +49,13 @@ type ImageBuildDecl struct {
 	Central string
 	// MemoryMB and TimeoutSeconds size the build lease; 0 for the default.
 	MemoryMB, TimeoutSeconds int
+	// KeepTimestamps is rewrite-timestamp: false (qits-5243): the image is
+	// exported with the times its layers' files have.
+	KeepTimestamps bool
 }
+
+// RewriteTimestampKey is the build: key KeepTimestamps is read from.
+const RewriteTimestampKey = "rewrite-timestamp"
 
 // CentralDirect is the one value of central:.
 const CentralDirect = "direct"
@@ -161,7 +167,7 @@ var (
 )
 
 // imageBuildKeys are the keys of a build: map.
-var imageBuildKeys = []string{"dockerfile", "target", "check", "args", "latest", "sbom-target", "central", "memory-mb", "timeout-seconds"}
+var imageBuildKeys = []string{"dockerfile", "target", "check", "args", "latest", "sbom-target", "central", "memory-mb", "timeout-seconds", RewriteTimestampKey}
 
 // The bounds of a build's lease.
 const (
@@ -193,6 +199,11 @@ func ReadImages(content []byte) ([]ImageDecl, error) {
 		}
 		typ, name := strings.TrimSpace(head.Type), strings.TrimSpace(head.Name)
 		hasBuild := head.Build.Kind != 0
+		// Nothing reads the key beside type: and name:, so it is refused
+		// there, not ignored (qits-5243).
+		if k, _ := mapEntry(&node, RewriteTimestampKey); k != nil {
+			return nil, imageErr(k, "the %s artifact %s declares %s: itself; only the build: map of a docker artifact takes it", typ, name, RewriteTimestampKey)
+		}
 		if typ != "docker" {
 			if hasBuild {
 				return nil, imageErr(&head.Build, "the %s artifact %s declares build:, which only a docker artifact takes", typ, name)
@@ -213,6 +224,17 @@ func ReadImages(content []byte) ([]ImageDecl, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// mapEntry is the key and the value nodes of key in the map n; nil when n has
+// no such key.
+func mapEntry(n *yaml.Node, key string) (k, v *yaml.Node) {
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			return n.Content[i], n.Content[i+1]
+		}
+	}
+	return nil, nil
 }
 
 func imageErr(n *yaml.Node, format string, args ...any) error {
@@ -248,6 +270,14 @@ func readImageBuild(d ImageDecl, n *yaml.Node) (*ImageBuildDecl, error) {
 	b := &ImageBuildDecl{
 		Dockerfile: raw.Dockerfile, Target: raw.Target, Check: raw.Check, Args: raw.Args, Latest: raw.Latest,
 		SbomTarget: raw.SbomTarget, Central: raw.Central, MemoryMB: raw.MemoryMB, TimeoutSeconds: raw.TimeoutSeconds,
+	}
+	if _, v := mapEntry(n, RewriteTimestampKey); v != nil {
+		// The value itself is judged: Decode takes null and yes too.
+		var rewrite bool
+		if v.Kind != yaml.ScalarNode || v.Tag != "!!bool" || v.Decode(&rewrite) != nil {
+			return nil, imageErr(v, "the docker artifact %s: build: %s: is true or false", d.Name, RewriteTimestampKey)
+		}
+		b.KeepTimestamps = !rewrite
 	}
 	if b.Dockerfile != "" {
 		if why := repoPathProblem(b.Dockerfile); why != "" {

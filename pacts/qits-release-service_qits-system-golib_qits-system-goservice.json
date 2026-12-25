@@ -2444,6 +2444,9 @@
             {
               "connected": true,
               "id": "00000000-0000-4000-8000-000000000001",
+              "maintenance": {
+                "active": false
+              },
               "name": "lab",
               "quarantined": false,
               "releaseMemory": {
@@ -2485,6 +2488,14 @@
                 {
                   "match": "regex",
                   "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[*].maintenance.active": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
                 }
               ]
             },
