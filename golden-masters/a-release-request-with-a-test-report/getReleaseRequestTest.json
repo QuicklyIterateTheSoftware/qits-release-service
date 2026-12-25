@@ -1,0 +1,11 @@
+{
+  "position": 3,
+  "suite": "src/app/clock.spec.ts",
+  "name": "shows <b>12:00</b>",
+  "file": "src/app/clock.spec.ts",
+  "status": "error",
+  "durationMs": 50,
+  "message": "Error: expected 12:00\nreceived 11:59",
+  "stack": "at src/app/clock.spec.ts:12:5",
+  "output": "rendered"
+}

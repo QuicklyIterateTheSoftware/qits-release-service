@@ -470,9 +470,9 @@ func priorityOfSources(sources []store.ReleaseRequestSource) string {
 	return Priorities[best]
 }
 
-func nonNil(v []string) []string {
+func nonNil[T any](v []T) []T {
 	if v == nil {
-		return []string{}
+		return []T{}
 	}
 	return v
 }

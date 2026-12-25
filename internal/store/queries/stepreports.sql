@@ -77,3 +77,32 @@ with kept as (
 )
 update release_report r set payload = '{}', bytes = 0, pruned_at = @at::timestamptz
 from gone where r.request_id = gone.request_id and r.step_run_id = gone.step_run_id and r.stored_at = gone.stored_at;
+
+-- name: GetStepReport :one
+-- A request's report without its tests and payload; warnings is 0 once pruned.
+select step_run_id, sha, stored_at, tests, failed, skipped, duration_ms, lines, covered, pruned_at,
+    coalesce((payload->>'warnings')::bigint, 0)::bigint as warnings
+from release_report where request_id = @request_id;
+
+-- name: GetStepReportPayload :one
+select payload from release_report where request_id = @request_id;
+
+-- name: ListStepReportTests :many
+-- A report's tests without their long texts, the failed first, then the
+-- skipped. No statuses and an empty text are no filter. Of the
+-- message only the first line, which the caller cuts to 200 bytes.
+select position, suite, name, file, status, duration_ms,
+    left(split_part(ltrim(message, E' \t\r\n'), E'\n', 1), 201)::text as message,
+    (stack <> '')::bool as has_stack, (output <> '')::bool as has_output
+from release_report_test
+where request_id = @request_id
+  and (cardinality(@statuses::text[]) = 0 or status = any(@statuses::text[]))
+  and (@contains::text = '' or strpos(lower(suite), lower(@contains::text)) > 0 or strpos(lower(name), lower(@contains::text)) > 0)
+order by case when status in ('failed', 'error') then 0 when status = 'skipped' then 1 else 2 end, position;
+
+-- name: GetStepReportTest :one
+select * from release_report_test where request_id = @request_id and position = @position;
+
+-- name: ListReportTotals :many
+-- The numbers of a repository's last green build and of its newest release.
+select * from release_report_totals where repo_id = @repo_id;
