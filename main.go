@@ -38,6 +38,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/config"
 	"qits.wohlben.eu/qits-release-service/internal/consistency"
 	"qits.wohlben.eu/qits-release-service/internal/coverage"
+	"qits.wohlben.eu/qits-release-service/internal/daemonhost"
 	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 	"qits.wohlben.eu/qits-release-service/internal/deployedpacts"
 	"qits.wohlben.eu/qits-release-service/internal/deployments"
@@ -60,6 +61,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/signingkeys"
 	"qits.wohlben.eu/qits-release-service/internal/stepdaemon"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/target/daemontarget"
 	"qits.wohlben.eu/qits-release-service/internal/target/systemtarget"
 	"qits.wohlben.eu/qits-release-service/internal/tool"
 	"qits.wohlben.eu/qits-release-service/migrations"
@@ -199,9 +201,10 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	// The release (qits-3379).
 	rr := &requests.Service{DB: pool, Githost: gh, Log: log, Lifetime: ctx, GoModulePrefix: cfg.GoModulePrefix, Releases: gh,
 		StallPending: cfg.StallPending, StallReady: cfg.StallReady, StallReleased: cfg.StallReleased}
+	credentials := idptokens.New(auth.IdpURL(), tokens.ClientID, tokens.ClientSecret)
 	co := &checkout.Service{
 		DB: pool, Githost: gh,
-		Credentials: idptokens.New(auth.IdpURL(), tokens.ClientID, tokens.ClientSecret), Log: log, Lifetime: ctx,
+		Credentials: credentials, Log: log, Lifetime: ctx,
 		StartTimeout: cfg.StepStartTimeout, IdleCap: cfg.ContainerIdleCap, GitUnconfined: !cfg.ConfineGit,
 	}
 	// The review threads (qits-3639): an unattended thread's ticket goes
@@ -280,7 +283,16 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		return platform.Image(pinned), nil
 	}
 	preparerTarget.Logger = log
-	co.UsePipeline(preparerTarget, cfg.PreparerExecs)
+	// The step daemon (qits-5338): with QITS_RELEASE_STEP_DAEMON=on a
+	// container of the tools image and every preparer run it first; on the
+	// targets of QITS_RELEASE_STEP_DAEMON_TARGETS a step goes through a
+	// connected daemon, everywhere else it stays an exec of qits-system.
+	daemons := &daemonhost.Hub{DB: pool, Preparers: preparerTarget.Preparers, Log: log, Lifetime: ctx}
+	stepTarget := &daemontarget.Target{Inner: preparerTarget, Hub: daemons, DB: pool, Tokens: credentials, Logger: log,
+		On: cfg.StepDaemon, Routes: cfg.StepDaemonTargets, TargetNames: rr.Queue.TargetNames, ToolsImage: cfg.ToolsImage,
+		URL: "wss://release.qits." + cfg.Domain + daemonproto.Path}
+	co.UsePipeline(stepTarget, cfg.PreparerExecs)
+	go stepTarget.RunSweep(ctx, 10*time.Minute)
 	// qits-3545: the release commit is made by a step in the
 	// request's object store and pushed from there.
 	rr.Committer = co
@@ -353,6 +365,8 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		Checkout: co,
 		// The Android signing key (qits-4180).
 		SigningKeys: keys,
+		// The step daemon's door (qits-5338).
+		Daemon: daemons,
 	}
 
 	var probes health.Registry

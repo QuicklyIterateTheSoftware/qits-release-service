@@ -7,3 +7,5 @@ exceptions:
     reason: the OpenAPI document
   - route: GET /q/health/started
     reason: a health probe
+  - route: /release/daemon
+    reason: the step daemon's door, a WebSocket (qits-5338, internal/daemonhost)

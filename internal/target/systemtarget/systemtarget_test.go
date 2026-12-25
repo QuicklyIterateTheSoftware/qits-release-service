@@ -890,3 +890,42 @@ func TestReRankingNeverMakesALease(t *testing.T) {
 		t.Fatalf("err %v, created %+v", err, old.created)
 	}
 }
+
+// The step daemon's variables (qits-5338): set before the first put they ride
+// on it; set again with the same values nothing changes; another value is
+// owed, waits while the preparers are busy and is put once.
+func TestThePreparersEnvIsPutOnce(t *testing.T) {
+	ctx := t.Context()
+	f := newFake()
+	tg := New(f, leases.LeaseSpec{Image: "img", Env: map[string]string{"REG": "r"}})
+	tg.SetPreparerEnv(map[string]string{"D": "1"})
+	if err := tg.SyncPreparer(ctx, false); err != nil || f.puts != 1 {
+		t.Fatal(err, f.puts)
+	}
+	if got := f.preparer.Spec.Env; got["REG"] != "r" || got["D"] != "1" {
+		t.Fatalf("%v", got)
+	}
+	tg.SetPreparerEnv(map[string]string{"D": "1"})
+	if tg.PreparerPendingUpdate() {
+		t.Fatal("the same values are owed")
+	}
+	if err := tg.SyncPreparer(ctx, false); err != nil || f.puts != 1 {
+		t.Fatal(err, f.puts)
+	}
+	tg.SetPreparerEnv(map[string]string{"D": "2"})
+	if !tg.PreparerPendingUpdate() {
+		t.Fatal("a new value is not owed")
+	}
+	if err := tg.SyncPreparer(ctx, true); err != nil || f.puts != 1 {
+		t.Fatal("a busy preparer is replaced", err, f.puts)
+	}
+	if err := tg.SyncPreparer(ctx, false); err != nil || f.puts != 2 || f.preparer.Spec.Env["D"] != "2" || f.preparer.Spec.Env["REG"] != "r" {
+		t.Fatal(err, f.puts, f.preparer.Spec.Env)
+	}
+	if tg.PreparerPendingUpdate() {
+		t.Fatal("still owed after the put")
+	}
+	if err := tg.SyncPreparer(ctx, false); err != nil || f.puts != 2 {
+		t.Fatal(err, f.puts)
+	}
+}

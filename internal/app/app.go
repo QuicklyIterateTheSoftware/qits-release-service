@@ -49,6 +49,9 @@ type Deps struct {
 	Checkout *checkout.Service
 	// SigningKeys keeps the Android signing key (qits-4180).
 	SigningKeys *signingkeys.Service
+	// Daemon is the step daemon's door (qits-5338, internal/daemonhost);
+	// nil answers 503.
+	Daemon http.Handler
 }
 
 // JSON writes v as a JSON response with status.

@@ -37,5 +37,15 @@ func Register(mux app.Mux, d *app.Deps, probes *health.Registry) {
 	if log == nil {
 		log = slog.Default()
 	}
+	// The step daemon's door (qits-5338), a WebSocket: any caller the guard
+	// admits, since a lease's token holds no platform role; the door itself
+	// admits only the subject of a daemon's token.
+	door := d.Daemon
+	if door == nil {
+		door = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "the step daemon's door is not served here", http.StatusServiceUnavailable)
+		})
+	}
+	mux.Handle("/release/daemon", d.Auth.Middleware()(door))
 	api.Register(mux, d.Auth, api.API{Requests: d.Requests, Checkout: d.Checkout, Keys: d.SigningKeys, Log: log})
 }

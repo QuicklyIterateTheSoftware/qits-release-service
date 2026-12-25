@@ -35,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strconv"
 	"strings"
 	"sync"
@@ -102,6 +103,9 @@ type Target struct {
 	putImage    string
 	wantedImage string
 	checkedAt   time.Time
+	// envOwed: SetPreparerEnv changed the spec after it was put; the
+	// change waits for the preparers' commands as a newer image does.
+	envOwed bool
 	// ids maps lease/caller exec id to qits-system's exec id.
 	ids map[string]string
 	// preparers are the preparer leases' ids.
@@ -140,7 +144,35 @@ func (t *Target) log() *slog.Logger {
 func (t *Target) PreparerPendingUpdate() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.put && t.wantedImage != "" && t.wantedImage != t.putImage
+	return t.put && (t.envOwed || t.wantedImage != "" && t.wantedImage != t.putImage)
+}
+
+// SetPreparerEnv adds env to the standing preparers' spec, over what it
+// holds (qits-5338: the step daemon's variables). Set before the first put,
+// it rides on that put; set later with another value, it is owed: it waits
+// like a newer image (PreparerPendingUpdate) and is put once, when the
+// preparers' commands drained. The same values again change nothing.
+func (t *Target) SetPreparerEnv(env map[string]string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	merged := make(map[string]string, len(t.Spec.Env)+len(env))
+	maps.Copy(merged, t.Spec.Env)
+	maps.Copy(merged, env)
+	if maps.Equal(merged, t.Spec.Env) {
+		return
+	}
+	t.Spec.Env = merged
+	if t.put {
+		t.envOwed = true
+	}
+}
+
+// spec is a copy of Spec, read under the lock SetPreparerEnv writes it
+// under. Its Env is never written in place, only replaced.
+func (t *Target) spec() leases.LeaseSpec {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.Spec
 }
 
 // SyncPreparer resolves the preparer image digest (on startup and every
@@ -185,15 +217,18 @@ func (t *Target) syncPreparer(ctx context.Context, busy bool) (leases.ReleasePre
 		wantedImage = t.Spec.Image
 		t.mu.Unlock()
 	}
+	t.mu.Lock()
+	owed := t.envOwed
+	t.mu.Unlock()
 
-	if put && wantedImage == putImage {
+	if put && wantedImage == putImage && !owed {
 		return leases.ReleasePreparer{}, false, nil
 	}
 	if put && busy {
 		return leases.ReleasePreparer{}, false, nil
 	}
 
-	spec := t.Spec
+	spec := t.spec()
 	spec.Image = wantedImage
 	p, err := t.L.PutReleasePreparer(ctx, spec)
 	if err != nil {
@@ -203,6 +238,10 @@ func (t *Target) syncPreparer(ctx context.Context, busy bool) (leases.ReleasePre
 	prev := t.putImage
 	t.put = true
 	t.putImage = wantedImage
+	// What was owed is put, unless the env changed again meanwhile.
+	if maps.Equal(spec.Env, t.Spec.Env) {
+		t.envOwed = false
+	}
 	t.mu.Unlock()
 	if prev != "" && prev != wantedImage {
 		t.log().Info("updated standing release preparer image", "previous", prev, "image", wantedImage)
@@ -236,7 +275,7 @@ func (t *Target) Preparer(ctx context.Context, targetID string) (target.Containe
 		t.mu.Unlock()
 		switch {
 		case p.OwnerApp == "":
-			spec := t.Spec
+			spec := t.spec()
 			if want != "" {
 				spec.Image = want
 			}
@@ -245,6 +284,9 @@ func (t *Target) Preparer(ctx context.Context, targetID string) (target.Containe
 			}
 			t.mu.Lock()
 			t.put = true
+			if maps.Equal(spec.Env, t.Spec.Env) {
+				t.envOwed = false
+			}
 			if want != "" {
 				t.putImage = want
 			}
@@ -262,7 +304,7 @@ func (t *Target) Preparer(ctx context.Context, targetID string) (target.Containe
 					t.putImage = img
 					t.mu.Unlock()
 				} else {
-					spec := t.Spec
+					spec := t.spec()
 					spec.Image = img
 					if p, err = t.L.PutReleasePreparer(ctx, spec); err != nil {
 						return target.Container{}, err

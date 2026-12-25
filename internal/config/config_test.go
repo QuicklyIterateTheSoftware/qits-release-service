@@ -26,6 +26,8 @@ func set(t *testing.T) {
 	t.Setenv("QITS_RELEASE_SEALING_KEY", "")
 	t.Setenv("QITS_RELEASE_CONTAINER_IDLE_CAP", "")
 	t.Setenv("QITS_RELEASE_CONFINE_GIT", "")
+	t.Setenv("QITS_RELEASE_STEP_DAEMON", "")
+	t.Setenv("QITS_RELEASE_STEP_DAEMON_TARGETS", "")
 	t.Setenv("QITS_DOMAIN", "example.test")
 }
 
@@ -36,7 +38,7 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Addr != ":8080" || c.DBRetryDeadline != 15*time.Second || c.FoldInterval != 30*time.Second ||
-		c.StepInterval != 10*time.Second || c.StepStartTimeout != 900*time.Second || c.PreparerExecs != 4 || c.ContainerIdleCap != time.Hour || !c.ConfineGit || c.Domain != "example.test" ||
+		c.StepInterval != 10*time.Second || c.StepStartTimeout != 900*time.Second || c.PreparerExecs != 4 || c.ContainerIdleCap != time.Hour || !c.ConfineGit || c.StepDaemon || c.StepDaemonTargets != nil || c.Domain != "example.test" ||
 		c.GithostURL != "https://githost.qits.example.test" || c.ProjectsURL != "https://projects.qits.example.test" {
 		t.Fatalf("defaults: %+v", c)
 	}
@@ -77,6 +79,9 @@ func TestLoadRefusesABadGithostOrInterval(t *testing.T) {
 		{"QITS_RELEASE_STEP_START_TIMEOUT", "-5s", "QITS_RELEASE_STEP_START_TIMEOUT"},
 		{"QITS_RELEASE_CONTAINER_IDLE_CAP", "0", "QITS_RELEASE_CONTAINER_IDLE_CAP"},
 		{"QITS_RELEASE_CONFINE_GIT", "maybe", "QITS_RELEASE_CONFINE_GIT"},
+		{"QITS_RELEASE_STEP_DAEMON", "true", "QITS_RELEASE_STEP_DAEMON"},
+		{"QITS_RELEASE_STEP_DAEMON_TARGETS", "a,b c", "QITS_RELEASE_STEP_DAEMON_TARGETS"},
+		{"QITS_RELEASE_STEP_DAEMON_TARGETS", "a,*", "QITS_RELEASE_STEP_DAEMON_TARGETS"},
 		{"QITS_RELEASE_PREPARER_EXECS", "0", "QITS_RELEASE_PREPARER_EXECS"},
 		{"QITS_RELEASE_PREPARER_EXECS", "many", "QITS_RELEASE_PREPARER_EXECS"},
 	} {
@@ -262,5 +267,25 @@ func TestLoadGoModulePrefix(t *testing.T) {
 		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "QITS_GO_MODULE_PREFIX") {
 			t.Errorf("%q: %v, want an error that names the setting", bad, err)
 		}
+	}
+}
+
+// The step daemon (qits-5338): off by default, on puts it into containers;
+// its targets are a list of ids or names, or every target.
+func TestLoadReadsTheStepDaemon(t *testing.T) {
+	set(t)
+	t.Setenv("QITS_RELEASE_STEP_DAEMON", "ON")
+	t.Setenv("QITS_RELEASE_STEP_DAEMON_TARGETS", " workstation, 983a0438-1 ,")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.StepDaemon || strings.Join(c.StepDaemonTargets, "|") != "workstation|983a0438-1" {
+		t.Fatalf("%v %q", c.StepDaemon, c.StepDaemonTargets)
+	}
+	t.Setenv("QITS_RELEASE_STEP_DAEMON", "off")
+	t.Setenv("QITS_RELEASE_STEP_DAEMON_TARGETS", "*")
+	if c, err = Load(); err != nil || c.StepDaemon || strings.Join(c.StepDaemonTargets, "|") != "*" {
+		t.Fatalf("%v %q %v", c.StepDaemon, c.StepDaemonTargets, err)
 	}
 }

@@ -137,6 +137,28 @@ type ReleaseContainer struct {
 	UpdatedAt      time.Time
 }
 
+type ReleaseDaemonStep struct {
+	LeaseID           string
+	Key               string
+	State             string
+	ExitCode          *int32
+	OomKilled         bool
+	Detail            *string
+	StartedAt         *time.Time
+	EndedAt           *time.Time
+	CancelRequestedAt *time.Time
+	CreatedAt         time.Time
+}
+
+type ReleaseDaemonToken struct {
+	OwnerRef  string
+	TokenID   string
+	Subject   string
+	Token     string
+	LeaseID   *string
+	CreatedAt time.Time
+}
+
 type ReleaseDependencyBump struct {
 	RequestID string
 	Changes   []byte
