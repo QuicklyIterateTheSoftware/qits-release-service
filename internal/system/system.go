@@ -78,6 +78,10 @@ type StepLease struct {
 	// ImageBuild, when non-nil, asks qits-system for a platform-owned
 	// IMAGE_BUILD lease instead of a RELEASE lease (qits-3379).
 	ImageBuild *leases.ImageBuild
+	// KeepTimestamps: the image build's export leaves the layers' file
+	// times as they are (qits-5243). It is for the pipeline runner's own
+	// build; qits-system's lease API does not read it.
+	KeepTimestamps bool
 	// Priority is the request's (requests.Rank), higher first: qits-system
 	// grants a request's work by it, then by when the request started
 	// (qits-3950).

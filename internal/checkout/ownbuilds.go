@@ -91,6 +91,9 @@ const (
 	ownArgCount    = "QITS_IMAGE_BUILD_ARGS"
 	ownArgPrefix   = "QITS_IMAGE_BUILD_ARG_"
 	ownTimeout     = "QITS_IMAGE_BUILD_TIMEOUT"
+	// ownKeepTimes is set, to 1, only for an image that keeps its layers'
+	// file times (qits-5243).
+	ownKeepTimes = "QITS_IMAGE_BUILD_KEEP_TIMESTAMPS"
 )
 
 // imageRunRefRule is the command id of a release image's own build: its
@@ -234,6 +237,9 @@ func ownBuildLease(l system.StepLease) (system.StepLease, error) {
 		env[ownLayout] = ImageLayout(l.OwnerRef)
 		if ib.CacheInline {
 			env[ownCacheInline] = "1"
+		}
+		if l.KeepTimestamps {
+			env[ownKeepTimes] = "1"
 		}
 	case ib.OutputDir != "":
 		if err := ownPath("output directory", ib.OutputDir); err != nil {
@@ -860,12 +866,18 @@ if [ -n "${QITS_IMAGE_BUILD_LAYOUT:-}" ]; then
   # is not rolled out. A constant epoch 0 (never the commit time) pins the
   # config and history timestamps and rewrite-timestamp clamps the layer
   # mtimes to it. A moved base tag still changes the digest, which is correct.
+  # BuildKit rewrites every layer above the base again, cached ones too, which
+  # takes minutes for a large image. An image whose release.yml says
+  # rewrite-timestamp: false is exported without it (qits-5243): its digest is
+  # the same only while its layers come from the cache.
   if [ -z "${explicit[SOURCE_DATE_EPOCH]:-}" ]; then args+=(--opt "build-arg:SOURCE_DATE_EPOCH=0"); fi
   # The image, for the preparer to push (qits-4259). One layout on the
   # volume at a time: the request's images are pushed one after another.
   rm -rf -- "$root/.qits-images"
   mkdir -p -- "$root/.qits-images"
-  args+=(--output "type=oci,dest=$root/$QITS_IMAGE_BUILD_LAYOUT,tar=false,rewrite-timestamp=true")
+  rewrite=,rewrite-timestamp=true
+  if [ -n "${QITS_IMAGE_BUILD_KEEP_TIMESTAMPS:-}" ]; then rewrite=''; fi
+  args+=(--output "type=oci,dest=$root/$QITS_IMAGE_BUILD_LAYOUT,tar=false$rewrite")
 elif [ -n "${QITS_IMAGE_BUILD_OUTPUT_DIR:-}" ]; then
   mkdir -p -- "$QITS_IMAGE_BUILD_OUTPUT_DIR"
   args+=(--output "type=local,dest=$QITS_IMAGE_BUILD_OUTPUT_DIR")

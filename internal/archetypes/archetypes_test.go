@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -775,6 +776,26 @@ func TestGoModulesArePublishedUnderTheModulePrefix(t *testing.T) {
 			if (err == nil) != (r.refused == "") || !strings.Contains(out, want) {
 				t.Errorf("%s, %s, %v: %v, want %q:\n%s", c.archetype, r.module, r.env, err, want, out)
 			}
+		}
+	}
+}
+
+// qits-5243: rewrite-timestamp: changes no step of a repository's plan, so no
+// step's digest: the platform builds the image itself, and only that build
+// reads it.
+func TestRewriteTimestampChangesNoPlan(t *testing.T) {
+	plan := func(build string) dsl.Plan {
+		t.Helper()
+		p, err := Plan([]byte("archetype: oci\nartifacts:\n  - { type: docker, name: qits/a, build: { "+build+" } }\n"), nil, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	want := plan("latest: true")
+	for _, build := range []string{"latest: true, rewrite-timestamp: true", "latest: true, rewrite-timestamp: false"} {
+		if got := plan(build); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: another plan:\n%+v\nwant\n%+v", build, got, want)
 		}
 	}
 }

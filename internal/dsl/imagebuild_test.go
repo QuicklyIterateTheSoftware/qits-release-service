@@ -137,3 +137,47 @@ func TestImageCycleNamesTheCycle(t *testing.T) {
 		t.Fatal(c)
 	}
 }
+
+// qits-5243: rewrite-timestamp: false keeps the layers' file times; true, and
+// a build: map without the key, read as before.
+func TestReadImagesReadsRewriteTimestamp(t *testing.T) {
+	for build, keep := range map[string]bool{
+		"{ latest: true }":                             false,
+		"{ rewrite-timestamp: true, latest: true }":    false,
+		"{ rewrite-timestamp: True, latest: true }":    false,
+		"{ rewrite-timestamp: false, latest: true }":   true,
+		"{ latest: true, 'rewrite-timestamp': False }": true,
+	} {
+		got, err := ReadImages([]byte("artifacts:\n  - { type: docker, name: qits/a, build: " + build + " }\n"))
+		if err != nil || len(got) != 1 || !got[0].Build.Latest || got[0].Build.KeepTimestamps != keep {
+			t.Errorf("%s: %+v %v, want KeepTimestamps %v", build, got, err, keep)
+		}
+	}
+}
+
+// qits-5243: a rewrite-timestamp: that is no boolean, or that stands where
+// nothing reads it, refuses the file, naming its line.
+func TestReadImagesRefusesAWrongRewriteTimestamp(t *testing.T) {
+	const docker = "artifacts:\n  - type: docker\n    name: qits/a\n    build:\n      latest: true\n"
+	const notBool = ".config/qits/release.yml:6: the docker artifact qits/a: build: rewrite-timestamp: is true or false"
+	for yml, says := range map[string]string{
+		docker + "      rewrite-timestamp: no\n":                                               notBool,
+		docker + "      rewrite-timestamp: \"false\"\n":                                        notBool,
+		docker + "      rewrite-timestamp: 0\n":                                                notBool,
+		docker + "      rewrite-timestamp:\n":                                                  notBool,
+		docker + "      rewrite-timestamp: ~\n":                                                notBool,
+		docker + "      rewrite-timestamp: [false]\n":                                          "is true or false",
+		docker + "      rewrite-timestamps: false\n":                                           `:6: the docker artifact qits/a: build: has no key "rewrite-timestamps"; it takes dockerfile, `,
+		docker + "    rewrite-timestamp: false\n":                                              ":6: the docker artifact qits/a declares rewrite-timestamp: itself; only the build: map of a docker artifact takes it",
+		"artifacts:\n  - type: daemon\n    name: d\n    rewrite-timestamp: false\n":            ":4: the daemon artifact d declares rewrite-timestamp: itself; only",
+		"artifacts:\n  - type: daemon\n    name: d\n    build: { rewrite-timestamp: false }\n": "build:, which only a docker artifact takes",
+	} {
+		_, err := ReadImages([]byte(yml))
+		if err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: %v, want it to say %q", yml, err, says)
+		}
+		if _, rerr := ReadRelease([]byte(yml)); rerr == nil {
+			t.Errorf("ReadRelease took %s", yml)
+		}
+	}
+}

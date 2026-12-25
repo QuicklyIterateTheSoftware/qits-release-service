@@ -79,6 +79,12 @@ type ImageBuild struct {
 	// CacheInline exports the push build's cache inline in its image.
 	CacheFrom   string
 	CacheInline bool
+	// KeepTimestamps is build: rewrite-timestamp: false (qits-5243): the push
+	// build exports its layers with the file times they have. A check and an
+	// export make no image, so neither has it. Not part of the build's key:
+	// release.yml at the release commit says it, so it is the same on every
+	// ask of one build.
+	KeepTimestamps bool
 	// MemoryMB is what the build asks of the release memory; TimeoutSeconds
 	// bounds the build lease.
 	MemoryMB       int
@@ -519,6 +525,7 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		DeclaredMB:     b.DeclaredMB,
 		TimeoutSeconds: timeout,
 		ImageBuild:     ib,
+		KeepTimestamps: b.KeepTimestamps,
 	}
 	if sb.DB != nil {
 		// The request's priority, as on its other leases (qits-3950).
@@ -910,6 +917,7 @@ func (s *Service) imageAsks(ctx context.Context, r store.ReleaseRequest, rel sto
 		}
 		push := ib
 		push.CacheInline = true
+		push.KeepTimestamps = p.keepTimestamps
 		if p.latest && host != "" {
 			push.Tags = []string{host + "/" + name + ":latest"}
 		}
@@ -1024,7 +1032,9 @@ type imagePlan struct {
 	ib ImageBuild
 	// latest also pushes :latest from the same build.
 	latest bool
-	checks []string
+	// keepTimestamps is the push build's KeepTimestamps.
+	keepTimestamps bool
+	checks         []string
 	// sbomTarget is exported into sbomDir, the directory of sbomPath.
 	sbomTarget, sbomDir, sbomPath string
 	// deps are the images of the release it is built after.
@@ -1078,7 +1088,7 @@ func (s *Service) imagePlanOf(name string, names []string, decls map[string]dsl.
 	}
 	ib.MemoryMB = b.MemoryMB
 	ib.BuildArgs = b.BuildArgs(s.Platform.Domain, version)
-	p := imagePlan{ib: ib, latest: b.Latest, checks: slices.Clone(b.Check), deps: b.ImageRefs()}
+	p := imagePlan{ib: ib, latest: b.Latest, keepTimestamps: b.KeepTimestamps, checks: slices.Clone(b.Check), deps: b.ImageRefs()}
 	if b.SbomTarget != "" {
 		p.sbomTarget, p.sbomDir, p.sbomPath = b.SbomTarget, d.SbomDir(), d.Sbom
 	}

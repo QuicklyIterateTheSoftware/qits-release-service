@@ -1432,6 +1432,7 @@ artifacts:
       central: direct                 # resolve Maven Central directly, not through qits-mirror
       memory-mb: 6000
       timeout-seconds: 5400
+      rewrite-timestamp: false        # large images no service rolls out; default true
 ```
 
 | Key | What it does |
@@ -1444,10 +1445,30 @@ artifacts:
 | `sbom-target` | After the push, this stage is exported (a build that pushes nothing) into the directory of the artifact's `sbom:` path in the release worktree, and the publish step submits that file as the image's SBOM. Needs `sbom:`, a `.json` file in a directory of its own (`out/sbom.json`, not `sbom.json`). The file must be a CycloneDX JSON document; when it is not there, not readable or not CycloneDX, or the export fails, the document derived from the Dockerfile's `FROM` lines is submitted instead. The export is one of the image's builds, so `publish artifacts`, held until every build of the release's images is done (qits-3884), runs only once the file is there; a failed export is done too, and does not hold it. |
 | `central` | `direct` sets the build arg `QITS_MAVEN_CENTRAL_URL` empty, which keeps the runner from pointing it at the node's mirror of qits-mirror (for qits-mirror itself, which must not build through itself). The one value; it cannot go with an `args:` of the same name. |
 | `memory-mb`, `timeout-seconds` | The build's declared memory (at least what the plan's buildkit build steps declare, and 4000) and its limit (default 3600). Built in the request's container, it asks what it learned it needs, never more (qits-3958, README "Learned memory"). |
+| `rewrite-timestamp` | `true` or `false`; default `true`. By default the export sets every file time in the image's layers to 0, so the same inputs give the same digest and an unchanged image is not rolled out (qits-4730). `false` exports the layers with the times they have (qits-5243). See "Large images and `rewrite-timestamp`" below. |
 
 A key it does not know, a target or check that is not `[A-Za-z0-9._-]+`, a path that is absolute,
 not clean or inside `.git`, or any value it cannot use refuses `release.yml`: the fold's plan fails
 with the line and the reason, and no release is cut.
+
+**Large images and `rewrite-timestamp`** (qits-5243). BuildKit rewrites every layer above the base
+image at each export, also a layer that came from the cache and was rewritten before: it
+decompresses and compresses it again and gets the same bytes. For an image of several GB that takes
+minutes in every release. `rewrite-timestamp: false` leaves only that step out;
+`SOURCE_DATE_EPOCH=0` stays, so the config and the history keep their fixed times.
+
+- **Use it** for large images that no service rolls out, such as build and tool images. Leave it out
+  for a service's image: its binary is built anew each time, so it needs the rewrite for an equal
+  digest, and the rewrite costs it about a second.
+- **What it costs.** The digest then stays the same only while the layers come from the layer cache.
+  When the cache is lost, the layers are built again and copied files get new times, so the layers
+  get new digests once. The manifest's digest may also change once when the key is set or removed.
+- **Where it applies.** To the push build in the request's own container. A check and an SBOM export
+  make no image. The lease of the node's shared builder does not carry the key. The archetypes'
+  own `publish image` steps, whose scripts say `rewrite-timestamp=true`, never run for a declared
+  image: the platform builds it.
+- **Where it is refused.** A value that is not `true` or `false` (`no`, `"false"` or nothing), the
+  key outside `build:`, and a `build:` on an artifact that is not `docker`.
 
 **The layer cache.** Every push exports its layer cache inline (`--export-cache type=inline`:
 metadata in the image's config, no extra blobs) and imports one (`--import-cache
