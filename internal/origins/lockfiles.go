@@ -8,6 +8,21 @@
 // it cannot read, parse or understand is a refusal, as is a lockfile kind it
 // does not read (yarn, bun).
 //
+// The same walk holds a repository of the project qits to the rule of
+// qits-5177: it names no module or package that another project releases,
+// in any go.mod, go.work, go.sum, package.json, package-lock.json,
+// npm-shrinkwrap.json or pnpm-lock.yaml. A name says nothing of its project
+// (the nodes module has the platform's prefix and scope), so qits-release
+// reads which artifacts those are, from qits-maintenance and the githost's
+// repository rows, and tells the step (QITS_FOREIGN_PACKAGES); the step has
+// no token to ask. A Go module matches under either platform prefix, an npm
+// package by its name. Only a request of the project qits is told, so
+// another project may name qits modules. When qits-release could not read
+// them it says why instead (QITS_FOREIGN_PACKAGES_UNKNOWN) and the step
+// checks the origins alone: waiting would stop qits-maintenance releasing
+// its own fix. A go.mod or package.json that does not parse names nothing
+// a tool fetches, and is passed.
+//
 // It runs inside qits-release, as the plan's builtin "check-lockfile-origins"
 // (dsl.BuiltinLockfileOrigins), because the step images carry no YAML parser.
 // The runner gives it the worktree as an fs.FS.
@@ -53,9 +68,15 @@ type Problem struct {
 	Foreign []string
 	// Count is how many foreign addresses there are in all.
 	Count int
+	// Message, where it is set, is the whole refusal: a module or package
+	// of another project (qits-5177).
+	Message string
 }
 
 func (p Problem) String() string {
+	if p.Message != "" {
+		return p.Message
+	}
 	if p.Count == 0 {
 		return p.Path + ": " + p.Reason
 	}
@@ -76,8 +97,13 @@ type Error struct {
 
 func (e *Error) Error() string {
 	var b strings.Builder
+	origins := false
 	for _, p := range e.Problems {
 		b.WriteString("qits-release: " + p.String() + "\n")
+		origins = origins || p.Message == ""
+	}
+	if !origins {
+		return strings.TrimSuffix(b.String(), "\n")
 	}
 	only := " only"
 	if e.Sources != "" {
@@ -99,10 +125,40 @@ var modulePrefix = regexp.MustCompile(`^qits(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])
 // is qits.<the sources' domain>: a package-lock.json may then also name that
 // platform's registry (qits-4826), as npm fetches from this one all the same.
 // It returns nil, the number of lockfiles read, or an *Error naming every
-// problem.
+// problem. It checks no names: CheckWith does, when it is given them.
 func Check(fsys fs.FS, domain, goModulePrefix string) (int, error) {
+	counts, err := CheckWith(fsys, Options{Domain: domain, GoModulePrefix: goModulePrefix})
+	return counts.Lockfiles, err
+}
+
+// Options are what CheckWith checks a worktree against.
+type Options struct {
+	// Domain is the platform's domain (QITS_DOMAIN).
+	Domain string
+	// GoModulePrefix is QITS_GO_MODULE_PREFIX, "" for the domain's own.
+	GoModulePrefix string
+	// Foreign are the go and npm artifacts of other projects (qits-5177).
+	// Nil checks no names at all and reads no Go file; empty reads them
+	// and finds none.
+	Foreign []Package
+}
+
+// Counts are what CheckWith read.
+type Counts struct {
+	// Lockfiles are the lockfiles whose origins were checked.
+	Lockfiles int
+	// Manifests are the files whose names were checked against the
+	// foreign set (go.mod, go.work, go.sum, package.json and the
+	// lockfiles), 0 when there was none.
+	Manifests int
+}
+
+// CheckWith is Check with the options: with a foreign set it also refuses
+// every manifest or lockfile that names one of its modules or packages.
+func CheckWith(fsys fs.FS, o Options) (Counts, error) {
+	domain, goModulePrefix := o.Domain, o.GoModulePrefix
 	if strings.TrimSpace(domain) == "" {
-		return 0, errors.New("qits-release: no QITS_DOMAIN, so no lockfile origin can be checked")
+		return Counts{}, errors.New("qits-release: no QITS_DOMAIN, so no lockfile origin can be checked")
 	}
 	c := &checker{
 		fsys:     fsys,
@@ -110,16 +166,20 @@ func Check(fsys fs.FS, domain, goModulePrefix string) (int, error) {
 	}
 	if goModulePrefix != "" && goModulePrefix != "qits."+domain {
 		if !modulePrefix.MatchString(goModulePrefix) {
-			return 0, fmt.Errorf("qits-release: the module prefix %q names no domain, so no lockfile origin can be checked", goModulePrefix)
+			return Counts{}, fmt.Errorf("qits-release: the module prefix %q names no domain, so no lockfile origin can be checked", goModulePrefix)
 		}
 		c.sources = "https://registry." + goModulePrefix + "/"
 	}
+	if o.Foreign != nil {
+		c.names = newForeignNames(o.Foreign, domain, goModulePrefix)
+	}
 	c.walk(".", 0)
+	counts := Counts{Lockfiles: c.read, Manifests: c.manifests}
 	if len(c.problems) == 0 {
-		return c.read, nil
+		return counts, nil
 	}
 	sort.SliceStable(c.problems, func(i, j int) bool { return c.problems[i].Path < c.problems[j].Path })
-	return c.read, &Error{Problems: c.problems, Registry: c.registry, Sources: c.sources}
+	return counts, &Error{Problems: c.problems, Registry: c.registry, Sources: c.sources}
 }
 
 type checker struct {
@@ -128,6 +188,10 @@ type checker struct {
 	sources  string // the sources' registry, "" when it is this one
 	problems []Problem
 	read     int
+	// names are the foreign modules and packages, nil when none are
+	// checked; manifests counts the files read for them.
+	names     *foreignNames
+	manifests int
 }
 
 func (c *checker) refuse(p, reason string) {
@@ -172,6 +236,8 @@ func (c *checker) walk(dir string, links int) {
 			c.refuse(p, "a lockfile this check cannot read, so its origins are unchecked; use npm (package-lock.json) or pnpm (pnpm-lock.yaml)")
 		case contains(Read, name):
 			c.lockfile(p, name)
+		case c.names != nil && contains(Manifests, name):
+			c.manifest(p, name)
 		}
 	}
 }
@@ -195,6 +261,9 @@ func (c *checker) lockfile(p, name string) {
 	c.read++
 	if len(foreign) > 0 {
 		c.problems = append(c.problems, Problem{Path: p, Foreign: foreign[:min(5, len(foreign))], Count: len(foreign)})
+	}
+	if c.names != nil {
+		c.lockfileNames(p, name, data)
 	}
 }
 

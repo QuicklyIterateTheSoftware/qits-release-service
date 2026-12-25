@@ -125,6 +125,18 @@ const GoModulePrefixEnv = "QITS_GO_MODULE_PREFIX"
 // database decides it.
 const HadDeployedPactsEnv = "QITS_HAD_DEPLOYED_PACTS"
 
+// ForeignPackagesEnv tells `check lockfile origins` of a request of the
+// project qits the go and npm artifacts that repositories of other projects
+// release (qits-5177): a JSON array of {ecosystem, name, repository,
+// project}, "[]" when there are none (origins.EncodePackages). A file of
+// the worktree that names one fails the step.
+const ForeignPackagesEnv = "QITS_FOREIGN_PACKAGES"
+
+// ForeignPackagesUnknownEnv is set in its place when qits-release could not
+// read them: why, in a few words. The step says so and passes on the
+// origins alone, so a qits-maintenance that is down can still release.
+const ForeignPackagesUnknownEnv = "QITS_FOREIGN_PACKAGES_UNKNOWN"
+
 // EnvVar is one exported variable. Value is shell text inside double
 // quotes.
 type EnvVar struct {
@@ -148,6 +160,8 @@ var StepEnv = []string{
 	"QITS_CI_BRANCH",                                                   // the branch of the worktree: the source, or rel/<request>/fold
 	"QITS_CI_SHA",                                                      // the commit it is at
 	HadDeployedPactsEnv,                                                // build only: whether this platform once had a deployed consumer's pact for the repository
+	ForeignPackagesEnv,                                                 // check lockfile origins of a qits request only: the go and npm artifacts of other projects (qits-5177)
+	ForeignPackagesUnknownEnv,                                          // or, in its place, why they are not known
 	"QITS_VERSION",                                                     // publish only: the release version, also the tag
 	"QITS_APK_VERSION_CODE",                                            // publish only: the release's Android versionCode (apkversion.FromCalver)
 	AndroidKeystoreEnv + "_FILE", AndroidKeystorePasswordEnv + "_FILE", // sign apk only: the platform's keystore (base64) and password, as secret files (qits-4187)
