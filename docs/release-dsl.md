@@ -1588,6 +1588,11 @@ Every repository with a `FINALIZED` release when `V0057` ran counts as having ha
 fetch fails its own step and is never an empty list. java-service needs none of this: its tests also
 verify the pacts the `pom.xml` pins, or accept that there are none.
 
+A second line, `qits-release-deployed-pacts-set: <digest>`, says which pacts they are (qits-5294): the
+SHA-256 of their sorted paths. qits-release calls a red and then green `TestConsumerPacts` flaky only
+when both runs verified the same set (README, "Flaky tests"). A missing or malformed line fails
+nothing; the set is then not known.
+
 The step needs a tools image whose binary has the command. One without it fails the step: no release
 step downloads the qits CLI any more (qits-4717).
 

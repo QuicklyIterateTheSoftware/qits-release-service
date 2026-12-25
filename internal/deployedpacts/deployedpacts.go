@@ -48,6 +48,11 @@ const (
 	// download does not hide them; the script prints one for all it fetched,
 	// also 0, whatever release the command is of.
 	CountPrefix = "qits-release-deployed-pacts: "
+	// SetPrefix starts the line, after the step's nonce, that says which
+	// deployed pacts the step fetched (qits-5294): the SHA-256 of their sorted
+	// paths, <provider>/<consumer>/<pact version>/<file>. Only the script
+	// prints it, also for no pact at all.
+	SetPrefix = "qits-release-deployed-pacts-set: "
 )
 
 // ParseCount is the largest count of the CountPrefix lines in log, the step's
@@ -61,6 +66,23 @@ func ParseCount(log string) (n int, told bool) {
 		}
 	}
 	return n, told
+}
+
+var setRule = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// ParseSet is the digest of the last SetPrefix line in log, the step's own
+// lines; "" when there is none or it is no SHA-256: the set is not known.
+func ParseSet(log string) string {
+	set := ""
+	for _, line := range strings.Split(log, "\n") {
+		if rest, ok := strings.CutPrefix(line, SetPrefix); ok {
+			set = rest
+		}
+	}
+	if !setRule.MatchString(set) {
+		return ""
+	}
+	return set
 }
 
 const (

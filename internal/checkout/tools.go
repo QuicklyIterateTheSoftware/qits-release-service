@@ -84,11 +84,22 @@ func (s *Service) deployedPactsEnv(ctx context.Context, r store.ReleaseRequest, 
 
 // keepDeployedPacts records that this platform has a deployed consumer's pact
 // for r's repository, when the fetch of them says so in log, its whole log,
-// whatever it exited with. told says the fetch said how many there are. Only
-// its own lines count (tool.BoundLines): it runs before the repository's code
-// and in the preparer, where that never runs.
+// whatever it exited with, and on run which pacts it fetched (qits-5294).
+// told says the fetch said how many there are. Only its own lines count
+// (tool.BoundLines): it runs before the repository's code and in the preparer,
+// where that never runs.
 func (s *Service) keepDeployedPacts(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun, log string) (told bool, err error) {
-	n, told := deployedpacts.ParseCount(tool.BoundLines(log, text(run.Nonce)))
+	own := tool.BoundLines(log, text(run.Nonce))
+	// Written for every attempt: one that did not say which pacts it got
+	// leaves the set unknown, not an earlier attempt's.
+	var set *string
+	if d := deployedpacts.ParseSet(own); d != "" {
+		set = &d
+	}
+	if err := s.queries().SetStepDeployedPacts(ctx, store.SetStepDeployedPactsParams{ID: run.ID, DeployedPacts: set}); err != nil {
+		return false, err
+	}
+	n, told := deployedpacts.ParseCount(own)
 	if n == 0 {
 		return told, nil
 	}

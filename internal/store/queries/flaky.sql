@@ -1,6 +1,21 @@
 -- name: SetStepTestRetries :exec
 update release_step_run set test_retries = $2, failures = null where id = $1;
 
+-- name: SetStepDeployedPacts :exec
+-- The deployed pacts a fetch of them got, null when it did not say (qits-5294).
+update release_step_run set deployed_pacts = $2 where id = $1;
+
+-- name: DeployedPactsOfBuild :one
+-- The deployed pacts a build step verifies: those of the newest fetch before
+-- it in its worktree at its commit (qits-5294). A fetch a replan kept did not
+-- run and has no nonce: the one that ran counts, also when what it got is not
+-- known.
+select deployed_pacts from release_step_run
+where worktree_id = @worktree_id and sha = @sha and phase = @phase and step = @step and owner = @owner
+  and state = 'SUCCEEDED' and nonce is not null and id < @before
+order by id desc
+limit 1;
+
 -- name: AddTestPasses :exec
 -- The tests that passed at sha; one that passed before keeps its first pass.
 insert into release_test_pass (repo_id, name, first_sha, first_at)
@@ -12,8 +27,8 @@ on conflict (repo_id, name) do nothing;
 select name from release_test_pass where repo_id = @repo_id and first_at < @before order by name;
 
 -- name: AddTestFailure :exec
-insert into release_test_failure (project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, failed_at)
-values (@project_id, @project_slug, @repo_id, @repo_name, @request_id, @qualified_id, @step_run_id, @step, @attempt, @sha, @name, @lines, @failed_at)
+insert into release_test_failure (project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, failed_at, deployed_pacts)
+values (@project_id, @project_slug, @repo_id, @repo_name, @request_id, @qualified_id, @step_run_id, @step, @attempt, @sha, @name, @lines, @failed_at, sqlc.narg(deployed_pacts))
 on conflict (step_run_id, attempt, name) do nothing;
 
 -- name: ListTestFailuresOfRun :many

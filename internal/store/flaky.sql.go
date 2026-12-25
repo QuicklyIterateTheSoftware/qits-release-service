@@ -11,25 +11,26 @@ import (
 )
 
 const addTestFailure = `-- name: AddTestFailure :exec
-insert into release_test_failure (project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, failed_at)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+insert into release_test_failure (project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, failed_at, deployed_pacts)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 on conflict (step_run_id, attempt, name) do nothing
 `
 
 type AddTestFailureParams struct {
-	ProjectID   string
-	ProjectSlug *string
-	RepoID      string
-	RepoName    *string
-	RequestID   string
-	QualifiedID string
-	StepRunID   int64
-	Step        string
-	Attempt     int32
-	Sha         string
-	Name        string
-	Lines       []byte
-	FailedAt    time.Time
+	ProjectID     string
+	ProjectSlug   *string
+	RepoID        string
+	RepoName      *string
+	RequestID     string
+	QualifiedID   string
+	StepRunID     int64
+	Step          string
+	Attempt       int32
+	Sha           string
+	Name          string
+	Lines         []byte
+	FailedAt      time.Time
+	DeployedPacts *string
 }
 
 func (q *Queries) AddTestFailure(ctx context.Context, arg AddTestFailureParams) error {
@@ -47,6 +48,7 @@ func (q *Queries) AddTestFailure(ctx context.Context, arg AddTestFailureParams) 
 		arg.Name,
 		arg.Lines,
 		arg.FailedAt,
+		arg.DeployedPacts,
 	)
 	return err
 }
@@ -73,6 +75,41 @@ func (q *Queries) AddTestPasses(ctx context.Context, arg AddTestPassesParams) er
 		arg.Names,
 	)
 	return err
+}
+
+const deployedPactsOfBuild = `-- name: DeployedPactsOfBuild :one
+select deployed_pacts from release_step_run
+where worktree_id = $1 and sha = $2 and phase = $3 and step = $4 and owner = $5
+  and state = 'SUCCEEDED' and nonce is not null and id < $6
+order by id desc
+limit 1
+`
+
+type DeployedPactsOfBuildParams struct {
+	WorktreeID int64
+	Sha        string
+	Phase      string
+	Step       string
+	Owner      string
+	Before     int64
+}
+
+// The deployed pacts a build step verifies: those of the newest fetch before
+// it in its worktree at its commit (qits-5294). A fetch a replan kept did not
+// run and has no nonce: the one that ran counts, also when what it got is not
+// known.
+func (q *Queries) DeployedPactsOfBuild(ctx context.Context, arg DeployedPactsOfBuildParams) (*string, error) {
+	row := q.db.QueryRow(ctx, deployedPactsOfBuild,
+		arg.WorktreeID,
+		arg.Sha,
+		arg.Phase,
+		arg.Step,
+		arg.Owner,
+		arg.Before,
+	)
+	var deployed_pacts *string
+	err := row.Scan(&deployed_pacts)
+	return deployed_pacts, err
 }
 
 const getFlakyTicket = `-- name: GetFlakyTicket :one
@@ -154,7 +191,7 @@ func (q *Queries) ListFlakyTests(ctx context.Context, project string) ([]ListFla
 }
 
 const listOpenTestFailures = `-- name: ListOpenTestFailures :many
-select id, project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, failed_at, passed_at, flaky, reported_at from release_test_failure
+select id, project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, failed_at, passed_at, flaky, reported_at, deployed_pacts from release_test_failure
 where repo_id = $1 and sha = $2 and step = $3 and passed_at is null
 order by id
 `
@@ -193,6 +230,7 @@ func (q *Queries) ListOpenTestFailures(ctx context.Context, arg ListOpenTestFail
 			&i.PassedAt,
 			&i.Flaky,
 			&i.ReportedAt,
+			&i.DeployedPacts,
 		); err != nil {
 			return nil, err
 		}
@@ -205,7 +243,7 @@ func (q *Queries) ListOpenTestFailures(ctx context.Context, arg ListOpenTestFail
 }
 
 const listOwedFlakyFailures = `-- name: ListOwedFlakyFailures :many
-select id, project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, failed_at, passed_at, flaky, reported_at from release_test_failure where flaky and reported_at is null order by id limit 50
+select id, project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, failed_at, passed_at, flaky, reported_at, deployed_pacts from release_test_failure where flaky and reported_at is null order by id limit 50
 `
 
 // The flaky failures no ticket names yet, oldest first.
@@ -236,6 +274,7 @@ func (q *Queries) ListOwedFlakyFailures(ctx context.Context) ([]ReleaseTestFailu
 			&i.PassedAt,
 			&i.Flaky,
 			&i.ReportedAt,
+			&i.DeployedPacts,
 		); err != nil {
 			return nil, err
 		}
@@ -248,7 +287,7 @@ func (q *Queries) ListOwedFlakyFailures(ctx context.Context) ([]ReleaseTestFailu
 }
 
 const listTestFailuresOfRun = `-- name: ListTestFailuresOfRun :many
-select id, project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, failed_at, passed_at, flaky, reported_at from release_test_failure where step_run_id = $1 order by id
+select id, project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, failed_at, passed_at, flaky, reported_at, deployed_pacts from release_test_failure where step_run_id = $1 order by id
 `
 
 func (q *Queries) ListTestFailuresOfRun(ctx context.Context, stepRunID int64) ([]ReleaseTestFailure, error) {
@@ -278,6 +317,7 @@ func (q *Queries) ListTestFailuresOfRun(ctx context.Context, stepRunID int64) ([
 			&i.PassedAt,
 			&i.Flaky,
 			&i.ReportedAt,
+			&i.DeployedPacts,
 		); err != nil {
 			return nil, err
 		}
@@ -352,6 +392,21 @@ type SetFlakyReportedParams struct {
 
 func (q *Queries) SetFlakyReported(ctx context.Context, arg SetFlakyReportedParams) error {
 	_, err := q.db.Exec(ctx, setFlakyReported, arg.ReportedAt, arg.ID)
+	return err
+}
+
+const setStepDeployedPacts = `-- name: SetStepDeployedPacts :exec
+update release_step_run set deployed_pacts = $2 where id = $1
+`
+
+type SetStepDeployedPactsParams struct {
+	ID            int64
+	DeployedPacts *string
+}
+
+// The deployed pacts a fetch of them got, null when it did not say (qits-5294).
+func (q *Queries) SetStepDeployedPacts(ctx context.Context, arg SetStepDeployedPactsParams) error {
+	_, err := q.db.Exec(ctx, setStepDeployedPacts, arg.ID, arg.DeployedPacts)
 	return err
 }
 

@@ -387,3 +387,27 @@ func TestTheListedPactsAreCounted(t *testing.T) {
 		t.Fatalf("%d %v", n, told)
 	}
 }
+
+// qits-5294: the last line counts, and only a whole SHA-256 is a set.
+func TestTheSetOfPactsIsParsed(t *testing.T) {
+	a, b := strings.Repeat("a", 64), strings.Repeat("0", 64)
+	for log, want := range map[string]string{
+		"":                                   "",
+		CountPrefix + "2":                    "",
+		SetPrefix + a:                        a,
+		SetPrefix + a + "\n" + SetPrefix + b: b,
+		SetPrefix + a + "\n" + SetPrefix:     "",
+		SetPrefix + a[1:]:                    "",
+		SetPrefix + a + "a":                  "",
+		SetPrefix + a + " ":                  "",
+		SetPrefix + strings.Repeat("A", 64):  "",
+		"x " + SetPrefix + a:                 "",
+	} {
+		if got := ParseSet(log); got != want {
+			t.Errorf("%q: %q", log, got)
+		}
+	}
+	if n, told := ParseCount(SetPrefix + a); n != 0 || told {
+		t.Fatalf("a set is no count: %d", n)
+	}
+}

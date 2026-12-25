@@ -404,6 +404,12 @@ roles.
   - **A test is flaky when it was green, red, green**: it passed before, failed, and passed again on
     the commit it failed at. Red then green alone is not enough, since a new test does that too. A
     failure that a new commit fixes is never flaky.
+  - **A pact test needs the same deployed pacts too** (qits-5294). `TestConsumerPacts` and its
+    subtests verify what `fetch deployed pacts` reads anew in every QA run, so a later run of the same
+    commit may pass only because a consumer's old version is gone. The fetch prints a digest of the
+    pacts it got, and a failure keeps the digest of its run. When the two runs' digests differ, or one
+    is not known, the test is not called flaky, and the step's detail says why. Attempts of one step
+    run always verify the same pacts. Every other test keeps the rule above.
   - Each flaky test gets one BUG ticket in qits-projects, filed within a minute and tried again until
     it is filed; the release never waits for it. A later failure is a comment on that ticket, or a
     new ticket that names the old one once the old one is DONE or DROPPED.

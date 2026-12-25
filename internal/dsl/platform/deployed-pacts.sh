@@ -60,6 +60,10 @@ HOME=$work QITS_DEPLOYED_PACTS_PROVIDERS=$providers QITS_DEPLOYED_PACTS_OUT=$wor
 # (qits-4846, deployedpacts.CountPrefix): before anything below may refuse the pacts.
 count=$(find "$work/out" -type f | wc -l)
 echo "${QITS_STEP_NONCE:-} qits-release-deployed-pacts: $count"
+# And which pacts they are, as one digest of their paths (qits-5294, deployedpacts.SetPrefix): the
+# names are not checked yet, so they are not printed. A digest that cannot be made fails nothing.
+set_digest=$(cd "$work/out" && find . -type f | LC_ALL=C sort | sha256sum | cut -c1-64) || set_digest=
+echo "${QITS_STEP_NONCE:-} qits-release-deployed-pacts-set: $set_digest"
 qits_drop_token
 
 # --- 2. Without the token: check what was written, then copy it to the volume. ---

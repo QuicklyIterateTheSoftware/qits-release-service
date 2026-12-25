@@ -8,11 +8,13 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/deployedpacts"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/projects"
 	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
 )
 
 func failedLog(tests ...string) string {
@@ -245,4 +247,222 @@ func TestAGreenBuildMakesItsTestsKnown(t *testing.T) {
 	if err != nil || strings.Join(got, ",") != "x/internal/server.TestA,x/internal/server.TestB" {
 		t.Fatal(got, err)
 	}
+}
+
+// provider is a go-service whose build verifies the deployed pacts (qits-5294).
+type provider struct {
+	*fixture
+	r   store.ReleaseRequest
+	sha string
+}
+
+const (
+	providerBuild = "build and test"
+	pactTest      = "TestConsumerPacts/qits-x/qits-landing-app/refuse"
+)
+
+// The sets two fetches may print.
+var (
+	oldPacts = pactSet("a")
+	newPacts = pactSet("b")
+)
+
+func pactSet(c string) string {
+	return noPacts + deployedpacts.SetPrefix + strings.Repeat(c, 64) + "\n"
+}
+
+// newProvider folds a request of a provider whose tests all passed before.
+func newProvider(t *testing.T, tests ...string) *provider {
+	f := newFixture(t)
+	f.repo.Commit("main", ".config/qits/release.yml", "archetype: go-service\nartifacts: []\n")
+	f.repo.Commit("main", ".config/qits/release-steps.yml", "memory: {}\n")
+	r, sha := f.folded()
+	f.knownTests(r, tests...)
+	return &provider{fixture: f, r: r, sha: sha}
+}
+
+// reach passes every step of the fold's newest move until name holds a lease.
+func (p *provider) reach(name string) {
+	p.t.Helper()
+	for range 40 {
+		p.pass()
+		w := p.worktree(p.r.ID, apigen.ReleaseWorktreeKindFold.String())
+		for _, s := range p.steps(p.r.ID) {
+			if s.WorktreeID != w.ID || s.Generation != w.Generation || s.LeaseID == nil || s.FinishedAt != nil {
+				continue
+			}
+			if s.Step == name {
+				return
+			}
+			p.sys.set(*s.LeaseID, system.Exited, code(0), false)
+		}
+	}
+	p.t.Fatalf("%s never started:%s", name, p.describe())
+}
+
+// fetched runs the fold up to its build, its fetch having printed log.
+func (p *provider) fetched(log string) {
+	p.t.Helper()
+	p.reach(dsl.DeployedPactsStep)
+	p.fetchedPacts(p.r.ID, log, 0)
+	p.reach(providerBuild)
+}
+
+// fails ends the build's current attempt with test failed.
+func (p *provider) fails(test string) {
+	p.t.Helper()
+	fold := apigen.ReleaseWorktreeKindFold.String()
+	lease := p.leaseOf(p.step(p.r.ID, fold, providerBuild))
+	p.sys.mu.Lock()
+	p.sys.logs[lease] = failedLog(test)
+	p.sys.mu.Unlock()
+	p.exit(p.r.ID, fold, providerBuild, 1, false)
+	p.pass()
+}
+
+// rejected is a run whose build failed twice on test.
+func (p *provider) rejected(test string) {
+	p.t.Helper()
+	p.fails(test)
+	p.fails(test)
+	if v := p.verdictOf(p.r.ID, p.sha); v.State != requests.VerdictRed {
+		p.t.Fatalf("%+v", v)
+	}
+}
+
+func (p *provider) rerun() {
+	p.t.Helper()
+	if err := p.s.Rerun(p.ctx, p.r.ID); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// passes lets the build pass, and wants tickets filed, as many tests in the
+// flaky list, and says in the step's detail.
+func (p *provider) passes(tickets int, says string) {
+	p.t.Helper()
+	fold := apigen.ReleaseWorktreeKindFold.String()
+	p.exit(p.r.ID, fold, providerBuild, 0, false)
+	b := &board{status: "IMPLEMENTING"} // a filed ticket stays open
+	p.s.Tickets = b
+	if err := p.s.FlakyPass(p.ctx); err != nil {
+		p.t.Fatal(err)
+	}
+	s := p.step(p.r.ID, fold, providerBuild)
+	if s.State.String() != apigen.ReleaseStepStateSucceeded.String() || !strings.Contains(detail(s.Detail), says) {
+		p.t.Errorf("%s, want %q: %s", s.State, says, detail(s.Detail))
+	}
+	if got := p.flaky(); len(b.filed) != tickets || len(got) != tickets {
+		p.t.Errorf("%d tickets and %d flaky tests, want %d", len(b.filed), len(got), tickets)
+	}
+	if open, err := p.q.ListOpenTestFailures(p.ctx, store.ListOpenTestFailuresParams{RepoID: p.r.RepoID, Sha: p.sha, Step: providerBuild}); err != nil || len(open) != 0 {
+		p.t.Errorf("failures no pass answered: %+v %v", open, err)
+	}
+}
+
+// A pact test that was red and is green at one commit after the deployed pacts
+// changed is not flaky: both runs were right (qits-5294, qdegs-rr-119).
+func TestAPactTestThatPassesWithOtherPactsIsNotFlaky(t *testing.T) {
+	p := newProvider(t, pactTest)
+	p.fetched(oldPacts)
+	p.rejected(pactTest)
+	p.rerun()
+	p.fetched(newPacts)
+	p.passes(0, pactTest+" (it verified other deployed pacts when it failed, so it is not called flaky)")
+}
+
+func TestAPactTestThatPassesWithTheSamePactsIsFlaky(t *testing.T) {
+	p := newProvider(t, pactTest)
+	p.fetched(oldPacts)
+	p.rejected(pactTest)
+	p.rerun()
+	p.fetched(oldPacts)
+	p.passes(1, pactTest+" (flaky)")
+}
+
+// The attempts of one step run read the same fetched pacts, known or not.
+func TestAPactTestThatPassesInTheSameRunIsFlaky(t *testing.T) {
+	for name, log := range map[string]string{"known pacts": oldPacts, "unknown pacts": noPacts} {
+		t.Run(name, func(t *testing.T) {
+			p := newProvider(t, pactTest)
+			p.fetched(log)
+			p.fails(pactTest)
+			p.passes(1, pactTest+" (flaky)")
+		})
+	}
+}
+
+// Every other test keeps its rule, whatever the pacts did.
+func TestAnotherTestThatPassesWithOtherPactsIsFlaky(t *testing.T) {
+	p := newProvider(t, "TestA")
+	p.fetched(oldPacts)
+	p.rejected("TestA")
+	p.rerun()
+	p.fetched(newPacts)
+	p.passes(1, "TestA (flaky)")
+}
+
+// A fetch that does not say which pacts it got passes, and never runs again
+// for it. Its set is unknown, not the one of the fetch before it.
+func TestAPactTestWhosePactsAreNotKnownIsNotFlaky(t *testing.T) {
+	forged := deployedpacts.SetPrefix + strings.Repeat("a", 64) + "\n"
+	for name, logs := range map[string]struct{ red, green string }{
+		"the red run's":     {noPacts, oldPacts},
+		"the green run's":   {oldPacts, noPacts},
+		"neither":           {noPacts, noPacts},
+		"a malformed line":  {oldPacts, noPacts + deployedpacts.SetPrefix + "\n"},
+		"not its own lines": {oldPacts, noPacts + "x " + forged},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProvider(t, pactTest)
+			p.fetched(logs.red)
+			p.rejected(pactTest)
+			p.rerun()
+			p.fetched(logs.green)
+			if s := p.step(p.r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.DeployedPactsStep); s.Attempt != 1 {
+				t.Errorf("the fetch ran %d times", s.Attempt)
+			}
+			p.passes(0, pactTest+" (it is not known whether both runs verified the same deployed pacts")
+		})
+	}
+}
+
+// A replan keeps the fetch without running it: the build still verifies what
+// the fetch that ran got.
+func TestAKeptFetchGivesTheBuildItsPacts(t *testing.T) {
+	for name, c := range map[string]struct {
+		green   string
+		tickets int
+		says    string
+	}{
+		"the same pacts": {oldPacts, 1, "(flaky)"},
+		"other pacts":    {newPacts, 0, "it verified other deployed pacts"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProvider(t, pactTest)
+			fold := apigen.ReleaseWorktreeKindFold.String()
+			p.reach(dsl.DeployedPactsStep)
+			// An older version of this service planned the build otherwise.
+			p.sqlExec("update release_step_run set digest = 'older' where id = $1", p.step(p.r.ID, fold, providerBuild).ID)
+			p.fetchedPacts(p.r.ID, oldPacts, 0)
+			p.reach(providerBuild)
+			if s := p.stepOfGen(p.r.ID, fold, dsl.DeployedPactsStep, 2); !strings.Contains(detail(s.Detail), "Kept:") {
+				t.Fatalf("the fetch was not kept: %+v %s", s, detail(s.Detail))
+			}
+			p.rejected(pactTest)
+			p.rerun()
+			p.fetched(c.green)
+			p.passes(c.tickets, c.says)
+		})
+	}
+}
+
+// A pact test that never passed before is told as any new test.
+func TestANewPactTestIsNotCalledFlaky(t *testing.T) {
+	p := newProvider(t)
+	p.fetched(oldPacts)
+	p.rejected(pactTest)
+	p.rerun()
+	p.fetched(newPacts)
+	p.passes(0, pactTest+" (it never passed before")
 }
