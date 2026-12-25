@@ -23,6 +23,7 @@ import (
 
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-release-service/internal/config"
+	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 )
 
@@ -176,6 +177,15 @@ func TestDirectIngressAdmitsEveryCaller(t *testing.T) {
 			"/release/q/health/ready", "/release/q/health/started"} {
 			if r := send(t, "GET", base+p, nil); r.code != http.StatusOK {
 				t.Fatalf("%s anonymous %s: %d %s", base, p, r.code, r.body)
+			}
+		}
+
+		// A build's report step has no token: the door itself refuses a
+		// nonce of no running one, and so says that the gate let it through.
+		for _, nonce := range []string{"", "x", strings.Repeat("0", 32)} {
+			r := send(t, "PUT", base+reports.Path, map[string]string{reports.NonceHeader: nonce, "body": "{}"})
+			if r.code != http.StatusForbidden || !strings.Contains(r.body, "Only the running report step") {
+				t.Fatalf("%s step report: %d %s", base, r.code, r.body)
 			}
 		}
 

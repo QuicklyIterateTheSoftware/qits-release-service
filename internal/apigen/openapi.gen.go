@@ -5,6 +5,7 @@ package apigen
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"time"
 
 	"qits.wohlben.eu/qits-integrations-golib/apicall"
@@ -61,6 +62,125 @@ type ReleaseThreadCommentDto struct {
 	EditedAt      *string `json:"editedAt"`
 	Revision      int64   `json:"revision"`
 	Read          bool    `json:"read"`
+}
+
+// StepReport is the document's schema.
+type StepReport struct {
+	Tests                []StepReportTest     `json:"tests"`
+	Coverage             *StepReportCoverage  `json:"coverage,omitempty"`
+	Contracts            *StepReportContracts `json:"contracts,omitempty"`
+	GoldenMasterCoverage *StepReportUncovered `json:"goldenMasterCoverage,omitempty"`
+	// The report files skipped because they did not parse.
+	Warnings int64 `json:"warnings"`
+}
+
+// StepReportTest is the document's schema.
+type StepReportTest struct {
+	// The test's class, else the suite around it.
+	Suite string `json:"suite"`
+	Name  string `json:"name"`
+	// The test's source file; empty when the JUnit file does not name it.
+	File       string               `json:"file"`
+	Status     StepReportTestStatus `json:"status"`
+	DurationMs int64                `json:"durationMs"`
+	// Why it failed or was skipped, at most 16 KiB.
+	Message string `json:"message"`
+	// The stack trace, at most 16 KiB.
+	Stack string `json:"stack"`
+	// What the test wrote, at most 64 KiB.
+	Output string `json:"output"`
+}
+
+// StepReportTestStatus is the document's schema.
+type StepReportTestStatus struct{ isStepReportTestStatus string }
+
+// The values of StepReportTestStatus. There are no others: the zero StepReportTestStatus is no value, and is not written.
+var (
+	StepReportTestStatusPassed  = StepReportTestStatus{"passed"}
+	StepReportTestStatusFailed  = StepReportTestStatus{"failed"}
+	StepReportTestStatusError   = StepReportTestStatus{"error"}
+	StepReportTestStatusSkipped = StepReportTestStatus{"skipped"}
+)
+
+// ParseStepReportTestStatus is the StepReportTestStatus that s names, or an *apicall.EnumError.
+func ParseStepReportTestStatus(s string) (StepReportTestStatus, error) {
+	switch s {
+	case "passed":
+		return StepReportTestStatusPassed, nil
+	case "failed":
+		return StepReportTestStatusFailed, nil
+	case "error":
+		return StepReportTestStatusError, nil
+	case "skipped":
+		return StepReportTestStatusSkipped, nil
+	}
+	return StepReportTestStatus{}, &apicall.EnumError{Enum: "StepReportTestStatus", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero StepReportTestStatus.
+func (e StepReportTestStatus) String() string { return e.isStepReportTestStatus }
+
+// IsZero reports whether e is no value.
+func (e StepReportTestStatus) IsZero() bool { return e == StepReportTestStatus{} }
+
+// MarshalText refuses the zero StepReportTestStatus.
+func (e StepReportTestStatus) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "StepReportTestStatus"}
+	}
+	return []byte(e.isStepReportTestStatus), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *StepReportTestStatus) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseStepReportTestStatus(string(text))
+	return err
+}
+
+// StepReportCoverage is the document's schema.
+type StepReportCoverage struct {
+	// The inputs found and not measured.
+	Unmeasured []string                `json:"unmeasured"`
+	Files      []StepReportCoveredFile `json:"files"`
+}
+
+// StepReportCoveredFile is the document's schema.
+type StepReportCoveredFile struct {
+	// The file in the repository; the profile's own name when it is not one there.
+	Path    string `json:"path"`
+	Lines   int64  `json:"lines"`
+	Covered int64  `json:"covered"`
+	// The measured lines no test ran, as pairs [first, last].
+	Uncovered [][]int64 `json:"uncovered"`
+}
+
+// StepReportContracts is the document's schema.
+type StepReportContracts struct {
+	GoldenMasters bool                     `json:"goldenMasters"`
+	Pacts         []StepReportPact         `json:"pacts"`
+	Verifications []StepReportVerification `json:"verifications"`
+}
+
+// StepReportPact is the document's schema.
+type StepReportPact struct {
+	File     string `json:"file"`
+	Consumer string `json:"consumer"`
+	Provider string `json:"provider"`
+}
+
+// StepReportVerification is the document's schema.
+type StepReportVerification struct {
+	File      string   `json:"file"`
+	Provider  string   `json:"provider"`
+	Consumers []string `json:"consumers"`
+}
+
+// StepReportUncovered is the document's schema.
+type StepReportUncovered struct {
+	// The operations with no golden master.
+	Operations int64 `json:"operations"`
+	// The names of the first of them.
+	First []string `json:"first"`
 }
 
 // StartReleaseThreadAnchor is the document's schema.
@@ -6454,6 +6574,9 @@ func ExportSigningKey503(body APIError) ExportSigningKeyAnswer {
 	return ExportSigningKeyAnswer{apicall.JSON(503, body)}
 }
 
+// OpPutStepReport is the operation putStepReport.
+var OpPutStepReport = apicall.Operation{ID: "putStepReport", Pattern: "PUT /release/api/step-report"}
+
 // BranchDeliveriesControllerEndpoints are the operations of the tag Branch Deliveries Controller.
 type BranchDeliveriesControllerEndpoints interface {
 	// GetBranchDeliveries answers GET /release/api/branch-deliveries.
@@ -6868,4 +6991,18 @@ func RegisterSigningKeys(mux apicall.Mux, h SigningKeysEndpoints, gate apicall.G
 		a, err := h.ExportSigningKey(ctx, ExportSigningKeyCall{c})
 		return a.isExportSigningKeyAnswer, err
 	}, options...)))
+}
+
+// StepReportsEndpoints are the operations of the tag Step Reports.
+type StepReportsEndpoints interface {
+	// PutStepReport answers PUT /release/api/step-report.
+	// Store the full report of a build
+	// It is raw: The body may be compressed, and is read as a stream within limits of its own.
+	PutStepReport(w http.ResponseWriter, r *http.Request)
+}
+
+// RegisterStepReports registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterStepReports(mux apicall.Mux, h StepReportsEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpPutStepReport.Pattern, gate(OpPutStepReport, http.HandlerFunc(h.PutStepReport)))
 }

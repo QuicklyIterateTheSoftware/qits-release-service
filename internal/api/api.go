@@ -71,7 +71,7 @@ var (
 	keyAdmins = []string{Admin}
 )
 
-// Routes are the operations of docs/openapi.yml.
+// Routes are the operations of docs/openapi.yml, all but putStepReport.
 var Routes = []Route{
 	// ReleaseRequestController: /repositories/{repoId}/release-requests.
 	op(apigen.OpCreateReleaseRequest, callers...),
@@ -184,6 +184,8 @@ func Register(mux app.Mux, guard app.Guard, a API) {
 	apigen.RegisterBranchDeliveriesController(mux, a, gate, failed, wire)
 	apigen.RegisterReleasePreparers(mux, a, gate, failed, wire)
 	apigen.RegisterSigningKeys(mux, a, gate, failed, wire)
+	// It has no roles and is not in Routes: its caller has no token.
+	apigen.RegisterStepReports(mux, a, apicall.Open, failed, wire)
 }
 
 // named puts the ids in the place of the names in the path, so that every

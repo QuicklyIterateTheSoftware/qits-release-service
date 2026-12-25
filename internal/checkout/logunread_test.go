@@ -160,7 +160,8 @@ func TestAnExitedReportStepWhoseLogNeverComesSucceeds(t *testing.T) {
 	c.add(11 * time.Minute)
 	f.pass()
 	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.ReportsStep)
-	if s.State.String() != apigen.ReleaseStepStateSucceeded.String() || !strings.HasPrefix(detail(s.Detail), checkout.LogUnreadNote) {
+	if s.State.String() != apigen.ReleaseStepStateSucceeded.String() || !strings.HasPrefix(detail(s.Detail), checkout.LogUnreadNote) ||
+		!strings.HasSuffix(detail(s.Detail), "; no report stored: its log is unread") {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {

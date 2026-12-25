@@ -11,6 +11,7 @@ import (
 
 	"qits.wohlben.eu/qits-integrations-golib/apicall"
 	"qits.wohlben.eu/qits-release-service/internal/api"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 )
 
@@ -49,6 +50,8 @@ func TestRoutesAreTheOperations(t *testing.T) {
 			t.Errorf("%s: outside %s", r.Pattern(), api.Prefix)
 		}
 	}
+	// The one operation without roles: its caller has a step's nonce only.
+	routes = append(routes, apigen.OpPutStepReport.Pattern)
 	slices.Sort(routes)
 	slices.Sort(rec.patterns)
 	if !slices.Equal(routes, rec.patterns) {

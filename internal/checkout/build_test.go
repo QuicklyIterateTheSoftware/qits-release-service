@@ -783,69 +783,6 @@ func TestThePactParityCheckIsToldItsCounterpart(t *testing.T) {
 	}
 }
 
-// sender is a Reports that fails, or records what it was given.
-type sender struct {
-	err  error
-	sent []reports.Summary
-}
-
-func (s *sender) Send(_ context.Context, _, _ string, sum reports.Summary) (string, error) {
-	s.sent = append(s.sent, sum)
-	return "sent", s.err
-}
-
-// The report step collects in a step with no token; this service sends
-// what it printed, or records why nothing was sent. A step
-// that printed no summary failed.
-func TestTheReportStep(t *testing.T) {
-	f := newFixture(t)
-	r, sha := f.building()
-	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 0, false)
-	l := f.started(r.ID, dsl.ReportsStep)
-	if _, ok := l.Env["QITS_TOKEN"]; ok || l.MemoryMB != 0 || !strings.HasSuffix(l.Image, "/qits/build-images/release-tools:test") ||
-		!strings.Contains(l.Env["QITS_RELEASE_STEP"], "exec qits-release-service collect-reports") {
-		t.Fatalf("%+v", l)
-	}
-	f.reported(r.ID, reportLog)
-	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.ReportsStep)
-	if s.State.String() != apigen.ReleaseStepStateSucceeded.String() || detail(s.Detail) != "test-results: collected (1 tests, 0 failed, 0 skipped); not sent: no service takes reports from qits-release yet" {
-		t.Fatalf("%+v %s", s, detail(s.Detail))
-	}
-	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {
-		t.Fatalf("%+v", v)
-	}
-
-	f = newFixture(t)
-	out := &sender{err: errors.New("qits-ci answered 503")}
-	f.s.Reports = out
-	r, _ = f.building()
-	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 0, false)
-	f.reported(r.ID, "warming up\n"+reportLog)
-	if d := detail(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.ReportsStep).Detail); len(out.sent) != 1 || out.sent[0].TestResults.Tests != 1 ||
-		!strings.HasSuffix(d, "; not sent: qits-ci answered 503") {
-		t.Fatalf("%v %q", out.sent, d)
-	}
-
-	f = newFixture(t)
-	r, sha = f.building()
-	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 0, false)
-	f.reported(r.ID, "test-results: collected\n")
-	s = f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.ReportsStep)
-	if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "printed no report summary") {
-		t.Fatalf("%+v", s)
-	}
-	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed {
-		t.Fatalf("%+v", v)
-	}
-}
-
-func TestUnsentReports(t *testing.T) {
-	const want = "not sent: no service takes reports from qits-release yet"
-	if got, err := (checkout.UnsentReports{}).Send(context.Background(), "r", "s", reports.Summary{}); got != want || err != nil {
-		t.Fatalf("%q %v", got, err)
-	}
-}
-
 // A pact provider's fold fetches the deployed pacts in its dependencies
 // phase, with a token of the step's own that is deleted when the lease
 // ends; a source worktree does not fetch them and mints no token for it.

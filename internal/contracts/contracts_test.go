@@ -874,6 +874,10 @@ func TestEveryCallHasAPact(t *testing.T) {
 		// client is Maven, with no golden masters. internal/mavenpoms' own
 		// tests pin the paths, the order, the 404 and the retry.
 		"internal/mavenpoms.Client.read": "the Maven repository layout is a wire protocol with no golden masters",
+		// The report step uploads to this service itself (qits-5225); the
+		// golden master of putStepReport is the contract, and the round trip
+		// is internal/api's TestAReportGoesFromTheStepToTheStore.
+		"internal/reports.put": "the tool half of this binary calls this service itself",
 	}})
 }
 

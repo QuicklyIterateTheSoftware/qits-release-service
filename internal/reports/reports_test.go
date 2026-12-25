@@ -151,10 +151,10 @@ func TestTooLargeAndUnreadable(t *testing.T) {
 	}
 	none := &source{fsys: fstest.MapFS{}, left: maxTotal}
 	for name, read := range map[string]func() error{
-		"junit":     func() error { _, err := readJUnit(none, "x"); return err },
+		"junit":     func() error { _, err := readJUnit(none, "x", nil); return err },
 		"go cover":  func() error { return readGoCover(none, "x", &lineSet{}) },
 		"istanbul":  func() error { return readIstanbul(none, "x", &lineSet{}) },
-		"json":      func() error { return readJSON(none, "x") },
+		"json":      func() error { return readJSON(none, "x", nil) },
 		"uncovered": func() error { _, err := readUncovered(none, "x", nil); return err },
 	} {
 		if read() == nil {

@@ -281,6 +281,51 @@ type ReleaseRelease struct {
 	Redeploy      bool
 }
 
+type ReleaseReport struct {
+	RequestID  string
+	StepRunID  int64
+	Sha        string
+	StoredAt   time.Time
+	Tests      int32
+	Failed     int32
+	Skipped    int32
+	DurationMs int64
+	Lines      *int64
+	Covered    *int64
+	Payload    []byte
+	Bytes      int64
+	PrunedAt   *time.Time
+}
+
+type ReleaseReportTest struct {
+	RequestID  string
+	Position   int32
+	Suite      string
+	Name       string
+	File       string
+	Status     string
+	DurationMs int64
+	Message    string
+	Stack      string
+	Output     string
+}
+
+type ReleaseReportTotal struct {
+	RepoID      string
+	Basis       string
+	QualifiedID string
+	Sha         string
+	Version     *string
+	At          time.Time
+	Tests       int32
+	Failed      int32
+	Skipped     int32
+	DurationMs  int64
+	Lines       *int64
+	Covered     *int64
+	Suites      []byte
+}
+
 type ReleaseRequest struct {
 	ID                  string
 	RepoID              string

@@ -158,9 +158,6 @@ type Service struct {
 	// AutomationSteps, when set, answers a kind's steps in place of the
 	// catalogue's (a test's kinds).
 	AutomationSteps func(kind string) ([]dsl.PlanStep, bool)
-	// Reports sends what `submit reports` collected; nil is UnsentReports
-	// in the shadow run.
-	Reports Reports
 	// ToolsImage is the image, under qits/build-images/, that carries this
 	// service's binary for the checks and the report collection that run
 	// in a step (QITS_RELEASE_TOOLS_IMAGE). Without it the check cannot run, and a
@@ -229,8 +226,10 @@ type Service struct {
 	mu sync.Mutex
 	// logsPruned is when the kept logs of image builds were last pruned.
 	logsPruned time.Time
-	pipe       *pipeline
-	plans      map[string]cachedPlan
+	// reportsPruned is when the stored reports were (keepReports).
+	reportsPruned time.Time
+	pipe          *pipeline
+	plans         map[string]cachedPlan
 	// manifests are the bound manifests of release commits (manifest).
 	manifests map[string]cachedManifest
 	// pins are the digests of a request's step images, by request id and
@@ -313,7 +312,7 @@ func (s *Service) Pass(ctx context.Context) error {
 	if s.pipe != nil {
 		phases = append(phases, s.pipe.tryPendingImages)
 	}
-	phases = append(phases, s.volumesAnew, s.volumesMove, s.sweep, s.verdicts, s.revoke, s.pruneImageLogs)
+	phases = append(phases, s.volumesAnew, s.volumesMove, s.sweep, s.verdicts, s.revoke, s.pruneImageLogs, s.keepReports)
 	if s.pipe != nil {
 		phases = append(phases, s.pipe.barriers, s.pipe.syncPreparer)
 	}

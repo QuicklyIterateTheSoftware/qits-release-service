@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -124,7 +126,7 @@ func TestJUnitIsReadAsAStream(t *testing.T) {
 <testsuite><testcase classname="c" name="deep"><error/><skipped/></testcase></testsuite>
 <testcase name="inner"><system-out><![CDATA[<failure/>` + strings.Repeat("<x ", 3<<20) + `]]></system-out><rerun><failure/></rerun></testcase>
 <testcase name="skipped"><skipped/></testcase></testsuite></testsuites>trailing`)}, left: maxTotal}
-	got, err := readJUnit(src, "x")
+	got, err := readJUnit(src, "x", nil)
 	if err != nil || got.Tests != 4 || got.Failed != 1 || got.Skipped != 1 || strings.Join(got.FailedTests, ",") != "c.deep" {
 		t.Fatalf("%+v %v", got, err)
 	}
@@ -207,8 +209,8 @@ func TestNoReportFileBlocks(t *testing.T) {
 		s := Collect(tool.FS(root), func(string) {})
 		// As when the pipe took a file's place after the walk saw it.
 		src := &source{fsys: tool.FS(root), left: maxTotal}
-		_, pipe := readJUnit(src, ".qits-reports/go-pipe.xml")
-		_, link := readJUnit(src, ".qits-reports/go-link.xml")
+		_, pipe := readJUnit(src, ".qits-reports/go-pipe.xml", nil)
+		_, link := readJUnit(src, ".qits-reports/go-link.xml", nil)
 		done <- fmt.Sprintf("%s|%v|%v", s.Text(), pipe, link != nil)
 	}()
 	select {
@@ -228,7 +230,8 @@ const memoryDir = "REPORTS_MEMORY_DIR"
 func TestMain(m *testing.M) {
 	if dir := os.Getenv(memoryDir); dir != "" {
 		os.Exit(Main(func(k string) string {
-			return map[string]string{"QITS_WORKTREE": dir, "QITS_CI_SHA": strings.Repeat("a", 40)}[k]
+			return map[string]string{"QITS_WORKTREE": dir, "QITS_CI_SHA": strings.Repeat("a", 40),
+				tool.EnvNonce: strings.Repeat("0", 32), EnvUpload: os.Getenv(EnvUpload)}[k]
 		}, os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())
@@ -249,6 +252,13 @@ func TestTheLargestInputFitsTheStep(t *testing.T) {
 		}
 		fmt.Fprint(w, tail)
 	}
+	taken := make(chan int64, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, _ := io.Copy(io.Discard, r.Body)
+		taken <- n
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
 	attrs := "<testcase " + strings.Repeat(`a="" `, (maxTag-100)/5) + "/>"
 	for name, files := range map[string]map[string]func(w io.Writer){
 		"lines": {".qits-reports/go-cover.out": func(w io.Writer) {
@@ -267,6 +277,19 @@ func TestTheLargestInputFitsTheStep(t *testing.T) {
 			},
 			".qits-reports/go-b.xml": func(w io.Writer) {
 				fill(w, "<testsuite>", "</testsuite>", maxFile, func(int) string { return attrs })
+			},
+		},
+		// Far more output than a report holds, of a failed and a passed test
+		// each, beside one test's 60 MB.
+		"tests with output": {
+			".qits-reports/vitest-a.xml": func(w io.Writer) {
+				out := strings.Repeat("a line of output\n", 1000)
+				fill(w, "<testsuite>", "</testsuite>", maxFile, func(i int) string {
+					return fmt.Sprintf(`<testcase name="t%d"><failure>%s</failure><system-out>%[2]s</system-out></testcase><testcase name="p%[1]d"><system-out>%[2]s</system-out></testcase>`, i, out)
+				})
+			},
+			".qits-reports/vitest-b.xml": func(w io.Writer) {
+				fill(w, "<testsuite><testcase><system-out>", "</system-out></testcase></testsuite>", maxFile, func(int) string { return "a line of output\n" })
 			},
 		},
 		"json": {
@@ -289,14 +312,20 @@ func TestTheLargestInputFitsTheStep(t *testing.T) {
 				}
 			}
 			cmd := exec.Command(os.Args[0])
-			cmd.Env = append(os.Environ(), memoryDir+"="+fold)
+			cmd.Env = append(os.Environ(), memoryDir+"="+fold, EnvUpload+"="+srv.URL)
 			out, err := cmd.CombinedOutput()
 			if err != nil || strings.Contains(string(out), "warning:") {
 				t.Fatalf("%v\n%.2000s", err, out)
 			}
 			// Linux counts it in KB.
 			peak := cmd.ProcessState.SysUsage().(*syscall.Rusage).Maxrss >> 10
-			t.Logf("peak %d MB in %s", peak, cmd.ProcessState.UserTime())
+			_, said, _ := strings.Cut(string(out), UploadPrefix)
+			said, _, _ = strings.Cut(said, "\n")
+			sent := int64(0)
+			if said == Uploaded {
+				sent = <-taken
+			}
+			t.Logf("peak %d MB in %s; report: %s, %d bytes", peak, cmd.ProcessState.UserTime(), said, sent)
 			if peak >= 512 {
 				t.Errorf("the collection took %d MB", peak)
 			}
