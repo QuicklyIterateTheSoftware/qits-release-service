@@ -1,0 +1,391 @@
+{
+  "requests": [
+    {
+      "id": "00000000-0000-4000-8000-000000000016",
+      "qualifiedId": "csa-rr-2",
+      "projectSlug": "contract",
+      "repoId": "00000000-0000-4000-8000-000000000017",
+      "repoName": "contract-suite-app",
+      "backingBranch": "rel/csa-rr-2/fold",
+      "sources": [
+        {
+          "kind": "BRANCH",
+          "name": "main",
+          "ref": "refs/heads/main",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "feature": false,
+          "explicitJoin": false,
+          "headSha": null
+        },
+        {
+          "kind": "BRANCH",
+          "name": "ticket/qits-12",
+          "ref": "refs/heads/ticket/qits-12",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "feature": true,
+          "explicitJoin": false,
+          "headSha": null
+        }
+      ],
+      "priority": "MEDIUM",
+      "mergedSha": null,
+      "state": "PENDING",
+      "detail": null,
+      "conflict": null,
+      "queuedBehind": null,
+      "queuedBehindQualifiedId": null,
+      "queuedNext": null,
+      "queuedNextQualifiedId": null,
+      "featureFreeze": {
+        "features": 1,
+        "threshold": 3,
+        "frozen": false,
+        "source": "PLATFORM"
+      },
+      "participants": [
+        "a-person",
+        "tok-workspace-agent-00000000-0000-4000-sHaoh_5sgQq4iNj6TLG3lg"
+      ],
+      "automatic": false,
+      "sourceMoves": [],
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "attemptStartedAt": "2026-01-01T00:00:00Z",
+      "attemptFinishedAt": null,
+      "releaseSeconds": null,
+      "p95ReleaseSeconds": 1800,
+      "timing": {
+        "elapsedSeconds": 0,
+        "activeStartedAt": "2026-01-01T00:00:00Z",
+        "steps": []
+      },
+      "qualityGates": [],
+      "buildVerdict": null,
+      "approvalRequired": false,
+      "approvalState": null,
+      "approvedBy": null,
+      "approvedAt": null,
+      "approvalNote": null,
+      "approvalRequirements": [],
+      "version": null,
+      "releasedSha": null,
+      "mergedToMainAt": null,
+      "retryable": false,
+      "deployHold": false,
+      "deployHoldBy": null,
+      "deployHoldAt": null,
+      "deployHoldReason": null,
+      "release": null,
+      "pipeline": null,
+      "queue": {
+        "group": "WAITING",
+        "position": null,
+        "reason": "Waits for its fold.",
+        "predictedStartAt": null,
+        "predictedFinishAt": null
+      },
+      "placement": {
+        "targetId": null,
+        "node": null,
+        "volume": null,
+        "containerId": null,
+        "containerState": null,
+        "memoryMb": null,
+        "requestedMb": null,
+        "stepRunId": null,
+        "phase": null,
+        "step": null,
+        "since": null,
+        "wait": "FOLD",
+        "waitNode": null,
+        "detail": "Waits for its fold."
+      },
+      "now": "FOLD: Waits for its fold."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000018",
+      "qualifiedId": "csa-rr-1",
+      "projectSlug": "contract",
+      "repoId": "00000000-0000-4000-8000-000000000017",
+      "repoName": "contract-suite-app",
+      "backingBranch": "rel/csa-rr-1/fold",
+      "sources": [
+        {
+          "kind": "BRANCH",
+          "name": "main",
+          "ref": "refs/heads/main",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "feature": false,
+          "explicitJoin": false,
+          "headSha": "0000000000000000000000000000000000000001"
+        },
+        {
+          "kind": "BRANCH",
+          "name": "ticket/qits-12",
+          "ref": "refs/heads/ticket/qits-12",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "feature": true,
+          "explicitJoin": false,
+          "headSha": "0000000000000000000000000000000000000002"
+        }
+      ],
+      "priority": "MEDIUM",
+      "mergedSha": "0000000000000000000000000000000000000003",
+      "state": "FINALIZED",
+      "detail": null,
+      "conflict": null,
+      "queuedBehind": null,
+      "queuedBehindQualifiedId": null,
+      "queuedNext": null,
+      "queuedNextQualifiedId": null,
+      "featureFreeze": {
+        "features": 1,
+        "threshold": 3,
+        "frozen": false,
+        "source": "PLATFORM"
+      },
+      "participants": [
+        "a-person",
+        "tok-workspace-agent-00000000-0000-4000-sHaoh_5sgQq4iNj6TLG3lg"
+      ],
+      "automatic": false,
+      "sourceMoves": [],
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "attemptStartedAt": "2026-01-01T00:00:00Z",
+      "attemptFinishedAt": null,
+      "releaseSeconds": 1800,
+      "p95ReleaseSeconds": 1800,
+      "timing": {
+        "elapsedSeconds": null,
+        "activeStartedAt": null,
+        "steps": []
+      },
+      "qualityGates": [
+        {
+          "kind": "automations",
+          "label": "Automations",
+          "position": "pre-run-qa",
+          "state": "PASSED",
+          "detail": "No automation is owed on this fold.",
+          "checks": [],
+          "runId": null,
+          "link": null,
+          "failures": []
+        },
+        {
+          "kind": "upstream-in-flight",
+          "label": "Upstream releases",
+          "position": "pre-run-qa",
+          "state": "PASSED",
+          "detail": "No upstream release is in flight.",
+          "checks": [],
+          "runId": null,
+          "link": null,
+          "failures": []
+        },
+        {
+          "kind": "ci",
+          "label": "Build",
+          "position": "qa-publish",
+          "state": "PASSED",
+          "detail": "The build of a1b2c3d4e5 passed.",
+          "checks": [],
+          "runId": null,
+          "link": null,
+          "failures": []
+        },
+        {
+          "kind": "approval",
+          "label": "Approval",
+          "position": "qa-publish",
+          "state": "PASSED",
+          "detail": "Approved by a-person.",
+          "checks": [],
+          "runId": null,
+          "link": null,
+          "failures": []
+        },
+        {
+          "kind": "publish",
+          "label": "Publish",
+          "position": "publish-deploy",
+          "state": "PASSED",
+          "detail": null,
+          "checks": [],
+          "runId": null,
+          "link": null,
+          "failures": []
+        },
+        {
+          "kind": "deployment",
+          "label": "Deployment",
+          "position": "deploy-finalized",
+          "state": "PASSED",
+          "detail": null,
+          "checks": [],
+          "runId": null,
+          "link": null,
+          "failures": []
+        }
+      ],
+      "buildVerdict": {
+        "sha": "0000000000000000000000000000000000000003",
+        "state": "GREEN",
+        "reason": null,
+        "stepRunId": null,
+        "detail": null,
+        "failures": [],
+        "updatedAt": "2026-01-01T00:00:00Z"
+      },
+      "approvalRequired": true,
+      "approvalState": "APPROVED",
+      "approvedBy": "a-person",
+      "approvedAt": "2026-01-01T00:00:00Z",
+      "approvalNote": null,
+      "approvalRequirements": [
+        {
+          "id": "person",
+          "reason": "A person approves every release of this repository.",
+          "admits": [
+            "qits:admin",
+            "qits:admin-agent"
+          ],
+          "excludesAuthors": false,
+          "detail": [],
+          "satisfied": true,
+          "satisfiedBy": {
+            "approver": "a-person",
+            "roles": [
+              "qits:admin"
+            ],
+            "at": "2026-01-01T00:00:00Z",
+            "kind": "SHA",
+            "mergedSha": "0000000000000000000000000000000000000003"
+          }
+        }
+      ],
+      "version": "2026.1209.104500",
+      "releasedSha": "0000000000000000000000000000000000000001",
+      "mergedToMainAt": "2026-01-01T00:00:00Z",
+      "retryable": false,
+      "deployHold": false,
+      "deployHoldBy": null,
+      "deployHoldAt": null,
+      "deployHoldReason": null,
+      "release": {
+        "foldSha": "0000000000000000000000000000000000000003",
+        "mode": "REAL",
+        "stage": "FINALIZED",
+        "version": "2026.1209.104500",
+        "goVersion": null,
+        "tag": "2026.1209.104500",
+        "plan": {},
+        "attempts": 1,
+        "releaseSha": "0000000000000000000000000000000000000001",
+        "taggedAt": "2026-01-01T00:00:00Z",
+        "publishState": "PASSED",
+        "publishDetail": null,
+        "deployState": "PASSED",
+        "deployDetail": null,
+        "mergedSha": "0000000000000000000000000000000000000001",
+        "mergedAt": "2026-01-01T00:00:00Z",
+        "detail": null,
+        "createdAt": "2026-01-01T00:00:00Z",
+        "updatedAt": "2026-01-01T00:00:00Z"
+      },
+      "pipeline": {
+        "phases": [
+          {
+            "phase": "QA",
+            "state": "SUCCESS",
+            "runId": null,
+            "startedAt": null,
+            "finishedAt": null,
+            "detail": "The build of a1b2c3d4e5 passed."
+          },
+          {
+            "phase": "PUBLISH",
+            "state": "SUCCESS",
+            "runId": null,
+            "startedAt": "2026-01-01T00:00:00Z",
+            "finishedAt": "2026-01-01T00:00:00Z",
+            "detail": null
+          },
+          {
+            "phase": "DEPLOY",
+            "state": "SUCCESS",
+            "runId": null,
+            "startedAt": null,
+            "finishedAt": "2026-01-01T00:00:00Z",
+            "detail": null
+          }
+        ],
+        "gates": [
+          {
+            "between": "PRE_RUN_QA",
+            "kind": "AUTOMATIONS",
+            "state": "PASSED",
+            "detail": "No automation is owed on this fold."
+          },
+          {
+            "between": "QA_PUBLISH",
+            "kind": "CI",
+            "state": "PASSED",
+            "detail": "The build of a1b2c3d4e5 passed."
+          },
+          {
+            "between": "QA_PUBLISH",
+            "kind": "APPROVAL",
+            "state": "PASSED",
+            "detail": "Approved by a-person."
+          },
+          {
+            "between": "PUBLISH_DEPLOY",
+            "kind": "PUBLISH",
+            "state": "PASSED",
+            "detail": null
+          },
+          {
+            "between": "DEPLOY_FINALIZED",
+            "kind": "DEPLOYMENT",
+            "state": "PASSED",
+            "detail": null
+          }
+        ]
+      },
+      "queue": {
+        "group": "FINISHED",
+        "position": null,
+        "reason": null,
+        "predictedStartAt": null,
+        "predictedFinishAt": null
+      },
+      "placement": {
+        "targetId": null,
+        "node": null,
+        "volume": null,
+        "containerId": null,
+        "containerState": null,
+        "memoryMb": null,
+        "requestedMb": null,
+        "stepRunId": null,
+        "phase": null,
+        "step": null,
+        "since": null,
+        "wait": null,
+        "waitNode": null,
+        "detail": null
+      },
+      "now": null
+    }
+  ]
+}

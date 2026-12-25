@@ -648,6 +648,12 @@
       "args": [
         {
           "names": [
+            "--agent"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
             "--last"
           ],
           "type": "boolean"

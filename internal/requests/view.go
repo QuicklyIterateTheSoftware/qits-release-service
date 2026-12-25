@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -178,20 +179,39 @@ type ProjectList struct {
 	Repository string
 	// Last asks for each repository's last request (LastReleases) instead.
 	Last bool
+	// Agent is the only agent whose requests to list, those it takes part in:
+	// its id, or the name of one of the project's long-running agents.
+	Agent string
 	// Limit keeps the first ones of the list; 0 keeps all.
 	Limit int
 }
 
+// agentSubjectStart is how every token subject of the agent with this id
+// starts, or "" when agent is no id. qits-idp names a token after what it is
+// for, "agent-<id>", cut to 24 characters, and a random end that each renewal
+// changes: tok-workspace-agent-01a2aa21-3f3d-7a48-<random>.
+func agentSubjectStart(agent string) string {
+	if !agentID.MatchString(agent) {
+		return ""
+	}
+	return "tok-workspace-agent-" + strings.ToLower(agent[:18]) + "-"
+}
+
+var agentID = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+
 // ListProject reads a project's requests (its id or slug), most recently
 // changed first. Without a state it is the open ones (including RELEASED) plus
 // the last RecentFinalizedLimit finalized requests (Java ReleaseRequests.listByProject).
-// Without a limit or a repository it answers at most the ProjectEndedLimit
-// newest ended requests, and every open one.
+// Without a limit, a repository or an agent it answers at most the
+// ProjectEndedLimit newest ended requests, and every open one.
 func (s *Service) ListProject(ctx context.Context, project string, l ProjectList) ([]View, error) {
 	var views []View
 	if l.Last {
 		if l.State != "" {
 			return nil, refuse(http.StatusBadRequest, "last takes no state: it is each repository's last release request.")
+		}
+		if l.Agent != "" {
+			return nil, refuse(http.StatusBadRequest, "last takes no agent: it is each repository's last release request.")
 		}
 		all, err := s.LastReleases(ctx, project)
 		if err != nil {
@@ -206,12 +226,19 @@ func (s *Service) ListProject(ctx context.Context, project string, l ProjectList
 		if err != nil {
 			return nil, err
 		}
-		var rows []store.ReleaseRequest
 		if l.Repository != "" {
 			recentFinalized = false
+		}
+		var rows []store.ReleaseRequest
+		switch {
+		case l.Agent != "":
+			rows, err = s.queries().ListAgentRequests(ctx, store.ListAgentRequestsParams{
+				Project: project, SubjectStart: agentSubjectStart(l.Agent), Agent: l.Agent})
+			rows = slices.DeleteFunc(rows, func(r store.ReleaseRequest) bool { return l.Repository != "" && r.RepoID != l.Repository })
+		case l.Repository != "":
 			rows, err = s.queries().ListRepositoryRequests(ctx, l.Repository)
 			rows = slices.DeleteFunc(rows, func(r store.ReleaseRequest) bool { return r.ProjectID != project && text(r.ProjectSlug) != project })
-		} else {
+		default:
 			rows, err = s.queries().ListProjectRequests(ctx, project)
 		}
 		if err != nil {
@@ -222,7 +249,7 @@ func (s *Service) ListProject(ctx context.Context, project string, l ProjectList
 		switch {
 		case l.Limit > 0:
 			wanted = l.Limit
-		case l.Repository == "":
+		case l.Repository == "" && l.Agent == "":
 			wanted = ProjectEndedLimit
 		}
 		if views, err = s.render(ctx, s.queries(), keepEnded(rows, wanted, l.Limit > 0), false); err != nil {

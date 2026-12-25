@@ -268,6 +268,8 @@ func TestProjectListNarrowed(t *testing.T) {
 		{"last=true&limit=1", 200, []string{all[ciID].ID}},
 		{"repository=nobody", 404, nil},
 		{"last=true&state=all", 400, nil},
+		{"agent=nobody&state=all", 200, nil},
+		{"last=true&agent=nobody", 400, nil},
 		{"last=perhaps", 400, nil},
 		{"limit=0", 400, nil},
 		{"limit=x", 400, nil},

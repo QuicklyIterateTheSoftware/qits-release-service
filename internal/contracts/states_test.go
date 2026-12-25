@@ -42,6 +42,9 @@ const (
 	stateMemory       = "a mirrored release request waiting for release memory"
 	stateBlocked      = "a mirrored release request blocked by a step it cannot run"
 	stateProjectFinal = "a project with a finalized release request"
+	// The requests an agent takes part in (qits-5254): the two of
+	// stateProjectFinal, beside a third that it has no part in.
+	stateAgents = "a project with release requests an agent takes part in"
 	// The released request qits-deployments' held deploy issue pass reads
 	// by its qualified id (qits-3875).
 	stateHeld = "a released request whose deploy is held for a ticket"
@@ -54,6 +57,9 @@ const (
 	openRequestID = "00000000-0000-4000-8000-000000000012"
 	approvalID    = "00000000-0000-4000-8000-000000000013"
 	targetID      = "00000000-0000-4000-8000-000000000001"
+
+	otherRequestID = "00000000-0000-4000-8000-000000000014"
+	agentID        = "00000000-0000-4000-8000-000000000015"
 
 	projectSlug  = "contract"
 	repoName     = "contract-suite-app"
@@ -148,6 +154,13 @@ func (s *states) handlers() map[string]func() params {
 		stateProjectFinal: func() params {
 			s.finalized()
 			return params{"projectId": projectID, "repoId": repoID, "requestId": requestID}
+		},
+		stateAgents: func() params {
+			s.finalized()
+			s.insertRequest(request{id: otherRequestID, qualifiedID: shortSlug + "-rr-3", number: 3, state: requests.Withdrawn, created: at, updated: at})
+			s.exec(`insert into release_request_participant (request_id, principal) values ($1, $3), ($2, $3)`,
+				requestID, openRequestID, "tok-workspace-agent-"+agentID[:18]+"-sHaoh_5sgQq4iNj6TLG3lg")
+			return params{"projectId": projectID, "agentId": agentID}
 		},
 		stateHeld: func() params {
 			s.held()

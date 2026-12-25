@@ -656,6 +656,10 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   `FINISHED` once it ended. Every request answer carries this as `queue`, and the request lists
   answer in that order: running, next, waiting (those with live steps first, then the oldest), then
   ended, newest first.
+- **An agent's requests** (qits-5254). `agent` on `GET …/projects/{projectId}/release-requests` keeps
+  the requests an agent takes part in: a participant is its token subject, matched by the part that
+  outlives a renewal (`tok-workspace-agent-<first 18 characters of its id>-`), or the one of a
+  long-running agent, by its name. Such a list has no bound on its ended requests.
 - **Predictions.** A step is expected to take the median of the last five good runs of the same
   step of the same repository. A running step ends at its start and that time (now, once past it);
   a `NEXT` step on a target starts when the k-th running step there ends; a step behind another

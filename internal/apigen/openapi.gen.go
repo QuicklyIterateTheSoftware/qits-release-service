@@ -2703,6 +2703,19 @@ func (c ListProjectReleaseRequestsCall) HasRepository() bool {
 	return c.isListProjectReleaseRequestsCall.Given("query", "repository")
 }
 
+// Agent is the query parameter agent. Only the requests this agent takes part in: it opened
+// or joined them, or added a branch. The agent's id at qits-workspaces, or the name of one of
+// the project's long-running agents. An agent that takes part in none, or that nobody knows,
+// has an empty list. Not with last.
+func (c ListProjectReleaseRequestsCall) Agent() string {
+	return c.isListProjectReleaseRequestsCall.Text("query", "agent")
+}
+
+// HasAgent reports whether the call has the parameter agent, be it empty.
+func (c ListProjectReleaseRequestsCall) HasAgent() bool {
+	return c.isListProjectReleaseRequestsCall.Given("query", "agent")
+}
+
 // Last is the query parameter last. true lists each repository's last release request
 // instead: its open one, else its newest released one. Not with state.
 func (c ListProjectReleaseRequestsCall) Last() (*bool, error) {
@@ -2710,8 +2723,9 @@ func (c ListProjectReleaseRequestsCall) Last() (*bool, error) {
 }
 
 // Limit is the query parameter limit. At most this many requests, the first of the list's
-// order. Left out: all, except that a list of the whole project (no repository) answers at
-// most the 200 newest ended requests (FINALIZED, OBSOLETE, WITHDRAWN), and every open one.
+// order. Left out: all, except that a list of the whole project (no repository, no agent)
+// answers at most the 200 newest ended requests (FINALIZED, OBSOLETE, WITHDRAWN), and every
+// open one.
 func (c ListProjectReleaseRequestsCall) Limit() (*int32, error) {
 	return apicall.Optional(c.isListProjectReleaseRequestsCall, "query", "limit", apicall.Int32)
 }

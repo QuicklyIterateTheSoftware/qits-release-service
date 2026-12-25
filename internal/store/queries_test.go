@@ -506,6 +506,7 @@ func TestADatabaseThatDoesNotAnswer(t *testing.T) {
 		"GetProjectRequest":      func() error { _, err := q.GetProjectRequest(gone, store.GetProjectRequestParams{}); return err },
 		"ListRepositoryRequests": func() error { _, err := q.ListRepositoryRequests(gone, "a"); return err },
 		"ListProjectRequests":    func() error { _, err := q.ListProjectRequests(gone, "p"); return err },
+		"ListAgentRequests":      func() error { _, err := q.ListAgentRequests(gone, store.ListAgentRequestsParams{}); return err },
 		"ListRequestsInStates":   func() error { _, err := q.ListRequestsInStates(gone, store.ListRequestsInStatesParams{}); return err },
 		"ListRequestsQueuedBehind": func() error {
 			_, err := q.ListRequestsQueuedBehind(gone, store.ListRequestsQueuedBehindParams{})
@@ -557,6 +558,10 @@ func TestAListTheDatabaseStopsIsAnError(t *testing.T) {
 	lists := map[string]func() error{
 		"ListRepositoryRequests": func() error { _, err := q.ListRepositoryRequests(ctx, "a"); return err },
 		"ListProjectRequests":    func() error { _, err := q.ListProjectRequests(ctx, "p"); return err },
+		"ListAgentRequests": func() error {
+			_, err := q.ListAgentRequests(ctx, store.ListAgentRequestsParams{Project: "p", Agent: "a"})
+			return err
+		},
 		"ListRequestsInStates": func() error {
 			_, err := q.ListRequestsInStates(ctx, store.ListRequestsInStatesParams{RepoID: "a", States: []string{"PENDING"}})
 			return err

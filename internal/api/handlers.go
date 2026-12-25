@@ -530,7 +530,7 @@ func text(p *string) string {
 }
 
 func (a API) listProjectReleaseRequests(ctx context.Context, call apigen.ListProjectReleaseRequestsCall) (none apigen.ListProjectReleaseRequestsAnswer, _ error) {
-	l := requests.ProjectList{State: call.State(), Last: false, Repository: "", Limit: 0}
+	l := requests.ProjectList{State: call.State(), Last: false, Repository: "", Agent: strings.TrimSpace(call.Agent()), Limit: 0}
 	var err error
 	if l.Last, err = flag(ctx, "last"); err != nil {
 		return none, err

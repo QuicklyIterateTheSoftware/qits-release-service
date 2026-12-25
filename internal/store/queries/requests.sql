@@ -41,6 +41,19 @@ select * from release_request
 where project_id = @project::text or project_slug = @project::text
 order by updated_at desc, id;
 
+-- name: ListAgentRequests :many
+-- The project's requests an agent takes part in (qits-5254), most recently
+-- changed first: its token's subject starts with @subject_start (none when
+-- that is empty), or is the one of the project's agent of the name @agent.
+select * from release_request r
+where (r.project_id = @project::text or r.project_slug = @project::text)
+  and exists (
+    select 1 from release_request_participant p
+    where p.request_id = r.id
+      and ((@subject_start::text <> '' and starts_with(p.principal, @subject_start::text))
+        or p.principal = 'tok-project-agent-' || r.project_slug || '-' || @agent::text))
+order by r.updated_at desc, r.id;
+
 -- name: ListProjectLastReleases :many
 -- Each repository's last release request (qits-4011): its newest request in
 -- an open state, else its newest released one that carries a version. A

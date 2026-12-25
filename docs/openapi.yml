@@ -2426,7 +2426,7 @@ paths:
   /release/api/projects/{projectId}/release-requests:
     get:
       summary: "The project's release requests, across all of its repositories"
-      description: "In execution order (qits-3953; see ReleaseQueueDto): what runs now, then what runs next in the scheduler's order, then what waits on something, with its reason, then the ended ones, newest first. With no state the answer is the open requests — the work still waiting on somebody — plus the last 10 released, so that a release does not leave the page the moment it lands. Pass state=all for the whole history, or one state's name (see ReleaseRequestState) to narrow to one. Without limit a project-wide list answers every open request but at most the 200 newest ended ones (FINALIZED, OBSOLETE, WITHDRAWN; qits-5112); limit, or repository, reads further."
+      description: "In execution order (qits-3953; see ReleaseQueueDto): what runs now, then what runs next in the scheduler's order, then what waits on something, with its reason, then the ended ones, newest first. With no state the answer is the open requests — the work still waiting on somebody — plus the last 10 released, so that a release does not leave the page the moment it lands. Pass state=all for the whole history, or one state's name (see ReleaseRequestState) to narrow to one. Without limit a project-wide list answers every open request but at most the 200 newest ended ones (FINALIZED, OBSOLETE, WITHDRAWN; qits-5112); limit, repository or agent reads further."
       operationId: listProjectReleaseRequests
       x-qits-action:
         version: 1
@@ -2441,16 +2441,19 @@ paths:
           - "--state asks for other ones in both forms. The first column shows the request's id, <repository>-rr-<n>, which `join` and `withdraw` take. -o json also has its uuid (id); the commands take that too."
           - "-o json also has the soft feature freeze (featureFreeze): the counted branches, the threshold in force, and whether the request takes no more new branches."
           - "--last lists each repository's last release request instead, one per repository, as the Components page shows it: its open request, else its newest released one. With --repository it shows that repository's alone. It takes no --state."
+          - "--agent lists the requests an agent takes part in: it opened or joined them, or added a branch. Every ended one is there too, with --state all."
         examples:
           - "qits release-request --project qits list"
           - "qits release-request --project qits list --state all --limit 20"
           - "qits release-request --project qits --repository qits-ci-service list"
           - "qits release-request --project qits --repository qits-ci-service list --state all -o json"
           - "qits release-request --project qits list --last"
+          - "qits release-request --project qits list --state all --agent 01a2aa21-3f3d-7a48-bf37-e1b4e16ad0f8"
         args:
           projectId: {option: "--project", completes: "projects list"}
           repository: {completes: "repositories list"}
           state: {}
+          agent: {}
           limit: {}
           last: {}
         output:
@@ -2462,6 +2465,11 @@ paths:
           description: "Only the requests of this repository: its name or id. Unknown: 404."
           schema:
             type: string
+        - name: agent
+          in: query
+          description: "Only the requests this agent takes part in: it opened or joined them, or added a branch. The agent's id at qits-workspaces, or the name of one of the project's long-running agents. An agent that takes part in none, or that nobody knows, has an empty list. Not with last."
+          schema:
+            type: string
         - name: last
           in: query
           description: "true lists each repository's last release request instead: its open one, else its newest released one. Not with state."
@@ -2469,7 +2477,7 @@ paths:
             type: boolean
         - name: limit
           in: query
-          description: "At most this many requests, the first of the list's order. Left out: all, except that a list of the whole project (no repository) answers at most the 200 newest ended requests (FINALIZED, OBSOLETE, WITHDRAWN), and every open one."
+          description: "At most this many requests, the first of the list's order. Left out: all, except that a list of the whole project (no repository, no agent) answers at most the 200 newest ended requests (FINALIZED, OBSOLETE, WITHDRAWN), and every open one."
           schema:
             type: integer
             minimum: 1
