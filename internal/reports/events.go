@@ -65,7 +65,7 @@ func readEvents(src *source, p string) (tests []apigen.StepReportTest, whole boo
 	defer f.Close()
 	var got Full
 	add := func(pkg, name string, status apigen.StepReportTestStatus, seconds float64, message string, output *capped) {
-		t := apigen.StepReportTest{Suite: label(pkg), Name: label(name), Status: status, DurationMs: milliseconds(fmt.Sprint(seconds)), Message: message}
+		t := apigen.StepReportTest{Suite: label(pkg), Name: label(name), Status: status, DurationMs: milliseconds(fmt.Sprint(seconds)), File: "", Message: message, Stack: "", Output: ""}
 		if output != nil {
 			t.Output = strings.Trim(output.text(), "\r\n")
 		}
