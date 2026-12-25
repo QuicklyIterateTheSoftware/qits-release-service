@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-release-service/internal/shutdown"
 )
 
 // The event names, the Java flow's, so its consumers read them unchanged.
@@ -156,6 +157,9 @@ type Bus interface {
 type Publisher struct {
 	Bus Bus
 	Log *slog.Logger
+	// Lifetime is the process's lifetime; once it ends, a cancelled pass is
+	// the shutdown and is logged at INFO. Nil: never shutting down.
+	Lifetime context.Context
 }
 
 // Publish sends one event. A failure is logged and returned: the work it
@@ -165,7 +169,7 @@ func (p *Publisher) Publish(ctx context.Context, name string, at time.Time, payl
 		return nil
 	}
 	if _, err := p.Bus.Publish(ctx, eventstream.Event{Name: name, OccurredAt: at, Payload: payload}); err != nil {
-		p.log().Error("an event was neither delivered nor stored", "event", name, "error", err)
+		shutdown.Log(p.log(), p.Lifetime, ctx, err, "an event was neither delivered nor stored", "event", name, "error", err)
 		return err
 	}
 	return nil

@@ -17,6 +17,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/shutdown"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -334,7 +335,7 @@ func (c Caller) mayResolve(t store.ReleaseThread) bool {
 // decision takes, after the write's own transaction.
 func (s *Service) reevaluate(ctx context.Context, id string) {
 	if err := s.Evaluate(ctx, id); err != nil && !errors.Is(err, ErrGithost) {
-		s.log().Error("the gates could not be read again after a review thread moved", "request", id, "error", err)
+		shutdown.Log(s.log(), s.Lifetime, ctx, err, "the gates could not be read again after a review thread moved", "request", id, "error", err)
 	}
 }
 

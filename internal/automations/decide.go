@@ -25,6 +25,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/pglock"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 
+	"qits.wohlben.eu/qits-release-service/internal/shutdown"
 	"qits.wohlben.eu/qits-release-service/internal/strict"
 )
 
@@ -111,6 +112,9 @@ type Service struct {
 	Runner  Runner
 	Folder  Folder
 	Log     *slog.Logger
+	// Lifetime is the process's lifetime; once it ends, a cancelled pass is
+	// the shutdown and is logged at INFO. Nil: never shutting down.
+	Lifetime context.Context
 	// States are the request states whose folds the kinds run on.
 	States []string
 	Now    func() time.Time
@@ -233,7 +237,7 @@ func (s *Service) Pass(ctx context.Context) error {
 		if err := s.drive(ctx, row.ReleaseAutomation, row.ReleaseRequest); errors.Is(err, errGithost) || errors.Is(err, ErrMaintenance) {
 			s.log().Warn("an automation waits for the githost or qits-maintenance", "request", row.ReleaseRequest.QualifiedID, "kind", row.ReleaseAutomation.Kind, "error", err)
 		} else if err != nil {
-			s.log().Error("an automation could not be driven; the next pass tries again", "request", row.ReleaseRequest.QualifiedID, "kind", row.ReleaseAutomation.Kind, "error", err)
+			shutdown.Log(s.log(), s.Lifetime, ctx, err, "an automation could not be driven; the next pass tries again", "request", row.ReleaseRequest.QualifiedID, "kind", row.ReleaseAutomation.Kind, "error", err)
 		}
 	}
 	return nil
@@ -279,8 +283,8 @@ func (s *Service) Run(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
-		if err := s.Pass(ctx); err != nil && ctx.Err() == nil {
-			s.log().Error("an automations pass failed", "error", err)
+		if err := s.Pass(ctx); err != nil {
+			shutdown.Log(s.log(), ctx, ctx, err, "an automations pass failed", "error", err)
 		}
 		select {
 		case <-ctx.Done():

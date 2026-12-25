@@ -37,6 +37,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/imagepins"
 	"qits.wohlben.eu/qits-release-service/internal/pglock"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/shutdown"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
@@ -186,6 +187,9 @@ type Service struct {
 	// Tickets files the tickets of flaky tests (qits-4741). Nil: none are.
 	Tickets Tickets
 	Log     *slog.Logger
+	// Lifetime is the process's lifetime; once it ends, a cancelled pass is
+	// the shutdown and is logged at INFO. Nil: never shutting down.
+	Lifetime context.Context
 	// MaxAttempts: DefaultMaxAttempts when 0.
 	MaxAttempts int
 	// StartTimeout is how long a step's lease may stay granted and not
@@ -355,8 +359,8 @@ func (s *Service) Run(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
-		if err := s.Pass(ctx); err != nil && ctx.Err() == nil {
-			s.log().Error("a checkout pass failed; the next one tries again", "error", err)
+		if err := s.Pass(ctx); err != nil {
+			shutdown.Log(s.log(), ctx, ctx, err, "a checkout pass failed; the next one tries again", "error", err)
 		}
 		select {
 		case <-ctx.Done():

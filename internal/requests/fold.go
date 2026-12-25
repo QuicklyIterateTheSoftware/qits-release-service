@@ -16,6 +16,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/pglock"
+	"qits.wohlben.eu/qits-release-service/internal/shutdown"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -254,7 +255,7 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 	}
 	if landed != "" {
 		if err := s.reanchor(ctx, id, landed); err != nil {
-			s.log().Error("the review threads' anchors could not follow the fold; the next fold moves them", "request", r.QualifiedID, "error", err)
+			shutdown.Log(s.log(), s.Lifetime, ctx, err, "the review threads' anchors could not follow the fold; the next fold moves them", "request", r.QualifiedID, "error", err)
 		}
 	}
 	return retry, nil
@@ -312,7 +313,7 @@ func (s *Service) foldUntilSettled(ctx context.Context, id string) {
 	for range 5 {
 		retry, err := s.Fold(ctx, id)
 		if err != nil {
-			s.log().Error("a fold failed", "request", id, "error", err)
+			shutdown.Log(s.log(), s.Lifetime, ctx, err, "a fold failed", "request", id, "error", err)
 			return
 		}
 		if retry {
@@ -329,7 +330,7 @@ func (s *Service) foldUntilSettled(ctx context.Context, id string) {
 func (s *Service) FoldOwed(ctx context.Context) {
 	owed, err := s.queries().ListOwedFolds(ctx, FoldStates)
 	if err != nil {
-		s.log().Error("the owed folds could not be read", "error", err)
+		shutdown.Log(s.log(), s.Lifetime, ctx, err, "the owed folds could not be read", "error", err)
 		return
 	}
 	for _, id := range owed {
@@ -350,27 +351,27 @@ func (s *Service) Run(ctx context.Context, every time.Duration) {
 	var retiredAt time.Time
 	for {
 		if time.Since(retiredAt) >= retirePassEvery {
-			if err := s.NamesPass(ctx); err != nil && ctx.Err() == nil {
-				s.log().Error("the repositories' names could not be compared with the githost's; a later pass tries again", "error", err)
+			if err := s.NamesPass(ctx); err != nil {
+				shutdown.Log(s.log(), ctx, ctx, err, "the repositories' names could not be compared with the githost's; a later pass tries again", "error", err)
 			}
-			if err := s.RetirePass(ctx); err != nil && ctx.Err() == nil {
-				s.log().Error("the retired repositories' requests could not be ended; a later pass tries again", "error", err)
+			if err := s.RetirePass(ctx); err != nil {
+				shutdown.Log(s.log(), ctx, ctx, err, "the retired repositories' requests could not be ended; a later pass tries again", "error", err)
 			} else {
 				retiredAt = time.Now()
 			}
 		}
-		if err := s.PromoteStranded(ctx); err != nil && ctx.Err() == nil {
-			s.log().Error("the stranded queues could not be promoted; the next pass tries again", "error", err)
+		if err := s.PromoteStranded(ctx); err != nil {
+			shutdown.Log(s.log(), ctx, ctx, err, "the stranded queues could not be promoted; the next pass tries again", "error", err)
 		}
 		s.FoldOwed(ctx)
-		if err := s.ReleasePass(ctx); err != nil && ctx.Err() == nil {
-			s.log().Error("a release pass failed; the next one tries again", "error", err)
+		if err := s.ReleasePass(ctx); err != nil {
+			shutdown.Log(s.log(), ctx, ctx, err, "a release pass failed; the next one tries again", "error", err)
 		}
-		if err := s.DeleteEndedRefs(ctx); err != nil && ctx.Err() == nil {
-			s.log().Error("the sweep of ended requests' refs failed; the next pass tries again", "error", err)
+		if err := s.DeleteEndedRefs(ctx); err != nil {
+			shutdown.Log(s.log(), ctx, ctx, err, "the sweep of ended requests' refs failed; the next pass tries again", "error", err)
 		}
-		if err := s.StallPass(ctx); err != nil && ctx.Err() == nil {
-			s.log().Error("the stall pass failed; the next one tries again", "error", err)
+		if err := s.StallPass(ctx); err != nil {
+			shutdown.Log(s.log(), ctx, ctx, err, "the stall pass failed; the next one tries again", "error", err)
 		}
 		select {
 		case <-ctx.Done():

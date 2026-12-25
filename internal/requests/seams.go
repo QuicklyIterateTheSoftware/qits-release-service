@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 
+	"qits.wohlben.eu/qits-release-service/internal/shutdown"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -140,6 +141,6 @@ type passAtReady struct{ s *Service }
 // Ready runs a release pass.
 func (p passAtReady) Ready(ctx context.Context, r View) {
 	if err := p.s.ReleasePass(ctx); err != nil {
-		p.s.log().Error("a release pass failed; the next one tries again", "request", r.QualifiedID, "error", err)
+		shutdown.Log(p.s.log(), p.s.Lifetime, ctx, err, "a release pass failed; the next one tries again", "request", r.QualifiedID, "error", err)
 	}
 }
