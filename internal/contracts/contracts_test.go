@@ -527,7 +527,7 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 		leasepact.Row{Trigger: pass, State: leasepact.RunningReleaseLease, Call: leasepact.TargetCapacity,
 			Reads: []string{"targets[].name", "targets[].grantable", "targets[].detail"}},
 		leasepact.Row{Trigger: pass, State: "a target with a release lease", Call: leasepact.ListTargets,
-			Variant: "places", Reads: []string{"$[*].id", "$[*].name", "$[*].connected", "$[*].quarantined", "$[*].releaseMemory.requestsFree"}},
+			Variant: "places", Reads: []string{"$[*].id", "$[*].name", "$[*].connected", "$[*].quarantined", "$[*].maintenance.active", "$[*].releaseMemory.requestsFree"}},
 		// The request reads say where each request runs (qits-3961): its
 		// node by name, and its container's lease, state and memory, from
 		// one list of this service's leases.

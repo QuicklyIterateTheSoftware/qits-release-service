@@ -5,12 +5,10 @@
 package system
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -239,9 +237,12 @@ type Room struct {
 	// RequestsFree is 0 then: qits-system counts the free places of such a
 	// target too, and refuses a hold there (qits-4373).
 	Away string
-	// MaintenanceUntil is when the maintenance window that Detail names ends;
-	// nil when Detail names no end: outside a window, and in one that a
-	// person ends by hand (qits-5200).
+	// Held says that it is connected and yet takes nothing, because it is
+	// quarantined or in maintenance: a request on it may move off.
+	Held bool
+	// MaintenanceUntil is when the maintenance window that holds the target
+	// ends; nil outside a window, and in one that a person ends by hand
+	// (qits-5200).
 	MaintenanceUntil *time.Time
 	// Provisioned is how many release requests qits-system counts on it
 	// now, and RequestsAtOnce how many it runs at once (qits-4049): when
@@ -408,28 +409,6 @@ func reported(caps map[string]any) []string {
 	return out
 }
 
-// maintenanceDetail is in the detail of a target's capacity while a
-// maintenance window holds it (qits-3705, "target ws-proof is in maintenance
-// until 18:00Z"): the leases client reads no maintenance of a target.
-const maintenanceDetail = " is in maintenance "
-
-// maintenanceEnd is the window's end in detail: "until 18:00Z" on now's day in
-// UTC, "until 2026-12-25 06:00Z" on another; "until cleared" has none.
-var maintenanceEnd = regexp.MustCompile(maintenanceDetail + `until (?:(\d{4}-\d\d-\d\d) )?(\d\d:\d\d)Z`)
-
-// maintenanceUntil reads the window's end from detail, nil when it names none.
-func maintenanceUntil(detail string, now time.Time) *time.Time {
-	m := maintenanceEnd.FindStringSubmatch(detail)
-	if m == nil {
-		return nil
-	}
-	until, err := time.Parse("2006-01-02 15:04", cmp.Or(m[1], now.UTC().Format(time.DateOnly))+" "+m[2])
-	if err != nil {
-		return nil
-	}
-	return &until
-}
-
 // Room reads what each target would grant now (GET
 // /targets/capacity?slotType=RELEASE, or IMAGE_BUILD): MB, once the queue
 // is placed, as qits-system's allocator counts it; and how many more
@@ -443,9 +422,6 @@ func (c *Client) Room(ctx context.Context, imageBuild bool) ([]Room, error) {
 	if imageBuild {
 		slot = leases.SlotImageBuild
 	}
-	// Before the call: an end on the day that begins during it then reads as
-	// past, never as a day too late.
-	asked := time.Now()
 	got, err := c.Leases.TargetCapacity(ctx, slot)
 	if err != nil {
 		return nil, err
@@ -458,17 +434,22 @@ func (c *Client) Room(ctx context.Context, imageBuild bool) ([]Room, error) {
 	ids := make(map[string]string, len(targets))
 	caps := make(map[string][]string, len(targets))
 	away := make(map[string]string, len(targets))
+	windows := make(map[string]leases.TargetMaintenance, len(targets))
+	held := make(map[string]bool, len(targets))
 	for _, t := range targets {
 		ids[t.Name] = t.ID
 		if t.ReleaseMemory != nil {
 			memory[t.Name] = *t.ReleaseMemory
 		}
 		caps[t.Name] = reported(t.Capabilities)
+		if t.Maintenance != nil && t.Maintenance.Active {
+			windows[t.Name] = *t.Maintenance
+		}
 		switch {
 		case !t.Connected:
 			away[t.Name] = "it is not connected"
 		case t.Quarantined:
-			away[t.Name] = "it is quarantined"
+			away[t.Name], held[t.Name] = "it is quarantined", true
 		}
 	}
 	out := make([]Room, 0, len(got.Targets))
@@ -478,15 +459,21 @@ func (c *Client) Room(ctx context.Context, imageBuild bool) ([]Room, error) {
 			return nil, fmt.Errorf("the room of the targets: qits-system lists no target %q: %w", t.Name, ErrUnnamed)
 		}
 		m, why := memory[t.Name], away[t.Name]
-		if why == "" && strings.Contains(t.Detail, maintenanceDetail) {
-			why = t.Detail
+		window := windows[t.Name]
+		if why == "" && window.Active {
+			held[t.Name] = true
+			// The detail names the window, its end and its reason; it is
+			// another one when the window began between the two reads.
+			if why = t.Detail; !strings.Contains(why, " is in maintenance ") {
+				why = "it is in maintenance"
+			}
 		}
 		if why != "" {
 			m.RequestsFree = 0
 		}
 		out = append(out, Room{TargetID: id, Name: t.Name, FreeMB: t.Grantable, Detail: t.Detail,
 			RequestsFree: m.RequestsFree, Provisioned: m.Provisioned, RequestsAtOnce: m.RequestsAtOnce, Capabilities: caps[t.Name], Away: why,
-			MaintenanceUntil: maintenanceUntil(t.Detail, asked)})
+			Held: held[t.Name], MaintenanceUntil: window.Until})
 	}
 	return out, nil
 }

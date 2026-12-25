@@ -61,6 +61,7 @@ func holdable(t *testing.T, steps string) (*fixture, *targettest.Fake, *clock, *
 		out := rooms(b)
 		if words, until := h.read(); words != "" {
 			out[0].FreeMB, out[0].Away, out[0].Detail, out[0].MaintenanceUntil = 0, words, words, until
+			out[0].Held = !strings.HasSuffix(words, " is not connected")
 		}
 		return out
 	}

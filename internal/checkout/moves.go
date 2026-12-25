@@ -287,8 +287,8 @@ type roomWait struct {
 	node       bool
 }
 
-// nodeHeld says whether detail, a wait's or a node's, says that the node
-// takes nothing because it is in maintenance or quarantined.
+// nodeHeld says whether a wait's detail says that the node takes nothing
+// because it is in maintenance or quarantined: a lease has no field for it.
 func nodeHeld(detail string) bool {
 	return strings.Contains(detail, " is in maintenance ") || strings.HasSuffix(detail, " is quarantined")
 }
@@ -808,7 +808,7 @@ func (s *Service) volumesMove(ctx context.Context) error {
 			if own.MaintenanceUntil != nil {
 				away = own.MaintenanceUntil.Sub(s.now())
 			}
-			if !nodeHeld(own.Detail) || away < MoveWait+cost.redo+cost.lost {
+			if !own.Held || away < MoveWait+cost.redo+cost.lost {
 				continue
 			}
 		} else if own.FreeMB >= wait.needMB {
