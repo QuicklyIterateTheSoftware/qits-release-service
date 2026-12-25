@@ -818,10 +818,17 @@ type dbEntity struct {
 	Table  string `json:"table"`
 }
 
-var erTableRule = regexp.MustCompile(`^\s*([A-Za-z0-9_]+)\s*\["?([^"\]]+)"?\]\s*\{`)
+// The two notations of a table and its entity in a generated diagram: today's comment above the table,
+// `%% release_request: ReleaseRequest (service)`, and the older alias, `release_request["ReleaseRequest"] {`.
+var (
+	erCommentRule = regexp.MustCompile(`^\s*%%\s*([A-Za-z0-9_]+):\s+(\S+)\s+\([^)]*\)\s*$`)
+	erTableRule   = regexp.MustCompile(`^\s*([A-Za-z0-9_]+)\s*\["?([^"\]]+)"?\]\s*\{`)
+)
 
+// parseErDiagramEntities lists the diagram's tables with their entities. It is never nil: the index is
+// read by programs that expect a list (qits-5253).
 func parseErDiagramEntities(md string) []dbEntity {
-	var out []dbEntity
+	out := []dbEntity{}
 	inDiagram := false
 	for _, line := range strings.Split(md, "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -836,7 +843,11 @@ func parseErDiagramEntities(md string) []dbEntity {
 		if !inDiagram {
 			continue
 		}
-		if m := erTableRule.FindStringSubmatch(line); m != nil {
+		m := erCommentRule.FindStringSubmatch(line)
+		if m == nil {
+			m = erTableRule.FindStringSubmatch(line)
+		}
+		if m != nil {
 			out = append(out, dbEntity{Entity: m[2], Table: m[1]})
 		}
 	}
