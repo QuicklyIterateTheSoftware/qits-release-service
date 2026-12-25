@@ -951,7 +951,7 @@ func (s *Service) carryOverFromSuperseded(ctx context.Context, q *store.Queries,
 		return err
 	}
 	for _, p := range participants {
-		if err := s.participate(ctx, q, successor.ID, &p.Principal, p.Automatic); err != nil {
+		if err := s.participate(ctx, q, successor.ID, who{&p.Principal, p.AgentID}, p.Automatic); err != nil {
 			return err
 		}
 	}
@@ -977,7 +977,7 @@ func (s *Service) carryOverFromSuperseded(ctx context.Context, q *store.Queries,
 		}
 		if err := q.InsertSource(ctx, store.InsertSourceParams{
 			RequestID: successor.ID, Branch: src.Branch, Priority: src.Priority,
-			AddedBy: src.AddedBy, AddedAt: at, Feature: src.Feature, ExplicitJoin: false,
+			AddedBy: src.AddedBy, AddedByAgentID: src.AddedByAgentID, AddedAt: at, Feature: src.Feature, ExplicitJoin: false,
 		}); err != nil {
 			return err
 		}

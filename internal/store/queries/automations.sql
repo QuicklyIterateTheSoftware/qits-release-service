@@ -113,8 +113,8 @@ order by decided_at desc
 limit 1;
 
 -- name: InsertWaiver :exec
-insert into release_automation_waiver (id, request_id, merged_sha, actor, reason, waived_at)
-values ($1, $2, $3, $4, $5, $6);
+insert into release_automation_waiver (id, request_id, merged_sha, actor, reason, waived_at, actor_agent_id)
+values ($1, $2, $3, $4, $5, $6, $7);
 
 -- name: WaiverAt :one
 -- The newest waiver of a fold.
@@ -161,10 +161,10 @@ returning *;
 -- name: UpsertAutomationAsk :one
 -- A kind that applies only when asked was asked for on the request
 -- (qits-3831); a newer ask names its asker.
-insert into release_automation_ask (request_id, kind, asked_by, asked_at)
-values ($1, $2, $3, $4)
+insert into release_automation_ask (request_id, kind, asked_by, asked_at, asked_by_agent_id)
+values ($1, $2, $3, $4, $5)
 on conflict (request_id, kind) do update
-set asked_by = excluded.asked_by, asked_at = excluded.asked_at
+set asked_by = excluded.asked_by, asked_by_agent_id = excluded.asked_by_agent_id, asked_at = excluded.asked_at
 returning *;
 
 -- name: ListAutomationAsks :many

@@ -72,6 +72,14 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   `automatic: true` while every participant is (qits-5142): one person or branch that joins later
   makes it false. A participant keeps its mark when its branch moves to another request. The role
   alone never marks one, since the platform also opens requests for somebody.
+- **An agent's id** (qits-5274) is stored and answered beside each name of who acted on a request:
+  `addedByAgentId`, `movedByAgentId`, `approvedByAgentId`, `approverAgentId`, `actorAgentId`,
+  `deployHoldByAgentId`, and a thread's `startedByAgentId`, `resolvedByAgentId` and `authorAgentId`.
+  It is the UUID in the claim `agent_id` of the caller's token, else in `agent`; null for a person, a
+  service or a token without one. It is for display and links only: no rule reads it.
+  `participantDetails` lists the participants with their ids, an agent with several tokens once;
+  `participants` stays the plain names. Moved and carried over rows keep their ids. Old rows have
+  none, until the same name acts on the request again.
 - **The fold** is `rel/<qualified id>/fold`. The githost makes it with its merge API
   (`POST /githost/api/repositories/{id}/merges`, `rebuild: true`): main first, then the branches in
   the order they joined.

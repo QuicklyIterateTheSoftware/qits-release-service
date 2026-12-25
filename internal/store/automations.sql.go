@@ -210,17 +210,18 @@ func (q *Queries) InsertAutomationFold(ctx context.Context, arg InsertAutomation
 }
 
 const insertWaiver = `-- name: InsertWaiver :exec
-insert into release_automation_waiver (id, request_id, merged_sha, actor, reason, waived_at)
-values ($1, $2, $3, $4, $5, $6)
+insert into release_automation_waiver (id, request_id, merged_sha, actor, reason, waived_at, actor_agent_id)
+values ($1, $2, $3, $4, $5, $6, $7)
 `
 
 type InsertWaiverParams struct {
-	ID        string
-	RequestID string
-	MergedSha string
-	Actor     string
-	Reason    string
-	WaivedAt  time.Time
+	ID           string
+	RequestID    string
+	MergedSha    string
+	Actor        string
+	Reason       string
+	WaivedAt     time.Time
+	ActorAgentID *string
 }
 
 func (q *Queries) InsertWaiver(ctx context.Context, arg InsertWaiverParams) error {
@@ -231,6 +232,7 @@ func (q *Queries) InsertWaiver(ctx context.Context, arg InsertWaiverParams) erro
 		arg.Actor,
 		arg.Reason,
 		arg.WaivedAt,
+		arg.ActorAgentID,
 	)
 	return err
 }
@@ -444,7 +446,7 @@ func (q *Queries) ListAutomationsToFold(ctx context.Context, arg ListAutomations
 }
 
 const listFoldsToDecide = `-- name: ListFoldsToDecide :many
-select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at, r.state_since, r.stalled_at, r.timing_valid, r.superseded_by, r.legacy from release_request r
+select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at, r.state_since, r.stalled_at, r.timing_valid, r.superseded_by, r.legacy, r.deploy_hold_by_agent_id from release_request r
 where r.state = any($1::text[]) and r.merged_sha is not null
   and not exists (select 1 from release_automation_fold f where f.request_id = r.id and f.sha = r.merged_sha
     and not exists (select 1 from release_automation_fold n where n.request_id = r.id and n.decided_at > f.decided_at))
@@ -499,6 +501,7 @@ func (q *Queries) ListFoldsToDecide(ctx context.Context, states []string) ([]Rel
 			&i.TimingValid,
 			&i.SupersededBy,
 			&i.Legacy,
+			&i.DeployHoldByAgentID,
 		); err != nil {
 			return nil, err
 		}
@@ -511,7 +514,7 @@ func (q *Queries) ListFoldsToDecide(ctx context.Context, states []string) ([]Rel
 }
 
 const listLiveAutomations = `-- name: ListLiveAutomations :many
-select a.id, a.request_id, a.sha, a.kind, a.state, a.detail, a.trigger, a.attempt, a.generation, a.result_sha, a.paths, a.failure, a.folded_sha, a.changes, a.created_at, a.updated_at, r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at, r.state_since, r.stalled_at, r.timing_valid, r.superseded_by, r.legacy from release_automation a
+select a.id, a.request_id, a.sha, a.kind, a.state, a.detail, a.trigger, a.attempt, a.generation, a.result_sha, a.paths, a.failure, a.folded_sha, a.changes, a.created_at, a.updated_at, r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at, r.state_since, r.stalled_at, r.timing_valid, r.superseded_by, r.legacy, r.deploy_hold_by_agent_id from release_automation a
 join release_request r on r.id = a.request_id
 where a.state in ('REQUESTED', 'RUNNING', 'WAITING')
 order by a.created_at
@@ -584,6 +587,7 @@ func (q *Queries) ListLiveAutomations(ctx context.Context) ([]ListLiveAutomation
 			&i.ReleaseRequest.TimingValid,
 			&i.ReleaseRequest.SupersededBy,
 			&i.ReleaseRequest.Legacy,
+			&i.ReleaseRequest.DeployHoldByAgentID,
 		); err != nil {
 			return nil, err
 		}
@@ -973,18 +977,19 @@ func (q *Queries) UpdateAutomation(ctx context.Context, arg UpdateAutomationPara
 }
 
 const upsertAutomationAsk = `-- name: UpsertAutomationAsk :one
-insert into release_automation_ask (request_id, kind, asked_by, asked_at)
-values ($1, $2, $3, $4)
+insert into release_automation_ask (request_id, kind, asked_by, asked_at, asked_by_agent_id)
+values ($1, $2, $3, $4, $5)
 on conflict (request_id, kind) do update
-set asked_by = excluded.asked_by, asked_at = excluded.asked_at
-returning request_id, kind, asked_by, asked_at
+set asked_by = excluded.asked_by, asked_by_agent_id = excluded.asked_by_agent_id, asked_at = excluded.asked_at
+returning request_id, kind, asked_by, asked_at, asked_by_agent_id
 `
 
 type UpsertAutomationAskParams struct {
-	RequestID string
-	Kind      string
-	AskedBy   string
-	AskedAt   time.Time
+	RequestID      string
+	Kind           string
+	AskedBy        string
+	AskedAt        time.Time
+	AskedByAgentID *string
 }
 
 // A kind that applies only when asked was asked for on the request
@@ -995,6 +1000,7 @@ func (q *Queries) UpsertAutomationAsk(ctx context.Context, arg UpsertAutomationA
 		arg.Kind,
 		arg.AskedBy,
 		arg.AskedAt,
+		arg.AskedByAgentID,
 	)
 	var i ReleaseAutomationAsk
 	err := row.Scan(
@@ -1002,6 +1008,7 @@ func (q *Queries) UpsertAutomationAsk(ctx context.Context, arg UpsertAutomationA
 		&i.Kind,
 		&i.AskedBy,
 		&i.AskedAt,
+		&i.AskedByAgentID,
 	)
 	return i, err
 }
@@ -1045,7 +1052,7 @@ func (q *Queries) UpsertDependencyBump(ctx context.Context, arg UpsertDependency
 }
 
 const waiverAt = `-- name: WaiverAt :one
-select id, request_id, merged_sha, actor, reason, waived_at from release_automation_waiver where request_id = $1 and merged_sha = $2 order by waived_at desc limit 1
+select id, request_id, merged_sha, actor, reason, waived_at, actor_agent_id from release_automation_waiver where request_id = $1 and merged_sha = $2 order by waived_at desc limit 1
 `
 
 type WaiverAtParams struct {
@@ -1064,6 +1071,7 @@ func (q *Queries) WaiverAt(ctx context.Context, arg WaiverAtParams) (ReleaseAuto
 		&i.Actor,
 		&i.Reason,
 		&i.WaivedAt,
+		&i.ActorAgentID,
 	)
 	return i, err
 }

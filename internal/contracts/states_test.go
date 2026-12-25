@@ -158,8 +158,8 @@ func (s *states) handlers() map[string]func() params {
 		stateAgents: func() params {
 			s.finalized()
 			s.insertRequest(request{id: otherRequestID, qualifiedID: shortSlug + "-rr-3", number: 3, state: requests.Withdrawn, created: at, updated: at})
-			s.exec(`insert into release_request_participant (request_id, principal) values ($1, $3), ($2, $3)`,
-				requestID, openRequestID, "tok-workspace-agent-"+agentID[:18]+"-sHaoh_5sgQq4iNj6TLG3lg")
+			s.exec(`insert into release_request_participant (request_id, principal, agent_id) values ($1, $3, $4), ($2, $3, $4)`,
+				requestID, openRequestID, "tok-workspace-agent-"+agentID[:18]+"-sHaoh_5sgQq4iNj6TLG3lg", agentID)
 			return params{"projectId": projectID, "agentId": agentID}
 		},
 		stateHeld: func() params {

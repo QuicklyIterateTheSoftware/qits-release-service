@@ -89,7 +89,7 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 		return View{}, err
 	}
 	var box outbox
-	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+	err = s.act(ctx, r, c, func(q *store.Queries) error {
 		cur, err := q.GetRequest(ctx, r.ID)
 		if err != nil {
 			return err
@@ -167,7 +167,7 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 			return refuse(http.StatusForbidden, "%s", mayNot(verb, cur, mergedSha, consider, held, a.names(), authors))
 		}
 		made := decided{ReleaseApproval: store.ReleaseApproval{ID: newID(), RequestID: r.ID, MergedSha: mergedSha, Decision: decision,
-			Actor: a.name, Roles: held, Note: note, DecidedAt: now(), Kind: kind}}
+			Actor: a.name, Roles: held, Note: note, DecidedAt: now(), Kind: kind, ActorAgentID: c.agentID()}}
 		if decision == DecisionApproved {
 			made.given = givenOn(*needs, func(req Requirement) bool { return qualifies(req, held, a.names(), authors) })
 			if made.Given, err = json.Marshal(made.given); err != nil {
@@ -335,7 +335,7 @@ func (s *Service) Approvals(ctx context.Context, repoID, ref string) ([]Approval
 		if len(roles) == 0 {
 			roles = []string{rolePerson}
 		}
-		out = append(out, ApprovalView{ID: a.ID, MergedSha: a.MergedSha, Decision: a.Decision, Actor: a.Actor, Note: a.Note,
+		out = append(out, ApprovalView{ID: a.ID, MergedSha: a.MergedSha, Decision: a.Decision, Actor: a.Actor, ActorAgentID: a.ActorAgentID, Note: a.Note,
 			DecidedAt: events.Raw(a.DecidedAt), Roles: roles, Kind: enum.Of(apigen.ParseApprovalKind, a.Kind)})
 	}
 	return out, nil

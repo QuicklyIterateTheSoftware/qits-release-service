@@ -84,8 +84,8 @@ func (s *Service) gatesView(ctx context.Context, q *store.Queries, r store.Relea
 		rv := RequirementView{ID: req.ID, Reason: req.Reason, Admits: req.Admits, ExcludesAuthors: req.ExcludesAuthors, Detail: req.Detail, Satisfied: false, SatisfiedBy: nil}
 		if d, ok := st.satisfied[req.ID]; ok {
 			rv.Satisfied = true
-			rv.SatisfiedBy = &SatisfiedView{Approver: d.Actor, Roles: d.Roles, At: events.Raw(d.DecidedAt), Kind: enum.Of(apigen.ParseApprovalKind, d.Kind), MergedSha: d.MergedSha}
-			v.ApprovedBy, v.ApprovedAt, v.ApprovalNote = &d.Actor, events.Raw(d.DecidedAt), d.Note
+			rv.SatisfiedBy = &SatisfiedView{Approver: d.Actor, ApproverAgentID: d.ActorAgentID, Roles: d.Roles, At: events.Raw(d.DecidedAt), Kind: enum.Of(apigen.ParseApprovalKind, d.Kind), MergedSha: d.MergedSha}
+			v.ApprovedBy, v.ApprovedByAgentID, v.ApprovedAt, v.ApprovalNote = &d.Actor, d.ActorAgentID, events.Raw(d.DecidedAt), d.Note
 		}
 		v.ApprovalRequirements = append(v.ApprovalRequirements, rv)
 	}

@@ -14,6 +14,7 @@
         "implicit": false,
         "priority": "MEDIUM",
         "addedBy": "a-person",
+        "addedByAgentId": null,
         "feature": false,
         "explicitJoin": false,
         "headSha": "0000000000000000000000000000000000000002"
@@ -25,6 +26,7 @@
         "implicit": false,
         "priority": "MEDIUM",
         "addedBy": "a-person",
+        "addedByAgentId": null,
         "feature": true,
         "explicitJoin": false,
         "headSha": "0000000000000000000000000000000000000003"
@@ -48,6 +50,12 @@
     "participants": [
       "a-person"
     ],
+    "participantDetails": [
+      {
+        "name": "a-person",
+        "agentId": null
+      }
+    ],
     "automatic": false,
     "sourceMoves": [
       {
@@ -55,6 +63,7 @@
         "fromQualifiedId": "csa-rr-1",
         "toQualifiedId": "csa-rr-2",
         "movedBy": "a-person",
+        "movedByAgentId": null,
         "reason": "It waits for its migration to be reviewed.",
         "movedAt": "2026-01-01T00:00:00Z"
       }
@@ -75,6 +84,7 @@
     "approvalRequired": false,
     "approvalState": null,
     "approvedBy": null,
+    "approvedByAgentId": null,
     "approvedAt": null,
     "approvalNote": null,
     "approvalRequirements": [],
@@ -84,6 +94,7 @@
     "retryable": false,
     "deployHold": false,
     "deployHoldBy": null,
+    "deployHoldByAgentId": null,
     "deployHoldAt": null,
     "deployHoldReason": null,
     "release": null,
@@ -148,6 +159,7 @@
         "implicit": false,
         "priority": "MEDIUM",
         "addedBy": "a-person",
+        "addedByAgentId": null,
         "feature": false,
         "explicitJoin": false,
         "headSha": null
@@ -159,6 +171,7 @@
         "implicit": false,
         "priority": "MEDIUM",
         "addedBy": "a-person",
+        "addedByAgentId": null,
         "feature": true,
         "explicitJoin": false,
         "headSha": null
@@ -182,6 +195,12 @@
     "participants": [
       "a-person"
     ],
+    "participantDetails": [
+      {
+        "name": "a-person",
+        "agentId": null
+      }
+    ],
     "automatic": false,
     "sourceMoves": [
       {
@@ -189,6 +208,7 @@
         "fromQualifiedId": "csa-rr-1",
         "toQualifiedId": "csa-rr-2",
         "movedBy": "a-person",
+        "movedByAgentId": null,
         "reason": "It waits for its migration to be reviewed.",
         "movedAt": "2026-01-01T00:00:00Z"
       }
@@ -209,6 +229,7 @@
     "approvalRequired": false,
     "approvalState": null,
     "approvedBy": null,
+    "approvedByAgentId": null,
     "approvedAt": null,
     "approvalNote": null,
     "approvalRequirements": [],
@@ -218,6 +239,7 @@
     "retryable": false,
     "deployHold": false,
     "deployHoldBy": null,
+    "deployHoldByAgentId": null,
     "deployHoldAt": null,
     "deployHoldReason": null,
     "release": null,

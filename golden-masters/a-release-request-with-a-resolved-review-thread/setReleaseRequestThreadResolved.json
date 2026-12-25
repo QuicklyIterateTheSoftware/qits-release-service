@@ -1,9 +1,11 @@
 {
   "id": "00000000-0000-4000-8000-000000000031",
   "startedBy": "a-person",
+  "startedByAgentId": null,
   "startedAt": "2026-01-01T00:00:00Z",
   "resolved": false,
   "resolvedBy": null,
+  "resolvedByAgentId": null,
   "resolvedAt": null,
   "anchor": {
     "path": "src/app.go",
@@ -23,6 +25,7 @@
     {
       "id": "00000000-0000-4000-8000-000000000032",
       "author": "a-person",
+      "authorAgentId": null,
       "body": "Why does the handler not check the caller?",
       "createdAt": "2026-01-01T00:00:00Z",
       "editedAt": null,

@@ -1,8 +1,8 @@
 -- name: InsertThread :one
 insert into release_thread (id, request_id, started_by, started_at, anchor_path, anchor_line_start, anchor_line_end, anchor_sha,
-    original_path, original_line_start, original_line_end, original_sha)
+    original_path, original_line_start, original_line_end, original_sha, started_by_agent_id)
 values (@id, @request_id, @started_by, @started_at, @anchor_path, @anchor_line_start, @anchor_line_end, @anchor_sha,
-    @anchor_path, @anchor_line_start, @anchor_line_end, @anchor_sha)
+    @anchor_path, @anchor_line_start, @anchor_line_end, @anchor_sha, @started_by_agent_id)
 returning *;
 
 -- name: GetThread :one
@@ -31,7 +31,7 @@ set anchor_path = @path, anchor_line_start = @line_start, anchor_line_end = @lin
 where id = @id and anchor_sha = @from_sha::text and not anchor_outdated;
 
 -- name: SetThreadResolved :one
-update release_thread set resolved = @resolved, resolved_by = @resolved_by, resolved_at = @resolved_at
+update release_thread set resolved = @resolved, resolved_by = @resolved_by, resolved_by_agent_id = @resolved_by_agent_id, resolved_at = @resolved_at
 where id = @id
 returning *;
 
@@ -39,8 +39,8 @@ returning *;
 update release_thread set unattended_ticket = @ticket, unattended_last = @last where id = @id;
 
 -- name: InsertComment :one
-insert into release_thread_comment (id, thread_id, author, body, created_at, revision)
-values (@id, @thread_id, @author, @body, @created_at, 1)
+insert into release_thread_comment (id, thread_id, author, author_agent_id, body, created_at, revision)
+values (@id, @thread_id, @author, @author_agent_id, @body, @created_at, 1)
 returning *;
 
 -- name: GetComment :one

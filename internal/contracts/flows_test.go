@@ -256,15 +256,16 @@ func (s *states) threadOnChange() params {
 	s.repository(shortSlug)
 	s.env.Githost.PushFiles(repoID, branchA, threadFile)
 	s.env.Githost.Answer(testkit.ReadDiff, http.StatusOK, githost.FileDiff{Path: threadFile, ChangeType: "MODIFIED", Diff: threadDiff})
-	id, sha := s.openAs(s.agent("tok-workspace-agent-1"), branchA)
+	id, sha := s.openAs(s.agent("tok-workspace-agent-1", "00000000-0000-4000-8000-000000000016"), branchA)
 	p := s.threadOf(id, sha)
-	s.caller = s.agent("tok-workspace-agent-2")
+	s.caller = s.agent("tok-workspace-agent-2", agentID)
 	return p
 }
 
-// agent is the Authorization of a workspace agent of the project.
-func (s *states) agent(subject string) string {
-	return "Bearer " + s.env.Idp.MintWith(s.t, map[string]any{"sub": subject, "context_kind": "workspace", "project": projectID,
+// agent is the Authorization of a workspace agent of the project, by the name
+// and the id of its token.
+func (s *states) agent(subject, id string) string {
+	return "Bearer " + s.env.Idp.MintWith(s.t, map[string]any{"sub": subject, "context_kind": "workspace", "project": projectID, "agent_id": id,
 		"git_refs": []string{"refs/heads/*"}}, "qits:agent")
 }
 

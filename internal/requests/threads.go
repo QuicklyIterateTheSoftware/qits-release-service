@@ -151,7 +151,7 @@ func (s *Service) StartThread(ctx context.Context, repoID, ref, body string, anc
 	branches := s.anchorBranches(ctx, r, sha, at)
 	var box outbox
 	var out store.ReleaseThread
-	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+	err = s.act(ctx, r, c, func(q *store.Queries) error {
 		cur, err := q.GetRequest(ctx, r.ID)
 		if err != nil {
 			return err
@@ -163,14 +163,14 @@ func (s *Service) StartThread(ctx context.Context, repoID, ref, body string, anc
 			return refuse(http.StatusConflict, "Release request %s folded again while the anchor was read; read its fold and anchor the thread again.", r.QualifiedID)
 		}
 		stamp := now()
-		p := store.InsertThreadParams{ID: uuid.Must(uuid.NewV7()).String(), RequestID: r.ID, StartedBy: c.Principal, StartedAt: stamp}
+		p := store.InsertThreadParams{ID: uuid.Must(uuid.NewV7()).String(), RequestID: r.ID, StartedBy: c.Principal, StartedByAgentID: c.agentID(), StartedAt: stamp}
 		if at != nil {
 			p.AnchorPath, p.AnchorLineStart, p.AnchorLineEnd, p.AnchorSha = &at.Path, ptr(int32(at.LineStart)), ptr(int32(at.LineEnd)), &sha
 		}
 		if out, err = q.InsertThread(ctx, p); err != nil {
 			return err
 		}
-		return s.writeComment(ctx, q, cur, out, nil, body, c.Principal, branches, &box)
+		return s.writeComment(ctx, q, cur, out, nil, body, c, branches, &box)
 	})
 	if err != nil {
 		return ThreadView{}, err
@@ -198,7 +198,7 @@ func (s *Service) Reply(ctx context.Context, repoID, ref, threadID, body string,
 	branches := s.anchorBranches(ctx, r, text(t.AnchorSha), anchorOf(t))
 	var box outbox
 	var written store.ReleaseThreadComment
-	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+	err = s.act(ctx, r, c, func(q *store.Queries) error {
 		cur, err := q.GetRequest(ctx, r.ID)
 		if err != nil {
 			return err
@@ -209,7 +209,7 @@ func (s *Service) Reply(ctx context.Context, repoID, ref, threadID, body string,
 		if t, err = q.GetThread(ctx, t.ID); err != nil {
 			return err
 		}
-		return s.writeComment(ctx, q, cur, t, &written, body, c.Principal, branches, &box)
+		return s.writeComment(ctx, q, cur, t, &written, body, c, branches, &box)
 	})
 	if err != nil {
 		return CommentView{}, err
@@ -247,7 +247,7 @@ func (s *Service) EditComment(ctx context.Context, repoID, ref, threadID, commen
 	}
 	branches := s.anchorBranches(ctx, r, text(t.AnchorSha), anchorOf(t))
 	var box outbox
-	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+	err = s.act(ctx, r, c, func(q *store.Queries) error {
 		cur, err := q.GetRequest(ctx, r.ID)
 		if err != nil {
 			return err
@@ -292,7 +292,7 @@ func (s *Service) SetResolved(ctx context.Context, repoID, ref, threadID string,
 			"resolves review thread %s.", t.StartedBy, t.ID)
 	}
 	var box outbox
-	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+	err = s.act(ctx, r, c, func(q *store.Queries) error {
 		cur, err := q.GetRequest(ctx, r.ID)
 		if err != nil {
 			return err
@@ -302,7 +302,7 @@ func (s *Service) SetResolved(ctx context.Context, repoID, ref, threadID string,
 		}
 		p := store.SetThreadResolvedParams{ID: t.ID, Resolved: resolved}
 		if resolved {
-			p.ResolvedBy, p.ResolvedAt = c.principal(), ptr(now())
+			p.ResolvedBy, p.ResolvedByAgentID, p.ResolvedAt = c.principal(), c.agentID(), ptr(now())
 		}
 		if t, err = q.SetThreadResolved(ctx, p); err != nil {
 			return err
@@ -412,11 +412,11 @@ func lineCount(content string) int {
 	return n
 }
 
-// writeComment writes a new comment on thread t, marks it read for its
+// writeComment writes c's new comment on thread t, marks it read for its
 // author and queues its event. written, when set, receives the comment.
 func (s *Service) writeComment(ctx context.Context, q *store.Queries, r store.ReleaseRequest, t store.ReleaseThread,
-	written *store.ReleaseThreadComment, body, author string, branches []events.AnchorBranch, box *outbox) error {
-	cm, err := q.InsertComment(ctx, store.InsertCommentParams{ID: uuid.Must(uuid.NewV7()).String(), ThreadID: t.ID, Author: author,
+	written *store.ReleaseThreadComment, body string, c Caller, branches []events.AnchorBranch, box *outbox) error {
+	cm, err := q.InsertComment(ctx, store.InsertCommentParams{ID: uuid.Must(uuid.NewV7()).String(), ThreadID: t.ID, Author: c.Principal, AuthorAgentID: c.agentID(),
 		Body: body, CreatedAt: now()})
 	if err != nil {
 		return err
@@ -772,7 +772,7 @@ func instantText(t *time.Time) *string {
 }
 
 func threadView(t store.ReleaseThread) ThreadView {
-	v := ThreadView{ID: t.ID, StartedBy: t.StartedBy, StartedAt: events.Instant(t.StartedAt), Resolved: t.Resolved, ResolvedBy: t.ResolvedBy,
+	v := ThreadView{ID: t.ID, StartedBy: t.StartedBy, StartedByAgentID: t.StartedByAgentID, StartedAt: events.Instant(t.StartedAt), Resolved: t.Resolved, ResolvedBy: t.ResolvedBy, ResolvedByAgentID: t.ResolvedByAgentID,
 		ResolvedAt: instantText(t.ResolvedAt), UnattendedTicket: t.UnattendedTicket, Comments: []CommentView{},
 		Anchor: nil, Original: nil}
 	if a := anchorOf(t); a != nil {
@@ -785,7 +785,7 @@ func threadView(t store.ReleaseThread) ThreadView {
 }
 
 func commentView(cm store.ReleaseThreadComment, read bool) CommentView {
-	return CommentView{ID: cm.ID, Author: cm.Author, Body: cm.Body, CreatedAt: events.Instant(cm.CreatedAt), EditedAt: instantText(cm.EditedAt),
+	return CommentView{ID: cm.ID, Author: cm.Author, AuthorAgentID: cm.AuthorAgentID, Body: cm.Body, CreatedAt: events.Instant(cm.CreatedAt), EditedAt: instantText(cm.EditedAt),
 		Revision: int64(cm.Revision), Read: read}
 }
 

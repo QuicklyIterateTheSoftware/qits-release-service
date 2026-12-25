@@ -304,8 +304,8 @@ func (s *Service) Regenerate(ctx context.Context, repoID, ref, kind string, c Ca
 		}
 		return row.ID, nil
 	}
-	if err := s.tx(ctx, r.RepoID, func(q *store.Queries) error {
-		if _, err := q.UpsertAutomationAsk(ctx, store.UpsertAutomationAskParams{RequestID: r.ID, Kind: kind, AskedBy: c.name(), AskedAt: now()}); err != nil {
+	if err := s.act(ctx, r, c, func(q *store.Queries) error {
+		if _, err := q.UpsertAutomationAsk(ctx, store.UpsertAutomationAskParams{RequestID: r.ID, Kind: kind, AskedBy: c.name(), AskedAt: now(), AskedByAgentID: c.agentID()}); err != nil {
 			return err
 		}
 		detail := "asked again by " + c.name()
@@ -351,7 +351,7 @@ func (s *Service) Waive(ctx context.Context, repoID, ref, foldSha, reason string
 		return View{}, refuse(http.StatusConflict, "The automations gate of %s has passed at this fold; there is nothing to waive.", r.QualifiedID)
 	}
 	if err := q.InsertWaiver(ctx, store.InsertWaiverParams{ID: uuid.NewString(), RequestID: r.ID, MergedSha: foldSha,
-		Actor: c.name(), Reason: clip(strings.TrimSpace(reason)), WaivedAt: now()}); err != nil {
+		Actor: c.name(), Reason: clip(strings.TrimSpace(reason)), WaivedAt: now(), ActorAgentID: c.agentID()}); err != nil {
 		return View{}, err
 	}
 	if err := s.EvaluateAll(ctx); err != nil {

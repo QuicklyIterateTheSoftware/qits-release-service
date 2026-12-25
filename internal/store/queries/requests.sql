@@ -167,8 +167,8 @@ update release_request set fold_owed_at = null where id = $1 and fold_owed_at <=
 select * from release_request where repo_id = $1 and fold_branch = $2;
 
 -- name: InsertSource :exec
-insert into release_request_source (request_id, branch, priority, added_by, added_at, feature, explicit_join)
-values ($1, $2, $3, $4, $5, $6, $7);
+insert into release_request_source (request_id, branch, priority, added_by, added_at, feature, explicit_join, added_by_agent_id)
+values ($1, $2, $3, $4, $5, $6, $7, $8);
 
 -- name: GetSource :one
 select * from release_request_source where request_id = $1 and branch = $2;
@@ -201,23 +201,34 @@ select count(*) from release_request_source where request_id = $1 and feature;
 
 -- name: AddParticipant :exec
 -- Asking for the request wins and stays: a participant is automatic only
--- while every time it took part was.
-insert into release_request_participant (request_id, principal, automatic) values ($1, $2, $3)
+-- while every time it took part was. An agent id once known stays.
+insert into release_request_participant (request_id, principal, automatic, agent_id) values ($1, $2, $3, $4)
 on conflict (request_id, principal) do update
-set automatic = release_request_participant.automatic and excluded.automatic;
+set automatic = release_request_participant.automatic and excluded.automatic,
+    agent_id = coalesce(excluded.agent_id, release_request_participant.agent_id);
+
+-- name: LearnAgentID :exec
+-- Gives the request's rows that name the caller without an agent id its id: the
+-- same name is the same token's, so the same agent's (qits-5274).
+with participant as (
+    update release_request_participant p set agent_id = @agent_id::text
+    where p.request_id = @request_id::text and p.principal = @principal::text and p.agent_id is null
+)
+update release_request_source s set added_by_agent_id = @agent_id::text
+where s.request_id = @request_id::text and s.added_by = @principal::text and s.added_by_agent_id is null;
 
 -- name: ListParticipantsOf :many
 select * from release_request_participant where request_id = any(@ids::text[]) order by request_id, principal;
 
 -- name: InsertMove :exec
-insert into release_request_source_move (branch, from_request, to_request, minted, moved_by, reason, moved_at)
-values ($1, $2, $3, $4, $5, $6, $7);
+insert into release_request_source_move (branch, from_request, to_request, minted, moved_by, reason, moved_at, moved_by_agent_id)
+values ($1, $2, $3, $4, $5, $6, $7, $8);
 
 -- name: ListMovesOf :many
 -- The moves into or out of the given requests, oldest first, with both
 -- requests' qualified ids.
 select m.id, m.branch, m.from_request, f.qualified_id as from_qualified_id, m.to_request,
-       t.qualified_id as to_qualified_id, m.moved_by, m.reason, m.moved_at
+       t.qualified_id as to_qualified_id, m.moved_by, m.moved_by_agent_id, m.reason, m.moved_at
 from release_request_source_move m
 join release_request f on f.id = m.from_request
 join release_request t on t.id = m.to_request

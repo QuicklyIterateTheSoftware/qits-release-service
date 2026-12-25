@@ -14,6 +14,7 @@
         "implicit": false,
         "priority": "MEDIUM",
         "addedBy": "a-person",
+        "addedByAgentId": null,
         "feature": false,
         "explicitJoin": false,
         "headSha": "0000000000000000000000000000000000000002"
@@ -25,6 +26,7 @@
         "implicit": false,
         "priority": "MEDIUM",
         "addedBy": "a-person",
+        "addedByAgentId": null,
         "feature": true,
         "explicitJoin": false,
         "headSha": "0000000000000000000000000000000000000003"
@@ -47,6 +49,12 @@
     },
     "participants": [
       "a-person"
+    ],
+    "participantDetails": [
+      {
+        "name": "a-person",
+        "agentId": null
+      }
     ],
     "automatic": false,
     "sourceMoves": [],
@@ -119,6 +127,7 @@
     "approvalRequired": true,
     "approvalState": "DECLINED",
     "approvedBy": null,
+    "approvedByAgentId": null,
     "approvedAt": null,
     "approvalNote": null,
     "approvalRequirements": [
@@ -140,6 +149,7 @@
     "retryable": false,
     "deployHold": false,
     "deployHoldBy": null,
+    "deployHoldByAgentId": null,
     "deployHoldAt": null,
     "deployHoldReason": null,
     "release": null,

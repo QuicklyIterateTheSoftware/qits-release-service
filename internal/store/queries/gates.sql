@@ -77,8 +77,9 @@ on conflict (request_id, sha) do update set read_at = excluded.read_at, base = e
 select * from release_approval_reading where request_id = $1 and sha = $2;
 
 -- name: InsertApproval :exec
-insert into release_approval (id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind, given)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);
+insert into release_approval (id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind, given,
+                              actor_agent_id)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);
 
 -- name: ListApprovals :many
 -- A request's decisions, newest first.
@@ -117,10 +118,11 @@ where n.request_id = $1 and n.sha <> @sha::text
 order by n.sha, n.requirement_id;
 
 -- name: UpsertOverride :exec
-insert into release_upstream_override (request_id, upstream_request_id, decided_by, decided_at, note)
-values ($1, $2, $3, $4, $5)
+insert into release_upstream_override (request_id, upstream_request_id, decided_by, decided_at, note, decided_by_agent_id)
+values ($1, $2, $3, $4, $5, $6)
 on conflict (request_id, upstream_request_id) do update
-set decided_by = excluded.decided_by, decided_at = excluded.decided_at, note = excluded.note;
+set decided_by = excluded.decided_by, decided_at = excluded.decided_at, note = excluded.note,
+    decided_by_agent_id = excluded.decided_by_agent_id;
 
 -- name: ListOverrides :many
 select * from release_upstream_override where request_id = $1 order by upstream_request_id;

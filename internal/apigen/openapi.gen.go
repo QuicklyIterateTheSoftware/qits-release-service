@@ -17,16 +17,20 @@ type ReleaseThreadsDto struct {
 
 // ReleaseThreadDto is the document's schema.
 type ReleaseThreadDto struct {
-	ID               string                    `json:"id"`
-	StartedBy        string                    `json:"startedBy"`
-	StartedAt        string                    `json:"startedAt"`
-	Resolved         bool                      `json:"resolved"`
-	ResolvedBy       *string                   `json:"resolvedBy"`
-	ResolvedAt       *string                   `json:"resolvedAt"`
-	Anchor           *ReleaseThreadAnchorDto   `json:"anchor"`
-	Original         *ReleaseThreadOriginalDto `json:"original"`
-	UnattendedTicket *string                   `json:"unattendedTicket"`
-	Comments         []ReleaseThreadCommentDto `json:"comments"`
+	ID        string `json:"id"`
+	StartedBy string `json:"startedBy"`
+	// The id of the agent startedBy names; null when that is no agent, or its id is not known.
+	StartedByAgentID *string `json:"startedByAgentId"`
+	StartedAt        string  `json:"startedAt"`
+	Resolved         bool    `json:"resolved"`
+	ResolvedBy       *string `json:"resolvedBy"`
+	// The id of the agent resolvedBy names; null when that is no agent, or its id is not known.
+	ResolvedByAgentID *string                   `json:"resolvedByAgentId"`
+	ResolvedAt        *string                   `json:"resolvedAt"`
+	Anchor            *ReleaseThreadAnchorDto   `json:"anchor"`
+	Original          *ReleaseThreadOriginalDto `json:"original"`
+	UnattendedTicket  *string                   `json:"unattendedTicket"`
+	Comments          []ReleaseThreadCommentDto `json:"comments"`
 }
 
 // ReleaseThreadAnchorDto is the document's schema.
@@ -48,13 +52,15 @@ type ReleaseThreadOriginalDto struct {
 
 // ReleaseThreadCommentDto is the document's schema.
 type ReleaseThreadCommentDto struct {
-	ID        string  `json:"id"`
-	Author    string  `json:"author"`
-	Body      string  `json:"body"`
-	CreatedAt string  `json:"createdAt"`
-	EditedAt  *string `json:"editedAt"`
-	Revision  int64   `json:"revision"`
-	Read      bool    `json:"read"`
+	ID     string `json:"id"`
+	Author string `json:"author"`
+	// The id of the agent author names; null when that is no agent, or its id is not known.
+	AuthorAgentID *string `json:"authorAgentId"`
+	Body          string  `json:"body"`
+	CreatedAt     string  `json:"createdAt"`
+	EditedAt      *string `json:"editedAt"`
+	Revision      int64   `json:"revision"`
+	Read          bool    `json:"read"`
 }
 
 // StartReleaseThreadAnchor is the document's schema.
@@ -1888,14 +1894,16 @@ type ReleaseStepFailureDto struct {
 
 // ReleaseRequestApprovalDto is the document's schema.
 type ReleaseRequestApprovalDto struct {
-	ID        string       `json:"id"`
-	MergedSha string       `json:"mergedSha"`
-	Decision  string       `json:"decision"`
-	Actor     string       `json:"actor"`
-	Note      *string      `json:"note"`
-	DecidedAt Instant      `json:"decidedAt"`
-	Roles     []string     `json:"roles"`
-	Kind      ApprovalKind `json:"kind"`
+	ID        string `json:"id"`
+	MergedSha string `json:"mergedSha"`
+	Decision  string `json:"decision"`
+	Actor     string `json:"actor"`
+	// The id of the agent actor names; null when that is no agent, or its id is not known.
+	ActorAgentID *string      `json:"actorAgentId"`
+	Note         *string      `json:"note"`
+	DecidedAt    Instant      `json:"decidedAt"`
+	Roles        []string     `json:"roles"`
+	Kind         ApprovalKind `json:"kind"`
 }
 
 // ReleaseRequestChangesDto is the document's schema.
@@ -1963,6 +1971,9 @@ type ReleaseRequestDto struct {
 	SupersededByQualifiedID string           `json:"supersededByQualifiedId,omitempty"`
 	FeatureFreeze           FeatureFreezeDto `json:"featureFreeze"`
 	Participants            []string         `json:"participants"`
+	// The participants, each with the id of its agent. An agent that takes part under the names
+	// of several tokens is listed once, under the first of them.
+	ParticipantDetails []ReleaseRequestParticipantDto `json:"participantDetails"`
 	// Nobody asked for this request: it has a participant, and the platform opened or joined it
 	// by itself for every one of them (a dependency bump, a memory limit). False as soon as
 	// anybody asks for it or adds a branch to it. qits-deployments does not deploy an automatic
@@ -1981,13 +1992,15 @@ type ReleaseRequestDto struct {
 	// The repository's historical p95 release duration in seconds (qits-4160), computed from up
 	// to the newest 25 finalized releases using the same non-wait attempt timing as
 	// releaseSeconds. Null when the repository has no completed releases yet.
-	P95ReleaseSeconds    *int64                   `json:"p95ReleaseSeconds"`
-	Timing               ReleaseTimingDto         `json:"timing"`
-	QualityGates         []ReleaseQualityGateDto  `json:"qualityGates"`
-	BuildVerdict         *ReleaseBuildVerdictDto  `json:"buildVerdict"`
-	ApprovalRequired     bool                     `json:"approvalRequired"`
-	ApprovalState        *string                  `json:"approvalState"`
-	ApprovedBy           *string                  `json:"approvedBy"`
+	P95ReleaseSeconds *int64                  `json:"p95ReleaseSeconds"`
+	Timing            ReleaseTimingDto        `json:"timing"`
+	QualityGates      []ReleaseQualityGateDto `json:"qualityGates"`
+	BuildVerdict      *ReleaseBuildVerdictDto `json:"buildVerdict"`
+	ApprovalRequired  bool                    `json:"approvalRequired"`
+	ApprovalState     *string                 `json:"approvalState"`
+	ApprovedBy        *string                 `json:"approvedBy"`
+	// The id of the agent approvedBy names; null when that is no agent, or its id is not known.
+	ApprovedByAgentID    *string                  `json:"approvedByAgentId"`
 	ApprovedAt           Instant                  `json:"approvedAt"`
 	ApprovalNote         *string                  `json:"approvalNote"`
 	ApprovalRequirements []ApprovalRequirementDto `json:"approvalRequirements"`
@@ -1997,12 +2010,14 @@ type ReleaseRequestDto struct {
 	Retryable            bool                     `json:"retryable"`
 	DeployHold           bool                     `json:"deployHold"`
 	DeployHoldBy         *string                  `json:"deployHoldBy"`
-	DeployHoldAt         Instant                  `json:"deployHoldAt"`
-	DeployHoldReason     *string                  `json:"deployHoldReason"`
-	Release              *ReleaseDto              `json:"release"`
-	Pipeline             *ReleasePipelineDto      `json:"pipeline"`
-	Queue                ReleaseQueueDto          `json:"queue"`
-	Placement            ReleasePlacementDto      `json:"placement"`
+	// The id of the agent deployHoldBy names; null when that is no agent, or its id is not known.
+	DeployHoldByAgentID *string             `json:"deployHoldByAgentId"`
+	DeployHoldAt        Instant             `json:"deployHoldAt"`
+	DeployHoldReason    *string             `json:"deployHoldReason"`
+	Release             *ReleaseDto         `json:"release"`
+	Pipeline            *ReleasePipelineDto `json:"pipeline"`
+	Queue               ReleaseQueueDto     `json:"queue"`
+	Placement           ReleasePlacementDto `json:"placement"`
 	// What it does or waits for now, in one line: `build/build image`, or `MEMORY on ws-proof:
 	// ...`. Null once it ended.
 	Now *string `json:"now"`
@@ -2077,16 +2092,25 @@ type ReleaseBuildVerdictDto struct {
 	UpdatedAt Instant                 `json:"updatedAt"`
 }
 
+// ReleaseRequestParticipantDto is the document's schema.
+type ReleaseRequestParticipantDto struct {
+	Name string `json:"name"`
+	// The id of the agent name names; null when that is no agent, or its id is not known.
+	AgentID *string `json:"agentId"`
+}
+
 // ReleaseRequestSourceDto is the document's schema.
 type ReleaseRequestSourceDto struct {
-	Kind         string  `json:"kind"`
-	Name         string  `json:"name"`
-	Ref          string  `json:"ref"`
-	Implicit     bool    `json:"implicit"`
-	Priority     string  `json:"priority"`
-	AddedBy      *string `json:"addedBy"`
-	Feature      bool    `json:"feature"`
-	ExplicitJoin bool    `json:"explicitJoin"`
+	Kind     string  `json:"kind"`
+	Name     string  `json:"name"`
+	Ref      string  `json:"ref"`
+	Implicit bool    `json:"implicit"`
+	Priority string  `json:"priority"`
+	AddedBy  *string `json:"addedBy"`
+	// The id of the agent addedBy names; null when that is no agent, or its id is not known.
+	AddedByAgentID *string `json:"addedByAgentId"`
+	Feature        bool    `json:"feature"`
+	ExplicitJoin   bool    `json:"explicitJoin"`
 	// The branch's commit in the last fold that used it (new; Java's DTO has none).
 	HeadSha *string `json:"headSha"`
 }
@@ -2097,8 +2121,10 @@ type ReleaseRequestSourceMoveDto struct {
 	FromQualifiedID string  `json:"fromQualifiedId"`
 	ToQualifiedID   string  `json:"toQualifiedId"`
 	MovedBy         *string `json:"movedBy"`
-	Reason          string  `json:"reason"`
-	MovedAt         Instant `json:"movedAt"`
+	// The id of the agent movedBy names; null when that is no agent, or its id is not known.
+	MovedByAgentID *string `json:"movedByAgentId"`
+	Reason         string  `json:"reason"`
+	MovedAt        Instant `json:"movedAt"`
 }
 
 // Response12 is the document's schema.
@@ -2200,10 +2226,12 @@ type Response25 struct {
 
 // SatisfiedBy is the document's schema.
 type SatisfiedBy struct {
-	Approver string       `json:"approver"`
-	Roles    []string     `json:"roles"`
-	At       Instant      `json:"at"`
-	Kind     ApprovalKind `json:"kind"`
+	Approver string `json:"approver"`
+	// The id of the agent approver names; null when that is no agent, or its id is not known.
+	ApproverAgentID *string      `json:"approverAgentId"`
+	Roles           []string     `json:"roles"`
+	At              Instant      `json:"at"`
+	Kind            ApprovalKind `json:"kind"`
 	// The fold the approval was given at: for a REQUEST approval carried from an earlier fold,
 	// that fold, not the request's current mergedSha (qits-4032).
 	MergedSha string `json:"mergedSha"`

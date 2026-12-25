@@ -98,7 +98,7 @@ func (s *Service) RerunDeploy(ctx context.Context, repoID, ref string, c Caller)
 	}
 	defer unlock()
 	var box outbox
-	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+	err = s.act(ctx, r, c, func(q *store.Queries) error {
 		r, rel, err := rerunTarget(ctx, q, r.ID, "DEPLOY")
 		if err != nil {
 			return err
@@ -164,7 +164,7 @@ func (s *Service) RerunPublish(ctx context.Context, repoID, ref string, c Caller
 	}
 	defer unlock()
 	var box outbox
-	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+	err = s.act(ctx, r, c, func(q *store.Queries) error {
 		if cur, err := q.GetRequest(ctx, r.ID); err != nil {
 			return err
 		} else if cur.State == Failed && cur.Version == nil {
@@ -292,7 +292,7 @@ func (s *Service) SetDeployHold(ctx context.Context, repoID, ref string, hold *b
 	if err := c.admit(ruleHold, r.ProjectID, ""); err != nil {
 		return View{}, err
 	}
-	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+	err = s.act(ctx, r, c, func(q *store.Queries) error {
 		r, err := q.GetRequest(ctx, r.ID)
 		if err != nil {
 			return err
@@ -303,15 +303,15 @@ func (s *Service) SetDeployHold(ctx context.Context, repoID, ref string, hold *b
 		if r.DeployHold == *hold && (!*hold || text(r.DeployHoldReason) == reason) {
 			return nil
 		}
-		var by, why *string
+		var by, agent, why *string
 		var at *time.Time
 		if *hold {
-			by, at = ptr(c.Principal), ptr(now())
+			by, agent, at = ptr(c.Principal), c.agentID(), ptr(now())
 			if reason != "" {
 				why = &reason
 			}
 		}
-		n, err := q.SetDeployHoldFrom(ctx, store.SetDeployHoldFromParams{ID: r.ID, DeployHold: *hold, DeployHoldBy: by, DeployHoldAt: at,
+		n, err := q.SetDeployHoldFrom(ctx, store.SetDeployHoldFromParams{ID: r.ID, DeployHold: *hold, DeployHoldBy: by, DeployHoldByAgentID: agent, DeployHoldAt: at,
 			DeployHoldReason: why, FromState: r.State})
 		if err == nil && n == 0 {
 			err = errMoved
@@ -382,7 +382,7 @@ func (s *Service) RerunAutomations(ctx context.Context, repoID, ref string, c Ca
 		return 0, err
 	}
 	var again []store.ReleaseAutomation
-	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+	err = s.act(ctx, r, c, func(q *store.Queries) error {
 		cur, err := q.GetRequest(ctx, r.ID)
 		if err != nil {
 			return err

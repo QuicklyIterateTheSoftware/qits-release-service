@@ -138,21 +138,23 @@ func (q *Queries) GetVerdict(ctx context.Context, arg GetVerdictParams) (Release
 }
 
 const insertApproval = `-- name: InsertApproval :exec
-insert into release_approval (id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind, given)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+insert into release_approval (id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind, given,
+                              actor_agent_id)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 `
 
 type InsertApprovalParams struct {
-	ID        string
-	RequestID string
-	MergedSha string
-	Decision  string
-	Actor     string
-	Roles     []string
-	Note      *string
-	DecidedAt time.Time
-	Kind      string
-	Given     []byte
+	ID           string
+	RequestID    string
+	MergedSha    string
+	Decision     string
+	Actor        string
+	Roles        []string
+	Note         *string
+	DecidedAt    time.Time
+	Kind         string
+	Given        []byte
+	ActorAgentID *string
 }
 
 func (q *Queries) InsertApproval(ctx context.Context, arg InsertApprovalParams) error {
@@ -167,6 +169,7 @@ func (q *Queries) InsertApproval(ctx context.Context, arg InsertApprovalParams) 
 		arg.DecidedAt,
 		arg.Kind,
 		arg.Given,
+		arg.ActorAgentID,
 	)
 	return err
 }
@@ -234,7 +237,7 @@ func (q *Queries) InsertRequirement(ctx context.Context, arg InsertRequirementPa
 }
 
 const listApprovals = `-- name: ListApprovals :many
-select id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind, given from release_approval where request_id = $1 order by decided_at desc, id desc
+select id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind, given, actor_agent_id from release_approval where request_id = $1 order by decided_at desc, id desc
 `
 
 // A request's decisions, newest first.
@@ -258,6 +261,7 @@ func (q *Queries) ListApprovals(ctx context.Context, requestID string) ([]Releas
 			&i.DecidedAt,
 			&i.Kind,
 			&i.Given,
+			&i.ActorAgentID,
 		); err != nil {
 			return nil, err
 		}
@@ -270,7 +274,7 @@ func (q *Queries) ListApprovals(ctx context.Context, requestID string) ([]Releas
 }
 
 const listApprovalsStanding = `-- name: ListApprovalsStanding :many
-select id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind, given from release_approval
+select id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind, given, actor_agent_id from release_approval
 where request_id = $1 and (merged_sha = $2 or kind = 'REQUEST')
 order by decided_at, id
 `
@@ -304,6 +308,7 @@ func (q *Queries) ListApprovalsStanding(ctx context.Context, arg ListApprovalsSt
 			&i.DecidedAt,
 			&i.Kind,
 			&i.Given,
+			&i.ActorAgentID,
 		); err != nil {
 			return nil, err
 		}
@@ -403,7 +408,7 @@ func (q *Queries) ListEarlierStepRuns(ctx context.Context, arg ListEarlierStepRu
 }
 
 const listFoldWorktrees = `-- name: ListFoldWorktrees :many
-select w.id, w.request_id, w.kind, w.name, w.path, w.branch, w.wanted_sha, w.generation, w.planned, w.sha, w.state, w.detail, w.updated_at, w.replanned_from, w.asked_generation, r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at, r.state_since, r.stalled_at, r.timing_valid, r.superseded_by, r.legacy from release_worktree w
+select w.id, w.request_id, w.kind, w.name, w.path, w.branch, w.wanted_sha, w.generation, w.planned, w.sha, w.state, w.detail, w.updated_at, w.replanned_from, w.asked_generation, r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at, r.state_since, r.stalled_at, r.timing_valid, r.superseded_by, r.legacy, r.deploy_hold_by_agent_id from release_worktree w
 join release_request r on r.id = w.request_id
 where w.kind = 'FOLD' and w.state <> 'LEFT' and w.planned = w.generation and w.wanted_sha is not null and w.wanted_sha = r.merged_sha
   and r.state in ('FOLDED', 'REJECTED', 'READY')
@@ -476,6 +481,7 @@ func (q *Queries) ListFoldWorktrees(ctx context.Context) ([]ListFoldWorktreesRow
 			&i.ReleaseRequest.TimingValid,
 			&i.ReleaseRequest.SupersededBy,
 			&i.ReleaseRequest.Legacy,
+			&i.ReleaseRequest.DeployHoldByAgentID,
 		); err != nil {
 			return nil, err
 		}
@@ -596,7 +602,7 @@ func (q *Queries) ListNoticesLeftBehind(ctx context.Context, arg ListNoticesLeft
 }
 
 const listOverrides = `-- name: ListOverrides :many
-select request_id, upstream_request_id, decided_by, decided_at, note from release_upstream_override where request_id = $1 order by upstream_request_id
+select request_id, upstream_request_id, decided_by, decided_at, note, decided_by_agent_id from release_upstream_override where request_id = $1 order by upstream_request_id
 `
 
 func (q *Queries) ListOverrides(ctx context.Context, requestID string) ([]ReleaseUpstreamOverride, error) {
@@ -614,6 +620,7 @@ func (q *Queries) ListOverrides(ctx context.Context, requestID string) ([]Releas
 			&i.DecidedBy,
 			&i.DecidedAt,
 			&i.Note,
+			&i.DecidedByAgentID,
 		); err != nil {
 			return nil, err
 		}
@@ -626,7 +633,7 @@ func (q *Queries) ListOverrides(ctx context.Context, requestID string) ([]Releas
 }
 
 const listProjectRequestsInStates = `-- name: ListProjectRequestsInStates :many
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by, legacy from release_request where project_id = $1 and state = any($2::text[]) order by created_at, id
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by, legacy, deploy_hold_by_agent_id from release_request where project_id = $1 and state = any($2::text[]) order by created_at, id
 `
 
 type ListProjectRequestsInStatesParams struct {
@@ -679,6 +686,7 @@ func (q *Queries) ListProjectRequestsInStates(ctx context.Context, arg ListProje
 			&i.TimingValid,
 			&i.SupersededBy,
 			&i.Legacy,
+			&i.DeployHoldByAgentID,
 		); err != nil {
 			return nil, err
 		}
@@ -691,7 +699,7 @@ func (q *Queries) ListProjectRequestsInStates(ctx context.Context, arg ListProje
 }
 
 const listRequestsToEvaluate = `-- name: ListRequestsToEvaluate :many
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by, legacy from release_request where state = any($1::text[]) and merged_sha is not null order by updated_at, id limit 500
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by, legacy, deploy_hold_by_agent_id from release_request where state = any($1::text[]) and merged_sha is not null order by updated_at, id limit 500
 `
 
 // The requests whose gates are read again on a pass.
@@ -739,6 +747,7 @@ func (q *Queries) ListRequestsToEvaluate(ctx context.Context, states []string) (
 			&i.TimingValid,
 			&i.SupersededBy,
 			&i.Legacy,
+			&i.DeployHoldByAgentID,
 		); err != nil {
 			return nil, err
 		}
@@ -1107,10 +1116,11 @@ func (q *Queries) UpsertGate(ctx context.Context, arg UpsertGateParams) error {
 }
 
 const upsertOverride = `-- name: UpsertOverride :exec
-insert into release_upstream_override (request_id, upstream_request_id, decided_by, decided_at, note)
-values ($1, $2, $3, $4, $5)
+insert into release_upstream_override (request_id, upstream_request_id, decided_by, decided_at, note, decided_by_agent_id)
+values ($1, $2, $3, $4, $5, $6)
 on conflict (request_id, upstream_request_id) do update
-set decided_by = excluded.decided_by, decided_at = excluded.decided_at, note = excluded.note
+set decided_by = excluded.decided_by, decided_at = excluded.decided_at, note = excluded.note,
+    decided_by_agent_id = excluded.decided_by_agent_id
 `
 
 type UpsertOverrideParams struct {
@@ -1119,6 +1129,7 @@ type UpsertOverrideParams struct {
 	DecidedBy         string
 	DecidedAt         time.Time
 	Note              *string
+	DecidedByAgentID  *string
 }
 
 func (q *Queries) UpsertOverride(ctx context.Context, arg UpsertOverrideParams) error {
@@ -1128,6 +1139,7 @@ func (q *Queries) UpsertOverride(ctx context.Context, arg UpsertOverrideParams) 
 		arg.DecidedBy,
 		arg.DecidedAt,
 		arg.Note,
+		arg.DecidedByAgentID,
 	)
 	return err
 }
