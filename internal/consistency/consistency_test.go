@@ -127,9 +127,55 @@ func TestTheCommand(t *testing.T) {
 		t.Fatalf("no deployments.yml: %d %q", code, out)
 	}
 	write(filepath.Join(fold, DeploymentsPath), deployments("foo"))
-	if code, out, _ := run(); code != 0 || !strings.Contains(out, "the same application") {
+	if code, out, _ := run(); code != 0 || !strings.Contains(out, "the same application") || !strings.Contains(out, "nothing public to check") {
 		t.Fatalf("consistent: %d %q", code, out)
 	}
+	// qits-5197: the public declarations, with and without deployments.yml.
+	public := filepath.Join(fold, ConfigDir, "public.yml")
+	write(public, publicYml("  - prefix: /foo\n    access: open # anybody\n"))
+	if code, out, _ := run(); code != 0 || !strings.Contains(out, "says its access") {
+		t.Fatalf("access said: %d %q", code, out)
+	}
+	write(public, publicYml("  - prefix: /foo\n"))
+	if code, _, errs := run(); code != 1 || errs != "qits-release: this fold is refused: .config/qits/public.yml's claim `/foo` does not say its access: "+
+		"write `access: key`, or `access: open` with the reason in a comment beside it\n" {
+		t.Fatalf("access missing: %d %q", code, errs)
+	}
+	write(filepath.Join(fold, DeploymentsPath), deployments("bar"))
+	if code, _, errs := run(); code != 1 || !strings.Contains(errs, "they must move together (qits/bar); .config/qits/public.yml's claim `/foo`") {
+		t.Fatalf("both refusals: %d %q", code, errs)
+	}
+	if err := os.Remove(filepath.Join(fold, DeploymentsPath)); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := run(); code != 1 || !strings.Contains(errs, "public.yml's claim `/foo` does not say its access") {
+		t.Fatalf("no deployments.yml, access missing: %d %q", code, errs)
+	}
+	write(public, publicYml("  - prefix: /foo\n    access: key\n"))
+	write(filepath.Join(fold, ConfigDir, "endpoints.edge.yml"), []byte("version: 1\nendpoints:\n  - https: /join\n  - port: 27812/udp\n"))
+	if code, _, errs := run(); code != 1 || !strings.Contains(errs, ".config/qits/endpoints.edge.yml's https endpoint `/join` does not say its access") {
+		t.Fatalf("a variant's endpoint: %d %q", code, errs)
+	}
+	if err := os.Remove(filepath.Join(fold, ConfigDir, "endpoints.edge.yml")); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := run(); code != 0 || !strings.Contains(out, "deploys nothing") || !strings.Contains(out, "says its access") {
+		t.Fatalf("no deployments.yml, access said: %d %q", code, out)
+	}
+	if err := os.Remove(public); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(volume, "outside.yml"), publicYml("  - prefix: /foo\n    access: key\n"))
+	if err := os.Symlink(filepath.Join(volume, "outside.yml"), public); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := run(); code != 1 || !strings.Contains(errs, "cannot read the fold") {
+		t.Fatalf("a public.yml linked out: %d %q", code, errs)
+	}
+	if err := os.Remove(public); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(fold, DeploymentsPath), deployments("foo"))
 	write(filepath.Join(fold, DeploymentsPath), deployments("bar"))
 	if code, _, errs := run(); code != 1 || errs != "qits-release: this fold is refused: release.yml's docker artifact is `qits/foo` but "+
 		"deployments.yml's application is `bar`: they must move together (qits/bar)\n" {
@@ -181,5 +227,65 @@ func TestTheCommand(t *testing.T) {
 	vars = map[string]string{"QITS_WORKTREE": volume + "/src/gone-1a2b", "QITS_CI_REPO_NAME": repo}
 	if code, _, errs := run(); code != 1 || !strings.Contains(errs, "cannot be opened") {
 		t.Fatalf("a missing worktree: %d %q", code, errs)
+	}
+}
+
+// qits-5197: a public claim or an https endpoint must say its access.
+
+func publicYml(claims string) []byte {
+	return []byte("# what is public\nversion: 1\nclaims:\n" + claims)
+}
+
+func TestTheAccessRule(t *testing.T) {
+	const fix = "write `access: key`, or `access: open` with the reason in a comment beside it"
+	cases := []struct {
+		name, file, raw string
+		want            string
+	}{
+		{"a claim without access is refused naming the file, the prefix and the fix", "public.yml",
+			"version: 1\nclaims:\n  - prefix: /foo\n    cookies: [a]\n",
+			".config/qits/public.yml's claim `/foo` does not say its access: " + fix},
+		{"claims saying open and key pass", "public.yml",
+			"version: 1\nissuer: true\nclaims:\n  - prefix: /a\n    access: open # anybody: a phone that has not joined\n  - prefix: /a/b\n    access: key\n  - prefix: /c\n    access: \"key\"\n", ""},
+		{"a variant's claim is checked", "public.edge.yml", "version: 1\nclaims:\n  - prefix: /foo\n",
+			".config/qits/public.edge.yml's claim `/foo` does not say its access: " + fix},
+		{"an empty access says nothing", "public.yml", "version: 1\nclaims:\n  - prefix: /foo\n    access:\n",
+			".config/qits/public.yml's claim `/foo` does not say its access: " + fix},
+		{"another access is refused", "public.yml", "version: 1\nclaims:\n  - prefix: /foo\n    access: public\n",
+			".config/qits/public.yml's claim `/foo` has the access `public`, which is neither key nor open: " + fix},
+		{"an https endpoint without access is refused", "endpoints.yml", "version: 1\nendpoints:\n  - https: /join\n",
+			".config/qits/endpoints.yml's https endpoint `/join` does not say its access: " + fix},
+		{"https endpoints saying open and key pass, a port has none", "endpoints.yml",
+			"version: 1\nendpoints:\n  - https: /join\n    access: open # the join's proof is its token\n  - https: /x\n    access: key\n  - port: 27812/udp\n", ""},
+		{"a variant's endpoint is checked", "endpoints.a.yml", "version: 1\nendpoints:\n  - https: /join\n  - port: 1/tcp\n",
+			".config/qits/endpoints.a.yml's https endpoint `/join` does not say its access: " + fix},
+		{"several are joined", "public.yml", "version: 1\nclaims:\n  - prefix: /a\n  - prefix: /b\n    access: key\n  - prefix: /c\n",
+			".config/qits/public.yml's claim `/a` does not say its access: " + fix + "; .config/qits/public.yml's claim `/c` does not say its access: " + fix},
+		{"a file that does not parse passes", "public.yml", "claims: [unclosed\n", ""},
+		{"a file that is no mapping passes", "public.yml", "- prefix: /a\n", ""},
+		{"claims that are no list pass", "public.yml", "version: 1\nclaims: /a\n", ""},
+		{"an entry that is no mapping passes", "public.yml", "version: 1\nclaims:\n  - /a\n", ""},
+		{"an entry without a prefix passes", "public.yml", "version: 1\nclaims:\n  - cookies: [a]\n", ""},
+		{"endpoints in a public.yml are not its claims", "public.yml", "version: 1\nendpoints:\n  - https: /a\n", ""},
+		{"an empty file passes", "endpoints.yml", "", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := strings.Join(AccessRefusals(c.file, []byte(c.raw)), "; "); got != c.want {
+				t.Fatalf("got  %q\nwant %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestThePublicDeclarations(t *testing.T) {
+	for name, want := range map[string]bool{
+		"public.yml": true, "public.edge.yml": true, "endpoints.yml": true, "endpoints.a.b.yml": true,
+		"public..yml": false, "public.yaml": false, "endpoints.yaml": false, "release.yml": false,
+		"deployments.yml": false, "publicx.yml": false, "public": false, "endpoints.yml.bak": false,
+	} {
+		if PublicDeclaration(name) != want {
+			t.Errorf("%s: want %v", name, want)
+		}
 	}
 }

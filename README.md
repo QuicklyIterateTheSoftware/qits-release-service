@@ -337,7 +337,11 @@ roles.
 - **The checks that read the worktree** run as 0-MB platform steps with no token: this service's
   binary in the image `QITS_RELEASE_TOOLS_IMAGE`, one command each. The lockfile origin check
   (`qits-release-service check-lockfile-origins`) runs before any build step; the consistency check
-  (`check-application-consistency`, qits-ci's `CiReleaseConsistency`) and the pact parity check
+  (`check-application-consistency`, qits-ci's `CiReleaseConsistency`; since qits-5197 it also
+  refuses a public claim of `public[.<variant>].yml` or an https endpoint of
+  `endpoints[.<variant>].yml` that does not say `access: key` or `access: open`, an open one with its
+  reason in a comment beside it; ports are not checked, and the deployer still reads a missing line
+  in old tags as open) and the pact parity check
   (`check-pact-parity`, qits-ci's `CiPactParity`) start the build phase. These two run in the
   target's preparer (qits-4252), where no process the repository's dependency steps left running can
   write their log or exit code; `submit reports`, `check golden-master coverage`

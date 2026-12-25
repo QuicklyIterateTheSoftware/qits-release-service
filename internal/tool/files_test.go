@@ -94,3 +94,42 @@ func TestAPipeHoldsNoToolUp(t *testing.T) {
 		t.Error("a path out of the tree was opened")
 	}
 }
+
+// qits-5197: ReadDirNames lists a directory of the root sorted, answers
+// nothing for one that is not there, and refuses a file, a pipe and a link
+// out of the root.
+func TestReadDirNames(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"sub/b", "sub/a", "file"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, n)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, n), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "pipe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(os.TempDir(), filepath.Join(dir, "out")); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if names, err := ReadDirNames(root, "sub"); err != nil || strings.Join(names, ",") != "a,b" {
+		t.Fatalf("sub: %v %v", names, err)
+	}
+	if names, err := ReadDirNames(root, "gone"); err != nil || names != nil {
+		t.Fatalf("gone: %v %v", names, err)
+	}
+	for _, n := range []string{"file", "pipe", "out"} {
+		within(t, n, func() {
+			if _, err := ReadDirNames(root, n); err == nil {
+				t.Errorf("%s was listed", n)
+			}
+		})
+	}
+}

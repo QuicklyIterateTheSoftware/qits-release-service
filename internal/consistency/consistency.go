@@ -18,6 +18,19 @@
 // deploys nothing and passes; a deployments.yml that is not a readable
 // mapping is qits-deployments' refusal to make, not this check's.
 //
+// It also refuses a fold whose public declarations leave an access out
+// (qits-5197), whether or not it has a deployments.yml: every entry of
+// claims: in .config/qits/public.yml and each public.<variant>.yml, and
+// every https entry of endpoints: in .config/qits/endpoints.yml and each
+// endpoints.<variant>.yml, must say `access: key` or `access: open` (an
+// open one with its reason in a comment beside it); an access that is
+// neither is refused too. A port endpoint has no access and is not looked
+// at. A file or an entry of a shape it does not know passes: qits-deployments
+// refuses it. qits-deployments still reads a missing access as open, so a
+// tag released before this rule deploys, redeploys and rolls back as it
+// did; the rule only keeps a new release from making a path public by
+// forgetting the line.
+//
 // Before the step runs, the service asks qits-deployments whether the
 // fold's deployments.yml would be refused at deploy for its host
 // (qits-4001, internal/checkout hostRefusal), and fails the step on a
@@ -32,6 +45,7 @@ package consistency
 import (
 	"fmt"
 	"io"
+	"os"
 	"regexp"
 	"strings"
 
@@ -48,7 +62,7 @@ const (
 	DeploymentsPath = ".config/qits/deployments.yml"
 )
 
-// maxFile is the largest of the two files the check reads (1 MB).
+// maxFile is the largest file the check reads (1 MB).
 const maxFile = 1 << 20
 
 // repositoryRule is a repository name as a step is told it.
@@ -87,16 +101,59 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "qits-release: the consistency check cannot read the fold:", err)
 		return 1
 	}
+	declarations, access, err := accessOf(root)
+	if err != nil {
+		fmt.Fprintln(stderr, "qits-release: the consistency check cannot read the fold:", err)
+		return 1
+	}
+	if access != "" {
+		if refusal != "" {
+			refusal += "; "
+		}
+		refusal += access
+	}
 	if refusal != "" {
 		fmt.Fprintln(stderr, "qits-release: this fold is refused: "+refusal)
 		return 1
 	}
 	if deployments == nil {
 		fmt.Fprintln(stdout, "qits-release: no "+DeploymentsPath+": the repository deploys nothing, so there is nothing to compare")
-		return 0
+	} else {
+		fmt.Fprintln(stdout, "qits-release: release.yml and deployments.yml name the same application")
 	}
-	fmt.Fprintln(stdout, "qits-release: release.yml and deployments.yml name the same application")
+	if declarations == 0 {
+		fmt.Fprintln(stdout, "qits-release: no public.yml or endpoints.yml: nothing public to check for its access")
+	} else {
+		fmt.Fprintln(stdout, "qits-release: every public claim and https endpoint says its access")
+	}
 	return 0
+}
+
+// accessOf reads the public declarations of ConfigDir in the worktree
+// (PublicDeclaration) and answers how many there are and the sentences of
+// AccessRefusals joined by "; ". An error is a file it cannot read.
+func accessOf(root *os.Root) (int, string, error) {
+	names, err := tool.ReadDirNames(root, ConfigDir)
+	if err != nil {
+		return 0, "", err
+	}
+	count := 0
+	var refusals []string
+	for _, name := range names {
+		if !PublicDeclaration(name) {
+			continue
+		}
+		raw, err := tool.ReadFile(root, ConfigDir+"/"+name, maxFile)
+		if err != nil {
+			return 0, "", err
+		}
+		if raw == nil {
+			continue
+		}
+		count++
+		refusals = append(refusals, AccessRefusals(name, raw)...)
+	}
+	return count, strings.Join(refusals, "; "), nil
 }
 
 // releaseFile is what the check reads of release.yml.

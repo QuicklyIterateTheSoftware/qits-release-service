@@ -669,6 +669,18 @@ that). A refusal is one line, `qits-release: this fold is refused: <sentences jo
 and exit 1. A `release.yml` that is missing or does not parse, or a file it cannot read, fails it
 too: it fails closed.
 
+It also refuses a fold whose public declarations leave an access out (qits-5197), with or without a
+`deployments.yml`: every claim of `.config/qits/public.yml` and of each `public.<variant>.yml`, and
+every https endpoint of `.config/qits/endpoints.yml` and of each `endpoints.<variant>.yml`, must say
+`access: key` or `access: open`, an open one with its reason in a comment beside it. An access that is
+neither is refused too. Port endpoints have no access and are not checked; a file or an entry of a
+shape it does not know passes, since qits-deployments refuses it. Each sentence names the file, the
+prefix or path, and what to write, e.g. `` .config/qits/public.yml's claim `/foo` does not say its
+access: write `access: key`, or `access: open` with the reason in a comment beside it ``, joined with
+the others by "; ". The deployer is unchanged and still reads a missing line as open, so tags released
+before the rule deploy, redeploy and roll back as they did: the rule only keeps a new release from
+making a path public by forgetting the line.
+
 It runs like the lockfile check: `qits-release-service check-application-consistency` in
 `QITS_RELEASE_TOOLS_IMAGE`, a 0-MB platform step with no token, reading `QITS_WORKTREE` and
 `QITS_CI_REPO_NAME`. The worktree is opened through an `os.Root`, so a link out of it is refused.

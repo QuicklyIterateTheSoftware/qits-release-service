@@ -1,9 +1,11 @@
 package tool
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"syscall"
 )
 
@@ -24,6 +26,26 @@ func Open(root *os.Root, name string) (*os.File, error) {
 // OpenDir opens the directory name of root, as Open does a file.
 func OpenDir(root *os.Root, name string) (*os.File, error) {
 	return root.OpenFile(name, os.O_RDONLY|NoBlock|syscall.O_DIRECTORY, 0)
+}
+
+// ReadDirNames lists the names in the directory name of root, sorted, as
+// OpenDir opens it. A directory that is not there is no names and no error;
+// a link out of root, or what is no directory, is an error.
+func ReadDirNames(root *os.Root, name string) ([]string, error) {
+	d, err := OpenDir(root, name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	names, err := d.Readdirnames(-1)
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(names)
+	return names, nil
 }
 
 func open(root *os.Root, name string, dirs bool) (*os.File, error) {
