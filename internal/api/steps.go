@@ -121,6 +121,12 @@ func (a API) rerunReleaseRequestStep(ctx context.Context, call apigen.RerunRelea
 	if run.Generation < w.Generation {
 		return none, conflict("it belongs to an older move of its worktree; the newer one runs instead")
 	}
+	if w.Kind == apigen.ReleaseWorktreeKindFold.String() || w.Kind == apigen.ReleaseWorktreeKindSource.String() {
+		// An automation's step is refused by Regenerate; a release's needs no fold.
+		if err := requests.Foldless(v.QualifiedID, v.State, v.Detail); err != nil {
+			return none, conflict(strings.TrimSuffix(err.Error(), "."))
+		}
+	}
 	c := requests.CallerFrom(ctx)
 	var scope apigen.ReleaseStepRerunDtoScope
 	var detail string

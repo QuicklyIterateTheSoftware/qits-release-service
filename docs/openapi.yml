@@ -4522,7 +4522,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/rerun:
     post:
       summary: "Run a step again"
-      description: "Runs again the pipeline that holds the step (qits-3953), at the same commit: a step never runs alone, since the steps before it make what it reads, but every dependency step whose key files did not change is skipped. A fold's step runs the QA phase again, an automation's step its automation, a release's step its publish phase (a release commit step of a FAILED request that has not released tries its release again, as the PUBLISH phase rerun does), a source's step that source's pipeline. 409 while the step's pipeline still runs, for a step of an older move of its worktree, and when the request is queued or ended."
+      description: "Runs again the pipeline that holds the step (qits-3953), at the same commit: a step never runs alone, since the steps before it make what it reads, but every dependency step whose key files did not change is skipped. A fold's step runs the QA phase again, an automation's step its automation, a release's step its publish phase (a release commit step of a FAILED request that has not released tries its release again, as the PUBLISH phase rerun does), a source's step that source's pipeline. 409 while the step's pipeline still runs, for a step of an older move of its worktree, when the request is queued or ended, and for a step of a fold, of a source or of an automation while the request is SOURCE_MISSING or CONFLICTED (qits-5237): nothing of it runs before a push folds it again. Only the memory limit's automation is taken then, as the ask is kept for the next fold."
       operationId: rerunReleaseRequestStep
       x-qits-action:
         version: 1
@@ -4533,6 +4533,7 @@ paths:
           - "For a red step that was the platform's fault, not the code's: a flaked container, a registry that was down, a target that ran out of memory. To fix the code, push the branch instead: the request folds again and builds the new commit."
           - "On a FAILED request that has not released, its failed `checkout/release commit` step tries the release again at the same fold, as `rerun --phase PUBLISH` does: the request goes back to READY, and no version is stamped twice."
           - "HTTP 409 means the step's pipeline still runs, the step is of an older move of its worktree, or the request is queued or has ended."
+          - "So is a step of a request that is SOURCE_MISSING or CONFLICTED: push the missing branch again or take it out of the request, or solve the conflict and push. The push builds it; no rerun is needed."
           - "The rerun's steps are new steps: `steps --request <id>` lists them."
         examples:
           - "qits release-request --project qits rerun-step 104"
@@ -4590,7 +4591,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "409":
-          description: Its pipeline still runs, the step is of an older move, or the request is queued or ended
+          description: Its pipeline still runs, the step is of an older move, or the request is queued, ended, SOURCE_MISSING or CONFLICTED
           content:
             application/json:
               schema:
@@ -5271,7 +5272,7 @@ paths:
           - "--phase is QA, PUBLISH or DEPLOY, in any case; the platform refuses anything else (HTTP 400)."
           - "404 means the platform knows no such release request."
           - "409 means the platform, or qits-ci for a QA or PUBLISH rerun, refuses to run that phase now; the message says why."
-          - "QA on a SOURCE_MISSING or CONFLICTED request is such a 409: push the missing branch again or take it out of the request, or solve the conflict and push. The push builds it; no rerun is needed."
+          - "QA on a SOURCE_MISSING or CONFLICTED request is such a 409: push the missing branch again or take it out of the request, or solve the conflict and push. The push builds it; no rerun is needed. QA on a request that has ended is a 409 too."
           - "503 means qits-ci cannot be reached, or this repository is not set up with it; nothing ran."
         examples:
           - "qits release-request --project qits --repository qits-ci-service rerun --request qits-ci-service-rr-12 --phase QA"

@@ -4682,7 +4682,7 @@ func RerunReleaseRequestStep404(body APIError) RerunReleaseRequestStepAnswer {
 }
 
 // RerunReleaseRequestStep409 answers 409. Its pipeline still runs, the step is of an older
-// move, or the request is queued or ended
+// move, or the request is queued, ended, SOURCE_MISSING or CONFLICTED
 func RerunReleaseRequestStep409(body APIError) RerunReleaseRequestStepAnswer {
 	return RerunReleaseRequestStepAnswer{apicall.JSON(409, body)}
 }
