@@ -103,6 +103,134 @@ components:
           type: integer
         read:
           type: boolean
+    # The body of putStepReport. Every text is as the step cut it: a line "… [qits-release: 1234 bytes
+    # cut here] …" stands where something was left out.
+    StepReport:
+      type: object
+      required: [tests, warnings]
+      properties:
+        tests:
+          type: array
+          maxItems: 50000
+          items:
+            $ref: "#/components/schemas/StepReportTest"
+        coverage:
+          $ref: "#/components/schemas/StepReportCoverage"
+        contracts:
+          $ref: "#/components/schemas/StepReportContracts"
+        goldenMasterCoverage:
+          $ref: "#/components/schemas/StepReportUncovered"
+        warnings:
+          type: integer
+          description: "The report files skipped because they did not parse."
+    StepReportTest:
+      type: object
+      required: [suite, name, file, status, durationMs, message, stack, output]
+      properties:
+        suite:
+          type: string
+          description: "The test's class, else the suite around it."
+        name:
+          type: string
+        file:
+          type: string
+          description: "The test's source file; empty when the JUnit file does not name it."
+        status:
+          $ref: "#/components/schemas/StepReportTestStatus"
+        durationMs:
+          type: integer
+          format: int64
+        message:
+          type: string
+          description: "Why it failed or was skipped, at most 16 KiB."
+        stack:
+          type: string
+          description: "The stack trace, at most 16 KiB."
+        output:
+          type: string
+          description: "What the test wrote, at most 64 KiB."
+    StepReportTestStatus:
+      type: string
+      enum: [passed, failed, error, skipped]
+    StepReportCoverage:
+      type: object
+      required: [unmeasured, files]
+      properties:
+        unmeasured:
+          type: array
+          description: "The inputs found and not measured."
+          items:
+            type: string
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/StepReportCoveredFile"
+    StepReportCoveredFile:
+      type: object
+      required: [path, lines, covered, uncovered]
+      properties:
+        path:
+          type: string
+          description: "The file in the repository; the profile's own name when it is not one there."
+        lines:
+          type: integer
+        covered:
+          type: integer
+        uncovered:
+          type: array
+          description: "The measured lines no test ran, as pairs [first, last]."
+          items:
+            type: array
+            items:
+              type: integer
+    StepReportContracts:
+      type: object
+      required: [goldenMasters, pacts, verifications]
+      properties:
+        goldenMasters:
+          type: boolean
+        pacts:
+          type: array
+          items:
+            $ref: "#/components/schemas/StepReportPact"
+        verifications:
+          type: array
+          items:
+            $ref: "#/components/schemas/StepReportVerification"
+    StepReportPact:
+      type: object
+      required: [file, consumer, provider]
+      properties:
+        file:
+          type: string
+        consumer:
+          type: string
+        provider:
+          type: string
+    StepReportVerification:
+      type: object
+      required: [file, provider, consumers]
+      properties:
+        file:
+          type: string
+        provider:
+          type: string
+        consumers:
+          type: array
+          items:
+            type: string
+    StepReportUncovered:
+      type: object
+      required: [operations, first]
+      properties:
+        operations:
+          type: integer
+          description: "The operations with no golden master."
+        first:
+          type: array
+          description: "The names of the first of them."
+          items:
+            type: string
     StartReleaseThreadAnchor:
       type: object
       required:
@@ -6537,6 +6665,49 @@ paths:
         - SecurityScheme:
             - qits:admin
             - qits:system
+  /release/api/step-report:
+    put:
+      summary: Store the full report of a build
+      description: "Only the running step `submit reports` of a build calls it, with the nonce it was given (qits-5225): there is no sign-in, as that step has no token. The nonce must be of a report step that runs now and belongs to the newest move of its worktree; any other is one same 403. The release request and the commit are the step's, never the body's. The report replaces the request's earlier one, also when the same step sends it again. The body may be compressed (Content-Encoding: gzip); it is at most 16 MiB, compressed and not, and an unknown member is refused. Texts are stored with every bearer redacted and cut to their limits."
+      operationId: putStepReport
+      x-qits-open: "The caller is a build step without a token; the nonce of the running step is checked in its place."
+      x-qits-raw: "The body may be compressed, and is read as a stream within limits of its own."
+      parameters:
+        - name: Qits-Step-Nonce
+          in: header
+          description: The nonce of the step.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StepReport"
+        required: true
+      responses:
+        "204":
+          description: Stored
+        "400":
+          description: "The body is not such a report; the message says why"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: "The nonce is not of a report step that runs now"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is larger than 16 MiB, compressed or not, or holds more than 50000 tests"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Step Reports
 x-qits-action-groups:
   release-request:
     summary: "The one way to release a repository: list the requests, ask for a branch to be released, decide on a request, and follow its steps."

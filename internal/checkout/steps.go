@@ -467,7 +467,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	extra, err := s.toolEnv(ctx, r, run, step)
 	if err == nil {
 		for _, of := range []func(context.Context, store.ReleaseRequest, store.ReleaseStepRun, dsl.PlanStep) (map[string]string, error){
-			s.automationEnv, s.checkEnv, s.releaseEnv, s.releaseCommitEnv, s.depsEnv, s.signEnv, s.deployedPactsEnv, s.foreignEnv} {
+			s.automationEnv, s.checkEnv, s.releaseEnv, s.releaseCommitEnv, s.depsEnv, s.signEnv, s.deployedPactsEnv, s.foreignEnv, s.reportEnv} {
 			var more map[string]string
 			if more, err = of(ctx, r, run, step); err != nil {
 				break
@@ -1054,8 +1054,15 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 			detail = unreadLog(logErr)
 		}
 		if isReport(run) {
-			if logErr == nil {
-				d, failed, err := s.sendReports(ctx, run, log)
+			own := tool.BoundLines(log, text(run.Nonce))
+			if logErr != nil {
+				stored, err := s.reportStored(ctx, run, "its log is unread")
+				if err != nil {
+					return false, err
+				}
+				detail += "; " + stored
+			} else {
+				d, failed, err := s.reportDetail(ctx, run, own)
 				if err != nil {
 					return false, err
 				}
@@ -1066,7 +1073,7 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 				if err := s.keepPasses(ctx, r, run, whole); err != nil {
 					return false, err
 				}
-				sum, _ := reports.Parse(tool.BoundLines(log, text(run.Nonce)))
+				sum, _ := reports.Parse(own)
 				b, _ := json.Marshal(sum)
 				if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(summaryTail(log, reports.SummaryPrefix, string(b), read.Cut))}); err != nil {
 					return false, err
@@ -1663,11 +1670,9 @@ func (s *Service) runnable(step dsl.PlanStep, fresh map[string]bool) (dsl.PlanSt
 	return dsl.ToolStep(step, s.ToolsImage), nil
 }
 
-// bearer is anything shaped like a JWT or a commissioned qits-idp token: a
-// log line or an error never carries one into a detail.
-var bearer = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*|qits_tok_[A-Za-z0-9_-]+`)
-
-func redact(s string) string { return bearer.ReplaceAllString(s, "<redacted>") }
+// redact replaces every bearer: a log line or an error never carries one
+// into a detail.
+func redact(s string) string { return tool.Redact(s) }
 
 // buildTime is the time OwnBuildScript puts before a line of an image build
 // (qits-5234), and buildQuiet starts the line it prints, after its time, for

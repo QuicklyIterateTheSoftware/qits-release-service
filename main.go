@@ -326,7 +326,6 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	co.Automations = au
 	rr.KickAutomations = au.Kick
 	rr.Automations = requests.StoredAutomations{Service: rr}
-	co.Reports = checkout.UnsentReports{}
 	co.Events = &events.Publisher{Bus: bus, Log: log, Lifetime: ctx}
 	au.Events = co.Events
 	// A request change kicks the standing checkout and automations: a new

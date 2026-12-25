@@ -1,0 +1,79 @@
+-- name: GetReportingStep :one
+-- The report step that runs now with nonce, of the newest move of its
+-- worktree. A step is LEASED, and may be STARTING still, when its command
+-- runs already: its row follows a pass later.
+select s.id, s.request_id, s.sha from release_step_run s
+join release_worktree w on w.id = s.worktree_id
+where s.nonce = @nonce::text and s.phase = @phase and s.step = @step and s.owner = @owner
+  and s.state in ('STARTING', 'LEASED', 'RUNNING') and s.generation = w.generation and w.state <> 'LEFT';
+
+-- name: PutStepReport :execrows
+-- The request's report, in the place of the one before; none in the place of
+-- a later step's.
+insert into release_report (request_id, step_run_id, sha, stored_at, tests, failed, skipped, duration_ms, lines, covered, payload, bytes)
+values (@request_id, @step_run_id, @sha, @stored_at, @tests, @failed, @skipped, @duration_ms, @lines, @covered, @payload, @bytes)
+on conflict (request_id) do update
+set step_run_id = excluded.step_run_id, sha = excluded.sha, stored_at = excluded.stored_at, tests = excluded.tests,
+    failed = excluded.failed, skipped = excluded.skipped, duration_ms = excluded.duration_ms, lines = excluded.lines,
+    covered = excluded.covered, payload = excluded.payload, bytes = excluded.bytes, pruned_at = null
+where release_report.step_run_id <= excluded.step_run_id;
+
+-- name: DeleteStepReportTests :exec
+delete from release_report_test where request_id = @request_id;
+
+-- name: AddStepReportTests :exec
+insert into release_report_test (request_id, position, suite, name, file, status, duration_ms, message, stack, output)
+select @request_id, unnest(@positions::int[]), unnest(@suites::text[]), unnest(@names::text[]), unnest(@files::text[]), unnest(@statuses::text[]), unnest(@durations::bigint[]), unnest(@messages::text[]), unnest(@stacks::text[]), unnest(@outputs::text[]);
+
+-- name: GetStoredReport :one
+-- The number of tests of the report a step run stored; no row for none.
+select tests from release_report where request_id = @request_id and step_run_id = @step_run_id;
+
+-- name: KeepReportTotals :execrows
+-- Keeps the numbers of each repository's last green build and of its newest
+-- release, whose report is stored, once each. A release counts from its tag, as
+-- in GetReleasedReport, and its report is its fold's.
+with bases as (
+    select r.request_id, 'GREEN'::text as basis, null::text as version, v.updated_at as at
+    from release_report r join release_build_verdict v on v.request_id = r.request_id and v.sha = r.sha and v.state = 'GREEN'
+    union all
+    select r.request_id, 'RELEASED', l.version, l.tagged_at
+    from release_report r join release_release l on l.request_id = r.request_id and l.fold_sha = r.sha
+    where l.mode = 'REAL' and l.tagged_at is not null
+), newest as (
+    select distinct on (q.repo_id, b.basis) q.repo_id, q.qualified_id, b.basis, b.version, b.at, r.*
+    from bases b join release_report r on r.request_id = b.request_id join release_request q on q.id = b.request_id
+    where r.pruned_at is null
+      and not exists (select 1 from release_report_totals t where t.repo_id = q.repo_id and t.basis = b.basis and t.at >= b.at)
+    order by q.repo_id, b.basis, b.at desc
+)
+insert into release_report_totals (repo_id, basis, qualified_id, sha, version, at, tests, failed, skipped, duration_ms, lines, covered, suites)
+select n.repo_id, n.basis, n.qualified_id, n.sha, n.version, n.at, n.tests, n.failed, n.skipped, n.duration_ms, n.lines, n.covered,
+    coalesce((select jsonb_object_agg(c.suite, c.tests) from (
+        select t.suite, count(*) as tests from release_report_test t where t.request_id = n.request_id group by t.suite) c), '{}')
+from newest n
+on conflict (repo_id, basis) do update
+set qualified_id = excluded.qualified_id, sha = excluded.sha, version = excluded.version, at = excluded.at, tests = excluded.tests,
+    failed = excluded.failed, skipped = excluded.skipped, duration_ms = excluded.duration_ms, lines = excluded.lines,
+    covered = excluded.covered, suites = excluded.suites;
+
+-- name: PruneStepReports :execrows
+-- Drops the tests and the payload of at most batch reports: those of ended
+-- requests stored before the instant before, and those past max_bytes in all,
+-- counted from the newest, the open requests' first. The row stays with its
+-- numbers. One replaced meanwhile is left alone.
+with kept as (
+    select r.request_id, r.step_run_id, r.stored_at, q.state = any (@open_states::text[]) as open,
+        sum(r.bytes) over (order by q.state = any (@open_states::text[]) desc, r.stored_at desc, r.request_id) as total
+    from release_report r join release_request q on q.id = r.request_id
+    where r.pruned_at is null
+), gone as (
+    select kept.request_id, kept.step_run_id, kept.stored_at from kept
+    where not kept.open and kept.stored_at < @before::timestamptz or kept.total > @max_bytes::bigint
+    order by kept.open, kept.stored_at
+    limit @batch::int
+), emptied as (
+    delete from release_report_test t using gone where t.request_id = gone.request_id
+)
+update release_report r set payload = '{}', bytes = 0, pruned_at = @at::timestamptz
+from gone where r.request_id = gone.request_id and r.step_run_id = gone.step_run_id and r.stored_at = gone.stored_at;

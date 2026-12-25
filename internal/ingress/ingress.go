@@ -13,18 +13,23 @@ import (
 
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/cors"
+	"qits.wohlben.eu/qits-release-service/internal/reports"
 )
 
 // HealthPaths are the deployer's probes under /release/q. The gate lets
-// them through with no credential, on an exact match. Nothing else is open:
-// the edge gates every other path on this name today, /release/q/openapi
-// included.
+// them through with no credential, on an exact match. Nothing else but
+// openPaths' door is open, /release/q/openapi neither.
 var HealthPaths = []string{
 	"/release/q/health",
 	"/release/q/health/live",
 	"/release/q/health/ready",
 	"/release/q/health/started",
 }
+
+// openPaths are HealthPaths and the one door that checks its caller itself:
+// a build's report step has no token and sends its nonce (qits-5225,
+// api.PutStepReport).
+func openPaths() []string { return append([]string{reports.Path}, HealthPaths...) }
 
 // Options say what to put in front of the handler.
 type Options struct {
@@ -44,7 +49,7 @@ type Options struct {
 func Wrap(h http.Handler, o Options) http.Handler {
 	out := h
 	if o.Gate != nil {
-		o.Gate.HealthPaths = append([]string{}, HealthPaths...)
+		o.Gate.HealthPaths = openPaths()
 		out = o.Gate.Middleware(h)
 	}
 	if o.CORS {

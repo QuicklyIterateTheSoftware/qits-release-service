@@ -9,6 +9,7 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-system-golib/leases"
@@ -60,6 +61,16 @@ type Platform struct {
 // https://githost.qits.<domain>.
 func NewPlatform(domain string) Platform {
 	return Platform{Domain: domain, GithostURL: "https://githost.qits." + domain}
+}
+
+// ReportURL is where the report step of a build uploads its report: this
+// service's own address, https://release.qits.<domain>, as a step reaches it
+// (host: release of .config/qits/deployments.yml); "" without a domain.
+func (p Platform) ReportURL() string {
+	if p.Domain == "" {
+		return ""
+	}
+	return "https://release.qits." + p.Domain + reports.Path
 }
 
 // Check says what is wrong with the platform's settings, or nil.

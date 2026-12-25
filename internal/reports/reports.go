@@ -5,9 +5,10 @@
 //
 // It runs as the build phase's last platform step, also after a failed
 // build step: this service's binary (`qits-release-service
-// collect-reports`) in a 0-MB step with no token. The sending half is not
-// here: this service reads the summary from the step's log and hands it to
-// a checkout.Reports, which in the shadow run sends nothing.
+// collect-reports`) in a 0-MB step with no token. The service reads the
+// summary from the step's log. The full report, every test with its output,
+// goes to the service in one upload (qits-5225: full.go, upload.go), which
+// the service takes for the step's nonce (receive.go).
 //
 // As in the CLI, a kind with no inputs is not reported, and a file that
 // does not parse is skipped with a warning; a report never changes the
@@ -214,8 +215,12 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 		return code
 	}
 	defer root.Close()
+	var full *Full
+	if getenv(EnvUpload) != "" {
+		full = &Full{Worktree: getenv("QITS_WORKTREE")}
+	}
 	warned := 0
-	s := Collect(tool.FS(root), func(w string) {
+	s := collect(tool.FS(root), full, func(w string) {
 		switch warned++; {
 		case warned <= maxWarned:
 			fmt.Fprintln(stderr, "qits-release: warning: "+w)
@@ -223,6 +228,9 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "qits-release: warning: further warnings are counted, not shown")
 		}
 	})
+	// Before the first line with the nonce: until then no reader of the log
+	// has it.
+	sent := submit(getenv, full, s)
 	b, _ := json.Marshal(s)
 	for _, l := range s.Lines() {
 		fmt.Fprintln(stdout, l)
@@ -232,13 +240,17 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, tool.Bound(getenv)+l)
 		}
 	}
+	fmt.Fprintln(stdout, tool.Bound(getenv)+UploadPrefix+sent)
 	fmt.Fprintln(stdout, tool.Bound(getenv)+SummaryPrefix+string(b))
 	return 0
 }
 
 // Collect reads every report of the tree fsys holds; warn is told each
 // file skipped.
-func Collect(fsys fs.FS, warn func(string)) Summary {
+func Collect(fsys fs.FS, warn func(string)) Summary { return collect(fsys, nil, warn) }
+
+// collect is Collect, and fills full when it is not nil.
+func collect(fsys fs.FS, full *Full, warn func(string)) Summary {
 	var s Summary
 	skip := func(p string, err error) {
 		s.Warnings++
@@ -252,7 +264,7 @@ func Collect(fsys fs.FS, warn func(string)) Summary {
 	src := &source{fsys: fsys, left: maxTotal}
 	tests := Tests{}
 	for _, p := range files.junit {
-		got, err := readJUnit(src, p)
+		got, err := readJUnit(src, p, full)
 		if err != nil {
 			skip(p, err)
 			continue
@@ -298,20 +310,31 @@ func Collect(fsys fs.FS, warn func(string)) Summary {
 			}
 		}
 		s.Coverage = c
+		if full != nil {
+			full.coverage(lines, files.jacoco, modules(fsys, files.goMod))
+		}
 	}
 	if s.TestResults != nil {
 		c := Contracts{GoldenMasters: files.goldenMasters}
 		for _, p := range files.pacts {
-			if err := readJSON(src, p); err != nil {
+			var names pact
+			if err := readJSON(src, p, &names); err != nil {
 				skip(p, err)
 				continue
+			}
+			if full != nil {
+				full.pact(p, names)
 			}
 			c.Pacts++
 		}
 		for _, p := range files.verifications {
-			if err := readJSON(src, p); err != nil {
+			var names verification
+			if err := readJSON(src, p, &names); err != nil {
 				skip(p, err)
 				continue
+			}
+			if full != nil {
+				full.verification(p, names)
 			}
 			c.Verifications++
 		}
@@ -335,6 +358,9 @@ type inputs struct {
 	junit, goCover, istanbul, jacoco, pacts, verifications []string
 	uncovered                                              string
 	goldenMasters                                          bool
+	// goMod are the go.mod files, which are no reports: they say where a Go
+	// profile's packages are.
+	goMod []string
 }
 
 var (
@@ -365,6 +391,10 @@ func find(fsys fs.FS) (in inputs, cut string) {
 			return nil
 		}
 		if !d.Type().IsRegular() {
+			return nil
+		}
+		if d.Name() == "go.mod" && len(in.goMod) < maxModules {
+			in.goMod = append(in.goMod, p)
 			return nil
 		}
 		files++

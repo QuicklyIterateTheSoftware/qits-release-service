@@ -42,7 +42,8 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
 - **Every detail is stored through `checkout.clip`**, which redacts bearers; a step's log or an
   error never reaches a detail, an event or an API answer unredacted.
 - **No token or credential in a build step**: it runs the repository's code. A step that needs one
-  is OWED, never given one.
+  is OWED, never given one. A step that must reach this service proves itself with its nonce, as the
+  report step does (`PUT /release/api/step-report`, qits-5225).
 - **A run builds its own images** (qits-3959, `internal/checkout/ownbuilds.go`). An IMAGE_BUILD
   lease becomes a command in the request's container, run by rootless BuildKit there, under the
   command's memory, with no credential: it builds from the worktree and pulls through the node's
