@@ -50,12 +50,14 @@ func TestAFailedStepKeepsItsLogWhenTheGiveBackKillsItsContainer(t *testing.T) {
 	if err != nil || !strings.Contains(p.Text, "panic: test timed out after 10m0s") {
 		t.Fatalf("%+v %v", p, err)
 	}
-	// The give-back after the read still killed the container.
-	killed := false
-	for _, c := range tgt.Requests() {
-		killed = killed || c.State == target.Ended
-	}
-	if !killed {
-		t.Fatalf("the give-back killed no container: %+v", tgt.Requests())
-	}
+	// The give-back after the read still kills the container: once the report
+	// step, which runs in it after the failure (qits-5225), leaves it idle.
+	f.untilLong("the give-back killed the container", func() bool {
+		for _, c := range tgt.Requests() {
+			if c.State == target.Ended {
+				return true
+			}
+		}
+		return false
+	})
 }

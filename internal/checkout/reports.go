@@ -2,11 +2,64 @@ package checkout
 
 import (
 	"context"
-	"qits.wohlben.eu/qits-release-service/internal/tool"
+	"fmt"
+	"slices"
 
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
+
+// isReport says whether run is the platform's report step, the one step
+// marked always (dsl.PlanStep.Always). No repository can name a step so.
+func isReport(run store.ReleaseStepRun) bool {
+	return run.Phase == string(dsl.Build) && run.Step == dsl.ReportsStep && run.Owner == string(dsl.OwnerPlatform)
+}
+
+// afterFailure says whether run is the report step of w's newest move and
+// an earlier step of the build failed (qits-5225). The verdict is that
+// step's: whatever the report does, w and its detail stay as they are.
+func afterFailure(w store.ReleaseWorktree, run store.ReleaseStepRun) bool {
+	return w.State == Failed && run.Generation == w.Generation && isReport(run)
+}
+
+// reportedFailures are the failures of a build step after which there is
+// something to report on: it ran, and its worktree is still there. Not a lost
+// lease, a step that never started or a person's cancel, nor a plan failure,
+// which may be planned again (replanStale).
+var reportedFailures = []string{FailStep, FailMemory, FailTimeout}
+
+// reportsAfter is the queued report step of run's move, when it still runs
+// after run failed with failure; else none.
+func (s *Service) reportsAfter(ctx context.Context, run store.ReleaseStepRun, failure string) ([]int64, error) {
+	if run.Phase != string(dsl.Build) || !slices.Contains(reportedFailures, failure) {
+		return nil, nil
+	}
+	live, err := s.queries().ListLiveStepsOfWorktree(ctx, run.WorktreeID)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
+	for _, st := range live {
+		if isReport(st) && st.Generation == run.Generation && st.State == apigen.ReleaseStepStateQueued.String() {
+			ids = append(ids, st.ID)
+		}
+	}
+	return ids, nil
+}
+
+// reportTooLate skips the report step of a failed build that did not start
+// within the start limit after the failure: a wait for memory or a node has
+// no limit of its own, and a live step keeps the request's volume and place.
+func (s *Service) reportTooLate(ctx context.Context, run store.ReleaseStepRun) error {
+	why := fmt.Sprintf("it did not start within %s after the build failed", s.startTimeout())
+	if run.LeaseID != nil {
+		s.end(ctx, *run.LeaseID, why)
+	}
+	return s.finish(ctx, run, apigen.ReleaseStepStateSkipped.String(), "Skipped: "+why+".")
+}
 
 // Reports sends a fold's report summary on to who acts on it: the sending
 // half of `submit reports`, which runs here and not in the step, because

@@ -472,6 +472,7 @@ func TestRerunTheBuild(t *testing.T) {
 	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed {
 		t.Fatalf("%+v", v)
 	}
+	f.reported(r.ID, reportLog)
 	if err := f.s.Rerun(f.ctx, r.ID); err != nil {
 		t.Fatal(err)
 	}

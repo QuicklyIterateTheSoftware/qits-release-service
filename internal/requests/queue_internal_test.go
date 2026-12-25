@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/queue"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -105,6 +106,31 @@ func TestQAFailsWithItsAutomations(t *testing.T) {
 		if p := qaPhase(r, v, nil); p.State != want || *p.Detail != "why" {
 			t.Errorf("%s: %+v", state, p)
 		}
+	}
+}
+
+// The QA phase of a red build ends with its build steps: the report step
+// that runs after the verdict does not move its end (qits-5225).
+func TestARedQAPhaseEndsBeforeItsReportStep(t *testing.T) {
+	r := store.ReleaseRequest{MergedSha: ptr("abc")}
+	from := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+	failed, reported := from.Add(time.Minute), from.Add(time.Hour)
+	runs := []store.ReleaseStepRun{
+		{ID: 1, WorktreeID: 1, Generation: 1, Sha: "abc", Phase: "build", Step: "build", Owner: "repository", State: "FAILED", StartedAt: &from, FinishedAt: &failed},
+		{ID: 2, WorktreeID: 1, Generation: 1, Sha: "abc", Phase: "build", Step: "submit reports", Owner: "platform", State: "RUNNING", StartedAt: &failed},
+	}
+	red := &View{BuildVerdict: &VerdictView{State: VerdictRed, StepRunID: ptr(int64(1))}}
+	running := qaPhase(r, red, runs)
+	runs[1].State, runs[1].FinishedAt = "SUCCEEDED", &reported
+	for _, p := range []PhaseView{running, qaPhase(r, red, runs)} {
+		if p.State != PipelineFailed || string(p.FinishedAt) != string(events.Raw(failed)) {
+			t.Errorf("%+v", p)
+		}
+	}
+	// The report step's own failure is the verdict's: it counts.
+	red.BuildVerdict.StepRunID = ptr(int64(2))
+	if p := qaPhase(r, red, runs); string(p.FinishedAt) != string(events.Raw(reported)) {
+		t.Errorf("%+v", p)
 	}
 }
 

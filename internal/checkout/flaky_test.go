@@ -320,7 +320,7 @@ func (p *provider) fails(test string) {
 	p.pass()
 }
 
-// rejected is a run whose build failed twice on test.
+// rejected is a run whose build failed twice on test, and was reported.
 func (p *provider) rejected(test string) {
 	p.t.Helper()
 	p.fails(test)
@@ -328,6 +328,7 @@ func (p *provider) rejected(test string) {
 	if v := p.verdictOf(p.r.ID, p.sha); v.State != requests.VerdictRed {
 		p.t.Fatalf("%+v", v)
 	}
+	p.reported(p.r.ID, reportLog)
 }
 
 func (p *provider) rerun() {

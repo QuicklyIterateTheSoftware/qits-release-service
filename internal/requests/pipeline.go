@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -109,6 +110,11 @@ func qaPhase(r store.ReleaseRequest, v *View, runs []store.ReleaseStepRun) Phase
 			hasFoldSteps = true
 			hasBuildSteps = true
 			if run.WorktreeID != attempt.worktree || run.Generation != attempt.generation {
+				continue
+			}
+			if vd := v.BuildVerdict; vd != nil && vd.State == VerdictRed && (vd.StepRunID == nil || *vd.StepRunID != run.ID) &&
+				run.Step == dsl.ReportsStep && run.Owner == string(dsl.OwnerPlatform) {
+				// It runs after the verdict of a failed build (qits-5225).
 				continue
 			}
 			if run.StartedAt != nil && (started == nil || run.StartedAt.Before(*started)) {

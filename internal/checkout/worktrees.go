@@ -303,6 +303,9 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, fold str
 	// what the steps after it left (qits-4251).
 	lent := lentRelease(w)
 	kept := 0
+	// builds: a build step of this move runs, so its report is made anew. One
+	// of an earlier move may be of a build that failed (qits-5225).
+	builds := false
 	jobs, err := planJobs(ctx, q, w, fold, steps, at)
 	if err != nil {
 		return err
@@ -327,7 +330,7 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, fold str
 			}
 			continue
 		}
-		if !replan || keyed(step) {
+		if !replan || keyed(step) || builds && isReport(run) {
 			// A keyed dependency step checks the worktree itself
 			// (depsEnv, qits-3976): it is never kept unseen, but by a
 			// release in its fold's worktree (keptFromFold, above).
@@ -340,6 +343,7 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, fold str
 		last, err := q.LastGoodStep(ctx, store.LastGoodStepParams{WorktreeID: w.ID, Phase: run.Phase, Step: run.Step, Digest: run.Digest, Since: since})
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && (last.Sha != run.Sha || lent && last.Generation != w.Generation-1) {
 			replan = replan && !(lent && isReleaseMove(run))
+			builds = builds || step.Phase == dsl.Build
 			continue
 		}
 		if err != nil {

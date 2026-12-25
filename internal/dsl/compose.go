@@ -52,6 +52,8 @@ type PlanStep struct {
 	// Kind is the output kind of a check-outputs builtin.
 	Kind string
 	// Always: the step runs even when an earlier step of its phase failed.
+	// Only the platform's ReportsStep has it, and the runner tells it by that
+	// (internal/checkout, qits-5225).
 	Always bool
 
 	Image          string

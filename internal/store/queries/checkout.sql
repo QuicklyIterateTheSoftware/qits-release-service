@@ -161,9 +161,11 @@ where request_id = $1 and state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', '
 order by id;
 
 -- name: SkipQueued :many
--- Skips the queued steps of one move of a worktree, after one failed.
+-- Skips the queued steps of one move of a worktree, after one failed, but
+-- those kept, which still run.
 update release_step_run set state = 'SKIPPED', detail = @detail::text, updated_at = @at::timestamptz
 where worktree_id = $1 and generation = $2 and state = 'QUEUED'
+  and id <> all(coalesce(@keep::bigint[], '{}'))
 returning *;
 
 -- name: LastGoodStep :one

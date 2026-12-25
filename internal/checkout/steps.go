@@ -111,7 +111,14 @@ func (s *Service) advance(ctx context.Context, runs []store.ReleaseStepRun) erro
 		return err
 	}
 	busy := false
+	late := w.State == Failed && s.now().Sub(w.UpdatedAt) > s.startTimeout()
 	for _, run := range runs {
+		if late && afterFailure(w, run) && run.StartedAt == nil && run.State != apigen.ReleaseStepStateEnding.String() {
+			if err := s.reportTooLate(ctx, run); err != nil {
+				return err
+			}
+			continue
+		}
 		if run.State == apigen.ReleaseStepStateQueued.String() {
 			continue
 		}
@@ -242,7 +249,7 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 		return true, s.saveStep(ctx, run)
 	}
 	var stale notInPlan
-	if errors.As(err, &stale) {
+	if errors.As(err, &stale) && !afterFailure(*w, run) {
 		ours, serr := s.stalePlan(ctx, r, run)
 		if errors.Is(serr, errUnreachable) {
 			run.Detail = ptr(clip("Waiting for the githost to read the plan: " + serr.Error()))
@@ -283,7 +290,7 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 			return false, s.finish(ctx, run, apigen.ReleaseStepStateOwed.String(), detail)
 		}
 	}
-	if step.Phase == dsl.Build {
+	if step.Phase == dsl.Build && !afterFailure(*w, run) {
 		ok, why, err := s.Gates.MayBuild(ctx, r.ID, run.Sha)
 		if err != nil {
 			return true, err
@@ -747,6 +754,14 @@ func (s *Service) placed(ctx context.Context, run *store.ReleaseStepRun, target 
 // follow follows a step that holds or asks for a lease. active says it
 // still does.
 func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.ReleaseVolume, w *store.ReleaseWorktree, run store.ReleaseStepRun) (bool, error) {
+	if run.State != apigen.ReleaseStepStateEnding.String() && isReport(run) && run.Generation < w.Generation {
+		// A QA rerun moves the worktree of a failed build while its report
+		// still runs (Rerun): that report ends here.
+		run.State, run.Detail = apigen.ReleaseStepStateEnding.String(), ptr(ReasonSuperseded)
+		if err := s.saveStep(ctx, run); err != nil {
+			return true, err
+		}
+	}
 	if run.State == apigen.ReleaseStepStateEnding.String() {
 		return s.ending(ctx, run)
 	}
@@ -901,7 +916,7 @@ func (s *Service) ending(ctx context.Context, run store.ReleaseStepRun) (bool, e
 }
 
 // verdict stores the exit of a step and ends its lease. A failed step of
-// the worktree's newest move fails the worktree and skips the rest.
+// the worktree's newest move fails the worktree and skips the rest (fail).
 // requeued says the step runs again.
 func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.ReleaseWorktree, run store.ReleaseStepRun, l system.Lease) (requeued bool, err error) {
 	// The log is read before the lease ends: ending it removes the
@@ -1038,7 +1053,7 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		if logErr != nil && needsLog(run, 0) {
 			detail = unreadLog(logErr)
 		}
-		if run.Phase == string(dsl.Build) && run.Step == dsl.ReportsStep && run.Owner == string(dsl.OwnerPlatform) {
+		if isReport(run) {
 			if logErr == nil {
 				d, failed, err := s.sendReports(ctx, run, log)
 				if err != nil {
@@ -1336,8 +1351,15 @@ func (s *Service) again(ctx context.Context, run store.ReleaseStepRun) error {
 
 // fail fails a step for failure (FailMemory, …). When it belongs to the
 // worktree's newest move, the worktree fails and the rest of that move is
-// skipped.
+// skipped, but the report step of a build that has something to report on
+// (reportsAfter). That step's own failure changes nothing but itself.
 func (s *Service) fail(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, failure, why string) error {
+	after := afterFailure(*w, run)
+	if after && failure == FailPlan {
+		// It could not be started. Never a PLAN failure: that one plans the
+		// whole build again once this service changed (replanStale).
+		return s.finish(ctx, run, apigen.ReleaseStepStateSkipped.String(), "Skipped: it could not run after the build failed: "+why)
+	}
 	if soft, err := s.failSoftly(ctx, *w, run, failure); err != nil {
 		return err
 	} else if soft {
@@ -1351,11 +1373,15 @@ func (s *Service) fail(ctx context.Context, w *store.ReleaseWorktree, run store.
 	if err := s.finish(ctx, run, apigen.ReleaseStepStateFailed.String(), why); err != nil {
 		return err
 	}
-	if run.Generation != w.Generation || w.State == Left {
+	if after || run.Generation != w.Generation || w.State == Left {
 		return nil
 	}
+	keep, err := s.reportsAfter(ctx, run, failure)
+	if err != nil {
+		return err
+	}
 	skipped, err := s.queries().SkipQueued(ctx, store.SkipQueuedParams{
-		WorktreeID: w.ID, Generation: w.Generation, Detail: clip("Skipped: " + run.Phase + "/" + run.Step + " failed."), At: s.now(),
+		WorktreeID: w.ID, Generation: w.Generation, Detail: clip("Skipped: " + run.Phase + "/" + run.Step + " failed."), At: s.now(), Keep: keep,
 	})
 	if err != nil {
 		return err

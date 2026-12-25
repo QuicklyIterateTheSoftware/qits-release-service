@@ -31,7 +31,8 @@ runs when its memory is leased. Publish runs after the tag, on the same worktree
 up again.
 
 The steps of a phase run one after another, in order. A failed step stops its phase; only a step
-marked `always` (the platform's report step) still runs.
+marked `always` (the platform's report step) still runs, and only when the build phase failed
+(see "The report step").
 
 A repository declares no checkout steps (qits-4387): they would run in the standing preparer, as the
 user of the platform's steps of every other request. A `release-steps.yml` with one is refused at
@@ -790,8 +791,18 @@ interaction without an operationId. A `release.yml` that cannot be read fails th
   sends nothing and says `not sent: no service takes reports from qits-release yet`. A step that printed no
   summary fails with reason `STEP`.
 
-The step comes after the build's steps and is skipped when one failed: `always` is not honoured
-yet, so a red build reports nothing.
+The step comes after the build's steps, and also runs when one of them failed or passed its time
+limit (`always`, qits-5225):
+
+- The verdict does not wait for it. The request is red at once, with the failed step's detail.
+  Whatever the report step does then, the verdict and that detail stay.
+- It does not run when there is nothing to report on: after a failed checkout or dependency step,
+  a lost lease, a step that never started, a plan failure or a person's cancel. A build step that
+  runs again (a flaky test, memory) has not failed yet; the report runs once, after its last attempt.
+- The request keeps its volume and its place on the node until the report step ended. The step is
+  skipped when it did not start within the start limit (`QITS_RELEASE_STEP_START_TIMEOUT`, 900
+  seconds) after the failure.
+- A new fold, a rerun or the request's end supersedes it.
 
 ## The automation phase
 
