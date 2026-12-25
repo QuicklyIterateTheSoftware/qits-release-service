@@ -119,6 +119,12 @@ var Routes = []Route{
 	// The reports the fold submitted (new with qits-3721): the request
 	// reads' roles.
 	op(apigen.OpGetReleaseRequestReports, callers...),
+	// The full test report of its newest build (new with qits-5225): the
+	// request reads' roles.
+	op(apigen.OpGetReleaseRequestTestReport, callers...),
+	op(apigen.OpListReleaseRequestTests, callers...),
+	op(apigen.OpGetReleaseRequestTest, callers...),
+	op(apigen.OpGetReleaseRequestTestReportDetails, callers...),
 	// Review threads (qits-3639) have no Java equivalent: no Java
 	// controller serves them, and nothing is ported. They take approve's
 	// roles: people and agents, no machine.

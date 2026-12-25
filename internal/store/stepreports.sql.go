@@ -88,6 +88,84 @@ func (q *Queries) GetReportingStep(ctx context.Context, arg GetReportingStepPara
 	return i, err
 }
 
+const getStepReport = `-- name: GetStepReport :one
+select step_run_id, sha, stored_at, tests, failed, skipped, duration_ms, lines, covered, pruned_at,
+    coalesce((payload->>'warnings')::bigint, 0)::bigint as warnings
+from release_report where request_id = $1
+`
+
+type GetStepReportRow struct {
+	StepRunID  int64
+	Sha        string
+	StoredAt   time.Time
+	Tests      int32
+	Failed     int32
+	Skipped    int32
+	DurationMs int64
+	Lines      *int64
+	Covered    *int64
+	PrunedAt   *time.Time
+	Warnings   int64
+}
+
+// A request's report without its tests and payload; warnings is 0 once pruned.
+func (q *Queries) GetStepReport(ctx context.Context, requestID string) (GetStepReportRow, error) {
+	row := q.db.QueryRow(ctx, getStepReport, requestID)
+	var i GetStepReportRow
+	err := row.Scan(
+		&i.StepRunID,
+		&i.Sha,
+		&i.StoredAt,
+		&i.Tests,
+		&i.Failed,
+		&i.Skipped,
+		&i.DurationMs,
+		&i.Lines,
+		&i.Covered,
+		&i.PrunedAt,
+		&i.Warnings,
+	)
+	return i, err
+}
+
+const getStepReportPayload = `-- name: GetStepReportPayload :one
+select payload from release_report where request_id = $1
+`
+
+func (q *Queries) GetStepReportPayload(ctx context.Context, requestID string) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getStepReportPayload, requestID)
+	var payload []byte
+	err := row.Scan(&payload)
+	return payload, err
+}
+
+const getStepReportTest = `-- name: GetStepReportTest :one
+select request_id, position, suite, name, file, status, duration_ms, message, stack, output from release_report_test where request_id = $1 and position = $2
+`
+
+type GetStepReportTestParams struct {
+	RequestID string
+	Position  int32
+}
+
+func (q *Queries) GetStepReportTest(ctx context.Context, arg GetStepReportTestParams) (ReleaseReportTest, error) {
+	row := q.db.QueryRow(ctx, getStepReportTest, arg.RequestID, arg.Position)
+	var i ReleaseReportTest
+	err := row.Scan(
+		&i.RequestID,
+		&i.Position,
+		&i.Suite,
+		&i.Name,
+		&i.File,
+		&i.Status,
+		&i.DurationMs,
+		&i.Message,
+		&i.Stack,
+		&i.Output,
+	)
+	return i, err
+}
+
 const getStoredReport = `-- name: GetStoredReport :one
 select tests from release_report where request_id = $1 and step_run_id = $2
 `
@@ -140,6 +218,107 @@ func (q *Queries) KeepReportTotals(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const listReportTotals = `-- name: ListReportTotals :many
+select repo_id, basis, qualified_id, sha, version, at, tests, failed, skipped, duration_ms, lines, covered, suites from release_report_totals where repo_id = $1
+`
+
+// The numbers of a repository's last green build and of its newest release.
+func (q *Queries) ListReportTotals(ctx context.Context, repoID string) ([]ReleaseReportTotal, error) {
+	rows, err := q.db.Query(ctx, listReportTotals, repoID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseReportTotal
+	for rows.Next() {
+		var i ReleaseReportTotal
+		if err := rows.Scan(
+			&i.RepoID,
+			&i.Basis,
+			&i.QualifiedID,
+			&i.Sha,
+			&i.Version,
+			&i.At,
+			&i.Tests,
+			&i.Failed,
+			&i.Skipped,
+			&i.DurationMs,
+			&i.Lines,
+			&i.Covered,
+			&i.Suites,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStepReportTests = `-- name: ListStepReportTests :many
+select position, suite, name, file, status, duration_ms,
+    left(split_part(ltrim(message, E' \t\r\n'), E'\n', 1), 201)::text as message,
+    (stack <> '')::bool as has_stack, (output <> '')::bool as has_output
+from release_report_test
+where request_id = $1
+  and (cardinality($2::text[]) = 0 or status = any($2::text[]))
+  and ($3::text = '' or strpos(lower(suite), lower($3::text)) > 0 or strpos(lower(name), lower($3::text)) > 0)
+order by case when status in ('failed', 'error') then 0 when status = 'skipped' then 1 else 2 end, position
+`
+
+type ListStepReportTestsParams struct {
+	RequestID string
+	Statuses  []string
+	Contains  string
+}
+
+type ListStepReportTestsRow struct {
+	Position   int32
+	Suite      string
+	Name       string
+	File       string
+	Status     string
+	DurationMs int64
+	Message    string
+	HasStack   bool
+	HasOutput  bool
+}
+
+// A report's tests without their long texts, the failed first, then the
+// skipped. No statuses and an empty text are no filter. Of the
+// message only the first line, which the caller cuts to 200 bytes.
+func (q *Queries) ListStepReportTests(ctx context.Context, arg ListStepReportTestsParams) ([]ListStepReportTestsRow, error) {
+	rows, err := q.db.Query(ctx, listStepReportTests, arg.RequestID, arg.Statuses, arg.Contains)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListStepReportTestsRow
+	for rows.Next() {
+		var i ListStepReportTestsRow
+		if err := rows.Scan(
+			&i.Position,
+			&i.Suite,
+			&i.Name,
+			&i.File,
+			&i.Status,
+			&i.DurationMs,
+			&i.Message,
+			&i.HasStack,
+			&i.HasOutput,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const pruneStepReports = `-- name: PruneStepReports :execrows

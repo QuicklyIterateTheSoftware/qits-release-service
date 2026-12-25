@@ -1,0 +1,21 @@
+{
+  "report": {
+    "sha": "0000000000000000000000000000000000000001",
+    "outdated": false,
+    "storedAt": "2026-01-01T00:00:00Z",
+    "stepRunId": 105,
+    "prunedAt": "2026-01-01T00:00:00Z",
+    "warnings": null,
+    "numbers": {
+      "tests": 4,
+      "failed": 2,
+      "skipped": 1,
+      "durationMs": 1320,
+      "lines": 40,
+      "covered": 31
+    }
+  },
+  "coverage": null,
+  "contracts": null,
+  "goldenMasterCoverage": null
+}

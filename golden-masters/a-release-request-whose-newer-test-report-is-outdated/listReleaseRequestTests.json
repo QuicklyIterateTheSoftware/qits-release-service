@@ -1,0 +1,64 @@
+{
+  "report": {
+    "sha": "0000000000000000000000000000000000000001",
+    "outdated": true,
+    "storedAt": "2026-01-01T00:00:00Z",
+    "stepRunId": 105,
+    "prunedAt": null,
+    "warnings": 1,
+    "numbers": {
+      "tests": 4,
+      "failed": 2,
+      "skipped": 1,
+      "durationMs": 1320,
+      "lines": 40,
+      "covered": 31
+    }
+  },
+  "tests": [
+    {
+      "position": 1,
+      "suite": "example.test/x/clock",
+      "name": "TestTick",
+      "file": "",
+      "status": "failed",
+      "durationMs": 1250,
+      "message": "Failed",
+      "hasStack": false,
+      "hasOutput": true
+    },
+    {
+      "position": 3,
+      "suite": "src/app/clock.spec.ts",
+      "name": "shows <b>12:00</b>",
+      "file": "src/app/clock.spec.ts",
+      "status": "error",
+      "durationMs": 50,
+      "message": "Error: expected 12:00",
+      "hasStack": true,
+      "hasOutput": true
+    },
+    {
+      "position": 2,
+      "suite": "example.test/x/clock",
+      "name": "TestZone",
+      "file": "",
+      "status": "skipped",
+      "durationMs": 0,
+      "message": "no zone data here",
+      "hasStack": false,
+      "hasOutput": false
+    },
+    {
+      "position": 0,
+      "suite": "example.test/x/clock",
+      "name": "TestReads",
+      "file": "",
+      "status": "passed",
+      "durationMs": 20,
+      "message": "",
+      "hasStack": false,
+      "hasOutput": false
+    }
+  ]
+}

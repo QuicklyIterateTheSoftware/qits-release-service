@@ -1237,9 +1237,9 @@ type ReleaseRequestCheckoutDto struct {
 type APIError struct {
 	Message string `json:"message"`
 	// The refusal's name, where callers tell it from others: NO_SUCH_RELEASE_REQUEST,
-	// NO_SUCH_STEP_RUN, GITHOST_UNAVAILABLE, or the signing key's sealing-key-missing,
-	// no-signing-key, signing-key-exists, signing-key-differs, confirm-mismatch,
-	// invalid-keystore.
+	// NO_SUCH_STEP_RUN, NO_SUCH_TEST, TEST_REPORT_REPLACED, TEST_REPORT_PRUNED,
+	// GITHOST_UNAVAILABLE, or the signing key's sealing-key-missing, no-signing-key,
+	// signing-key-exists, signing-key-differs, confirm-mismatch, invalid-keystore.
 	Code string `json:"code,omitempty"`
 	// The code of a refusal the Java services named this way.
 	Error string `json:"error,omitempty"`
@@ -1667,6 +1667,111 @@ type ParityReportDto struct {
 type ReleaseRequestReportsDto struct {
 	Sha    *string          `json:"sha"`
 	Parity *ParityReportDto `json:"parity"`
+}
+
+// ReleaseRequestTestReportDto is the document's schema.
+type ReleaseRequestTestReportDto struct {
+	// The request's qualified id.
+	Request string `json:"request"`
+	// The request's current commit; null before its first fold.
+	Sha    *string        `json:"sha"`
+	Report *TestReportDto `json:"report"`
+	// The numbers of the repository's newest released version that had a report. It may be this
+	// request's own, once it is released.
+	Released *TestReportBaselineDto `json:"released"`
+	// The numbers of the repository's last green build. It is often this request's own.
+	Green *TestReportBaselineDto `json:"green"`
+}
+
+// TestReportDto is the document's schema.
+type TestReportDto struct {
+	// The commit the report was made from.
+	Sha string `json:"sha"`
+	// The report was made from another commit than the request's current one.
+	Outdated bool      `json:"outdated"`
+	StoredAt time.Time `json:"storedAt"`
+	// The step run that made the report. It has the log.
+	StepRunID int64 `json:"stepRunId"`
+	// When the tests and details were pruned; null while they are there.
+	PrunedAt *time.Time `json:"prunedAt"`
+	// The report files skipped because they did not parse; null once pruned.
+	Warnings *int64               `json:"warnings"`
+	Numbers  TestReportNumbersDto `json:"numbers"`
+}
+
+// TestReportNumbersDto is the document's schema.
+type TestReportNumbersDto struct {
+	Tests int32 `json:"tests"`
+	// The tests with the status failed or error.
+	Failed  int32 `json:"failed"`
+	Skipped int32 `json:"skipped"`
+	// The durations of the tests together.
+	DurationMs int64 `json:"durationMs"`
+	// The lines coverage measured; null when none was.
+	Lines   *int64 `json:"lines"`
+	Covered *int64 `json:"covered"`
+}
+
+// TestReportBaselineDto is the document's schema.
+type TestReportBaselineDto struct {
+	// The qualified id of the request that built it.
+	Request string `json:"request"`
+	// The released version; null for a green build.
+	Version *string `json:"version"`
+	Sha     string  `json:"sha"`
+	// When the version was tagged, or the build turned green.
+	At      time.Time            `json:"at"`
+	Numbers TestReportNumbersDto `json:"numbers"`
+}
+
+// ReleaseRequestTestsDto is the document's schema.
+type ReleaseRequestTestsDto struct {
+	Report *TestReportDto       `json:"report"`
+	Tests  []TestReportEntryDto `json:"tests"`
+}
+
+// TestReportEntryDto is the document's schema.
+type TestReportEntryDto struct {
+	// The test's place in the report, from 0.
+	Position int32 `json:"position"`
+	// The test's class, else the suite around it.
+	Suite string `json:"suite"`
+	Name  string `json:"name"`
+	// The test's source file; empty when it is not known.
+	File       string               `json:"file"`
+	Status     StepReportTestStatus `json:"status"`
+	DurationMs int64                `json:"durationMs"`
+	// The first line of why it failed or was skipped, cut to 200 bytes and … after them; empty
+	// when it has none.
+	Message   string `json:"message"`
+	HasStack  bool   `json:"hasStack"`
+	HasOutput bool   `json:"hasOutput"`
+}
+
+// ReleaseRequestTestDto is the document's schema.
+type ReleaseRequestTestDto struct {
+	// The test's place in the report, from 0.
+	Position int32 `json:"position"`
+	// The test's class, else the suite around it.
+	Suite string `json:"suite"`
+	Name  string `json:"name"`
+	// The test's source file; empty when it is not known.
+	File       string               `json:"file"`
+	Status     StepReportTestStatus `json:"status"`
+	DurationMs int64                `json:"durationMs"`
+	// Why it failed or was skipped; empty when it says nothing.
+	Message string `json:"message"`
+	Stack   string `json:"stack"`
+	// What the test wrote. Where the step cut a text, a line in it says so.
+	Output string `json:"output"`
+}
+
+// ReleaseRequestTestReportDetailsDto is the document's schema.
+type ReleaseRequestTestReportDetailsDto struct {
+	Report               *TestReportDto       `json:"report"`
+	Coverage             *StepReportCoverage  `json:"coverage"`
+	Contracts            *StepReportContracts `json:"contracts"`
+	GoldenMasterCoverage *StepReportUncovered `json:"goldenMasterCoverage"`
 }
 
 // RepositoryParityDto is the document's schema.
@@ -3912,6 +4017,382 @@ func GetReleaseRequestReports409(body APIError) GetReleaseRequestReportsAnswer {
 // GetReleaseRequestReports503 answers 503. A service this one needs is not there
 func GetReleaseRequestReports503(body APIError) GetReleaseRequestReportsAnswer {
 	return GetReleaseRequestReportsAnswer{apicall.JSON(503, body)}
+}
+
+// OpGetReleaseRequestTestReport is the operation getReleaseRequestTestReport.
+var OpGetReleaseRequestTestReport = apicall.Operation{ID: "getReleaseRequestTestReport", Pattern: "GET /release/api/repositories/{repoId}/release-requests/{requestId}/test-report"}
+
+// GetReleaseRequestTestReportCall is a call of getReleaseRequestTestReport.
+type GetReleaseRequestTestReportCall struct{ isGetReleaseRequestTestReportCall apicall.Call }
+
+// Project is the query parameter project. The project whose repositories and requests the
+// names are of: its slug, name or id. Left out, a name of two projects is refused.
+func (c GetReleaseRequestTestReportCall) Project() string {
+	return c.isGetReleaseRequestTestReportCall.Text("query", "project")
+}
+
+// HasProject reports whether the call has the parameter project, be it empty.
+func (c GetReleaseRequestTestReportCall) HasProject() bool {
+	return c.isGetReleaseRequestTestReportCall.Given("query", "project")
+}
+
+// RepoID is the path parameter repoId. The repository: its name or id, or - for the
+// repository of the request.
+func (c GetReleaseRequestTestReportCall) RepoID() string {
+	return c.isGetReleaseRequestTestReportCall.Text("path", "repoId")
+}
+
+// RequestID is the path parameter requestId. The release request: its qualified id
+// (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the
+// repository's only open request.
+func (c GetReleaseRequestTestReportCall) RequestID() string {
+	return c.isGetReleaseRequestTestReportCall.Text("path", "requestId")
+}
+
+// GetReleaseRequestTestReportAnswer is an answer of getReleaseRequestTestReport. Only the functions below make one.
+type GetReleaseRequestTestReportAnswer struct{ isGetReleaseRequestTestReportAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetReleaseRequestTestReportAnswer) With(name, value string) GetReleaseRequestTestReportAnswer {
+	return GetReleaseRequestTestReportAnswer{a.isGetReleaseRequestTestReportAnswer.With(name, value)}
+}
+
+// GetReleaseRequestTestReport200 answers 200. OK
+func GetReleaseRequestTestReport200(body ReleaseRequestTestReportDto) GetReleaseRequestTestReportAnswer {
+	return GetReleaseRequestTestReportAnswer{apicall.JSON(200, body)}
+}
+
+// GetReleaseRequestTestReport400 answers 400. A malformed request
+func GetReleaseRequestTestReport400(body APIError) GetReleaseRequestTestReportAnswer {
+	return GetReleaseRequestTestReportAnswer{apicall.JSON(400, body)}
+}
+
+// GetReleaseRequestTestReport401 answers 401. Not Authorized
+func GetReleaseRequestTestReport401() GetReleaseRequestTestReportAnswer {
+	return GetReleaseRequestTestReportAnswer{apicall.Empty(401)}
+}
+
+// GetReleaseRequestTestReport403 answers 403. Not Allowed
+func GetReleaseRequestTestReport403() GetReleaseRequestTestReportAnswer {
+	return GetReleaseRequestTestReportAnswer{apicall.Empty(403)}
+}
+
+// GetReleaseRequestTestReport404 answers 404. NO_SUCH_RELEASE_REQUEST: no such request in the
+// repository
+func GetReleaseRequestTestReport404(body APIError) GetReleaseRequestTestReportAnswer {
+	return GetReleaseRequestTestReportAnswer{apicall.JSON(404, body)}
+}
+
+// GetReleaseRequestTestReport409 answers 409. The name names several
+func GetReleaseRequestTestReport409(body APIError) GetReleaseRequestTestReportAnswer {
+	return GetReleaseRequestTestReportAnswer{apicall.JSON(409, body)}
+}
+
+// GetReleaseRequestTestReport503 answers 503. A service this one needs is not there
+func GetReleaseRequestTestReport503(body APIError) GetReleaseRequestTestReportAnswer {
+	return GetReleaseRequestTestReportAnswer{apicall.JSON(503, body)}
+}
+
+// OpListReleaseRequestTests is the operation listReleaseRequestTests.
+var OpListReleaseRequestTests = apicall.Operation{ID: "listReleaseRequestTests", Pattern: "GET /release/api/repositories/{repoId}/release-requests/{requestId}/test-report/tests"}
+
+// ListReleaseRequestTestsCall is a call of listReleaseRequestTests.
+type ListReleaseRequestTestsCall struct{ isListReleaseRequestTestsCall apicall.Call }
+
+// Project is the query parameter project. The project whose repositories and requests the
+// names are of: its slug, name or id. Left out, a name of two projects is refused.
+func (c ListReleaseRequestTestsCall) Project() string {
+	return c.isListReleaseRequestTestsCall.Text("query", "project")
+}
+
+// HasProject reports whether the call has the parameter project, be it empty.
+func (c ListReleaseRequestTestsCall) HasProject() bool {
+	return c.isListReleaseRequestTestsCall.Given("query", "project")
+}
+
+// RepoID is the path parameter repoId. The repository: its name or id, or - for the
+// repository of the request.
+func (c ListReleaseRequestTestsCall) RepoID() string {
+	return c.isListReleaseRequestTestsCall.Text("path", "repoId")
+}
+
+// RequestID is the path parameter requestId. The release request: its qualified id
+// (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the
+// repository's only open request.
+func (c ListReleaseRequestTestsCall) RequestID() string {
+	return c.isListReleaseRequestTestsCall.Text("path", "requestId")
+}
+
+// ListReleaseRequestTestsStatus is the document's schema.
+type ListReleaseRequestTestsStatus struct{ isListReleaseRequestTestsStatus string }
+
+// The values of ListReleaseRequestTestsStatus. There are no others: the zero ListReleaseRequestTestsStatus is no value, and is not written.
+var (
+	ListReleaseRequestTestsStatusFailed  = ListReleaseRequestTestsStatus{"failed"}
+	ListReleaseRequestTestsStatusSkipped = ListReleaseRequestTestsStatus{"skipped"}
+	ListReleaseRequestTestsStatusPassed  = ListReleaseRequestTestsStatus{"passed"}
+)
+
+// ParseListReleaseRequestTestsStatus is the ListReleaseRequestTestsStatus that s names, or an *apicall.EnumError.
+func ParseListReleaseRequestTestsStatus(s string) (ListReleaseRequestTestsStatus, error) {
+	switch s {
+	case "failed":
+		return ListReleaseRequestTestsStatusFailed, nil
+	case "skipped":
+		return ListReleaseRequestTestsStatusSkipped, nil
+	case "passed":
+		return ListReleaseRequestTestsStatusPassed, nil
+	}
+	return ListReleaseRequestTestsStatus{}, &apicall.EnumError{Enum: "ListReleaseRequestTestsStatus", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ListReleaseRequestTestsStatus.
+func (e ListReleaseRequestTestsStatus) String() string { return e.isListReleaseRequestTestsStatus }
+
+// IsZero reports whether e is no value.
+func (e ListReleaseRequestTestsStatus) IsZero() bool { return e == ListReleaseRequestTestsStatus{} }
+
+// MarshalText refuses the zero ListReleaseRequestTestsStatus.
+func (e ListReleaseRequestTestsStatus) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ListReleaseRequestTestsStatus"}
+	}
+	return []byte(e.isListReleaseRequestTestsStatus), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ListReleaseRequestTestsStatus) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseListReleaseRequestTestsStatus(string(text))
+	return err
+}
+
+// Status is the query parameter status. Only the tests that failed (failed and error), were
+// skipped or passed.
+func (c ListReleaseRequestTestsCall) Status() (ListReleaseRequestTestsStatus, error) {
+	return apicall.OrZero(c.isListReleaseRequestTestsCall, "query", "status", ParseListReleaseRequestTestsStatus)
+}
+
+// Text is the query parameter text. Only the tests with this text in their suite or name, in
+// any case.
+func (c ListReleaseRequestTestsCall) Text() string {
+	return c.isListReleaseRequestTestsCall.Text("query", "text")
+}
+
+// HasText reports whether the call has the parameter text, be it empty.
+func (c ListReleaseRequestTestsCall) HasText() bool {
+	return c.isListReleaseRequestTestsCall.Given("query", "text")
+}
+
+// ListReleaseRequestTestsAnswer is an answer of listReleaseRequestTests. Only the functions below make one.
+type ListReleaseRequestTestsAnswer struct{ isListReleaseRequestTestsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListReleaseRequestTestsAnswer) With(name, value string) ListReleaseRequestTestsAnswer {
+	return ListReleaseRequestTestsAnswer{a.isListReleaseRequestTestsAnswer.With(name, value)}
+}
+
+// ListReleaseRequestTests200 answers 200. OK
+func ListReleaseRequestTests200(body ReleaseRequestTestsDto) ListReleaseRequestTestsAnswer {
+	return ListReleaseRequestTestsAnswer{apicall.JSON(200, body)}
+}
+
+// ListReleaseRequestTests400 answers 400. A status this API does not know
+func ListReleaseRequestTests400(body APIError) ListReleaseRequestTestsAnswer {
+	return ListReleaseRequestTestsAnswer{apicall.JSON(400, body)}
+}
+
+// ListReleaseRequestTests401 answers 401. Not Authorized
+func ListReleaseRequestTests401() ListReleaseRequestTestsAnswer {
+	return ListReleaseRequestTestsAnswer{apicall.Empty(401)}
+}
+
+// ListReleaseRequestTests403 answers 403. Not Allowed
+func ListReleaseRequestTests403() ListReleaseRequestTestsAnswer {
+	return ListReleaseRequestTestsAnswer{apicall.Empty(403)}
+}
+
+// ListReleaseRequestTests404 answers 404. NO_SUCH_RELEASE_REQUEST: no such request in the
+// repository
+func ListReleaseRequestTests404(body APIError) ListReleaseRequestTestsAnswer {
+	return ListReleaseRequestTestsAnswer{apicall.JSON(404, body)}
+}
+
+// ListReleaseRequestTests409 answers 409. The name names several
+func ListReleaseRequestTests409(body APIError) ListReleaseRequestTestsAnswer {
+	return ListReleaseRequestTestsAnswer{apicall.JSON(409, body)}
+}
+
+// ListReleaseRequestTests503 answers 503. A service this one needs is not there
+func ListReleaseRequestTests503(body APIError) ListReleaseRequestTestsAnswer {
+	return ListReleaseRequestTestsAnswer{apicall.JSON(503, body)}
+}
+
+// OpGetReleaseRequestTest is the operation getReleaseRequestTest.
+var OpGetReleaseRequestTest = apicall.Operation{ID: "getReleaseRequestTest", Pattern: "GET /release/api/repositories/{repoId}/release-requests/{requestId}/test-report/tests/{position}"}
+
+// GetReleaseRequestTestCall is a call of getReleaseRequestTest.
+type GetReleaseRequestTestCall struct{ isGetReleaseRequestTestCall apicall.Call }
+
+// Project is the query parameter project. The project whose repositories and requests the
+// names are of: its slug, name or id. Left out, a name of two projects is refused.
+func (c GetReleaseRequestTestCall) Project() string {
+	return c.isGetReleaseRequestTestCall.Text("query", "project")
+}
+
+// HasProject reports whether the call has the parameter project, be it empty.
+func (c GetReleaseRequestTestCall) HasProject() bool {
+	return c.isGetReleaseRequestTestCall.Given("query", "project")
+}
+
+// RepoID is the path parameter repoId. The repository: its name or id, or - for the
+// repository of the request.
+func (c GetReleaseRequestTestCall) RepoID() string {
+	return c.isGetReleaseRequestTestCall.Text("path", "repoId")
+}
+
+// RequestID is the path parameter requestId. The release request: its qualified id
+// (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the
+// repository's only open request.
+func (c GetReleaseRequestTestCall) RequestID() string {
+	return c.isGetReleaseRequestTestCall.Text("path", "requestId")
+}
+
+// Position is the path parameter position. The test's position, as the list of the tests has
+// it.
+func (c GetReleaseRequestTestCall) Position() (int32, error) {
+	return apicall.Required(c.isGetReleaseRequestTestCall, "path", "position", apicall.Int32)
+}
+
+// StepRunID is the query parameter stepRunId. The report the position is of: its stepRunId,
+// as the list of the tests has it.
+func (c GetReleaseRequestTestCall) StepRunID() (int64, error) {
+	return apicall.Required(c.isGetReleaseRequestTestCall, "query", "stepRunId", apicall.Int64)
+}
+
+// GetReleaseRequestTestAnswer is an answer of getReleaseRequestTest. Only the functions below make one.
+type GetReleaseRequestTestAnswer struct{ isGetReleaseRequestTestAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetReleaseRequestTestAnswer) With(name, value string) GetReleaseRequestTestAnswer {
+	return GetReleaseRequestTestAnswer{a.isGetReleaseRequestTestAnswer.With(name, value)}
+}
+
+// GetReleaseRequestTest200 answers 200. OK
+func GetReleaseRequestTest200(body ReleaseRequestTestDto) GetReleaseRequestTestAnswer {
+	return GetReleaseRequestTestAnswer{apicall.JSON(200, body)}
+}
+
+// GetReleaseRequestTest400 answers 400. position or stepRunId is no number, or stepRunId is
+// missing
+func GetReleaseRequestTest400(body APIError) GetReleaseRequestTestAnswer {
+	return GetReleaseRequestTestAnswer{apicall.JSON(400, body)}
+}
+
+// GetReleaseRequestTest401 answers 401. Not Authorized
+func GetReleaseRequestTest401() GetReleaseRequestTestAnswer {
+	return GetReleaseRequestTestAnswer{apicall.Empty(401)}
+}
+
+// GetReleaseRequestTest403 answers 403. Not Allowed
+func GetReleaseRequestTest403() GetReleaseRequestTestAnswer {
+	return GetReleaseRequestTestAnswer{apicall.Empty(403)}
+}
+
+// GetReleaseRequestTest404 answers 404. NO_SUCH_RELEASE_REQUEST: no such request in the
+// repository; NO_SUCH_TEST: the request has no report, or it has no such test
+func GetReleaseRequestTest404(body APIError) GetReleaseRequestTestAnswer {
+	return GetReleaseRequestTestAnswer{apicall.JSON(404, body)}
+}
+
+// GetReleaseRequestTest409 answers 409. TEST_REPORT_REPLACED: a newer report took the place
+// of the one named; or the name names several
+func GetReleaseRequestTest409(body APIError) GetReleaseRequestTestAnswer {
+	return GetReleaseRequestTestAnswer{apicall.JSON(409, body)}
+}
+
+// GetReleaseRequestTest410 answers 410. TEST_REPORT_PRUNED: the tests of the report were
+// pruned
+func GetReleaseRequestTest410(body APIError) GetReleaseRequestTestAnswer {
+	return GetReleaseRequestTestAnswer{apicall.JSON(410, body)}
+}
+
+// GetReleaseRequestTest503 answers 503. A service this one needs is not there
+func GetReleaseRequestTest503(body APIError) GetReleaseRequestTestAnswer {
+	return GetReleaseRequestTestAnswer{apicall.JSON(503, body)}
+}
+
+// OpGetReleaseRequestTestReportDetails is the operation getReleaseRequestTestReportDetails.
+var OpGetReleaseRequestTestReportDetails = apicall.Operation{ID: "getReleaseRequestTestReportDetails", Pattern: "GET /release/api/repositories/{repoId}/release-requests/{requestId}/test-report/details"}
+
+// GetReleaseRequestTestReportDetailsCall is a call of getReleaseRequestTestReportDetails.
+type GetReleaseRequestTestReportDetailsCall struct{ isGetReleaseRequestTestReportDetailsCall apicall.Call }
+
+// Project is the query parameter project. The project whose repositories and requests the
+// names are of: its slug, name or id. Left out, a name of two projects is refused.
+func (c GetReleaseRequestTestReportDetailsCall) Project() string {
+	return c.isGetReleaseRequestTestReportDetailsCall.Text("query", "project")
+}
+
+// HasProject reports whether the call has the parameter project, be it empty.
+func (c GetReleaseRequestTestReportDetailsCall) HasProject() bool {
+	return c.isGetReleaseRequestTestReportDetailsCall.Given("query", "project")
+}
+
+// RepoID is the path parameter repoId. The repository: its name or id, or - for the
+// repository of the request.
+func (c GetReleaseRequestTestReportDetailsCall) RepoID() string {
+	return c.isGetReleaseRequestTestReportDetailsCall.Text("path", "repoId")
+}
+
+// RequestID is the path parameter requestId. The release request: its qualified id
+// (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the
+// repository's only open request.
+func (c GetReleaseRequestTestReportDetailsCall) RequestID() string {
+	return c.isGetReleaseRequestTestReportDetailsCall.Text("path", "requestId")
+}
+
+// GetReleaseRequestTestReportDetailsAnswer is an answer of getReleaseRequestTestReportDetails. Only the functions below make one.
+type GetReleaseRequestTestReportDetailsAnswer struct{ isGetReleaseRequestTestReportDetailsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetReleaseRequestTestReportDetailsAnswer) With(name, value string) GetReleaseRequestTestReportDetailsAnswer {
+	return GetReleaseRequestTestReportDetailsAnswer{a.isGetReleaseRequestTestReportDetailsAnswer.With(name, value)}
+}
+
+// GetReleaseRequestTestReportDetails200 answers 200. OK
+func GetReleaseRequestTestReportDetails200(body ReleaseRequestTestReportDetailsDto) GetReleaseRequestTestReportDetailsAnswer {
+	return GetReleaseRequestTestReportDetailsAnswer{apicall.JSON(200, body)}
+}
+
+// GetReleaseRequestTestReportDetails400 answers 400. A malformed request
+func GetReleaseRequestTestReportDetails400(body APIError) GetReleaseRequestTestReportDetailsAnswer {
+	return GetReleaseRequestTestReportDetailsAnswer{apicall.JSON(400, body)}
+}
+
+// GetReleaseRequestTestReportDetails401 answers 401. Not Authorized
+func GetReleaseRequestTestReportDetails401() GetReleaseRequestTestReportDetailsAnswer {
+	return GetReleaseRequestTestReportDetailsAnswer{apicall.Empty(401)}
+}
+
+// GetReleaseRequestTestReportDetails403 answers 403. Not Allowed
+func GetReleaseRequestTestReportDetails403() GetReleaseRequestTestReportDetailsAnswer {
+	return GetReleaseRequestTestReportDetailsAnswer{apicall.Empty(403)}
+}
+
+// GetReleaseRequestTestReportDetails404 answers 404. NO_SUCH_RELEASE_REQUEST: no such request
+// in the repository
+func GetReleaseRequestTestReportDetails404(body APIError) GetReleaseRequestTestReportDetailsAnswer {
+	return GetReleaseRequestTestReportDetailsAnswer{apicall.JSON(404, body)}
+}
+
+// GetReleaseRequestTestReportDetails409 answers 409. The name names several
+func GetReleaseRequestTestReportDetails409(body APIError) GetReleaseRequestTestReportDetailsAnswer {
+	return GetReleaseRequestTestReportDetailsAnswer{apicall.JSON(409, body)}
+}
+
+// GetReleaseRequestTestReportDetails503 answers 503. A service this one needs is not there
+func GetReleaseRequestTestReportDetails503(body APIError) GetReleaseRequestTestReportDetailsAnswer {
+	return GetReleaseRequestTestReportDetailsAnswer{apicall.JSON(503, body)}
 }
 
 // OpListReleaseRequestAutomations is the operation listReleaseRequestAutomations.
@@ -6707,6 +7188,18 @@ type ReleaseRequestControllerEndpoints interface {
 	// GetReleaseRequestReports answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/reports.
 	// The reports this request's current fold submitted
 	GetReleaseRequestReports(ctx context.Context, call GetReleaseRequestReportsCall) (GetReleaseRequestReportsAnswer, error)
+	// GetReleaseRequestTestReport answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/test-report.
+	// The request's test report, without its tests
+	GetReleaseRequestTestReport(ctx context.Context, call GetReleaseRequestTestReportCall) (GetReleaseRequestTestReportAnswer, error)
+	// ListReleaseRequestTests answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/test-report/tests.
+	// The tests of the request's test report
+	ListReleaseRequestTests(ctx context.Context, call ListReleaseRequestTestsCall) (ListReleaseRequestTestsAnswer, error)
+	// GetReleaseRequestTest answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/test-report/tests/{position}.
+	// One test of the request's test report, with its texts
+	GetReleaseRequestTest(ctx context.Context, call GetReleaseRequestTestCall) (GetReleaseRequestTestAnswer, error)
+	// GetReleaseRequestTestReportDetails answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/test-report/details.
+	// The coverage and contracts of the request's test report
+	GetReleaseRequestTestReportDetails(ctx context.Context, call GetReleaseRequestTestReportDetailsCall) (GetReleaseRequestTestReportDetailsAnswer, error)
 	// ListReleaseRequestAutomations answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/automations.
 	// The release-request automations of this request's current fold
 	ListReleaseRequestAutomations(ctx context.Context, call ListReleaseRequestAutomationsCall) (ListReleaseRequestAutomationsAnswer, error)
@@ -6833,6 +7326,22 @@ func RegisterReleaseRequestController(mux apicall.Mux, h ReleaseRequestControlle
 	mux.Handle(OpGetReleaseRequestReports.Pattern, gate(OpGetReleaseRequestReports, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetReleaseRequestReports(ctx, GetReleaseRequestReportsCall{c})
 		return a.isGetReleaseRequestReportsAnswer, err
+	}, options...)))
+	mux.Handle(OpGetReleaseRequestTestReport.Pattern, gate(OpGetReleaseRequestTestReport, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetReleaseRequestTestReport(ctx, GetReleaseRequestTestReportCall{c})
+		return a.isGetReleaseRequestTestReportAnswer, err
+	}, options...)))
+	mux.Handle(OpListReleaseRequestTests.Pattern, gate(OpListReleaseRequestTests, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListReleaseRequestTests(ctx, ListReleaseRequestTestsCall{c})
+		return a.isListReleaseRequestTestsAnswer, err
+	}, options...)))
+	mux.Handle(OpGetReleaseRequestTest.Pattern, gate(OpGetReleaseRequestTest, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetReleaseRequestTest(ctx, GetReleaseRequestTestCall{c})
+		return a.isGetReleaseRequestTestAnswer, err
+	}, options...)))
+	mux.Handle(OpGetReleaseRequestTestReportDetails.Pattern, gate(OpGetReleaseRequestTestReportDetails, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetReleaseRequestTestReportDetails(ctx, GetReleaseRequestTestReportDetailsCall{c})
+		return a.isGetReleaseRequestTestReportDetailsAnswer, err
 	}, options...)))
 	mux.Handle(OpListReleaseRequestAutomations.Pattern, gate(OpListReleaseRequestAutomations, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListReleaseRequestAutomations(ctx, ListReleaseRequestAutomationsCall{c})

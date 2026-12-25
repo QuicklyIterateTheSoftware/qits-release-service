@@ -792,7 +792,7 @@ components:
           type: string
         code:
           type: string
-          description: "The refusal's name, where callers tell it from others: NO_SUCH_RELEASE_REQUEST, NO_SUCH_STEP_RUN, GITHOST_UNAVAILABLE, or the signing key's sealing-key-missing, no-signing-key, signing-key-exists, signing-key-differs, confirm-mismatch, invalid-keystore."
+          description: "The refusal's name, where callers tell it from others: NO_SUCH_RELEASE_REQUEST, NO_SUCH_STEP_RUN, NO_SUCH_TEST, TEST_REPORT_REPLACED, TEST_REPORT_PRUNED, GITHOST_UNAVAILABLE, or the signing key's sealing-key-missing, no-signing-key, signing-key-exists, signing-key-differs, confirm-mismatch, invalid-keystore."
         error:
           type: string
           description: "The code of a refusal the Java services named this way."
@@ -1305,6 +1305,189 @@ components:
         parity:
           oneOf:
             - $ref: "#/components/schemas/ParityReportDto"
+            - type: "null"
+    ReleaseRequestTestReportDto:
+      type: object
+      required: [request, sha, report, released, green]
+      properties:
+        request:
+          type: string
+          description: "The request's qualified id."
+        sha:
+          type: [string, "null"]
+          description: "The request's current commit; null before its first fold."
+        report:
+          oneOf:
+            - $ref: "#/components/schemas/TestReportDto"
+            - type: "null"
+        released:
+          description: "The numbers of the repository's newest released version that had a report. It may be this request's own, once it is released."
+          oneOf:
+            - $ref: "#/components/schemas/TestReportBaselineDto"
+            - type: "null"
+        green:
+          description: "The numbers of the repository's last green build. It is often this request's own."
+          oneOf:
+            - $ref: "#/components/schemas/TestReportBaselineDto"
+            - type: "null"
+    TestReportDto:
+      type: object
+      required: [sha, outdated, storedAt, stepRunId, prunedAt, warnings, numbers]
+      properties:
+        sha:
+          type: string
+          description: "The commit the report was made from."
+        outdated:
+          type: boolean
+          description: "The report was made from another commit than the request's current one."
+        storedAt:
+          type: string
+          format: date-time
+        stepRunId:
+          type: integer
+          format: int64
+          description: "The step run that made the report. It has the log."
+        prunedAt:
+          type: [string, "null"]
+          format: date-time
+          description: "When the tests and details were pruned; null while they are there."
+        warnings:
+          type: [integer, "null"]
+          format: int64
+          description: "The report files skipped because they did not parse; null once pruned."
+        numbers:
+          $ref: "#/components/schemas/TestReportNumbersDto"
+    TestReportNumbersDto:
+      type: object
+      required: [tests, failed, skipped, durationMs, lines, covered]
+      properties:
+        tests:
+          type: integer
+          format: int32
+        failed:
+          type: integer
+          format: int32
+          description: "The tests with the status failed or error."
+        skipped:
+          type: integer
+          format: int32
+        durationMs:
+          type: integer
+          format: int64
+          description: "The durations of the tests together."
+        lines:
+          type: [integer, "null"]
+          format: int64
+          description: "The lines coverage measured; null when none was."
+        covered:
+          type: [integer, "null"]
+          format: int64
+    TestReportBaselineDto:
+      type: object
+      required: [request, version, sha, at, numbers]
+      properties:
+        request:
+          type: string
+          description: "The qualified id of the request that built it."
+        version:
+          type: [string, "null"]
+          description: "The released version; null for a green build."
+        sha:
+          type: string
+        at:
+          type: string
+          format: date-time
+          description: "When the version was tagged, or the build turned green."
+        numbers:
+          $ref: "#/components/schemas/TestReportNumbersDto"
+    ReleaseRequestTestsDto:
+      type: object
+      required: [report, tests]
+      properties:
+        report:
+          oneOf:
+            - $ref: "#/components/schemas/TestReportDto"
+            - type: "null"
+        tests:
+          type: array
+          items:
+            $ref: "#/components/schemas/TestReportEntryDto"
+    TestReportEntryDto:
+      type: object
+      required: [position, suite, name, file, status, durationMs, message, hasStack, hasOutput]
+      properties:
+        position:
+          type: integer
+          format: int32
+          description: "The test's place in the report, from 0."
+        suite:
+          type: string
+          description: "The test's class, else the suite around it."
+        name:
+          type: string
+        file:
+          type: string
+          description: "The test's source file; empty when it is not known."
+        status:
+          $ref: "#/components/schemas/StepReportTestStatus"
+        durationMs:
+          type: integer
+          format: int64
+        message:
+          type: string
+          description: "The first line of why it failed or was skipped, cut to 200 bytes and … after them; empty when it has none."
+        hasStack:
+          type: boolean
+        hasOutput:
+          type: boolean
+    ReleaseRequestTestDto:
+      type: object
+      required: [position, suite, name, file, status, durationMs, message, stack, output]
+      properties:
+        position:
+          type: integer
+          format: int32
+          description: "The test's place in the report, from 0."
+        suite:
+          type: string
+          description: "The test's class, else the suite around it."
+        name:
+          type: string
+        file:
+          type: string
+          description: "The test's source file; empty when it is not known."
+        status:
+          $ref: "#/components/schemas/StepReportTestStatus"
+        durationMs:
+          type: integer
+          format: int64
+        message:
+          type: string
+          description: "Why it failed or was skipped; empty when it says nothing."
+        stack:
+          type: string
+        output:
+          type: string
+          description: "What the test wrote. Where the step cut a text, a line in it says so."
+    ReleaseRequestTestReportDetailsDto:
+      type: object
+      required: [report, coverage, contracts, goldenMasterCoverage]
+      properties:
+        report:
+          oneOf:
+            - $ref: "#/components/schemas/TestReportDto"
+            - type: "null"
+        coverage:
+          oneOf:
+            - $ref: "#/components/schemas/StepReportCoverage"
+            - type: "null"
+        contracts:
+          oneOf:
+            - $ref: "#/components/schemas/StepReportContracts"
+            - type: "null"
+        goldenMasterCoverage:
+          oneOf:
+            - $ref: "#/components/schemas/StepReportUncovered"
             - type: "null"
     RepositoryParityDto:
       type: object
@@ -3768,6 +3951,305 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "409":
           description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/test-report:
+    get:
+      summary: "The request's test report, without its tests"
+      description: "The newest full report a build of the request stored (qits-5225), and the numbers to compare it with. report is null while no build stored one. The report stays until a newer one replaces it: outdated says that it was made from another commit than the request's current one. An ended request's tests and details are pruned after 14 days, or earlier when the store is full; prunedAt then says when, and the numbers stay. After a build the report is there when its step submit reports has ended, which ReleaseRequestStepChanged tells."
+      operationId: getReleaseRequestTestReport
+      parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
+        - name: repoId
+          in: path
+          description: "The repository: its name or id, or - for the repository of the request."
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseRequestTestReportDto"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "The name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/test-report/tests:
+    get:
+      summary: "The tests of the request's test report"
+      description: "Every test of the report, without its long texts: the failed ones first (failed and error), then the skipped, then the passed, each in the report's order. It is not paged. report is null, and the list empty, when the request has no report; the list is empty too when report.prunedAt is set."
+      operationId: listReleaseRequestTests
+      parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
+        - name: repoId
+          in: path
+          description: "The repository: its name or id, or - for the repository of the request."
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
+          required: true
+          schema:
+            type: string
+        - name: status
+          in: query
+          description: "Only the tests that failed (failed and error), were skipped or passed."
+          schema:
+            type: string
+            enum: [failed, skipped, passed]
+        - name: text
+          in: query
+          description: "Only the tests with this text in their suite or name, in any case."
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseRequestTestsDto"
+        "400":
+          description: "A status this API does not know"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "The name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/test-report/tests/{position}:
+    get:
+      summary: "One test of the request's test report, with its texts"
+      description: "The test with its whole message, stack trace and output, as they are stored: plain text, never markup. A newer report counts its tests anew, so stepRunId names the report the position is of."
+      operationId: getReleaseRequestTest
+      parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
+        - name: repoId
+          in: path
+          description: "The repository: its name or id, or - for the repository of the request."
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
+          required: true
+          schema:
+            type: string
+        - name: position
+          in: path
+          description: "The test's position, as the list of the tests has it."
+          required: true
+          schema:
+            type: integer
+            format: int32
+        - name: stepRunId
+          in: query
+          description: "The report the position is of: its stepRunId, as the list of the tests has it."
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseRequestTestDto"
+        "400":
+          description: "position or stepRunId is no number, or stepRunId is missing"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository; NO_SUCH_TEST: the request has no report, or it has no such test"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "TEST_REPORT_REPLACED: a newer report took the place of the one named; or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "410":
+          description: "TEST_REPORT_PRUNED: the tests of the report were pruned"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/test-report/details:
+    get:
+      summary: "The coverage and contracts of the request's test report"
+      description: "What the report holds beside its tests: the coverage by file, the pacts and their verifications, and the operations without a golden master. Each is null when the build had none, and all are when the request has no report (report is null) or it was pruned (report.prunedAt is set)."
+      operationId: getReleaseRequestTestReportDetails
+      parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
+        - name: repoId
+          in: path
+          description: "The repository: its name or id, or - for the repository of the request."
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseRequestTestReportDetailsDto"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "The name names several"
           content:
             application/json:
               schema:
