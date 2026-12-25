@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -287,13 +288,14 @@ func TestSources(t *testing.T) {
 }
 
 // A participant is named once, however often it takes part, and is automatic
-// only while every time was: asking wins, before or after.
+// only while every time was: asking wins, before or after. Its agent id is
+// taken once known, and kept.
 func TestParticipants(t *testing.T) {
 	q := store.New(testkit.Database(t))
 	put(t, q, row("1", "a", 1, "FOLDED", at(0)))
 	put(t, q, row("2", "a", 2, "FOLDED", at(1)))
 	for _, p := range []store.AddParticipantParams{
-		{"1", "zoe", true}, {"1", "al", false}, {"1", "zoe", false}, {"1", "al", true}, {"2", "al", true}, {"2", "al", true}} {
+		{"1", "zoe", true, nil}, {"1", "al", false, ptr("a1")}, {"1", "zoe", false, ptr("a2")}, {"1", "al", true, nil}, {"2", "al", true, nil}, {"2", "al", true, nil}} {
 		if err := q.AddParticipant(ctx, p); err != nil {
 			t.Fatal(err)
 		}
@@ -302,7 +304,7 @@ func TestParticipants(t *testing.T) {
 		t.Fatalf("a participant of no request: %v", err)
 	}
 	rows, err := q.ListParticipantsOf(ctx, []string{"1", "2"})
-	if err != nil || !slices.Equal(rows, []store.ReleaseRequestParticipant{{"1", "al", false}, {"1", "zoe", false}, {"2", "al", true}}) {
+	if err != nil || !reflect.DeepEqual(rows, []store.ReleaseRequestParticipant{{"1", "al", false, ptr("a1")}, {"1", "zoe", false, ptr("a2")}, {"2", "al", true, nil}}) {
 		t.Fatalf("%v %+v", err, rows)
 	}
 }
@@ -528,6 +530,7 @@ func TestADatabaseThatDoesNotAnswer(t *testing.T) {
 		"OpenRequestsOfBranch": func() error { _, err := q.OpenRequestsOfBranch(gone, store.OpenRequestsOfBranchParams{}); return err },
 		"CountFeatures":        func() error { _, err := q.CountFeatures(gone, "1"); return err },
 		"AddParticipant":       func() error { return q.AddParticipant(gone, store.AddParticipantParams{}) },
+		"LearnAgentID":         func() error { return q.LearnAgentID(gone, store.LearnAgentIDParams{}) },
 		"ListParticipantsOf":   func() error { _, err := q.ListParticipantsOf(gone, nil); return err },
 		"InsertMove":           func() error { return q.InsertMove(gone, store.InsertMoveParams{}) },
 		"ListMovesOf":          func() error { _, err := q.ListMovesOf(gone, nil); return err },

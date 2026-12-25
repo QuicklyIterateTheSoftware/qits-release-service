@@ -56,6 +56,7 @@ type ReleaseView = apigen.ReleaseDto
 // request are shown only while the current fold's release carries them.
 func releaseView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, v *View) (*store.ReleaseRelease, error) {
 	v.DeployHold, v.DeployHoldBy, v.DeployHoldReason = r.DeployHold, r.DeployHoldBy, r.DeployHoldReason
+	v.DeployHoldByAgentID = r.DeployHoldByAgentID
 	v.DeployHoldAt = instantOf(r.DeployHoldAt)
 	rel, err := currentRelease(ctx, q, r)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -121,6 +122,9 @@ type SourceView = apigen.ReleaseRequestSourceDto
 
 // FreezeView is the feature freeze of the request's repository.
 type FreezeView = apigen.FeatureFreezeDto
+
+// ParticipantView is one who takes part, by name and agent id.
+type ParticipantView = apigen.ReleaseRequestParticipantDto
 
 // MoveView is one source moved into or out of the request.
 type MoveView = apigen.ReleaseRequestSourceMoveDto
@@ -424,9 +428,11 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 		return nil, err
 	}
 	byParticipant := map[string][]string{}
+	named := map[string][]ParticipantView{}
 	askedFor := map[string]bool{} // by a participant that is not automatic
 	for _, p := range participants {
 		byParticipant[p.RequestID] = append(byParticipant[p.RequestID], p.Principal)
+		named[p.RequestID] = withParticipant(named[p.RequestID], p)
 		askedFor[p.RequestID] = askedFor[p.RequestID] || !p.Automatic
 	}
 	moves, err := q.ListMovesOf(ctx, reqIDs)
@@ -495,7 +501,7 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 		v := View{
 			ID: r.ID, QualifiedID: r.QualifiedID, ProjectID: r.ProjectID, ProjectSlug: r.ProjectSlug, RepoID: r.RepoID, RepoName: r.RepoName,
 			BackingBranch: r.FoldBranch, MergedSha: r.MergedSha, State: r.State, Detail: r.Detail,
-			QueuedBehind: r.QueuedBehind, Participants: nonNil(byParticipant[r.ID]),
+			QueuedBehind: r.QueuedBehind, Participants: nonNil(byParticipant[r.ID]), ParticipantDetails: append([]ParticipantView{}, named[r.ID]...),
 			Automatic: len(byParticipant[r.ID]) > 0 && !askedFor[r.ID], SourceMoves: []MoveView{},
 			CreatedAt: events.Raw(r.CreatedAt), UpdatedAt: events.Raw(r.UpdatedAt),
 			AttemptStartedAt: events.Raw(r.AttemptStartedAt), AttemptFinishedAt: instantOf(r.AttemptFinishedAt),
@@ -527,7 +533,7 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 		for i, src := range srcs {
 			v.Sources = append(v.Sources, SourceView{
 				Kind: "BRANCH", Name: src.Branch, Ref: "refs/heads/" + src.Branch, Priority: src.Priority,
-				AddedBy: src.AddedBy, Feature: src.Feature, ExplicitJoin: src.ExplicitJoin, HeadSha: src.HeadSha,
+				AddedBy: src.AddedBy, AddedByAgentID: src.AddedByAgentID, Feature: src.Feature, ExplicitJoin: src.ExplicitJoin, HeadSha: src.HeadSha,
 				Implicit: false,
 			})
 			if src.Feature {
@@ -543,7 +549,7 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 					v.Sources = append(v.Sources, SourceView{
 						Kind: "RELEASED_TAG", Name: t.Tag, Ref: "refs/tags/" + t.Tag,
 						Implicit: true, Priority: DefaultPriority, HeadSha: t.ReleaseSha,
-						AddedBy: nil, Feature: false, ExplicitJoin: false,
+						AddedBy: nil, AddedByAgentID: nil, Feature: false, ExplicitJoin: false,
 					})
 				}
 			}
@@ -561,7 +567,7 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 			if m.FromRequest == r.ID || m.ToRequest == r.ID {
 				v.SourceMoves = append(v.SourceMoves, MoveView{
 					Branch: m.Branch, FromQualifiedID: m.FromQualifiedID, ToQualifiedID: m.ToQualifiedID,
-					MovedBy: m.MovedBy, Reason: m.Reason, MovedAt: events.Raw(m.MovedAt),
+					MovedBy: m.MovedBy, MovedByAgentID: m.MovedByAgentID, Reason: m.Reason, MovedAt: events.Raw(m.MovedAt),
 				})
 			}
 		}
@@ -594,6 +600,15 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+// withParticipant adds p to list. An agent whose token was renewed takes part
+// under each token's name; it is added once, under the first (qits-5274).
+func withParticipant(list []ParticipantView, p store.ReleaseRequestParticipant) []ParticipantView {
+	if p.AgentID != nil && slices.ContainsFunc(list, func(v ParticipantView) bool { return text(v.AgentID) == *p.AgentID }) {
+		return list
+	}
+	return append(list, ParticipantView{Name: p.Principal, AgentID: p.AgentID})
 }
 
 // ordered puts main first, the others in the order they were added.

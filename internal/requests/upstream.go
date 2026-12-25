@@ -176,7 +176,7 @@ func (s *Service) Override(ctx context.Context, repoID, ref, upstreamRef string,
 		actor = c.Subject
 	}
 	if err := q.UpsertOverride(ctx, store.UpsertOverrideParams{RequestID: r.ID, UpstreamRequestID: up.ID, DecidedBy: actor,
-		DecidedAt: now(), Note: note}); err != nil {
+		DecidedAt: now(), Note: note, DecidedByAgentID: c.agentID()}); err != nil {
 		return View{}, err
 	}
 	if err := s.Evaluate(ctx, r.ID); err != nil && !errors.Is(err, ErrGithost) {

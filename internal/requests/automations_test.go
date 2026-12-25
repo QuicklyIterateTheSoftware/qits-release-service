@@ -343,7 +343,7 @@ func TestRegenerateAsksForAMemoryLimit(t *testing.T) {
 		Paths: []string{}, UpdatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Regenerate(ctx, repo, v.ID, auto.MemoryLimitKind, agent); err != nil {
+	if _, err := s.Regenerate(ctx, repo, v.ID, auto.MemoryLimitKind, by(agentOne, "tok-a")); err != nil {
 		t.Fatal(err)
 	}
 	a, _ := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: v.ID, Sha: *v.MergedSha, Kind: auto.MemoryLimitKind})
@@ -352,6 +352,10 @@ func TestRegenerateAsksForAMemoryLimit(t *testing.T) {
 	}
 	if asks, _ := q.ListAutomationAsks(ctx, v.ID); len(asks) != 1 || asks[0] != auto.MemoryLimitKind {
 		t.Fatalf("asks: %v", asks)
+	}
+	var asker string
+	if err := s.DB.QueryRow(ctx, "select asked_by_agent_id from release_automation_ask where asked_by = 'tok-a'").Scan(&asker); err != nil || asker != agentOne {
+		t.Fatalf("asked by %q: %v", asker, err)
 	}
 }
 
@@ -367,12 +371,17 @@ func TestWaive(t *testing.T) {
 	refusal(t, ignore(s.Waive(ctx, repo, v.ID, sha, "r", alice)), http.StatusConflict, "has passed")
 	a, _ := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: v.ID, Sha: sha, Kind: "cli-tapes"})
 	setState(t, q, a, "FAILED", nil)
-	got, err := s.Waive(ctx, repo, v.ID, sha, "a known flake", desk)
+	waiver := desk
+	waiver.AgentID = agentOne
+	got, err := s.Waive(ctx, repo, v.ID, sha, "a known flake", waiver)
 	if err != nil || got.ID != v.ID {
 		t.Fatal(err)
 	}
 	if g := gate(t, s, v); g.State != requests.GatePassed || !strings.Contains(g.Detail, "waived") {
 		t.Fatalf("%+v", g)
+	}
+	if w, err := q.WaiverAt(ctx, store.WaiverAtParams{RequestID: v.ID, MergedSha: sha}); err != nil || text(w.ActorAgentID) != agentOne {
+		t.Fatalf("%+v %v", w, err)
 	}
 	if _, err := s.Waive(ctx, repo, "nope", sha, "r", alice); err == nil {
 		t.Fatal("an unknown request")

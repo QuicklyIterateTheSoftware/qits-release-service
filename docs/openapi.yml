@@ -21,19 +21,25 @@ components:
             $ref: "#/components/schemas/ReleaseThreadDto"
     ReleaseThreadDto:
       type: object
-      required: [id, startedBy, startedAt, resolved, resolvedBy, resolvedAt, anchor, original,
+      required: [id, startedBy, startedByAgentId, startedAt, resolved, resolvedBy, resolvedByAgentId, resolvedAt, anchor, original,
         unattendedTicket, comments]
       properties:
         id:
           type: string
         startedBy:
           type: string
+        startedByAgentId:
+          type: [string, "null"]
+          description: "The id of the agent startedBy names; null when that is no agent, or its id is not known."
         startedAt:
           type: string
         resolved:
           type: boolean
         resolvedBy:
           type: [string, "null"]
+        resolvedByAgentId:
+          type: [string, "null"]
+          description: "The id of the agent resolvedBy names; null when that is no agent, or its id is not known."
         resolvedAt:
           type: [string, "null"]
         anchor:
@@ -78,12 +84,15 @@ components:
           type: string
     ReleaseThreadCommentDto:
       type: object
-      required: [id, author, body, createdAt, editedAt, revision, read]
+      required: [id, author, authorAgentId, body, createdAt, editedAt, revision, read]
       properties:
         id:
           type: string
         author:
           type: string
+        authorAgentId:
+          type: [string, "null"]
+          description: "The id of the agent author names; null when that is no agent, or its id is not known."
         body:
           type: string
         createdAt:
@@ -1514,7 +1523,7 @@ components:
             type: string
     ReleaseRequestApprovalDto:
       type: object
-      required: [id, mergedSha, decision, actor, note, decidedAt, roles, kind]
+      required: [id, mergedSha, decision, actor, actorAgentId, note, decidedAt, roles, kind]
       properties:
         id:
           type: string
@@ -1524,6 +1533,9 @@ components:
           type: string
         actor:
           type: string
+        actorAgentId:
+          type: [string, "null"]
+          description: "The id of the agent actor names; null when that is no agent, or its id is not known."
         note:
           type: [string, "null"]
         decidedAt:
@@ -1599,11 +1611,11 @@ components:
       type: object
       required: [id, qualifiedId, projectSlug, repoId, repoName, backingBranch, sources, priority,
         mergedSha, state, detail, conflict, queuedBehind, queuedBehindQualifiedId, queuedNext,
-        queuedNextQualifiedId, featureFreeze, participants, automatic, sourceMoves, createdAt, updatedAt,
+        queuedNextQualifiedId, featureFreeze, participants, participantDetails, automatic, sourceMoves, createdAt, updatedAt,
         attemptStartedAt, attemptFinishedAt, releaseSeconds, p95ReleaseSeconds, timing,
-        qualityGates, buildVerdict, approvalRequired, approvalState, approvedBy, approvedAt,
+        qualityGates, buildVerdict, approvalRequired, approvalState, approvedBy, approvedByAgentId, approvedAt,
         approvalNote, approvalRequirements, version, releasedSha, mergedToMainAt, retryable,
-        deployHold, deployHoldBy, deployHoldAt, deployHoldReason, release, pipeline, queue,
+        deployHold, deployHoldBy, deployHoldByAgentId, deployHoldAt, deployHoldReason, release, pipeline, queue,
         placement, now]
       properties:
         id:
@@ -1655,6 +1667,11 @@ components:
           type: array
           items:
             type: string
+        participantDetails:
+          type: array
+          description: "The participants, each with the id of its agent. An agent that takes part under the names of several tokens is listed once, under the first of them."
+          items:
+            $ref: "#/components/schemas/ReleaseRequestParticipantDto"
         automatic:
           type: boolean
           description: "Nobody asked for this request: it has a participant, and the platform opened or joined it by itself for every one of them (a dependency bump, a memory limit). False as soon as anybody asks for it or adds a branch to it. qits-deployments does not deploy an automatic release of a retired application."
@@ -1703,6 +1720,9 @@ components:
           type: [string, "null"]
         approvedBy:
           type: [string, "null"]
+        approvedByAgentId:
+          type: [string, "null"]
+          description: "The id of the agent approvedBy names; null when that is no agent, or its id is not known."
         approvedAt:
           oneOf:
             - $ref: "#/components/schemas/Instant"
@@ -1727,6 +1747,9 @@ components:
           type: boolean
         deployHoldBy:
           type: [string, "null"]
+        deployHoldByAgentId:
+          type: [string, "null"]
+          description: "The id of the agent deployHoldBy names; null when that is no agent, or its id is not known."
         deployHoldAt:
           oneOf:
             - $ref: "#/components/schemas/Instant"
@@ -1844,9 +1867,18 @@ components:
             $ref: "#/components/schemas/ReleaseStepFailureDto"
         updatedAt:
           $ref: "#/components/schemas/Instant"
+    ReleaseRequestParticipantDto:
+      type: object
+      required: [name, agentId]
+      properties:
+        name:
+          type: string
+        agentId:
+          type: [string, "null"]
+          description: "The id of the agent name names; null when that is no agent, or its id is not known."
     ReleaseRequestSourceDto:
       type: object
-      required: [kind, name, ref, implicit, priority, addedBy, feature, explicitJoin, headSha]
+      required: [kind, name, ref, implicit, priority, addedBy, addedByAgentId, feature, explicitJoin, headSha]
       properties:
         kind:
           type: string
@@ -1860,6 +1892,9 @@ components:
           type: string
         addedBy:
           type: [string, "null"]
+        addedByAgentId:
+          type: [string, "null"]
+          description: "The id of the agent addedBy names; null when that is no agent, or its id is not known."
         feature:
           type: boolean
         explicitJoin:
@@ -1869,7 +1904,7 @@ components:
           description: "The branch's commit in the last fold that used it (new; Java's DTO has none)."
     ReleaseRequestSourceMoveDto:
       type: object
-      required: [branch, fromQualifiedId, toQualifiedId, movedBy, reason, movedAt]
+      required: [branch, fromQualifiedId, toQualifiedId, movedBy, movedByAgentId, reason, movedAt]
       properties:
         branch:
           type: string
@@ -1879,6 +1914,9 @@ components:
           type: string
         movedBy:
           type: [string, "null"]
+        movedByAgentId:
+          type: [string, "null"]
+          description: "The id of the agent movedBy names; null when that is no agent, or its id is not known."
         reason:
           type: string
         movedAt:
@@ -1983,10 +2021,13 @@ components:
           description: "Where the branch landed (epic qits-1580). An explicit join overrides the soft feature freeze: a request frozen at its threshold admits any branch named onto it here (a feature, a bug fix or a maintenance branch), and the new source carries explicitJoin true, with a detail saying it joined a frozen request explicitly. From RELEASED on no join is accepted: the 409 says the request is released and names the repository's next unreleased request by qualified id, if there is one. When the git host answers that a branch this ask added is not in the repository (qits-2365), detail ends by saying so and what the request does about it: it folds the branch on its push, or rejects it once the missing-source grace is over. The branch is placed all the same."
     SatisfiedBy:
       type: object
-      required: [approver, roles, at, kind, mergedSha]
+      required: [approver, approverAgentId, roles, at, kind, mergedSha]
       properties:
         approver:
           type: string
+        approverAgentId:
+          type: [string, "null"]
+          description: "The id of the agent approver names; null when that is no agent, or its id is not known."
         roles:
           type: array
           items:

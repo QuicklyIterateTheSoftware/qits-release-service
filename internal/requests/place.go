@@ -150,7 +150,7 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 				}
 			}
 			placement = Placement{Outcome: Present, Queued: r.QueuedBehind != nil, Detail: fmt.Sprintf("%s is already a source of %s; nothing was added", branch, r.QualifiedID)}
-			return s.participate(ctx, q, r.ID, c.principal(), automatic)
+			return s.participate(ctx, q, r.ID, c.who(), automatic)
 		}
 		// A queue left waiting for a request that concluded is promoted
 		// first, so a new branch never opens a request past it.
@@ -163,13 +163,13 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 		}
 		active := activeOf(rows)
 		if active == nil {
-			r, err := s.mint(ctx, q, of, nil, c.principal(), automatic, &box)
+			r, err := s.mint(ctx, q, of, nil, c.who(), automatic, &box)
 			if err != nil {
 				return err
 			}
 			target = r.ID
 			placement = Placement{Outcome: Created, Queued: false, Detail: fmt.Sprintf("%s opened %s, the repository's active release request", branch, r.QualifiedID)}
-			if err := s.addSource(ctx, q, r, branch, priority, c.principal(), feature, false, &box); err != nil {
+			if err := s.addSource(ctx, q, r, branch, priority, c.who(), feature, false, &box); err != nil {
 				return err
 			}
 			if err := s.obsoleteRed(ctx, q, r, liveRed, &box); err != nil {
@@ -192,29 +192,29 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 				state = fmt.Sprintf("%d of %d counted branches", plus, freeze.Threshold)
 			}
 			placement = Placement{Outcome: Joined, Queued: false, Detail: fmt.Sprintf("%s joined %s, the active release request (%s)", branch, active.QualifiedID, state)}
-			if err := s.addSource(ctx, q, *active, branch, priority, c.principal(), feature, false, &box); err != nil {
+			if err := s.addSource(ctx, q, *active, branch, priority, c.who(), feature, false, &box); err != nil {
 				return err
 			}
-			return s.participate(ctx, q, active.ID, c.principal(), automatic)
+			return s.participate(ctx, q, active.ID, c.who(), automatic)
 		}
 		frozen := fmt.Sprintf("%s is frozen at %d of %d counted branches", active.QualifiedID, counted, freeze.Threshold)
 		for _, r := range rows {
 			if r.QueuedBehind != nil && *r.QueuedBehind == active.ID {
 				target = r.ID
 				placement = Placement{Outcome: Joined, Queued: true, Detail: fmt.Sprintf("%s; %s joined %s, queued behind it", frozen, branch, r.QualifiedID)}
-				if err := s.addSource(ctx, q, r, branch, priority, c.principal(), feature, false, &box); err != nil {
+				if err := s.addSource(ctx, q, r, branch, priority, c.who(), feature, false, &box); err != nil {
 					return err
 				}
-				return s.participate(ctx, q, r.ID, c.principal(), automatic)
+				return s.participate(ctx, q, r.ID, c.who(), automatic)
 			}
 		}
-		r, err := s.mint(ctx, q, of, &active.ID, c.principal(), automatic, &box)
+		r, err := s.mint(ctx, q, of, &active.ID, c.who(), automatic, &box)
 		if err != nil {
 			return err
 		}
 		target = r.ID
 		placement = Placement{Outcome: Created, Queued: true, Detail: fmt.Sprintf("%s; %s opened %s, queued behind it", frozen, branch, r.QualifiedID)}
-		if err := s.addSource(ctx, q, r, branch, priority, c.principal(), feature, false, &box); err != nil {
+		if err := s.addSource(ctx, q, r, branch, priority, c.who(), feature, false, &box); err != nil {
 			return err
 		}
 		return onCreate.run(ctx, q, r.ID)
@@ -270,7 +270,7 @@ func (s *Service) Join(ctx context.Context, repoID, ref, rawBranch, rawPriority 
 	feature := counts(branch, r.MainBranch)
 	var placement Placement
 	var box outbox
-	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+	err = s.act(ctx, r, c, func(q *store.Queries) error {
 		if err := q.SetFreeze(ctx, store.SetFreezeParams{RepoID: r.RepoID, FreezeThreshold: int32(freeze.Threshold), FreezeSource: freeze.Source}); err != nil {
 			return err
 		}
@@ -288,7 +288,7 @@ func (s *Service) Join(ctx context.Context, repoID, ref, rawBranch, rawPriority 
 				}
 			}
 			placement = Placement{Outcome: Present, Queued: r.QueuedBehind != nil, Detail: fmt.Sprintf("%s is already a source of %s; nothing was added", branch, r.QualifiedID)}
-			return s.participate(ctx, q, r.ID, c.principal(), false)
+			return s.participate(ctx, q, r.ID, c.who(), false)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -309,10 +309,10 @@ func (s *Service) Join(ctx context.Context, repoID, ref, rawBranch, rawPriority 
 			placement.Detail = fmt.Sprintf("%s joined %s explicitly, past its feature freeze: it is frozen at %d of %d counted branches, and a join that names a frozen request is admitted",
 				branch, r.QualifiedID, counted, freeze.Threshold)
 		}
-		if err := s.addSource(ctx, q, r, branch, priority, c.principal(), feature, explicit, &box); err != nil {
+		if err := s.addSource(ctx, q, r, branch, priority, c.who(), feature, explicit, &box); err != nil {
 			return err
 		}
-		return s.participate(ctx, q, r.ID, c.principal(), false)
+		return s.participate(ctx, q, r.ID, c.who(), false)
 	})
 	if err != nil {
 		return Asked{}, err
@@ -344,7 +344,7 @@ func (s *Service) SetPriority(ctx context.Context, repoID, ref, rawBranch, rawPr
 	if err := c.admit(rulePriority, r.ProjectID, branch); err != nil {
 		return View{}, err
 	}
-	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+	err = s.act(ctx, r, c, func(q *store.Queries) error {
 		r, err = q.GetRequest(ctx, r.ID)
 		if err != nil {
 			return err
@@ -394,7 +394,7 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 	repo := repositoryOf(r)
 	var to string
 	var box outbox
-	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+	err = s.act(ctx, r, c, func(q *store.Queries) error {
 		r, err = q.GetRequest(ctx, r.ID)
 		if err != nil {
 			return err
@@ -433,6 +433,7 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 		}
 		// Whoever added the branch asked for the next request as much as for
 		// this one.
+		adder := who{src.AddedBy, src.AddedByAgentID}
 		automatic, err := automaticOn(ctx, q, r.ID, src.AddedBy)
 		if err != nil {
 			return err
@@ -441,7 +442,7 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 		var next store.ReleaseRequest
 		if minted {
 			repo.ShortSlug = &r.ShortSlug
-			if next, err = s.mint(ctx, q, repo, &r.ID, src.AddedBy, automatic, &box); err != nil {
+			if next, err = s.mint(ctx, q, repo, &r.ID, adder, automatic, &box); err != nil {
 				return err
 			}
 		} else {
@@ -449,7 +450,7 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 		}
 		to = next.ID
 		if err := q.InsertSource(ctx, store.InsertSourceParams{
-			RequestID: next.ID, Branch: branch, Priority: src.Priority, AddedBy: src.AddedBy,
+			RequestID: next.ID, Branch: branch, Priority: src.Priority, AddedBy: src.AddedBy, AddedByAgentID: src.AddedByAgentID,
 			AddedAt: src.AddedAt, Feature: src.Feature, ExplicitJoin: false,
 		}); err != nil {
 			return err
@@ -457,12 +458,12 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 		if err := q.DeleteSource(ctx, store.DeleteSourceParams{RequestID: r.ID, Branch: branch}); err != nil {
 			return err
 		}
-		if err := s.participate(ctx, q, next.ID, src.AddedBy, automatic); err != nil {
+		if err := s.participate(ctx, q, next.ID, adder, automatic); err != nil {
 			return err
 		}
 		at := now()
 		if err := q.InsertMove(ctx, store.InsertMoveParams{
-			Branch: branch, FromRequest: r.ID, ToRequest: next.ID, Minted: minted, MovedBy: c.principal(), Reason: reason, MovedAt: at,
+			Branch: branch, FromRequest: r.ID, ToRequest: next.ID, Minted: minted, MovedBy: c.principal(), MovedByAgentID: c.agentID(), Reason: reason, MovedAt: at,
 		}); err != nil {
 			return err
 		}
@@ -513,7 +514,7 @@ func (s *Service) Withdraw(ctx context.Context, repoID, ref, reason string, c Ca
 	var activated []string
 	var kick bool
 	var box outbox
-	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+	err = s.act(ctx, r, c, func(q *store.Queries) error {
 		r, err = q.GetRequest(ctx, r.ID)
 		if err != nil {
 			return err
@@ -689,7 +690,7 @@ func (s *Service) closed(ctx context.Context, q *store.Queries, r store.ReleaseR
 // mint opens a request with main as its one source. queuedBehind makes it
 // a queued one; else it is pending and owes its first fold. automatic says
 // that by opens it for the platform, with nobody asking.
-func (s *Service) mint(ctx context.Context, q *store.Queries, repo ownedRepository, queuedBehind *string, by *string, automatic bool, box *outbox) (store.ReleaseRequest, error) {
+func (s *Service) mint(ctx context.Context, q *store.Queries, repo ownedRepository, queuedBehind *string, by who, automatic bool, box *outbox) (store.ReleaseRequest, error) {
 	n, err := q.NextNumber(ctx, repo.ID)
 	if err != nil {
 		return store.ReleaseRequest{}, err
@@ -720,7 +721,7 @@ func (s *Service) mint(ctx context.Context, q *store.Queries, repo ownedReposito
 		}
 	}
 	if err := q.InsertSource(ctx, store.InsertSourceParams{
-		RequestID: p.ID, Branch: p.MainBranch, Priority: DefaultPriority, AddedBy: by, AddedAt: at,
+		RequestID: p.ID, Branch: p.MainBranch, Priority: DefaultPriority, AddedBy: by.name, AddedByAgentID: by.agentID, AddedAt: at,
 	}); err != nil {
 		return store.ReleaseRequest{}, err
 	}
@@ -736,7 +737,7 @@ func (s *Service) mint(ctx context.Context, q *store.Queries, repo ownedReposito
 
 // addSource puts branch on r. main is already there, so naming it adds
 // nothing.
-func (s *Service) addSource(ctx context.Context, q *store.Queries, r store.ReleaseRequest, branch, priority string, by *string, feature, explicit bool, box *outbox) error {
+func (s *Service) addSource(ctx context.Context, q *store.Queries, r store.ReleaseRequest, branch, priority string, by who, feature, explicit bool, box *outbox) error {
 	if priority == "" {
 		priority = DefaultPriority
 	}
@@ -747,12 +748,12 @@ func (s *Service) addSource(ctx context.Context, q *store.Queries, r store.Relea
 		return nil
 	}
 	if err := q.InsertSource(ctx, store.InsertSourceParams{
-		RequestID: r.ID, Branch: branch, Priority: priority, AddedBy: by, AddedAt: now(), Feature: feature, ExplicitJoin: explicit,
+		RequestID: r.ID, Branch: branch, Priority: priority, AddedBy: by.name, AddedByAgentID: by.agentID, AddedAt: now(), Feature: feature, ExplicitJoin: explicit,
 	}); err != nil {
 		return err
 	}
 	s.recordDelivery(ctx, q, r, deliveryUpdate{
-		Branch: branch, Step: DeliveryJoined, FoldSha: r.MergedSha, AddedBy: by, At: now(),
+		Branch: branch, Step: DeliveryJoined, FoldSha: r.MergedSha, AddedBy: by.name, At: now(),
 	}, box)
 	return s.sourcesChanged(ctx, q, r, box)
 }
@@ -771,14 +772,17 @@ func (s *Service) sourcesChanged(ctx context.Context, q *store.Queries, r store.
 	return q.OweFold(ctx, r.ID)
 }
 
-// participate names principal as a participant of the request. automatic
-// says that it takes part for the platform, with nobody asking; one that
-// asked once stays one that asked.
-func (s *Service) participate(ctx context.Context, q *store.Queries, id string, principal *string, automatic bool) error {
-	if principal == nil || *principal == "" {
+// participate names by as a participant of the request. automatic says that
+// it takes part for the platform, with nobody asking; one that asked once
+// stays one that asked.
+func (s *Service) participate(ctx context.Context, q *store.Queries, id string, by who, automatic bool) error {
+	if by.name == nil || *by.name == "" {
 		return nil
 	}
-	return q.AddParticipant(ctx, store.AddParticipantParams{RequestID: id, Principal: *principal, Automatic: automatic})
+	if err := q.AddParticipant(ctx, store.AddParticipantParams{RequestID: id, Principal: *by.name, Automatic: automatic, AgentID: by.agentID}); err != nil {
+		return err
+	}
+	return learnAgent(ctx, q, id, by)
 }
 
 // automaticOn says whether principal takes part in the request only

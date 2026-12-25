@@ -25,16 +25,17 @@ type BranchDelivery struct {
 }
 
 type ReleaseApproval struct {
-	ID        string
-	RequestID string
-	MergedSha string
-	Decision  string
-	Actor     string
-	Roles     []string
-	Note      *string
-	DecidedAt time.Time
-	Kind      string
-	Given     []byte
+	ID           string
+	RequestID    string
+	MergedSha    string
+	Decision     string
+	Actor        string
+	Roles        []string
+	Note         *string
+	DecidedAt    time.Time
+	Kind         string
+	Given        []byte
+	ActorAgentID *string
 }
 
 type ReleaseApprovalNotice struct {
@@ -85,10 +86,11 @@ type ReleaseAutomation struct {
 }
 
 type ReleaseAutomationAsk struct {
-	RequestID string
-	Kind      string
-	AskedBy   string
-	AskedAt   time.Time
+	RequestID      string
+	Kind           string
+	AskedBy        string
+	AskedAt        time.Time
+	AskedByAgentID *string
 }
 
 type ReleaseAutomationFold struct {
@@ -101,12 +103,13 @@ type ReleaseAutomationFold struct {
 }
 
 type ReleaseAutomationWaiver struct {
-	ID        string
-	RequestID string
-	MergedSha string
-	Actor     string
-	Reason    string
-	WaivedAt  time.Time
+	ID           string
+	RequestID    string
+	MergedSha    string
+	Actor        string
+	Reason       string
+	WaivedAt     time.Time
+	ActorAgentID *string
 }
 
 type ReleaseBuildVerdict struct {
@@ -278,40 +281,41 @@ type ReleaseRelease struct {
 }
 
 type ReleaseRequest struct {
-	ID                string
-	RepoID            string
-	ProjectID         string
-	ProjectSlug       *string
-	RepoName          *string
-	ShortSlug         string
-	Number            int64
-	QualifiedID       string
-	FoldBranch        string
-	MainBranch        string
-	State             string
-	QueuedBehind      *string
-	MergedSha         *string
-	Detail            *string
-	Conflict          []byte
-	FoldOwedAt        *time.Time
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-	RefsDeletedAt     *time.Time
-	RefsAttempts      int32
-	RefsDueAt         *time.Time
-	Version           *string
-	Retryable         bool
-	DeployHold        bool
-	DeployHoldBy      *string
-	DeployHoldAt      *time.Time
-	DeployHoldReason  *string
-	AttemptStartedAt  time.Time
-	AttemptFinishedAt *time.Time
-	StateSince        time.Time
-	StalledAt         *time.Time
-	TimingValid       bool
-	SupersededBy      *string
-	Legacy            bool
+	ID                  string
+	RepoID              string
+	ProjectID           string
+	ProjectSlug         *string
+	RepoName            *string
+	ShortSlug           string
+	Number              int64
+	QualifiedID         string
+	FoldBranch          string
+	MainBranch          string
+	State               string
+	QueuedBehind        *string
+	MergedSha           *string
+	Detail              *string
+	Conflict            []byte
+	FoldOwedAt          *time.Time
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	RefsDeletedAt       *time.Time
+	RefsAttempts        int32
+	RefsDueAt           *time.Time
+	Version             *string
+	Retryable           bool
+	DeployHold          bool
+	DeployHoldBy        *string
+	DeployHoldAt        *time.Time
+	DeployHoldReason    *string
+	AttemptStartedAt    time.Time
+	AttemptFinishedAt   *time.Time
+	StateSince          time.Time
+	StalledAt           *time.Time
+	TimingValid         bool
+	SupersededBy        *string
+	Legacy              bool
+	DeployHoldByAgentID *string
 }
 
 type ReleaseRequestFold struct {
@@ -332,6 +336,7 @@ type ReleaseRequestParticipant struct {
 	RequestID string
 	Principal string
 	Automatic bool
+	AgentID   *string
 }
 
 type ReleaseRequestReport struct {
@@ -344,25 +349,27 @@ type ReleaseRequestReport struct {
 }
 
 type ReleaseRequestSource struct {
-	RequestID    string
-	Branch       string
-	Priority     string
-	AddedBy      *string
-	AddedAt      time.Time
-	Feature      bool
-	ExplicitJoin bool
-	HeadSha      *string
+	RequestID      string
+	Branch         string
+	Priority       string
+	AddedBy        *string
+	AddedAt        time.Time
+	Feature        bool
+	ExplicitJoin   bool
+	HeadSha        *string
+	AddedByAgentID *string
 }
 
 type ReleaseRequestSourceMove struct {
-	ID          int64
-	Branch      string
-	FromRequest string
-	ToRequest   string
-	Minted      bool
-	MovedBy     *string
-	Reason      string
-	MovedAt     time.Time
+	ID             int64
+	Branch         string
+	FromRequest    string
+	ToRequest      string
+	Minted         bool
+	MovedBy        *string
+	Reason         string
+	MovedAt        time.Time
+	MovedByAgentID *string
 }
 
 type ReleaseRerun struct {
@@ -486,16 +493,19 @@ type ReleaseThread struct {
 	OriginalSha       *string
 	UnattendedTicket  *string
 	UnattendedLast    *string
+	StartedByAgentID  *string
+	ResolvedByAgentID *string
 }
 
 type ReleaseThreadComment struct {
-	ID        string
-	ThreadID  string
-	Author    string
-	Body      string
-	CreatedAt time.Time
-	EditedAt  *time.Time
-	Revision  int32
+	ID            string
+	ThreadID      string
+	Author        string
+	Body          string
+	CreatedAt     time.Time
+	EditedAt      *time.Time
+	Revision      int32
+	AuthorAgentID *string
 }
 
 type ReleaseThreadCommentRead struct {
@@ -511,6 +521,7 @@ type ReleaseUpstreamOverride struct {
 	DecidedBy         string
 	DecidedAt         time.Time
 	Note              *string
+	DecidedByAgentID  *string
 }
 
 type ReleaseVolume struct {

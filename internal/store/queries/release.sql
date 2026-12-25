@@ -71,7 +71,7 @@ where id = $1 and (state = 'RELEASED' or (state = 'FAILED' and version is not nu
 -- The deploy hold route: only while the request stands at the state its
 -- writer read.
 update release_request set deploy_hold = @deploy_hold, deploy_hold_by = @deploy_hold_by, deploy_hold_at = @deploy_hold_at,
-    deploy_hold_reason = @deploy_hold_reason
+    deploy_hold_by_agent_id = @deploy_hold_by_agent_id, deploy_hold_reason = @deploy_hold_reason
 where id = @id and state = @from_state;
 
 -- name: SetDeployHold :exec

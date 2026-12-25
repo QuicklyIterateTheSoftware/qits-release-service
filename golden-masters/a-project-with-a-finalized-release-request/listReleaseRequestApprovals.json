@@ -5,6 +5,7 @@
       "mergedSha": "0000000000000000000000000000000000000001",
       "decision": "APPROVED",
       "actor": "a-person",
+      "actorAgentId": null,
       "note": null,
       "decidedAt": "2026-01-01T00:00:00Z",
       "roles": [

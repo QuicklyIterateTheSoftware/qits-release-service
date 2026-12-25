@@ -15,6 +15,7 @@
           "implicit": false,
           "priority": "MEDIUM",
           "addedBy": "a-person",
+          "addedByAgentId": null,
           "feature": false,
           "explicitJoin": false,
           "headSha": null
@@ -26,6 +27,7 @@
           "implicit": false,
           "priority": "MEDIUM",
           "addedBy": "a-person",
+          "addedByAgentId": null,
           "feature": true,
           "explicitJoin": false,
           "headSha": null
@@ -50,6 +52,16 @@
         "a-person",
         "tok-workspace-agent-00000000-0000-4000-sHaoh_5sgQq4iNj6TLG3lg"
       ],
+      "participantDetails": [
+        {
+          "name": "a-person",
+          "agentId": null
+        },
+        {
+          "name": "tok-workspace-agent-00000000-0000-4000-sHaoh_5sgQq4iNj6TLG3lg",
+          "agentId": "00000000-0000-4000-8000-000000000015"
+        }
+      ],
       "automatic": false,
       "sourceMoves": [],
       "createdAt": "2026-01-01T00:00:00Z",
@@ -68,6 +80,7 @@
       "approvalRequired": false,
       "approvalState": null,
       "approvedBy": null,
+      "approvedByAgentId": null,
       "approvedAt": null,
       "approvalNote": null,
       "approvalRequirements": [],
@@ -77,6 +90,7 @@
       "retryable": false,
       "deployHold": false,
       "deployHoldBy": null,
+      "deployHoldByAgentId": null,
       "deployHoldAt": null,
       "deployHoldReason": null,
       "release": null,
@@ -121,6 +135,7 @@
           "implicit": false,
           "priority": "MEDIUM",
           "addedBy": "a-person",
+          "addedByAgentId": null,
           "feature": false,
           "explicitJoin": false,
           "headSha": "0000000000000000000000000000000000000001"
@@ -132,6 +147,7 @@
           "implicit": false,
           "priority": "MEDIUM",
           "addedBy": "a-person",
+          "addedByAgentId": null,
           "feature": true,
           "explicitJoin": false,
           "headSha": "0000000000000000000000000000000000000002"
@@ -155,6 +171,16 @@
       "participants": [
         "a-person",
         "tok-workspace-agent-00000000-0000-4000-sHaoh_5sgQq4iNj6TLG3lg"
+      ],
+      "participantDetails": [
+        {
+          "name": "a-person",
+          "agentId": null
+        },
+        {
+          "name": "tok-workspace-agent-00000000-0000-4000-sHaoh_5sgQq4iNj6TLG3lg",
+          "agentId": "00000000-0000-4000-8000-000000000015"
+        }
       ],
       "automatic": false,
       "sourceMoves": [],
@@ -249,6 +275,7 @@
       "approvalRequired": true,
       "approvalState": "APPROVED",
       "approvedBy": "a-person",
+      "approvedByAgentId": null,
       "approvedAt": "2026-01-01T00:00:00Z",
       "approvalNote": null,
       "approvalRequirements": [
@@ -264,6 +291,7 @@
           "satisfied": true,
           "satisfiedBy": {
             "approver": "a-person",
+            "approverAgentId": null,
             "roles": [
               "qits:admin"
             ],
@@ -279,6 +307,7 @@
       "retryable": false,
       "deployHold": false,
       "deployHoldBy": null,
+      "deployHoldByAgentId": null,
       "deployHoldAt": null,
       "deployHoldReason": null,
       "release": {

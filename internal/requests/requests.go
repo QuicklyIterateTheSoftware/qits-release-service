@@ -231,6 +231,10 @@ type Caller struct {
 	Principal string
 	// Subject is the token's sub.
 	Subject string
+	// AgentID is the id of the agent that calls: the token's claim agent_id,
+	// else agent, whichever is a UUID; "" for anyone else (qits-5274). It is
+	// for display and links only: no rule reads it.
+	AgentID string
 	// Roles are the token's groups.
 	Roles []string
 	// Project is an agent token's project claim.
@@ -266,6 +270,8 @@ func CallerFrom(ctx context.Context) Caller {
 	}
 	var claims struct {
 		Username       string   `json:"preferred_username"`
+		AgentID        any      `json:"agent_id"`
+		Agent          any      `json:"agent"`
 		Project        string   `json:"project"`
 		GitRefs        []string `json:"git_refs"`
 		ContextKind    string   `json:"context_kind"`
@@ -274,6 +280,12 @@ func CallerFrom(ctx context.Context) Caller {
 	if json.Unmarshal(raw, &claims) == nil {
 		if claims.Username != "" {
 			out.Principal = claims.Username
+		}
+		for _, claim := range []any{claims.AgentID, claims.Agent} {
+			if id, ok := claim.(string); ok && agentID.MatchString(id) {
+				out.AgentID = strings.ToLower(id)
+				break
+			}
 		}
 		out.Project, out.GitRefs = claims.Project, claims.GitRefs
 		out.ContextKind, out.CredentialType = claims.ContextKind, claims.CredentialType
@@ -293,6 +305,30 @@ func (c Caller) principal() *string {
 	}
 	p := c.Principal
 	return &p
+}
+
+// agentID is AgentID, nil for none.
+func (c Caller) agentID() *string {
+	if c.AgentID == "" {
+		return nil
+	}
+	id := c.AgentID
+	return &id
+}
+
+// who is the one who did a thing, as it is stored: the name and, for an
+// agent, its id (qits-5274).
+type who struct{ name, agentID *string }
+
+func (c Caller) who() who { return who{c.principal(), c.agentID()} }
+
+// learnAgent gives the rows of the request that name by without an agent id
+// its id: they were written before ids were stored.
+func learnAgent(ctx context.Context, q *store.Queries, requestID string, by who) error {
+	if by.agentID == nil || by.name == nil {
+		return nil
+	}
+	return q.LearnAgentID(ctx, store.LearnAgentIDParams{RequestID: requestID, Principal: *by.name, AgentID: *by.agentID})
 }
 
 // branchName is the branch a body names, without refs/heads/. It refuses a
@@ -360,6 +396,16 @@ func (s *Service) tx(ctx context.Context, repoID string, fn func(q *store.Querie
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// act is tx for a write of c on r.
+func (s *Service) act(ctx context.Context, r store.ReleaseRequest, c Caller, fn func(q *store.Queries) error) error {
+	return s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		if err := learnAgent(ctx, q, r.ID, c.who()); err != nil {
+			return err
+		}
+		return fn(q)
+	})
 }
 
 func (s *Service) queries() *store.Queries { return store.Open(s.DB) }

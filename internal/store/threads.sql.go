@@ -26,7 +26,7 @@ func (q *Queries) DeleteReadsOf(ctx context.Context, reader string) (int64, erro
 const editComment = `-- name: EditComment :one
 update release_thread_comment set body = $1, edited_at = $2, revision = revision + 1
 where id = $3
-returning id, thread_id, author, body, created_at, edited_at, revision
+returning id, thread_id, author, body, created_at, edited_at, revision, author_agent_id
 `
 
 type EditCommentParams struct {
@@ -46,12 +46,13 @@ func (q *Queries) EditComment(ctx context.Context, arg EditCommentParams) (Relea
 		&i.CreatedAt,
 		&i.EditedAt,
 		&i.Revision,
+		&i.AuthorAgentID,
 	)
 	return i, err
 }
 
 const getComment = `-- name: GetComment :one
-select id, thread_id, author, body, created_at, edited_at, revision from release_thread_comment where id = $1
+select id, thread_id, author, body, created_at, edited_at, revision, author_agent_id from release_thread_comment where id = $1
 `
 
 func (q *Queries) GetComment(ctx context.Context, id string) (ReleaseThreadComment, error) {
@@ -65,12 +66,13 @@ func (q *Queries) GetComment(ctx context.Context, id string) (ReleaseThreadComme
 		&i.CreatedAt,
 		&i.EditedAt,
 		&i.Revision,
+		&i.AuthorAgentID,
 	)
 	return i, err
 }
 
 const getThread = `-- name: GetThread :one
-select id, request_id, started_by, started_at, resolved, resolved_by, resolved_at, anchor_path, anchor_line_start, anchor_line_end, anchor_sha, anchor_outdated, original_path, original_line_start, original_line_end, original_sha, unattended_ticket, unattended_last from release_thread where id = $1
+select id, request_id, started_by, started_at, resolved, resolved_by, resolved_at, anchor_path, anchor_line_start, anchor_line_end, anchor_sha, anchor_outdated, original_path, original_line_start, original_line_end, original_sha, unattended_ticket, unattended_last, started_by_agent_id, resolved_by_agent_id from release_thread where id = $1
 `
 
 func (q *Queries) GetThread(ctx context.Context, id string) (ReleaseThread, error) {
@@ -95,22 +97,25 @@ func (q *Queries) GetThread(ctx context.Context, id string) (ReleaseThread, erro
 		&i.OriginalSha,
 		&i.UnattendedTicket,
 		&i.UnattendedLast,
+		&i.StartedByAgentID,
+		&i.ResolvedByAgentID,
 	)
 	return i, err
 }
 
 const insertComment = `-- name: InsertComment :one
-insert into release_thread_comment (id, thread_id, author, body, created_at, revision)
-values ($1, $2, $3, $4, $5, 1)
-returning id, thread_id, author, body, created_at, edited_at, revision
+insert into release_thread_comment (id, thread_id, author, author_agent_id, body, created_at, revision)
+values ($1, $2, $3, $4, $5, $6, 1)
+returning id, thread_id, author, body, created_at, edited_at, revision, author_agent_id
 `
 
 type InsertCommentParams struct {
-	ID        string
-	ThreadID  string
-	Author    string
-	Body      string
-	CreatedAt time.Time
+	ID            string
+	ThreadID      string
+	Author        string
+	AuthorAgentID *string
+	Body          string
+	CreatedAt     time.Time
 }
 
 func (q *Queries) InsertComment(ctx context.Context, arg InsertCommentParams) (ReleaseThreadComment, error) {
@@ -118,6 +123,7 @@ func (q *Queries) InsertComment(ctx context.Context, arg InsertCommentParams) (R
 		arg.ID,
 		arg.ThreadID,
 		arg.Author,
+		arg.AuthorAgentID,
 		arg.Body,
 		arg.CreatedAt,
 	)
@@ -130,27 +136,29 @@ func (q *Queries) InsertComment(ctx context.Context, arg InsertCommentParams) (R
 		&i.CreatedAt,
 		&i.EditedAt,
 		&i.Revision,
+		&i.AuthorAgentID,
 	)
 	return i, err
 }
 
 const insertThread = `-- name: InsertThread :one
 insert into release_thread (id, request_id, started_by, started_at, anchor_path, anchor_line_start, anchor_line_end, anchor_sha,
-    original_path, original_line_start, original_line_end, original_sha)
+    original_path, original_line_start, original_line_end, original_sha, started_by_agent_id)
 values ($1, $2, $3, $4, $5, $6, $7, $8,
-    $5, $6, $7, $8)
-returning id, request_id, started_by, started_at, resolved, resolved_by, resolved_at, anchor_path, anchor_line_start, anchor_line_end, anchor_sha, anchor_outdated, original_path, original_line_start, original_line_end, original_sha, unattended_ticket, unattended_last
+    $5, $6, $7, $8, $9)
+returning id, request_id, started_by, started_at, resolved, resolved_by, resolved_at, anchor_path, anchor_line_start, anchor_line_end, anchor_sha, anchor_outdated, original_path, original_line_start, original_line_end, original_sha, unattended_ticket, unattended_last, started_by_agent_id, resolved_by_agent_id
 `
 
 type InsertThreadParams struct {
-	ID              string
-	RequestID       string
-	StartedBy       string
-	StartedAt       time.Time
-	AnchorPath      *string
-	AnchorLineStart *int32
-	AnchorLineEnd   *int32
-	AnchorSha       *string
+	ID               string
+	RequestID        string
+	StartedBy        string
+	StartedAt        time.Time
+	AnchorPath       *string
+	AnchorLineStart  *int32
+	AnchorLineEnd    *int32
+	AnchorSha        *string
+	StartedByAgentID *string
 }
 
 func (q *Queries) InsertThread(ctx context.Context, arg InsertThreadParams) (ReleaseThread, error) {
@@ -163,6 +171,7 @@ func (q *Queries) InsertThread(ctx context.Context, arg InsertThreadParams) (Rel
 		arg.AnchorLineStart,
 		arg.AnchorLineEnd,
 		arg.AnchorSha,
+		arg.StartedByAgentID,
 	)
 	var i ReleaseThread
 	err := row.Scan(
@@ -184,12 +193,14 @@ func (q *Queries) InsertThread(ctx context.Context, arg InsertThreadParams) (Rel
 		&i.OriginalSha,
 		&i.UnattendedTicket,
 		&i.UnattendedLast,
+		&i.StartedByAgentID,
+		&i.ResolvedByAgentID,
 	)
 	return i, err
 }
 
 const listComments = `-- name: ListComments :many
-select id, thread_id, author, body, created_at, edited_at, revision from release_thread_comment where thread_id = $1 order by created_at, id
+select id, thread_id, author, body, created_at, edited_at, revision, author_agent_id from release_thread_comment where thread_id = $1 order by created_at, id
 `
 
 // The comments of a thread, in the order they were written.
@@ -210,6 +221,7 @@ func (q *Queries) ListComments(ctx context.Context, threadID string) ([]ReleaseT
 			&i.CreatedAt,
 			&i.EditedAt,
 			&i.Revision,
+			&i.AuthorAgentID,
 		); err != nil {
 			return nil, err
 		}
@@ -222,7 +234,7 @@ func (q *Queries) ListComments(ctx context.Context, threadID string) ([]ReleaseT
 }
 
 const listCommentsOfThreads = `-- name: ListCommentsOfThreads :many
-select id, thread_id, author, body, created_at, edited_at, revision from release_thread_comment where thread_id = any($1::text[]) order by created_at, id
+select id, thread_id, author, body, created_at, edited_at, revision, author_agent_id from release_thread_comment where thread_id = any($1::text[]) order by created_at, id
 `
 
 func (q *Queries) ListCommentsOfThreads(ctx context.Context, threadIds []string) ([]ReleaseThreadComment, error) {
@@ -242,6 +254,7 @@ func (q *Queries) ListCommentsOfThreads(ctx context.Context, threadIds []string)
 			&i.CreatedAt,
 			&i.EditedAt,
 			&i.Revision,
+			&i.AuthorAgentID,
 		); err != nil {
 			return nil, err
 		}
@@ -289,7 +302,7 @@ func (q *Queries) ListReadsOf(ctx context.Context, arg ListReadsOfParams) ([]Rel
 }
 
 const listThreads = `-- name: ListThreads :many
-select id, request_id, started_by, started_at, resolved, resolved_by, resolved_at, anchor_path, anchor_line_start, anchor_line_end, anchor_sha, anchor_outdated, original_path, original_line_start, original_line_end, original_sha, unattended_ticket, unattended_last from release_thread where request_id = $1 order by started_at, id
+select id, request_id, started_by, started_at, resolved, resolved_by, resolved_at, anchor_path, anchor_line_start, anchor_line_end, anchor_sha, anchor_outdated, original_path, original_line_start, original_line_end, original_sha, unattended_ticket, unattended_last, started_by_agent_id, resolved_by_agent_id from release_thread where request_id = $1 order by started_at, id
 `
 
 // A request's threads, oldest first.
@@ -321,6 +334,8 @@ func (q *Queries) ListThreads(ctx context.Context, requestID string) ([]ReleaseT
 			&i.OriginalSha,
 			&i.UnattendedTicket,
 			&i.UnattendedLast,
+			&i.StartedByAgentID,
+			&i.ResolvedByAgentID,
 		); err != nil {
 			return nil, err
 		}
@@ -333,7 +348,7 @@ func (q *Queries) ListThreads(ctx context.Context, requestID string) ([]ReleaseT
 }
 
 const listThreadsToReanchor = `-- name: ListThreadsToReanchor :many
-select id, request_id, started_by, started_at, resolved, resolved_by, resolved_at, anchor_path, anchor_line_start, anchor_line_end, anchor_sha, anchor_outdated, original_path, original_line_start, original_line_end, original_sha, unattended_ticket, unattended_last from release_thread
+select id, request_id, started_by, started_at, resolved, resolved_by, resolved_at, anchor_path, anchor_line_start, anchor_line_end, anchor_sha, anchor_outdated, original_path, original_line_start, original_line_end, original_sha, unattended_ticket, unattended_last, started_by_agent_id, resolved_by_agent_id from release_thread
 where request_id = $1 and not resolved and not anchor_outdated and anchor_path is not null
   and anchor_sha is distinct from $2::text
 order by started_at, id
@@ -374,6 +389,8 @@ func (q *Queries) ListThreadsToReanchor(ctx context.Context, arg ListThreadsToRe
 			&i.OriginalSha,
 			&i.UnattendedTicket,
 			&i.UnattendedLast,
+			&i.StartedByAgentID,
+			&i.ResolvedByAgentID,
 		); err != nil {
 			return nil, err
 		}
@@ -386,7 +403,7 @@ func (q *Queries) ListThreadsToReanchor(ctx context.Context, arg ListThreadsToRe
 }
 
 const listUnresolvedThreads = `-- name: ListUnresolvedThreads :many
-select id, request_id, started_by, started_at, resolved, resolved_by, resolved_at, anchor_path, anchor_line_start, anchor_line_end, anchor_sha, anchor_outdated, original_path, original_line_start, original_line_end, original_sha, unattended_ticket, unattended_last from release_thread where request_id = $1 and not resolved order by started_at, id
+select id, request_id, started_by, started_at, resolved, resolved_by, resolved_at, anchor_path, anchor_line_start, anchor_line_end, anchor_sha, anchor_outdated, original_path, original_line_start, original_line_end, original_sha, unattended_ticket, unattended_last, started_by_agent_id, resolved_by_agent_id from release_thread where request_id = $1 and not resolved order by started_at, id
 `
 
 func (q *Queries) ListUnresolvedThreads(ctx context.Context, requestID string) ([]ReleaseThread, error) {
@@ -417,6 +434,8 @@ func (q *Queries) ListUnresolvedThreads(ctx context.Context, requestID string) (
 			&i.OriginalSha,
 			&i.UnattendedTicket,
 			&i.UnattendedLast,
+			&i.StartedByAgentID,
+			&i.ResolvedByAgentID,
 		); err != nil {
 			return nil, err
 		}
@@ -488,22 +507,24 @@ func (q *Queries) MoveAnchor(ctx context.Context, arg MoveAnchorParams) (int64, 
 }
 
 const setThreadResolved = `-- name: SetThreadResolved :one
-update release_thread set resolved = $1, resolved_by = $2, resolved_at = $3
-where id = $4
-returning id, request_id, started_by, started_at, resolved, resolved_by, resolved_at, anchor_path, anchor_line_start, anchor_line_end, anchor_sha, anchor_outdated, original_path, original_line_start, original_line_end, original_sha, unattended_ticket, unattended_last
+update release_thread set resolved = $1, resolved_by = $2, resolved_by_agent_id = $3, resolved_at = $4
+where id = $5
+returning id, request_id, started_by, started_at, resolved, resolved_by, resolved_at, anchor_path, anchor_line_start, anchor_line_end, anchor_sha, anchor_outdated, original_path, original_line_start, original_line_end, original_sha, unattended_ticket, unattended_last, started_by_agent_id, resolved_by_agent_id
 `
 
 type SetThreadResolvedParams struct {
-	Resolved   bool
-	ResolvedBy *string
-	ResolvedAt *time.Time
-	ID         string
+	Resolved          bool
+	ResolvedBy        *string
+	ResolvedByAgentID *string
+	ResolvedAt        *time.Time
+	ID                string
 }
 
 func (q *Queries) SetThreadResolved(ctx context.Context, arg SetThreadResolvedParams) (ReleaseThread, error) {
 	row := q.db.QueryRow(ctx, setThreadResolved,
 		arg.Resolved,
 		arg.ResolvedBy,
+		arg.ResolvedByAgentID,
 		arg.ResolvedAt,
 		arg.ID,
 	)
@@ -527,6 +548,8 @@ func (q *Queries) SetThreadResolved(ctx context.Context, arg SetThreadResolvedPa
 		&i.OriginalSha,
 		&i.UnattendedTicket,
 		&i.UnattendedLast,
+		&i.StartedByAgentID,
+		&i.ResolvedByAgentID,
 	)
 	return i, err
 }

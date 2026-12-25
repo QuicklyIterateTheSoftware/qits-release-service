@@ -296,7 +296,7 @@ func TestTheImportBringsTheOldHistory(t *testing.T) {
 		t.Fatalf("%d own requests, want %d", n, before)
 	}
 	var newRow string
-	if err := pool.QueryRow(ctx, `select (to_jsonb(r) - 'legacy')::text from release_request r where id = 'new-1'`).Scan(&newRow); err != nil {
+	if err := pool.QueryRow(ctx, `select (to_jsonb(r) - 'legacy' - 'deploy_hold_by_agent_id')::text from release_request r where id = 'new-1'`).Scan(&newRow); err != nil {
 		t.Fatal(err)
 	}
 	if newRow != oldRow {
