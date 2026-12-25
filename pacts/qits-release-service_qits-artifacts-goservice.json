@@ -1047,6 +1047,180 @@
         "references": {
           "qits-call": {
             "app": "qits-artifacts-goservice",
+            "operationId": "listImageTags"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "command": "publish-artifacts",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "publish-artifacts: listImageTags",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "an image pushed under a tag",
+          "params": {
+            "name": "qits/contract-image",
+            "tag": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/v2/${name}/tags/list",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/v2/qits/contract-image/tags/list"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "tags": [
+              "2100.1.0"
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.tags": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.tags[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
+            "operationId": "listImageTags"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "command": "publish-artifacts",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "publish-artifacts: listImageTags",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no image with the given name",
+          "params": {
+            "name": "qits/contract-absent-image",
+            "tag": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/v2/${name}/tags/list",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/v2/qits/contract-absent-image/tags/list"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "tags": []
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
             "operationId": "listReleaseOrigins"
           },
           "qits-trigger": {
