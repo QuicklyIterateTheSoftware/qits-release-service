@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"strconv"
 	"strings"
+
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 )
 
 // The report files are written by the repository's code, so each reader
@@ -231,9 +233,17 @@ func (x *xmlBytes) Read(p []byte) (int, error) {
 // readJUnit counts a JUnit file's test cases, as the CLI does: a case
 // with a failure or an error failed, one marked skipped was skipped. The
 // file is one <testsuite>, or <testsuites> holding them; a suite may hold
-// more. It is read as a stream: only the counts and the first failing
-// names are kept.
-func readJUnit(src *source, p string) (Tests, error) {
+// more. It is read as a stream: only the counts, the names and, within its
+// limits, what each test says of itself for full are kept.
+func readJUnit(src *source, p string, full *Full) (got Tests, err error) {
+	if full != nil {
+		before := len(full.report.Tests)
+		defer func() {
+			if err != nil {
+				full.back(before)
+			}
+		}()
+	}
 	f, _, err := src.open(p)
 	if err != nil {
 		return Tests{}, err
@@ -244,11 +254,15 @@ func readJUnit(src *source, p string) (Tests, error) {
 		return Tests{}, fmt.Errorf("it is not JUnit XML: %w", err)
 	}
 	var t Tests
-	// open are the elements around the one read; of a test case what its
-	// direct children said.
-	var open []string
+	// open are the elements around the one read, and suites the names of the
+	// suites among them; of a test case what its direct children said.
+	var open, suites []string
 	var name, class string
 	var failed, skipped bool
+	var of junitCase
+	of.output.max, of.stack.max = maxOutput, maxText
+	// gotestsum writes a failed test's output as its failure.
+	goTest := strings.HasPrefix(p, ".qits-reports/go-")
 	for {
 		token, err := dec.Token()
 		if err != nil {
@@ -275,6 +289,7 @@ func readJUnit(src *source, p string) (Tests, error) {
 				local = "suite"
 			case in == "suite" && local == "testcase":
 				local, name, class, failed, skipped = "case", "", "", false, false
+				of.begin(e)
 				for _, a := range e.Attr {
 					switch a.Name.Local {
 					case "name":
@@ -286,13 +301,35 @@ func readJUnit(src *source, p string) (Tests, error) {
 			case in == "case":
 				failed = failed || local == "failure" || local == "error"
 				skipped = skipped || local == "skipped"
-				local = ""
+				if full != nil {
+					local = of.child(e, goTest)
+				} else {
+					local = ""
+				}
 			default:
 				local = ""
 			}
+			if local == "suite" {
+				suites = append(suites, attr(e, "name"))
+			}
 			open = append(open, local)
+		case xml.CharData:
+			if len(open) > 0 {
+				switch open[len(open)-1] {
+				case "output":
+					of.output.write(e)
+				case "stack":
+					of.stack.write(e)
+				}
+			}
 		case xml.EndElement:
-			if open[len(open)-1] == "case" {
+			switch open[len(open)-1] {
+			case "suite":
+				suites = suites[:len(suites)-1]
+			case "case":
+				if full != nil {
+					full.add(of.test(class, name, suites[len(suites)-1], failed, skipped))
+				}
 				t.Tests++
 				if failed {
 					t.Failed++
@@ -310,6 +347,76 @@ func readJUnit(src *source, p string) (Tests, error) {
 			}
 		}
 	}
+}
+
+// junitCase is what a <testcase> says beyond its name.
+type junitCase struct {
+	output, stack capped
+	file, time    string
+	messages      []string
+	// error says it has an <error>, and failure a <failure>.
+	error, failure bool
+}
+
+func (c *junitCase) begin(e xml.StartElement) {
+	c.output.reset()
+	c.stack.reset()
+	c.file, c.time, c.messages, c.error, c.failure = attr(e, "file"), attr(e, "time"), nil, false, false
+}
+
+// child reads the start of one of the case's own children, and answers where
+// its text goes: "output", "stack" or "" for nowhere.
+func (c *junitCase) child(e xml.StartElement, goTest bool) string {
+	into := &c.stack
+	where := "stack"
+	switch e.Name.Local {
+	case "failure", "error", "skipped":
+		c.failure, c.error = c.failure || e.Name.Local == "failure", c.error || e.Name.Local == "error"
+		if m := attr(e, "message"); m != "" && len(c.messages) < maxNames {
+			c.messages = append(c.messages, cut(m, maxText))
+		}
+		if e.Name.Local == "skipped" {
+			return ""
+		}
+		if goTest {
+			into, where = &c.output, "output"
+		}
+	case "system-out", "system-err":
+		into, where = &c.output, "output"
+	default:
+		return ""
+	}
+	if into.n > 0 {
+		into.write([]byte("\n"))
+	}
+	return where
+}
+
+func (c *junitCase) test(class, name, suite string, failed, skipped bool) apigen.StepReportTest {
+	t := apigen.StepReportTest{Suite: label(class), Name: label(name), File: label(c.file), Status: apigen.StepReportTestStatusPassed,
+		DurationMs: milliseconds(c.time), Message: cut(strings.Join(c.messages, "\n"), maxText), Stack: strings.Trim(c.stack.text(), "\r\n"),
+		Output: strings.Trim(c.output.text(), "\r\n")}
+	if class == "" {
+		t.Suite = label(suite)
+	}
+	switch {
+	case c.failure:
+		t.Status = apigen.StepReportTestStatusFailed
+	case failed:
+		t.Status = apigen.StepReportTestStatusError
+	case skipped:
+		t.Status = apigen.StepReportTestStatusSkipped
+	}
+	return t
+}
+
+func attr(e xml.StartElement, name string) string {
+	for _, a := range e.Attr {
+		if a.Name.Local == name {
+			return a.Value
+		}
+	}
+	return ""
 }
 
 // clip bounds a name a report gives, in the summary.
@@ -593,8 +700,25 @@ func skip(dec *json.Decoder) error {
 	}
 }
 
-// readJSON says whether a file is JSON.
-func readJSON(src *source, p string) error {
+// moduleName is the module the go.mod file p declares; "" when it cannot be
+// read.
+func moduleName(src *source, p string) string {
+	f, _, err := src.open(p)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	for sc := bufio.NewScanner(f); sc.Scan(); {
+		if fields := strings.Fields(sc.Text()); len(fields) > 1 && fields[0] == "module" {
+			return strings.Trim(fields[1], `"`)
+		}
+	}
+	return ""
+}
+
+// readJSON says whether a file is JSON, and reads into what of it has into's
+// shape.
+func readJSON(src *source, p string, into any) error {
 	f, size, err := src.open(p)
 	if err != nil {
 		return err
@@ -607,6 +731,7 @@ func readJSON(src *source, p string) error {
 	if !json.Valid(b) {
 		return errors.New("it is not JSON")
 	}
+	_ = json.Unmarshal(b, into)
 	return nil
 }
 

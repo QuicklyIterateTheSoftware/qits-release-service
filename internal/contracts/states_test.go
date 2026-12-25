@@ -182,6 +182,9 @@ func (s *states) handlers() map[string]func() params {
 	for name, setup := range s.parityStates() {
 		all[name] = setup
 	}
+	for name, setup := range s.stepReportStates() {
+		all[name] = setup
+	}
 	for name, setup := range all {
 		all[name] = func() params { return s.named(setup()) }
 	}

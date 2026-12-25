@@ -87,7 +87,8 @@ func TestRegister(t *testing.T) {
 	idp := testkit.NewIdp(t)
 	var rec recorder
 	server.Register(&rec, &app.Deps{Auth: idp.Validator()}, &health.Registry{})
-	want := 1 + len(api.Routes)
+	// Health, the operations with roles, and putStepReport, which has none.
+	want := 2 + len(api.Routes)
 	if len(rec.patterns) != want || rec.patterns[0] != "/release/q/" {
 		t.Errorf("%d patterns, want %d: %v", len(rec.patterns), want, rec.patterns[:3])
 	}

@@ -22,7 +22,7 @@ func TestWrapWithNothingIsTheHandler(t *testing.T) {
 
 // The gate lets health through on an exact path; everything else, the API
 // document included, needs a credential.
-func TestOnlyHealthPassesTheGateAnonymously(t *testing.T) {
+func TestOnlyHealthAndTheStepReportPassTheGateAnonymously(t *testing.T) {
 	served := 0
 	h := Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { served++ }),
 		Options{Gate: &auth.Normalizer{Validator: &auth.Validator{IdpURL: "http://127.0.0.1:1/idp"}}})
@@ -31,6 +31,11 @@ func TestOnlyHealthPassesTheGateAnonymously(t *testing.T) {
 		"/release/q/health/live":                       true,
 		"/release/q/health/ready":                      true,
 		"/release/q/health/started":                    true,
+		"/release/api/step-report":                     true,
+		"/release/api/step-report/":                    false,
+		"/release/api/step-report/x":                   false,
+		"/release/api/./step-report":                   false,
+		"/release/api//step-report":                    false,
 		"/release/q/health/live/x":                     false,
 		"/release/q/health/../openapi":                 false,
 		"/release/q/openapi":                           false,

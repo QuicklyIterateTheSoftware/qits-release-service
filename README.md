@@ -396,11 +396,31 @@ roles.
 - **The report step** (`submit reports`) collects in a step too (`collect-reports`), in the
   request's container and not in the preparer (qits-4365): it parses the large files the build
   wrote, and a wait for the preparer would delay every green verdict. It prints the
-  summary and writes nothing; this service records it on the step run and
-  hands it to a `checkout.Reports`. The stand-in, `UnsentReports`, sends nothing: "not sent: shadow
-  run" while the event prefix is set.
+  summary, which this service records on the step run, and uploads the full report (below).
   It also prints the names of the tests that passed (`qits-release-passed:` lines, gzipped), and
   this service keeps when each first passed: the history for flaky tests.
+- **The full report** (qits-5225, `internal/reports`, `internal/checkout/reports.go`): every test
+  with its message, stack trace and output, coverage by file, pacts and verifications.
+  - **The door.** The step sends it to `PUT /release/api/step-report`. The step has no token, since
+    the repository's code runs in its container. It sends its own nonce (`Qits-Step-Nonce`), and the
+    door takes only that of a `submit reports` step that runs now and belongs to the newest move of
+    its worktree. Everything else gets one same 403. The request and the commit come from the step's
+    row, never from the body. Code in that container can find the nonce, and so can a reader of the
+    step's live log. It lets them replace this one request's report while the step runs, no more than
+    a false JUnit file does.
+  - **The limits.** 16 MiB, compressed and uncompressed; 50000 tests; 2 MiB for coverage and for each
+    other part beside the tests; 64 KiB of output, 16 KiB of message and 16 KiB of stack trace for a
+    test. The service redacts every text as it redacts a step log, and cuts it again.
+  - **The store.** One report for each request (`release_report`, `release_report_test`): a new one
+    replaces it. Its `sha` is the commit it was made from. It is outdated when that is not the
+    request's current commit; nothing else decides that.
+  - **Pruning.** The tests and the payload of an ended request's report go 14 days after its upload.
+    Past 2 GiB in all the oldest go first, those of open requests last. The row keeps its numbers. The
+    report goes with its request.
+  - **Numbers that stay** (`release_report_totals`): for each repository those of the last green build
+    and of the newest released version, with the tests per suite. A version counts as released when a
+    real release of the report's commit was tagged (`release_release.tagged_at`), as for the parity
+    reports. A release without a stored report leaves the older version's numbers, which name it.
 - **Flaky tests** (qits-4741, `internal/checkout/flaky.go`). A build step in which only tests failed
   runs again on the same commit, in the same container. When it passes, the request goes on, and the
   step's detail names the tests that failed. When a test fails a second time, the request is
@@ -1073,7 +1093,8 @@ both files set, the service serves its own host, with no edge in front of it (qi
   challenge; idp out of reach is 503 with `Retry-After`. `X-Qits-*` headers pass only with a
   `qits:system` JWT. The rules under "Who may do what" still apply behind the gate.
 - **Open without a credential**: `/release/q/health`, `/live`, `/ready` and `/started` (exact
-  paths). Nothing else, `/release/q/openapi` included. A credential that is
+  paths), and `/release/api/step-report`, which checks a step's nonce itself ("The full report").
+  Nothing else, `/release/q/openapi` included. A credential that is
   presented is always checked.
 - **CORS** with the rules the retired edge used: https pages under `QITS_DOMAIN` with credentials, loopback pages
   without; a preflight is answered before the gate.

@@ -13,6 +13,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // The report step after a failed build step (qits-5225).
@@ -64,8 +65,6 @@ func (f *fixture) noneLeft(c *clock, id string) {
 func TestAFailedBuildStepIsReported(t *testing.T) {
 	f := newFixture(t)
 	c := f.clock()
-	out := &sender{}
-	f.s.Reports = out
 	// A gate that closes after the build failed does not hold the report.
 	r, sha := f.building()
 	f.s.Gates = &gates{hold: "closed"}
@@ -82,12 +81,13 @@ func TestAFailedBuildStepIsReported(t *testing.T) {
 	if v := f.view(r.ID).Volume; v.State.String() != apigen.ReleaseVolumeStateHeld.String() {
 		t.Fatalf("the volume went before the report: %+v", v)
 	}
-	f.reported(r.ID, reportLog)
-	if s := f.report(r.ID); s.State.String() != apigen.ReleaseStepStateSucceeded.String() || !strings.Contains(detail(s.Detail), "test-results: collected") {
-		t.Fatalf("%+v %s", s, detail(s.Detail))
+	if err := f.s.StoreReport(f.ctx, f.started(r.ID, dsl.ReportsStep).Env[tool.EnvNonce], fullReport); err != nil {
+		t.Fatal(err)
 	}
-	if len(out.sent) != 1 {
-		t.Fatalf("%d reports sent", len(out.sent))
+	f.reported(r.ID, uploadedLog+reportLog)
+	if s := f.report(r.ID); s.State.String() != apigen.ReleaseStepStateSucceeded.String() || !strings.HasPrefix(detail(s.Detail), "test-results: collected") ||
+		!strings.HasSuffix(detail(s.Detail), "; report stored: 3 tests") {
+		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 	f.noneLeft(c, r.ID)
 	if v := f.verdictOf(r.ID, sha); text(v.Detail) != text(red.Detail) || *v.StepRunID != *red.StepRunID || !v.UpdatedAt.Equal(red.UpdatedAt) {

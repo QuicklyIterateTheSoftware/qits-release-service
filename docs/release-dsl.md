@@ -596,7 +596,7 @@ itself, with no container; it names the feature that brings it.
 | build | `check pact parity` (second; drift is reported, never refused, qits-3721) | builtin in the preparer, qits-3377, qits-4252 |
 | build | `check <kind>` after a step with `check-outputs` | builtin, qits-3378 |
 | build | `check golden-master coverage` (java-service, go-service, android-library; a report, never a gate) | script that runs the tools image's `check-golden-master-coverage`, no token, qits-4716 |
-| build | `submit reports` (last) | builtin in the request's container (collects), qits-3377; sending is in the service |
+| build | `submit reports` (last) | builtin in the request's container, no token, qits-3377, qits-5225 |
 | publish | `sign apk` (android-app only, after the archetype's and the repository's publish steps; see "Signing the APK") | script with the signing key as secret files, in the preparer, qits-4187, qits-4249 |
 | publish | the archetype's publish steps, then `stage artifacts` (in a container), then `publish artifacts` (last, in the preparer) | builtins, qits-3379, qits-4249 |
 
@@ -762,7 +762,7 @@ interaction without an operationId. A `release.yml` that cannot be read fails th
 
 ### The report step
 
-`submit reports` is qits-ci's `qits ci report submit` split in two halves.
+`submit reports` is qits-ci's `qits ci report submit`, without a token.
 
 - **Collecting** runs in a step: `qits-release-service collect-reports`, 0 MB, no token,
   `internal/reports`. It reads the worktree through an `os.Root`, follows no link, enters no
@@ -785,11 +785,30 @@ interaction without an operationId. A `release.yml` that cannot be read fails th
   a limit is left out with a warning in the step's log, counted in the summary, and never fails the fold.
 - **It runs in the request's container**, not in the preparer (qits-4252, qits-4365): it
   parses the large files the build wrote, it is the last step before the verdict, so a wait for the
-  preparer would delay every green fold, and no service takes its result yet.
-- **Sending** runs in qits-release, after the step exited 0: it reads that last line, records the
-  summary in the step's detail and hands it to `checkout.Reports`. The stand-in `UnsentReports`
-  sends nothing and says `not sent: no service takes reports from qits-release yet`. A step that printed no
-  summary fails with reason `STEP`.
+  preparer would delay every green fold.
+- **The full report** (qits-5225) goes from the step to this service, gzipped, at the address in
+  `QITS_STEP_REPORT_URL` (`https://release.qits.<domain>/release/api/step-report`). Only this step has
+  that address. It proves itself with its nonce; the README's "The full report" has the door and the
+  store.
+  - **What it holds.** For a test: suite (the class, else the suite's name), name, file, status,
+    duration, message, stack trace and output. gotestsum writes a failed test's output as its failure,
+    so for `.qits-reports/go-*.xml` that text is the output. Coverage by file, with the uncovered
+    lines as ranges and paths from the repository's root. The names in each pact and verification.
+  - **What it leaves out.** Output of a suite as a whole, JUnit properties, a failure's type,
+    surefire's reruns, and the result of each interaction in a verification.
+  - **What is cut.** A test's output past 64 KiB, its message and its stack trace past 16 KiB each
+    keep their beginning and end. When all is past 16 MiB, the output of passed tests goes first,
+    then of the others, then stack traces, then messages. `… [qits-release: 1234 bytes cut here] …`
+    stands where text is missing. Every test stays. Nothing is uploaded past 50000 tests or 2 MiB
+    beside the tests.
+  - **What it costs.** A generated report of 7000 tests with 1.5 KB of output each is 11.1 MB of JSON and
+    1.8 MB sent, collected in half a second. The largest input allowed still takes less than 512 MB.
+  - **It never decides the verdict.** With no address, a refusal or a failure the step prints why
+    (`qits-release-report-upload: …`) and exits 0. It tries twice at most, 30 seconds each.
+- **The step's detail** is the summary and whether this step run stored its report, which the service
+  looks up itself: `report stored: 4977 tests`, or `no report stored:` and why. A tools image older
+  than the upload sends none, and the detail says that. A step that printed no summary fails with
+  reason `STEP`.
 
 The step comes after the build's steps, and also runs when one of them failed or passed its time
 limit (`always`, qits-5225):

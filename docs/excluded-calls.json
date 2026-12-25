@@ -14,6 +14,16 @@
       "stale": false
     },
     {
+      "kind": "call-site",
+      "name": "internal/reports.put",
+      "reason": "the tool half of this binary calls this service itself",
+      "where": [
+        "internal/reports/upload.go:89"
+      ],
+      "count": 1,
+      "stale": false
+    },
+    {
       "kind": "library-exempt",
       "name": "telemetry.Setup",
       "reason": "the OTLP export to qits-observability is an exporter's protocol, not a REST API; the Java services exclude it too",

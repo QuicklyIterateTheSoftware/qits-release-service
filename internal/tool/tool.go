@@ -34,6 +34,22 @@ const EnvNonce = "QITS_STEP_NONCE"
 
 var nonceRule = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
+// IsNonce says whether s has a nonce's shape.
+func IsNonce(s string) bool { return nonceRule.MatchString(s) }
+
+// bearer is anything shaped like a JWT or a commissioned qits-idp token.
+var bearer = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*|qits_tok_[A-Za-z0-9_-]+`)
+
+// Redact is s with every bearer in it replaced: a log line, an error or a
+// report never carries one into the store.
+func Redact(s string) string { return bearer.ReplaceAllString(s, "<redacted>") }
+
+// InBearer says whether r may stand in a bearer: a text cut between two
+// that may not holds no part of one.
+func InBearer(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' || r == '.'
+}
+
 // Bound is what a platform step writes before its summary line: its nonce
 // and a space, "" when it was given none.
 func Bound(getenv func(string) string) string {
