@@ -18,11 +18,12 @@ import (
 )
 
 // ending is the standing checkout, whose newest runs end unchanged once
-// done is set. checked are the kinds QA checks.
+// done is set, or as ends says. checked are the kinds QA checks.
 type ending struct {
 	*checkout.Service
 	runs    map[string]int
 	done    bool
+	ends    func(kind string) auto.Outcome
 	checked []string
 }
 
@@ -39,6 +40,9 @@ func (r *ending) RunAutomation(ctx context.Context, requestID, kind, sha string)
 }
 
 func (r *ending) Outcome(ctx context.Context, requestID, kind string, generation int64) (auto.Outcome, error) {
+	if r.ends != nil {
+		return r.ends(kind), nil
+	}
 	if r.done {
 		return auto.Outcome{Done: true, Summary: &auto.Summary{Kind: kind, Paths: []string{}}}, nil
 	}
@@ -151,11 +155,17 @@ func (f *sameFold) missing() {
 // pushedBack pushes outer back as it was: the fold lands on the same commit.
 func (f *sameFold) pushedBack() {
 	f.t.Helper()
-	if _, err := f.s.Githost.Merge(ctx, repo, githost.Merge{Target: "refs/heads/" + outer, Sources: []string{*f.v.MergedSha}}); err != nil {
+	f.back(*f.v.MergedSha)
+	f.landed()
+}
+
+// back pushes outer back at sha and folds the request again.
+func (f *sameFold) back(sha string) {
+	f.t.Helper()
+	if _, err := f.s.Githost.Merge(ctx, repo, githost.Merge{Target: "refs/heads/" + outer, Sources: []string{sha}}); err != nil {
 		f.t.Fatal(err)
 	}
 	f.moved()
-	f.landed()
 }
 
 // goesOn fails unless the automations run once more and the gate passes.

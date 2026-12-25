@@ -270,6 +270,23 @@ func (s *Service) Regenerate(ctx context.Context, repoID, ref, kind string, c Ca
 	if _, ok := automations.KindOf(kind); !ok {
 		return "", refuse(http.StatusNotFound, "No automation kind %s.", kind)
 	}
+	// THE FOLD IS READ UNDER THE REPOSITORY'S LOCK (qits-5298), where folds
+	// land and are decided: read before it, a fold decided in between left the
+	// ask on the commit the request had moved off, and it was lost.
+	id := ""
+	err = s.act(ctx, r, c, func(q *store.Queries) error {
+		r, err := q.GetRequest(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		id, err = regenerate(ctx, q, r, kind, c)
+		return err
+	})
+	return id, err
+}
+
+// regenerate is Regenerate's write, under the repository's lock.
+func regenerate(ctx context.Context, q *store.Queries, r store.ReleaseRequest, kind string, c Caller) (string, error) {
 	if !isOpen(r) {
 		return "", refuse(http.StatusConflict, "Release request %s is %s; an automation runs only on an open request.", r.QualifiedID, r.State)
 	}
@@ -298,23 +315,16 @@ func (s *Service) Regenerate(ctx context.Context, repoID, ref, kind string, c Ca
 	case row.State == automations.NotApplicable && !asking:
 		return "", refuse(http.StatusConflict, "%s does not apply to %s: %s.", labelOf(kind), r.QualifiedID, text(row.Detail))
 	}
-	if kind != automations.MemoryLimitKind {
-		if _, err := q.RequestAutomationAgain(ctx, store.RequestAutomationAgainParams{ID: row.ID, Detail: "asked again by " + c.name(), At: now()}); err != nil {
+	detail := "asked again by " + c.name()
+	if kind == automations.MemoryLimitKind {
+		if _, err := q.UpsertAutomationAsk(ctx, store.UpsertAutomationAskParams{RequestID: r.ID, Kind: kind, AskedBy: c.name(), AskedAt: now(), AskedByAgentID: c.agentID()}); err != nil {
 			return "", err
 		}
-		return row.ID, nil
-	}
-	if err := s.act(ctx, r, c, func(q *store.Queries) error {
-		if _, err := q.UpsertAutomationAsk(ctx, store.UpsertAutomationAskParams{RequestID: r.ID, Kind: kind, AskedBy: c.name(), AskedAt: now(), AskedByAgentID: c.agentID()}); err != nil {
-			return err
-		}
-		detail := "asked again by " + c.name()
 		if asking {
 			detail = "owed a run at this fold: " + c.name() + " asked for a memory limit"
 		}
-		_, err := q.RequestAutomationAgain(ctx, store.RequestAutomationAgainParams{ID: row.ID, Detail: detail, At: now()})
-		return err
-	}); err != nil {
+	}
+	if _, err := q.RequestAutomationAgain(ctx, store.RequestAutomationAgainParams{ID: row.ID, Detail: detail, At: now()}); err != nil {
 		return "", err
 	}
 	return row.ID, nil
@@ -515,7 +525,8 @@ var bumpWaits = fmt.Sprintf("qits-maintenance asked for newer versions; they wai
 // running it again (its carry-over compares the lists). Either counts as a
 // restart, and past BumpRestarts the stored list stays as it is and the
 // bump's detail says the newer versions wait. It answers the rows it
-// changed.
+// changed. While no fold has landed it only stores the list, within the same
+// limit.
 func (s *Service) reask(ctx context.Context, q *store.Queries, a Asked, stored []byte, c Caller) ([]store.ReleaseAutomation, error) {
 	params := store.UpsertDependencyBumpParams{RequestID: a.Request.ID, Changes: stored, AskedBy: c.name(), AskedAt: now(),
 		Opened: a.Placement.Outcome == Created}
@@ -537,9 +548,11 @@ func (s *Service) reask(ctx context.Context, q *store.Queries, a Asked, stored [
 	// decided again then. So the bump is owed a run at that commit now: the
 	// gate waits for it as the fold lands, or its run is owed anew there
 	// (automations.resume), and a fold on another commit decides it anyway.
-	// A newer list never touches the row then: a fold may be taking in its commit.
+	// A newer list never touches the row then, as a fold may be taking in its
+	// commit: the fold that lands runs the bump again (landNewerBump).
+	landed := slices.Contains(GateStates, r.State)
 	var row *store.ReleaseAutomation
-	if r.MergedSha != nil && (slices.Contains(GateStates, r.State) || first && isFoldable(r)) {
+	if r.MergedSha != nil && (landed || isFoldable(r)) {
 		got, err := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: r.ID, Sha: *r.MergedSha, Kind: "dependency-bump"})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
@@ -583,9 +596,13 @@ func (s *Service) reask(ctx context.Context, q *store.Queries, a Asked, stored [
 	if _, err := q.UpsertDependencyBump(ctx, params); err != nil {
 		return nil, err
 	}
+	if !landed {
+		return nil, nil
+	}
 	if row == nil || row.State == automations.Running {
 		// A running bump ends with the list it was told; the fold its commit
-		// makes runs it again with this one.
+		// makes runs it again with this one, or its end does when it made none
+		// (automations.update).
 		if restart {
 			_, err = q.CountBumpRestart(ctx, r.ID)
 		}
@@ -609,6 +626,57 @@ func (s *Service) reask(ctx context.Context, q *store.Queries, a Asked, stored [
 		return nil, err
 	}
 	return []store.ReleaseAutomation{again}, nil
+}
+
+// landNewerBump owes the bump at the commit a fold lands on a run when it
+// ended there with another list than the one stored: a newer one was asked
+// for while no fold had landed (qits-5298), or the request came back to a
+// commit decided under an older list. It runs in the transaction that lands
+// the fold, so the gate is never open in between; a commit not decided yet
+// has no row, and its decision reads the list. A bump under way runs the
+// stored list when it starts or once it ended, and a committed one is taken in
+// by the fold it owes, whose decision compares the lists. A fold a person
+// waived ships as it is. r is the request before it lands.
+func (s *Service) landNewerBump(ctx context.Context, q *store.Queries, r store.ReleaseRequest, sha string, box *outbox) error {
+	bump, err := q.GetDependencyBump(ctx, r.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	row, err := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: r.ID, Sha: sha, Kind: "dependency-bump"})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	ran := row.State == automations.Fresh || row.State == automations.Failed
+	if !ran && row.State != automations.NotApplicable || automations.SameChanges(row.Changes, bump.Changes) {
+		return nil
+	}
+	if _, err := q.WaiverAt(ctx, store.WaiverAtParams{RequestID: r.ID, MergedSha: sha}); !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	// Coming back to an older commit is no restart by a newer ask.
+	if ran && text(r.MergedSha) == sha {
+		if _, err := q.CountBumpRestart(ctx, r.ID); err != nil {
+			return err
+		}
+	}
+	again, err := q.RequestBumpAgain(ctx, store.RequestBumpAgainParams{ID: row.ID, Was: row.State, Changes: bump.Changes, At: now(),
+		Detail: "owed a run at this fold: " + bump.AskedBy + " asked for newer versions before it landed"})
+	if err != nil {
+		return err
+	}
+	box.add(func(ctx context.Context) {
+		_ = s.Events.Publish(ctx, events.NameAutomationChanged, again.UpdatedAt, automations.AutomationEvent(again, r.QualifiedID))
+		if s.KickAutomations != nil {
+			s.KickAutomations()
+		}
+	})
+	return nil
 }
 
 // safeManifest is a relative path that stays inside the repository.

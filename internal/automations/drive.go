@@ -245,18 +245,49 @@ func (s *Service) update(ctx context.Context, a store.ReleaseAutomation, state, 
 	if paths == nil {
 		paths = []string{}
 	}
-	row, err := s.q().UpdateAutomation(ctx, store.UpdateAutomationParams{ID: a.ID, State: state, Detail: &detail, Generation: gen,
-		ResultSha: result, Paths: paths, Failure: failure, Changes: a.Changes, UpdatedAt: s.now()})
+	p := store.UpdateAutomationParams{ID: a.ID, State: state, Detail: &detail, Generation: gen,
+		ResultSha: result, Paths: paths, Failure: failure, Changes: a.Changes, UpdatedAt: s.now()}
+	var row store.ReleaseAutomation
+	var err error
+	if a.Kind == "dependency-bump" && (state == Fresh || state == Failed) {
+		row, err = s.endBump(ctx, a, p)
+	} else {
+		row, err = s.q().UpdateAutomation(ctx, p)
+	}
 	if err != nil {
 		return err
 	}
-	if row.State != a.State || a.Detail == nil || *a.Detail != detail {
+	if row.State != a.State || text(row.Detail) != text(a.Detail) {
 		s.changed(ctx, row)
 	}
 	if row.State != a.State && (row.State == Fresh || row.State == Failed) {
 		s.settled()
 	}
 	return nil
+}
+
+// endBump writes the end p of a bump that left no commit, or owes it a run
+// again when a newer list was asked for since it was told its own
+// (qits-5298): no fold follows that would compare the lists. The ask is read
+// under the repository's lock, where it is stored.
+func (s *Service) endBump(ctx context.Context, a store.ReleaseAutomation, p store.UpdateAutomationParams) (row store.ReleaseAutomation, err error) {
+	r, err := s.q().GetRequest(ctx, a.RequestID)
+	if err != nil {
+		return row, err
+	}
+	err = s.locked(ctx, r.RepoID, func(q *store.Queries) error {
+		bump, err := q.GetDependencyBump(ctx, a.RequestID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err == nil && !SameChanges(a.Changes, bump.Changes) {
+			detail := "owed a run at this fold: newer versions were asked for while it ran"
+			p = store.UpdateAutomationParams{ID: a.ID, State: Requested, Detail: &detail, Paths: []string{}, Changes: bump.Changes, UpdatedAt: p.UpdatedAt}
+		}
+		row, err = q.UpdateAutomation(ctx, p)
+		return err
+	})
+	return row, err
 }
 
 // Pin is one gitlink the estate pins move: a sibling's newest release.

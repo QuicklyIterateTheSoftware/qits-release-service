@@ -542,6 +542,17 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 		if asked {
 			trigger, detail = triggerManual, "asked at an earlier fold (regenerate); its output does not carry over to this fold: owed a run again"
 		}
+		if deferred && revisit && !asked {
+			// Asked for since the request came back here, before this decision
+			// (qits-5298): the later fold's decision left no row here under way.
+			was, err := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: r.ID, Sha: sha, Kind: k.Name})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return nil, nil, err
+			}
+			if was.Trigger == triggerManual && slices.Contains([]string{Requested, Running}, was.State) {
+				asked, trigger, detail = true, triggerManual, text(was.Detail)
+			}
+		}
 		stopped := converging.stops(k)
 		switch {
 		case !ok:

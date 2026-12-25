@@ -231,6 +231,9 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 					return err
 				}
 			}
+			if err := s.landNewerBump(ctx, q, cur, res.SHA, &box); err != nil {
+				return err
+			}
 		}
 		if err := s.save(ctx, q, cur, after, &box); err != nil {
 			return err
