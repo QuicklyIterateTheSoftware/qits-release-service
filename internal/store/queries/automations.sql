@@ -74,6 +74,21 @@ where request_id = @request_id::text and sha <> @sha::text and state in ('REQUES
   and folded_sha is null
 returning *;
 
+-- name: ResumeAutomations :many
+-- Owes a run again to the rows superseded at the very commit their request
+-- is on: they ended while the request had no landed fold, and it folded to
+-- the same commit again (qits-5288). A fold not decided as the newest is
+-- left to its decision, and one a person waived ships without them.
+update release_automation a
+set state = case when a.kind = any(@waiting_kinds::text[]) then 'WAITING' else 'REQUESTED' end, detail = @detail::text,
+    attempt = a.attempt + 1, generation = null, result_sha = null, paths = '{}', failure = null, updated_at = @at::timestamptz
+from release_request r
+where r.id = a.request_id and r.merged_sha = a.sha and r.state = any(@states::text[]) and a.state = 'SUPERSEDED'
+  and exists (select 1 from release_automation_fold f where f.request_id = r.id and f.sha = r.merged_sha
+    and not exists (select 1 from release_automation_fold n where n.request_id = r.id and n.decided_at > f.decided_at))
+  and not exists (select 1 from release_automation_waiver w where w.request_id = r.id and w.merged_sha = r.merged_sha)
+returning a.*;
+
 -- name: InsertAutomationFold :one
 -- ask: the bump list the fold is decided under, kept as it was (qits-4154).
 insert into release_automation_fold (request_id, sha, previous_sha, automation_only, decided_at, ask)

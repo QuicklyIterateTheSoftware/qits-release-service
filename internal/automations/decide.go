@@ -232,6 +232,9 @@ func (s *Service) Pass(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := s.resume(ctx); err != nil {
+		return err
+	}
 	live, err := s.q().ListLiveAutomations(ctx)
 	if err != nil {
 		return err
@@ -252,6 +255,32 @@ func (s *Service) Pass(ctx context.Context) error {
 		} else if err != nil {
 			shutdown.Log(s.log(), s.Lifetime, ctx, err, "an automation could not be driven; the next pass tries again", "request", row.ReleaseRequest.QualifiedID, "kind", row.ReleaseAutomation.Kind, "error", err)
 		}
+	}
+	return nil
+}
+
+// resume owes a run again to the kinds drive superseded while their request
+// had no landed fold (PENDING, SOURCE_MISSING), once it folded to the same
+// commit again: a joined branch the fold already contains, a missing branch
+// pushed back (qits-5288). That fold is decided already, so nothing else
+// looks at them, and the gate waited for good. A derived kind waits for the
+// source kinds, as at a first decision. The run that was under way is not
+// taken up: RunAutomation ends it, and only the commit of the new run is
+// folded. Each resume needs a new fold, so it cannot go in a circle.
+func (s *Service) resume(ctx context.Context) error {
+	var derived []string
+	for _, k := range Kinds {
+		if k.Stage == StageDerived {
+			derived = append(derived, k.Name)
+		}
+	}
+	rows, err := s.q().ResumeAutomations(ctx, store.ResumeAutomationsParams{WaitingKinds: derived, States: s.States, At: s.now(),
+		Detail: "its request folded to the same commit again; owed a run at this fold"})
+	if err != nil {
+		return err
+	}
+	for _, a := range rows {
+		s.changed(ctx, a)
 	}
 	return nil
 }

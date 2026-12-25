@@ -851,6 +851,71 @@ func (q *Queries) RequestBumpAgain(ctx context.Context, arg RequestBumpAgainPara
 	return i, err
 }
 
+const resumeAutomations = `-- name: ResumeAutomations :many
+update release_automation a
+set state = case when a.kind = any($1::text[]) then 'WAITING' else 'REQUESTED' end, detail = $2::text,
+    attempt = a.attempt + 1, generation = null, result_sha = null, paths = '{}', failure = null, updated_at = $3::timestamptz
+from release_request r
+where r.id = a.request_id and r.merged_sha = a.sha and r.state = any($4::text[]) and a.state = 'SUPERSEDED'
+  and exists (select 1 from release_automation_fold f where f.request_id = r.id and f.sha = r.merged_sha
+    and not exists (select 1 from release_automation_fold n where n.request_id = r.id and n.decided_at > f.decided_at))
+  and not exists (select 1 from release_automation_waiver w where w.request_id = r.id and w.merged_sha = r.merged_sha)
+returning a.id, a.request_id, a.sha, a.kind, a.state, a.detail, a.trigger, a.attempt, a.generation, a.result_sha, a.paths, a.failure, a.folded_sha, a.changes, a.created_at, a.updated_at
+`
+
+type ResumeAutomationsParams struct {
+	WaitingKinds []string
+	Detail       string
+	At           time.Time
+	States       []string
+}
+
+// Owes a run again to the rows superseded at the very commit their request
+// is on: they ended while the request had no landed fold, and it folded to
+// the same commit again (qits-5288). A fold not decided as the newest is
+// left to its decision, and one a person waived ships without them.
+func (q *Queries) ResumeAutomations(ctx context.Context, arg ResumeAutomationsParams) ([]ReleaseAutomation, error) {
+	rows, err := q.db.Query(ctx, resumeAutomations,
+		arg.WaitingKinds,
+		arg.Detail,
+		arg.At,
+		arg.States,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseAutomation
+	for rows.Next() {
+		var i ReleaseAutomation
+		if err := rows.Scan(
+			&i.ID,
+			&i.RequestID,
+			&i.Sha,
+			&i.Kind,
+			&i.State,
+			&i.Detail,
+			&i.Trigger,
+			&i.Attempt,
+			&i.Generation,
+			&i.ResultSha,
+			&i.Paths,
+			&i.Failure,
+			&i.FoldedSha,
+			&i.Changes,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setAutomationFolded = `-- name: SetAutomationFolded :exec
 update release_automation set folded_sha = $2, updated_at = $3 where id = $1
 `

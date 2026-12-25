@@ -26,7 +26,8 @@ func (s *Service) drive(ctx context.Context, a store.ReleaseAutomation, r store.
 	}
 	if !slices.Contains(s.States, r.State) {
 		// A request that is no longer open (withdrawn, closed) folds no
-		// more: its owed run is superseded, never started.
+		// more: its owed run is superseded, never started. One that folds
+		// again (PENDING) to this very commit is owed it anew (resume).
 		return s.update(ctx, a, Superseded, "its request is "+r.State+"; an automation runs only on a fold of an open request", nil, nil, nil)
 	}
 	switch a.State {
