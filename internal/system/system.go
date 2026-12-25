@@ -115,6 +115,12 @@ type Lease struct {
 	// image's own build exported for the preparer to push (qits-4259); ""
 	// for a build that pushed, or exported none.
 	Layout string
+	// LogErr is why the log of a release image's own build that exited 0
+	// could not be read, so Digest and Layout are not known (qits-5285); nil
+	// when it was read to its end.
+	LogErr error
+	// EndedAt is when a command ended, as its target says; nil when unknown.
+	EndedAt *time.Time
 }
 
 // LogPage is one page of a step's log: whole lines, each led by docker's

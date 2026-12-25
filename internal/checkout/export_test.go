@@ -137,3 +137,6 @@ const OrphanAge = orphanAge
 
 // Downloads is downloads, for the tests.
 var Downloads = downloads
+
+// ImageBuildOwnerRef is imageBuildOwnerRef, for the tests.
+var ImageBuildOwnerRef = imageBuildOwnerRef

@@ -1307,7 +1307,11 @@ another request's build at a shared gate.
 A release image's build does not push. It exports the image as an OCI image layout onto the
 request's volume (`--output type=oci,tar=false` at `.qits-images/<owner ref>`, after clearing the
 layouts of the builds before it, as the request's images are pushed one after another) and prints
-the digest it built (`QITS_IMAGE_DIGEST=`) and the layout (`QITS_IMAGE_LAYOUT=`). The target's
+the digest it built (`QITS_IMAGE_DIGEST=`) and the layout (`QITS_IMAGE_LAYOUT=`). A build that
+exited 0 and whose log cannot be read, as while its runner reconnects, is not decided: its log is read
+again in later passes, for 15 minutes from its end, and then the image is `FAILED` with the reason.
+One whose log names no layout is `FAILED` too. Such a build was once `BUILT` with no digest, and
+its version was released without its image (qits-5285); that record is no reason to skip a later build. The target's
 preparer then pushes that layout with the image's push token, which it takes as a file
 (`secretFiles`): `skopeo copy --preserve-digests` from `release-tools` (ci-slot's skopeo), once
 for each name (`<name>:<version>`, then `:latest` for a `latest` image), so the layers are the

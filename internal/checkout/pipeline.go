@@ -1137,7 +1137,7 @@ func leaseOf(ref, targetID string, e target.ExecState) system.Lease {
 	case target.ExecRunning:
 		l.State = system.Running
 	case target.ExecExited:
-		l.State, l.ExitCode, l.OOMKilled = system.Exited, e.ExitCode, e.OOMKilled
+		l.State, l.ExitCode, l.OOMKilled, l.EndedAt = system.Exited, e.ExitCode, e.OOMKilled, e.EndedAt
 	case target.ExecCancelled:
 		l.State, l.Detail = system.Failed, "its command was cancelled"
 	default:

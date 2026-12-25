@@ -581,7 +581,9 @@ func (p *pipeline) ownExited(ctx context.Context, cid, ref string, l system.Leas
 	}
 	if *l.ExitCode == 0 {
 		if image {
-			l.Digest, l.Layout, _ = p.digestFromLog(ctx, cid, ref)
+			// A log that cannot be read leaves both unknown, never "no
+			// layout" (qits-5285): followLease reads it again.
+			l.Digest, l.Layout, l.LogErr = p.digestFromLog(ctx, cid, ref)
 		}
 		p.forget(ref)
 		return l, true, nil

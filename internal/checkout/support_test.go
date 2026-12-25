@@ -947,6 +947,10 @@ func (f *fakeSystem) set(id, state string, exit *int, oom bool) {
 	defer f.mu.Unlock()
 	l := f.leases[id]
 	l.State, l.ExitCode, l.OOMKilled = state, exit, oom
+	if state == system.Exited && exit != nil && *exit == 0 && l.Digest == "" &&
+		slices.ContainsFunc(f.started, func(s system.StepLease) bool { return s.OwnerRef == l.OwnerRef && s.ImageBuild != nil }) {
+		l.Digest = fakeDigest // the runner answers what an image build pushed
+	}
 }
 
 func (f *fakeSystem) get(id string) system.Lease {

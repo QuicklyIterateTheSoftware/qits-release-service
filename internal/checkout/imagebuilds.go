@@ -173,9 +173,18 @@ type SystemImageBuilds struct {
 	// (qits-3882): a restart follows the lease or answers the outcome
 	// instead of building a pushed image again. Nil keeps them in memory.
 	DB *db.Pool
+	// Now is the clock; time.Now when nil.
+	Now func() time.Time
 
 	mu   sync.Mutex
 	runs map[string]*imageRun
+}
+
+func (sb *SystemImageBuilds) now() time.Time {
+	if sb.Now != nil {
+		return sb.Now()
+	}
+	return time.Now().UTC()
 }
 
 type imageRun struct {
@@ -184,6 +193,43 @@ type imageRun struct {
 	state        ImageState
 	// kept is the command whose log was kept (keepLog).
 	kept string
+	// unreadSince is when the log of the build's command, which exited 0,
+	// first could not be read (unread).
+	unreadSince time.Time
+}
+
+// ownLogPatience is how long after a release image's own build exited 0 its
+// log is read again. Without the log the image's digest and layout are not
+// known, so it cannot be pushed: past it the build fails (qits-5285). The
+// build takes no secret, so its log is readable once its runner is back.
+const ownLogPatience = 15 * time.Minute
+
+// unread says whether l, an own build that exited 0 and whose log could not
+// be read, is read again in a later pass.
+func (sb *SystemImageBuilds) unread(ownerRef, credID string, l system.Lease) bool {
+	now := sb.now()
+	sb.mu.Lock()
+	defer sb.mu.Unlock()
+	run := sb.runs[ownerRef]
+	if run == nil || run.leaseID != l.ID {
+		run = &imageRun{leaseID: l.ID, credentialID: credID}
+		sb.runs[ownerRef] = run
+	}
+	if run.unreadSince.IsZero() {
+		run.unreadSince = now
+		// Its own end, so a restart starts no new wait.
+		if l.EndedAt != nil && l.EndedAt.Before(now) {
+			run.unreadSince = *l.EndedAt
+		}
+	}
+	return now.Sub(run.unreadSince) < ownLogPatience
+}
+
+// ownBuild says whether the command id is a release image's build in its
+// request's container, which pushes nothing itself.
+func (sb *SystemImageBuilds) ownBuild(id string) bool {
+	m, ok := sb.System.(imageMeasurer)
+	return ok && m.Measures(id)
 }
 
 // NeedsWorktree reports that SystemImageBuilds builds from the request's
@@ -241,6 +287,11 @@ func (sb *SystemImageBuilds) builtBefore(ctx context.Context, b ImageBuild, owne
 			return ImageState{}, false, err
 		}
 		if row.State != ImageBuilt {
+			continue
+		}
+		if b.pushes() && !digestRule.MatchString(row.Digest) {
+			// No digest is no proof of a push: before qits-5285 a build
+			// whose log could not be read was recorded so, never pushed.
 			continue
 		}
 		st := ImageState{State: ImageBuilt, Detail: row.Detail, Digest: row.Digest}
@@ -364,6 +415,10 @@ func (sb *SystemImageBuilds) followLease(ctx context.Context, b ImageBuild, owne
 		sb.mu.Unlock()
 		return ImageState{State: ImageBuilding, Detail: "lease " + l.ID + " is " + strings.ToLower(l.State)}, nil
 	case system.Exited:
+		unread := b.pushes() && l.LogErr != nil && (l.Layout == "" || !digestRule.MatchString(l.Digest))
+		if unread && sb.unread(ownerRef, credID, l) {
+			return ImageState{State: ImageBuilding, Detail: clip("the image " + b.Name + " is built and not pushed yet: the log of " + l.ID + ", which names what to push, is read again: " + l.LogErr.Error())}, nil
+		}
 		sb.keepLog(ctx, b, ownerRef, l.ID)
 		if sb.learn(ctx, b, l) {
 			// Out of memory under the figure it learned: it runs once more
@@ -396,6 +451,14 @@ func (sb *SystemImageBuilds) followLease(ctx context.Context, b ImageBuild, owne
 				detail += "; its log could not be read: " + perr.Error()
 			} else if tail != "" {
 				detail += ": " + tail
+			}
+		}
+		if ok && b.pushes() && (unread || l.Layout == "" && sb.ownBuild(l.ID)) {
+			// It pushed nothing, and what to push is not known: never BUILT
+			// (qits-5285: qidgs-rr-78 was released without its image).
+			ok, detail = false, fmt.Sprintf("the image %s was built by %s and not pushed: its log names no image layout to push", b.Name, l.ID)
+			if unread {
+				detail = fmt.Sprintf("the image %s was built by %s and not pushed: its log, which names what to push, could not be read within %s: %v", b.Name, l.ID, ownLogPatience, l.LogErr)
 			}
 		}
 		if ok && l.Layout != "" && b.pushes() {
