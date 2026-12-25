@@ -1,6 +1,8 @@
 // Package maintenance is this service's client of qits-maintenance's
 // downstream dependency closure API (GET /maintenance/api/repositories/{repoId}/downstream),
-// cached for 5 minutes per repository (matching Java's HttpDownstreamPins).
+// cached for 5 minutes per repository (matching Java's HttpDownstreamPins),
+// of its memory-limit decisions, and of its released artifacts
+// (GET /maintenance/api/artifacts, qits-5177).
 // Every call carries the service's own bearer (qits:system).
 package maintenance
 
@@ -156,11 +158,49 @@ func (c *Client) do(ctx context.Context, method, path string) (int, []byte, erro
 		return 0, nil, fmt.Errorf("maintenance: %s %s: %w", method, path, err)
 	}
 	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	raw, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer+1))
 	if err != nil {
 		return 0, nil, fmt.Errorf("maintenance: %s %s: %w", method, path, err)
 	}
+	if len(raw) > maxAnswer {
+		return 0, nil, fmt.Errorf("maintenance: %s %s: an answer larger than %d MB", method, path, maxAnswer>>20)
+	}
 	return res.StatusCode, raw, nil
+}
+
+// maxAnswer is the largest answer read: the artifact list is about 300 kB
+// (739 artifacts on 2026-12-25).
+const maxAnswer = 8 << 20
+
+// Artifact is one released artifact, as far as the foreign-package check
+// needs it (qits-5177): its ecosystem (go, npm, maven, docker, ...), its
+// name and the repository that releases it, by the name it was released
+// under.
+type Artifact struct {
+	Ecosystem  string `json:"ecosystem"`
+	Name       string `json:"name"`
+	Repository string `json:"repository"`
+}
+
+// Artifacts reads every released artifact (GET /maintenance/api/artifacts,
+// listArtifacts), never cached here: the checkout caches what it makes of
+// them.
+func (c *Client) Artifacts(ctx context.Context) ([]Artifact, error) {
+	if c == nil || c.BaseURL == "" {
+		return nil, fmt.Errorf("maintenance: no client to read the artifacts with")
+	}
+	status, raw, err := c.do(ctx, http.MethodGet, "/maintenance/api/artifacts")
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, fmt.Errorf("maintenance: the artifacts answered %d", status)
+	}
+	var artifacts []Artifact
+	if err := json.Unmarshal(raw, &artifacts); err != nil || artifacts == nil {
+		return nil, fmt.Errorf("maintenance: the artifacts answer is no JSON array")
+	}
+	return artifacts, nil
 }
 
 // MemoryLimits reads qits-maintenance's memory-limit decisions of one

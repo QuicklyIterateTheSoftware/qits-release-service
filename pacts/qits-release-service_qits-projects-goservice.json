@@ -391,6 +391,7 @@
             "entries": [
               {
                 "project": {
+                  "id": "00000000-0000-4000-8000-000000000001",
                   "name": "qits",
                   "slug": "qits-00000001"
                 }
@@ -413,6 +414,15 @@
                 {
                   "match": "type",
                   "min": 0
+                }
+              ]
+            },
+            "$.entries[*].project.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                 }
               ]
             },

@@ -392,7 +392,8 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 	return gm.Pact(t, "qits-release-service", nil,
 		// A project named by its name (requests.ResolveProject).
 		contracts.GoldenRow{Trigger: contracts.OnOperation("listProjectReleaseRequests"), State: "two projects exist", OperationID: "listProjects", Client: projectsClient,
-			Consumes: []string{"entries[].project.slug", "entries[].project.name"}, AnyLength: []string{"entries"},
+			// The id: check lockfile origins knows the project qits by it (qits-5177).
+			Consumes: []string{"entries[].project.id", "entries[].project.slug", "entries[].project.name"}, AnyLength: []string{"entries"},
 			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
 				all, err := on(base).Projects(ctx)
 				if err == nil && (len(all) == 0 || all[0].Slug == "" || all[0].Name == "") {
@@ -617,9 +618,12 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 		},
 		contracts.GoldenRow{
 			// The fields every recorded row fills: the second row has no name,
-			// which the Go kit cannot bind yet.
+			// which the Go kit cannot bind yet. The names, former ones too,
+			// tell check lockfile origins a repository of another project
+			// (qits-5177); the second row has none.
 			Trigger: open, State: "a project with repository rows", OperationID: "listProjectRepositoryRecords", Client: client,
-			Consumes: []string{"repositories[].id", "repositories[].projectSlug", "repositories[].archetype"},
+			Consumes:  []string{"repositories[].id", "repositories[].projectSlug", "repositories[].archetype", "repositories[].names"},
+			AnyLength: []string{"repositories[].names"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				rows, err := on(base).ProjectRepositories(ctx, op.Params["projectId"])
 				if err == nil && len(rows) == 0 {

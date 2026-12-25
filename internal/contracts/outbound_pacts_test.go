@@ -277,7 +277,9 @@ func deploymentRequestsRow(trigger contracts.Trigger, variant string) contracts.
 
 // maintenancePact is this service's read of a repository's downstream
 // closure at qits-maintenance (getRepositoryDownstream): the contract
-// review and the upstream gate; and of its memory-limit decisions.
+// review and the upstream gate; of its memory-limit decisions; and of the
+// released artifacts (listArtifacts), whose go and npm ones of other
+// projects check lockfile origins is told (qits-5177).
 func maintenancePact(t *testing.T) contracts.ConsumerPact {
 	gm := contracts.MustReadGoldenMasters(t, maintenancegoldenmasters.FS, "qits-maintenance-service")
 	const client = "internal/maintenance.Client.do"
@@ -321,8 +323,23 @@ func maintenancePact(t *testing.T) contracts.ConsumerPact {
 			}
 			return err
 		}}
+	// The released artifacts, every one (no repository asked), with one npm
+	// package among them; and none at all.
+	artifacts := func(state string, want int) contracts.GoldenRow {
+		return contracts.GoldenRow{Trigger: contracts.OnSchedule("checkout.Service.Pass"), State: state, OperationID: "listArtifacts", Client: client,
+			Consumes: []string{"$[*].ecosystem", "$[*].name", "$[*].repository"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				got, err := (&maintenance.Client{BaseURL: base, HTTP: http.DefaultClient}).Artifacts(ctx)
+				if err == nil && len(got) != want {
+					err = fmt.Errorf("want %d artifacts, got %+v", want, got)
+				}
+				return err
+			}}
+	}
 	return gm.Pact(t, "qits-release-service", nil,
 		deployed,
+		artifacts("released artifacts, some behind", 5),
+		artifacts("no released artifacts", 0),
 		row(contracts.OnCall("requests.Service.readRequirements"), "a repository with downstream components", "repositoryId", 2),
 		row(contracts.OnCall("requests.Service.upstreamGate"), "a repository with downstream components", "repositoryId", 2),
 		row(contracts.OnCall("requests.Service.upstreamGate"), "a repository with nothing pinned", "repoName", 0),

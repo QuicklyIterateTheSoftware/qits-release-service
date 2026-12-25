@@ -22,7 +22,7 @@ func TestProjects(t *testing.T) {
 	defer srv.Close()
 	c := &projects.Client{BaseURL: srv.URL, HTTP: srv.Client()}
 	all, err := c.Projects(context.Background())
-	if err != nil || len(all) != 2 || all[0] != (projects.Project{Slug: "qits", Name: "Qits"}) {
+	if err != nil || len(all) != 2 || all[0] != (projects.Project{ID: "p1", Slug: "qits", Name: "Qits"}) {
 		t.Fatalf("%v %v", all, err)
 	}
 	if id, err := c.ProjectID(context.Background(), "b"); err != nil || id != "p2" {

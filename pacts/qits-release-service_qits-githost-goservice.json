@@ -1663,11 +1663,17 @@
               {
                 "archetype": "SERVICE",
                 "id": "00000000-0000-4000-8000-000000000002",
+                "names": [
+                  "contract-service"
+                ],
                 "projectSlug": "contract"
               },
               {
                 "archetype": "SERVICE",
                 "id": "00000000-0000-4000-8000-000000000002",
+                "names": [
+                  "contract-service"
+                ],
                 "projectSlug": "contract"
               }
             ]
@@ -1712,6 +1718,30 @@
                 {
                   "match": "regex",
                   "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.repositories[*].names": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 0
+                },
+                {
+                  "match": "type",
+                  "min": 0
+                }
+              ]
+            },
+            "$.repositories[*].names[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
                 }
               ]
             },

@@ -33,6 +33,9 @@ type Ticket struct {
 
 // Project is a project, as far as a name needs it.
 type Project struct {
+	// ID is the project's UUID: a request names its project by it where
+	// it names no slug.
+	ID   string `json:"id"`
 	Slug string `json:"slug"`
 	Name string `json:"name"`
 }

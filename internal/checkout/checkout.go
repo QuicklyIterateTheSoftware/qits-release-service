@@ -176,6 +176,12 @@ type Service struct {
 	// would be refused at deploy for its host (qits-4001); the build's
 	// `check application consistency` fails on a refusal. Nil: not asked.
 	HostClaims HostClaims
+	// Artifacts and Projects read which go and npm artifacts the
+	// repositories of other projects release, for `check lockfile origins`
+	// of a request of the project qits (qits-5177, foreignEnv). Nil: the
+	// step is told they are unknown and checks the origins alone.
+	Artifacts Artifacts
+	Projects  ProjectList
 	// Poms reads released Maven poms: the BOMs a Maven module of a release
 	// imports, so its published pom names every dependency's version
 	// (qits-3888). Nil: a module whose dependency needs one is refused.
@@ -212,6 +218,9 @@ type Service struct {
 	// image hold, or an own-container image build exits) so requests.ReleasePass
 	// wakes at once instead of waiting for FoldInterval.
 	OnReleaseProgress func()
+
+	// foreign is the foreign set foreignEnv read last (qits-5177).
+	foreign foreignCache
 
 	mu sync.Mutex
 	// logsPruned is when the kept logs of image builds were last pruned.

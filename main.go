@@ -198,7 +198,11 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	// repositories pin a repository, cached 5 minutes per repository.
 	if cfg.MaintenanceURL != "" {
 		rr.Downstream = maintenance.New(cfg.MaintenanceURL, tokens)
+		// The go and npm artifacts of other projects, which a repository of
+		// qits names none of (qits-5177): check lockfile origins is told them.
+		co.Artifacts = maintenance.New(cfg.MaintenanceURL, tokens)
 	}
+	co.Projects = atProjects
 	// Live deployment requests on single-request reads (Java DeploymentRequests).
 	if cfg.DeploymentsURL != "" {
 		rr.Deployments = deployments.New(cfg.DeploymentsURL, tokens)

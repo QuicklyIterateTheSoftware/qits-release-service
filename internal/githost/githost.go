@@ -32,6 +32,8 @@ type Repository struct {
 	Archetype   *string `json:"archetype"`
 	ShortSlug   *string `json:"shortSlug"`
 	Archived    bool    `json:"archived"`
+	// Names are every name the repository had, its former ones too.
+	Names []string `json:"names"`
 }
 
 // Main is the repository's main branch, "main" when the row names none.

@@ -634,11 +634,25 @@ because a package manager fetches from what the lockfile names, not from the con
   follow inside the worktree; links more than four directories deep.
 - `node_modules`, `target` and `.git` are not searched. A linked lockfile or directory is read
   through the link.
+- **No module or package of another project** (qits-5177). In a request of the project `qits`
+  the same walk also refuses every `go.mod`, `go.work`, `go.sum`, `package.json`,
+  `package-lock.json`, `npm-shrinkwrap.json` or `pnpm-lock.yaml` that names a go module or npm
+  package which a repository of another project releases (a provider of another project is pacted
+  from a committed copy of its golden masters: qits-integrations-golib README, contracts). A name
+  says nothing of its project, so qits-release reads them (qits-maintenance's artifacts, the
+  githost's repository rows of every other project, former names included; cached 5 minutes) and
+  tells the step `QITS_FOREIGN_PACKAGES`. An artifact of a repository no row of another project
+  knows is not foreign. A Go module matches under `qits.<domain>/` or `QITS_GO_MODULE_PREFIX/`, an
+  npm package by its name. When a read fails the step is told `QITS_FOREIGN_PACKAGES_UNKNOWN`
+  instead, says `modules of other projects not checked: <reason>` and checks the origins alone:
+  it never waits for qits-maintenance, which could not release its own fix through it otherwise.
+  A request of another project is told neither, so it may name qits modules. A `go.mod` or
+  `package.json` that does not parse names nothing a tool would fetch and is passed.
 
 qits-release cannot read the worktree's files itself: they are on the volume. So the check runs
 as a 0-MB platform step in the volume, with no token: this service's own binary,
 `qits-release-service check-lockfile-origins`, in the image `QITS_RELEASE_TOOLS_IMAGE` (under
-`qits/build-images/`). It reads `QITS_WORKTREE`, `QITS_DOMAIN` and `QITS_GO_MODULE_PREFIX`, opens the worktree through an
+`qits/build-images/`). It reads `QITS_WORKTREE`, `QITS_DOMAIN`, `QITS_GO_MODULE_PREFIX` and the two `QITS_FOREIGN_PACKAGES` variables, opens the worktree through an
 `os.Root` so that no link reaches out of it, and exits 1 with the problems as its log. It runs
 before any build step (qits-3377). Without the image the fold fails at the check: it is never
 skipped.
