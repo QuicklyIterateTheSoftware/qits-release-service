@@ -237,7 +237,10 @@ func TestOpenAPI(t *testing.T) {
 // providers' golden masters (their modules in go.mod): the platform
 // libraries' kits, and this service's own calls to the githost.
 func ownPacts(t *testing.T) []contracts.ConsumerPact {
-	return []contracts.ConsumerPact{
+	// The listeners' handlers run on one service, started on the first
+	// payload (listener_pacts_test.go).
+	listeners := listenerService(t)
+	return contracts.Merge(t,
 		contracts.IdpPact(t, idpgoldenmasters.FS, contracts.IdpCalls{Discover: auth.PactDiscover, JWKS: auth.PactJWKS, Mint: auth.PactMint,
 			// The gate (qits-3260): a caller's client pair, and a qits_tok_ value.
 			Grant: auth.PactGrant, IntrospectToken: auth.PactIntrospectToken}),
@@ -260,7 +263,11 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		artifactsPact(t),
 		deploymentsPact(t),
 		maintenancePact(t),
-	}
+		// The durable listeners' messages (qits-5245).
+		githostEventsPact(t, listeners),
+		deploymentEventsPact(t, listeners),
+		workspacesEventsPact(t, listeners),
+	)
 }
 
 // deploymentsPact is this service's calls to qits-deployments: the

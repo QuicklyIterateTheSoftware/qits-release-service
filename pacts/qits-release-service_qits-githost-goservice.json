@@ -6,6 +6,175 @@
     {
       "comments": {
         "references": {
+          "qits-event": {
+            "app": "qits-githost-goservice",
+            "event": "RepositoryRenamed",
+            "listener": "release-repository-renames",
+            "operationId": "renameProjectRepository"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "repositoryId": "00000000-0000-4000-8000-000000000003"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "RepositoryRenamed published by renameProjectRepository to release-repository-renames",
+      "matchingRules": {
+        "body": {
+          "$.repositoryId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a project with a wrapper repository",
+          "params": {
+            "adoptRepositoryId": "00000000-0000-4000-8000-000000000001",
+            "projectId": "00000000-0000-4000-8000-000000000002",
+            "projectSlug": "contract",
+            "repositoryId": "00000000-0000-4000-8000-000000000003",
+            "undeclaredRepositoryId": "00000000-0000-4000-8000-000000000004",
+            "wrapperRepositoryId": "00000000-0000-4000-8000-000000000005"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-githost-goservice",
+            "event": "SCMDeleteBranch",
+            "listener": "release-branch-moves",
+            "operationId": "deleteBranch"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "branch": "maintenance/contract",
+          "repoId": "00000000-0000-4000-8000-000000000002"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "SCMDeleteBranch published by deleteBranch to release-branch-moves",
+      "matchingRules": {
+        "body": {
+          "$.branch": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.repoId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a repository with a side branch",
+          "params": {
+            "branch": "maintenance/contract",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "repoName": "contract-service",
+            "repositoryId": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-githost-goservice",
+            "event": "SCMPublishCommit",
+            "listener": "release-branch-moves",
+            "operationId": "mergeBranches"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "branch": "main",
+          "repoId": "00000000-0000-4000-8000-000000000002"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "SCMPublishCommit published by mergeBranches to release-branch-moves",
+      "matchingRules": {
+        "body": {
+          "$.branch": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.repoId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a repository with a branch to fold",
+          "params": {
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "repoName": "contract-service",
+            "repositoryId": "00000000-0000-4000-8000-000000000002",
+            "source": "feature/contract",
+            "target": "refs/heads/main",
+            "targetSha": "0000000000000000000000000000000000000001"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
           "qits-call": {
             "app": "qits-githost-goservice",
             "operationId": "mergeBranches"

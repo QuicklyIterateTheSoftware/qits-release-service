@@ -1,0 +1,144 @@
+{
+  "consumer": {
+    "name": "qits-release-service"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-workspaces-goservice",
+            "event": "AgentRemoved",
+            "listener": "release-thread-reads-gc",
+            "operationId": "discardAgent"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "tokenSubject": "contract-caller"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "AgentRemoved published by discardAgent to release-thread-reads-gc",
+      "matchingRules": {
+        "body": {
+          "$.tokenSubject": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "an agent waiting for a workspace slot",
+          "params": {
+            "agentId": "00000000-0000-4000-8000-0000000000a5",
+            "improvementTicketId": "00000000-0000-4000-8000-00000000000a"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-workspaces-goservice",
+            "event": "ReleaseRequestThreadUnattended",
+            "listener": "release-thread-unattended",
+            "scenario": "thread-unattended"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "branches": [
+            "ticket/contract-00000001-9"
+          ],
+          "commentId": "00000000-0000-4000-8000-000000000001",
+          "revision": 1,
+          "threadId": "00000000-0000-4000-8000-000000000004"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "ReleaseRequestThreadUnattended published by thread-unattended to release-thread-unattended",
+      "matchingRules": {
+        "body": {
+          "$.branches": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type",
+                "max": 1,
+                "min": 1
+              }
+            ]
+          },
+          "$.branches[*]": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.commentId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.revision": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "number"
+              }
+            ]
+          },
+          "$.threadId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "scenario thread-unattended"
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    }
+  ],
+  "metadata": {
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "qits-workspaces-goservice"
+  }
+}

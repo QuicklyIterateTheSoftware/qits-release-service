@@ -53,3 +53,6 @@ contracts:
     # A repository's downstream closure (internal/maintenance, qits-4217); the Go
     # qits-maintenance-goservice verifies under this provider name.
     qits-maintenance-service: { packages: [maven] }
+    # The review threads' listeners read its ReleaseRequestThreadUnattended and
+    # AgentRemoved (qits-5245).
+    qits-workspaces-goservice: { packages: [maven] }

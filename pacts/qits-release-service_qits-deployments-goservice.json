@@ -6,6 +6,247 @@
     {
       "comments": {
         "references": {
+          "qits-event": {
+            "app": "qits-deployments-goservice",
+            "event": "DeploymentActive",
+            "listener": "release-deployments",
+            "scenario": "a-release-is-deployed"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "applicationName": "contract-app",
+          "version": "2026.101.120000"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "DeploymentActive published by a-release-is-deployed to release-deployments",
+      "matchingRules": {
+        "body": {
+          "$.applicationName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.version": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "scenario a-release-is-deployed"
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-deployments-goservice",
+            "event": "DeploymentActive",
+            "listener": "release-deployments",
+            "occurrence": 2,
+            "scenario": "a-release-with-a-variant-is-deployed"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "applicationName": "contract-app-private",
+          "variant": "private",
+          "version": "2026.101.120000"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "DeploymentActive published by a-release-with-a-variant-is-deployed (2) to release-deployments",
+      "matchingRules": {
+        "body": {
+          "$.applicationName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.variant": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.version": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "scenario a-release-with-a-variant-is-deployed"
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-deployments-goservice",
+            "event": "DeploymentFailed",
+            "listener": "release-deployments",
+            "scenario": "a-release-has-no-image"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "applicationName": "contract-app",
+          "detail": "[manifest unknown]",
+          "status": "IMAGE_MISSING",
+          "version": "2026.101.120000"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "DeploymentFailed published by a-release-has-no-image to release-deployments",
+      "matchingRules": {
+        "body": {
+          "$.applicationName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.detail": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.status": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.version": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "scenario a-release-has-no-image"
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-deployments-goservice",
+            "event": "DeploymentSkipped",
+            "listener": "release-deployments",
+            "scenario": "a-retired-application-is-released"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "applicationName": "contract-app",
+          "detail": "the application contract-app is retired, and nobody asked for this release",
+          "version": "2026.102.120000"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "DeploymentSkipped published by a-retired-application-is-released to release-deployments",
+      "matchingRules": {
+        "body": {
+          "$.applicationName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.detail": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.version": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "scenario a-retired-application-is-released"
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
           "qits-call": {
             "app": "qits-deployments-goservice",
             "operationId": "checkHostClaims"
