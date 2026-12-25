@@ -3,7 +3,9 @@ package requests_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -381,4 +383,179 @@ func TestARetryNeedsARelease(t *testing.T) {
 	}
 	_, err := s.RerunPublish(ctx, repo, v.ID, sysCaller)
 	conflict(t, err, "has no release")
+}
+
+// repairing is a publish phase that is asked what qits-artifacts holds.
+type repairing struct {
+	republishing
+	missing []string
+	silent  error
+	asked   int
+	repairs []string
+}
+
+func (p *repairing) MissingArtifacts(context.Context, store.ReleaseRequest, store.ReleaseRelease) ([]string, error) {
+	p.asked++
+	return p.missing, p.silent
+}
+
+func (p *repairing) PublishAgain(_ context.Context, id, version string) error {
+	p.repairs = append(p.repairs, id+"@"+version)
+	return nil
+}
+
+// deployer is qits-deployments' door for a released version.
+type deployer struct {
+	err  error
+	asks []requests.Redeployment
+}
+
+func (d *deployer) Deploy(_ context.Context, r requests.Redeployment) error {
+	d.asks = append(d.asks, r)
+	return d.err
+}
+
+// imageMissing is a release whose deployment failed since its image is not in
+// the registry (qits-5285, as qidgs-rr-78).
+func imageMissing(t *testing.T) (*requests.Service, *testkit.Githost, *repairing, *deployer, requests.View) {
+	t.Helper()
+	_, s, gh := releasing(t)
+	gh.SetFile(repo, ".config/qits/deployments.yml", "application: qits-ci\n")
+	gh.SetFile(repo, ".config/qits/release.yml", "artifacts:\n  - { type: go, name: qits-x, path: . }\n")
+	p := &repairing{republishing: republishing{publishing: publishing{state: requests.PhasePassed}}, missing: []string{"docker qits/ci"}}
+	d := &deployer{}
+	s.Publish, s.Deployer = p, d
+	v := toReady(t, s, gh)
+	version := text(get(t, s, v.ID).Version)
+	deployed(t, s, requests.NameDeploymentFailed, map[string]any{"applicationName": "qits-ci", "version": version, "status": "IMAGE_MISSING"})
+	v = get(t, s, v.ID)
+	if v.State != requests.Failed || !v.Retryable || v.Release.Stage != requests.StageDeploying || len(d.asks) != 0 {
+		t.Fatalf("%s %+v %v", v.State, v.Release, d.asks)
+	}
+	return s, gh, p, d, v
+}
+
+// qits-5285: a release whose artifacts are missing publishes them again at
+// its version, and is deployed again after: qits-deployments is asked until
+// it took the ask, then never again.
+func TestAReleaseWithMissingArtifactsIsPublishedAndDeployedAgain(t *testing.T) {
+	s, _, p, d, v := imageMissing(t)
+	version := *v.Version
+	p.state, d.err = requests.PhasePending, errors.New("connection refused")
+	got, err := s.RerunPublish(ctx, repo, v.ID, sysCaller)
+	if err != nil || got.State != requests.Released || got.Retryable || text(got.Version) != version || got.Release.Stage != requests.StagePublishing ||
+		text(got.Release.PublishState) != requests.PhasePending || !strings.Contains(text(got.Release.PublishDetail), "docker qits/ci") || got.Release.DeployState != nil {
+		t.Fatalf("%s %+v %v", got.State, got.Release, err)
+	}
+	if !slices.Equal(p.repairs, []string{v.ID + "@" + version}) || len(p.again) != 0 {
+		t.Fatalf("%v %v", p.repairs, p.again)
+	}
+	// It runs: another rerun leaves it, and nothing is deployed yet.
+	if _, err := s.RerunPublish(ctx, repo, v.ID, sysCaller); err != nil || len(p.repairs) != 1 {
+		t.Fatal(p.repairs, err)
+	}
+	pass(t, s)
+	if len(d.asks) != 0 {
+		t.Fatalf("deployed before it published: %v", d.asks)
+	}
+	p.state = requests.PhasePassed
+	pass(t, s)
+	if got = get(t, s, v.ID); len(d.asks) != 1 || got.Release.Stage != requests.StageDeploying || text(got.Release.DeployState) != requests.PhasePending ||
+		!strings.Contains(text(got.Release.DeployDetail), "asked again: connection refused") {
+		t.Fatalf("%v %+v", d.asks, got.Release)
+	}
+	d.err = nil
+	if _, err := s.DB.Exec(ctx, "update release_release set due_at = now()"); err != nil {
+		t.Fatal(err)
+	}
+	pass(t, s)
+	pass(t, s)
+	want := requests.Redeployment{RepoID: v.RepoID, ProjectID: v.ProjectID, RepoName: text(v.RepoName), Application: "qits-ci", Version: version,
+		Priority: requests.DefaultPriority, RequestQualifiedID: v.QualifiedID}
+	if len(d.asks) != 2 || d.asks[1] != want {
+		t.Fatalf("%+v, want %+v twice", d.asks, want)
+	}
+	deployed(t, s, requests.NameDeploymentActive, map[string]any{"applicationName": "qits-ci", "version": version})
+	if got = get(t, s, v.ID); got.State != requests.Finalized || text(got.Version) != version {
+		t.Fatalf("%s %+v", got.State, got.Release)
+	}
+	_, err = s.RerunPublish(ctx, repo, v.ID, sysCaller)
+	conflict(t, err, "is FINALIZED")
+}
+
+// A deployment that is still waited for does not keep missing artifacts from
+// being published; one qits-deployments refuses for good fails the release.
+func TestARefusedDeploymentAfterPublishingAgainFails(t *testing.T) {
+	s, _, p, d, v := imageMissing(t)
+	if _, err := s.RerunDeploy(ctx, repo, v.ID, sysCaller); err != nil {
+		t.Fatal(err)
+	}
+	d.err = fmt.Errorf("%w: Invalid application name", requests.ErrDeployRefused)
+	if _, err := s.RerunPublish(ctx, repo, v.ID, sysCaller); err != nil || len(p.repairs) != 1 {
+		t.Fatal(p.repairs, err)
+	}
+	pass(t, s)
+	pass(t, s)
+	got := get(t, s, v.ID)
+	if len(d.asks) != 1 || got.State != requests.Failed || !got.Retryable || !strings.Contains(text(got.Detail), "Invalid application name") {
+		t.Fatalf("%v %s %s", d.asks, got.State, text(got.Detail))
+	}
+}
+
+// The refusals leave the release as it is.
+func TestPublishingAgainIsRefused(t *testing.T) {
+	s, gh, p, _, v := imageMissing(t)
+	refused := func(status int, says string) {
+		t.Helper()
+		_, err := s.RerunPublish(ctx, repo, v.ID, sysCaller)
+		var pr *requests.Problem
+		if !errors.As(err, &pr) || pr.Status != status || !strings.Contains(pr.Message, says) {
+			t.Fatalf("%v, want %d %q", err, status, says)
+		}
+		if got := get(t, s, v.ID); got.State != requests.Failed || got.Release.Stage != requests.StageDeploying || len(p.repairs) != 0 {
+			t.Fatalf("%s %+v %v", got.State, got.Release, p.repairs)
+		}
+	}
+	missing := p.missing
+	p.missing = nil
+	refused(http.StatusConflict, "is past its publish phase (DEPLOYING): there is nothing to publish again.")
+	p.silent = errors.New("the registry answered 503")
+	refused(http.StatusServiceUnavailable, "the registry answered 503")
+	p.missing, p.silent = missing, nil
+
+	// Another request of the repository released since, and this one was not
+	// superseded by it.
+	asked := p.asked
+	other := open(t, s, branch(gh, "ticket/qits-2")).Request
+	if _, err := s.DB.Exec(ctx, `insert into release_release (request_id, fold_sha, mode, stage, version, tag, plan, attempts, tagged_at, created_at, updated_at)
+		select $1, fold_sha, mode, 'DEPLOYING', '2099.101.1', '2099.101.1', plan, 1, tagged_at + interval '1 hour', created_at, updated_at
+		from release_release where request_id = $2`, other.ID, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(ctx, "update release_request set state = 'FAILED', superseded_by = null where id = $1", v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(ctx, "update release_release set stage = 'DEPLOYING' where request_id = $1", v.ID); err != nil {
+		t.Fatal(err)
+	}
+	refused(http.StatusConflict, other.QualifiedID+" released 2099.101.1 after its "+*v.Version)
+	if p.asked != asked {
+		t.Fatal("the registry was asked for a release that is not published again")
+	}
+}
+
+// The release that took its place is named.
+func TestASupersededReleaseIsNotPublishedAgain(t *testing.T) {
+	s, gh, p, _, v := imageMissing(t)
+	next := open(t, s, branch(gh, "ticket/qits-2")).Request
+	verdict(t, s, next, requests.VerdictGreen, "")
+	evaluate(t, s, next)
+	if got := get(t, s, v.ID); got.State != requests.Obsolete {
+		t.Fatalf("%s %s", got.State, text(got.Detail))
+	}
+	_, err := s.RerunPublish(ctx, repo, v.ID, sysCaller)
+	conflict(t, err, "Superseded by release request "+next.QualifiedID)
+	if len(p.repairs) != 0 {
+		t.Fatal(p.repairs)
+	}
 }

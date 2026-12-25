@@ -11,7 +11,6 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
-	"qits.wohlben.eu/qits-release-service/internal/publish"
 	"qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -32,23 +31,41 @@ func releaseAtPublish(f *fixture) (store.ReleaseRequest, store.ReleaseRelease) {
 // releaseAt runs a go release's worktree up to its step at, leased.
 func releaseAt(f *fixture, at string) (store.ReleaseRequest, store.ReleaseRelease) {
 	f.t.Helper()
+	return releaseOf(f, at, func(r store.ReleaseRequest) string { return goFold(f, r) })
+}
+
+// releaseOf is releaseAt for the release of the fold that fold commits.
+func releaseOf(f *fixture, at string, fold func(store.ReleaseRequest) string) (store.ReleaseRequest, store.ReleaseRelease) {
+	f.t.Helper()
 	f.s.Releases = tagReads{gitGithost: f.gh}
 	r := f.open(requests.Pending)
-	rel := f.released(r, goFold(f, r), true)
+	rel := f.released(r, fold(r), true)
 	publishing := func() requests.PublishOutcome {
 		f.t.Helper()
 		out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
-		if err != nil {
-			f.t.Fatal(err)
+		if err != nil || out.State != requests.PhasePending {
+			f.t.Fatalf("%+v %v", out, err)
 		}
 		f.pass()
 		return out
 	}
-	publishing()
-	for _, name := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins", "fetch", dsl.StageArtifactsStep} {
+	next := func() string {
+		w := f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String())
+		for _, s := range f.steps(r.ID) {
+			if s.WorktreeID == w.ID && s.LeaseID != nil && s.FinishedAt == nil {
+				return s.Step
+			}
+		}
+		return ""
+	}
+	for range 40 {
 		publishing()
+		name := next()
 		if name == at {
 			break
+		}
+		if name == "" {
+			continue
 		}
 		s := f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), name)
 		if name == dsl.StageArtifactsStep {
@@ -61,9 +78,6 @@ func releaseAt(f *fixture, at string) (store.ReleaseRequest, store.ReleaseReleas
 		if s = f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), name); s.State.String() != apigen.ReleaseStepStateSucceeded.String() {
 			f.t.Fatalf("%s: %+v %s", name, s, f.describe())
 		}
-	}
-	if at == dsl.PublishArtifactsStep {
-		publishing()
 	}
 	f.leaseOf(f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), at))
 	return r, rel
@@ -102,43 +116,6 @@ func TestAnExitedPublishStepWaitsForItsLog(t *testing.T) {
 	}
 }
 
-// A publish step that exited 0 and whose log never comes back succeeded:
-// the run says its log could not be read, the phase passes, and a later attempt's record counts it as stored
-// (qits-3936).
-func TestAnExitedPublishStepWhoseLogNeverComesSucceeds(t *testing.T) {
-	f := newFixture(t)
-	c := f.clock()
-	r, rel := releaseAtPublish(f)
-	s := f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.PublishArtifactsStep)
-	lease := f.leaseOf(s)
-	f.sys.logErr = targetGone
-	f.exit(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.PublishArtifactsStep, 0, false)
-	c.add(11 * time.Minute)
-	f.pass()
-	s = f.step(r.ID, apigen.ReleaseWorktreeKindRelease.String(), dsl.PublishArtifactsStep)
-	if s.State.String() != apigen.ReleaseStepStateSucceeded.String() || s.ExitCode == nil || *s.ExitCode != 0 ||
-		!strings.HasPrefix(detail(s.Detail), checkout.LogUnreadNote) || !strings.Contains(detail(s.Detail), "TARGET_UNAVAILABLE") ||
-		f.sys.endCount(lease) != 1 {
-		t.Fatalf("%+v %s", s, detail(s.Detail))
-	}
-	out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
-	// The go module is if-changed: whether it was published or left
-	// unchanged is unknown, so it is named and not announced.
-	if err != nil || out.State != requests.PhasePassed || !strings.Contains(out.Detail, "its log could not be read") ||
-		!strings.Contains(out.Detail, "go qits-x") || len(out.Published) != 0 {
-		t.Fatalf("%+v %v", out, err)
-	}
-	w, err := f.q.GetWorktree(f.ctx, f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()).ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	later := f.run(s)
-	later.ID++
-	if e, err := checkout.EarlierPublishes(f.s, f.ctx, w, later); err != nil || !e.Completed {
-		t.Fatalf("%+v %v", e, err)
-	}
-}
-
 // A step that exited non-zero with its log unreadable still fails.
 func TestAFailedStepWithItsLogUnreadStillFails(t *testing.T) {
 	f := newFixture(t)
@@ -152,31 +129,6 @@ func TestAFailedStepWithItsLogUnreadStillFails(t *testing.T) {
 	if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "it exited with 3") ||
 		!strings.Contains(detail(s.Detail), "its log cannot be read here") {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
-	}
-}
-
-// The publish outcome of a step that exited 0 with its log unread names
-// the if-changed artifacts it cannot vouch for and announces only the
-// others.
-func TestPublishedOfAnUnreadLog(t *testing.T) {
-	f := newFixture(t)
-	r, _ := releaseAtPublish(f)
-	if _, err := f.s.DB.Exec(f.ctx, "update release_step_run set state = 'SUCCEEDED', detail = $1 where step = $2",
-		checkout.LogUnreadNote+"gone", dsl.PublishArtifactsStep); err != nil {
-		t.Fatal(err)
-	}
-	w, err := f.q.GetWorktree(f.ctx, f.worktree(r.ID, apigen.ReleaseWorktreeKindRelease.String()).ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := publish.Manifest{Version: "1.2.3", GoVersion: "v1.2.3", Artifacts: []publish.Artifact{
-		{ID: "a1", Type: publish.TypeMaven, Name: "g:a"},
-		{ID: "a2", Type: publish.TypeNpm, Name: "@qits/x", IfChanged: true},
-	}}
-	state, why, published, err := checkout.PublishOutcome(f.s, f.ctx, w, m)
-	if err != nil || state != requests.PhasePassed || !strings.Contains(why, "npm @qits/x") ||
-		len(published) != 1 || published[0].Name != "g:a" || published[0].Version != "1.2.3" || published[0].Outcome != publish.OutcomePublished {
-		t.Fatalf("%s %q %+v %v", state, why, published, err)
 	}
 }
 

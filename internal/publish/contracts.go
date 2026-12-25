@@ -291,6 +291,19 @@ type ContractDocsSpec struct {
 	Tag map[string]string `json:"tag,omitempty"`
 }
 
+// ContractDocsID is the ID of the contract docs in a Summary, where a
+// package has the manifest's.
+const ContractDocsID = "cdocs"
+
+// Site is the docs site the bundle is published as.
+func (s ContractDocsSpec) Site() string { return "@contracts/" + s.Application }
+
+// Always says whether the bundle is published with every release: it holds
+// more than the golden masters, whose own release decides otherwise.
+func (s ContractDocsSpec) Always() bool {
+	return s.Entities != "" || s.Database != "" || s.Excluded != "" || len(s.Mirror) > 0
+}
+
 // ContractDocsPackage maps one golden-masters artifact to its ecosystem and
 // coordinate for contracts.json.
 type ContractDocsPackage struct {
@@ -909,7 +922,9 @@ func (r registry) publishContractDocs(spec *ContractDocsSpec, m Manifest, baseTg
 			return nil, fmt.Errorf("contract-docs: missing publish result for %s", dp.ArtifactID)
 		}
 		ver := p.Version
-		moved := p.Outcome == OutcomePublished
+		// One an earlier attempt of this release published is present now:
+		// the bundle that attempt may have left out names it (qits-5285).
+		moved := p.Outcome == OutcomePublished || p.Outcome == OutcomePresent
 		if p.Outcome == OutcomeUnchanged && p.Since != "" {
 			ver = p.Since
 		}
@@ -923,10 +938,10 @@ func (r registry) publishContractDocs(spec *ContractDocsSpec, m Manifest, baseTg
 			Published:  moved,
 		})
 	}
-	site := "@contracts/" + spec.Application
-	if !anyMoved && spec.Entities == "" && spec.Database == "" && spec.Excluded == "" && len(spec.Mirror) == 0 {
+	site := spec.Site()
+	if !anyMoved && !spec.Always() {
 		fmt.Fprintf(log, "qits-release: contract docs %s unchanged; not published\n", site)
-		return &Published{ID: "cdocs", Type: TypeDocs, Name: site, Version: m.Version, Outcome: OutcomeUnchanged}, nil
+		return &Published{ID: ContractDocsID, Type: TypeDocs, Name: site, Version: m.Version, Outcome: OutcomeUnchanged}, nil
 	}
 	entries, err := readTarGz(baseTgz)
 	if err != nil {
@@ -986,7 +1001,7 @@ func (r registry) publishContractDocs(spec *ContractDocsSpec, m Manifest, baseTg
 	if err != nil {
 		return nil, err
 	}
-	p := Published{ID: "cdocs", Type: TypeDocs, Name: site, Version: m.Version}
+	p := Published{ID: ContractDocsID, Type: TypeDocs, Name: site, Version: m.Version}
 	switch status {
 	case http.StatusCreated, http.StatusOK:
 		p.Outcome = OutcomePublished

@@ -991,6 +991,31 @@ The release then runs:
      githost does not. A store that does not answer exits 3.
    - it prints one summary line, which the service keeps with the step run.
 
+An exit code of 0 does not say what was published. When the publish step exited 0 and its log cannot
+be read (its runner is away, or restarted and withholds the log), the service reads the log again for
+10 minutes and then asks qits-artifacts for every artifact of the release (`internal/holdings`,
+qits-5285): each package, daemon, APK and docs site of the manifest at the release's version, the
+SBOMs of the packages, the contract docs, and each image.
+
+- All there: the step succeeds, with what is there as its summary, so the release announces it.
+- One missing: the step fails, and its detail and the request's `publishDetail` name every one.
+- An `if-changed` artifact that is not there may be unchanged. The step publishes in order and stops
+  at the first error, so when something it publishes later is there, it is unchanged. Else the step
+  runs again: it adopts what is there.
+- qits-artifacts does not answer: nothing is decided, the step keeps its lease, and every pass asks
+  again. 30 minutes after the step's exit it fails; it never passes without an answer.
+
+A publish phase that passed runs again only for missing artifacts: `rerun --phase PUBLISH`, or a
+`rerun-step` of one of its steps, while the release waits for its deployment or that failed
+(`IMAGE_MISSING`). The service asks the registry as above. Nothing missing, or a later version of the
+repository released since, is a 409; no answer is a 503. Else the release goes back to `PUBLISHING` at
+its tag and version, and every step runs again from the tag, on the request's volume or a new one: an
+image that is there is not built again, a package that is there is `present`. After it passed,
+qits-deployments is asked to deploy the version (`POST /deployments/api/events/software-released`),
+again on each pass until it took that: a second `SoftwareRelease` of a version starts nothing there.
+
+An image's own SBOM is not asked for: the step submits it where it can, and its failure fails nothing.
+
 Step output is not proof. The service reads a decision from a step's log only for a platform step
 (owner `platform`, checked with the name), and only from a line that starts with the nonce the
 service gave that run in `QITS_STEP_NONCE` (stored with the run, `release_step_run.nonce`): the
@@ -1307,7 +1332,11 @@ another request's build at a shared gate.
 A release image's build does not push. It exports the image as an OCI image layout onto the
 request's volume (`--output type=oci,tar=false` at `.qits-images/<owner ref>`, after clearing the
 layouts of the builds before it, as the request's images are pushed one after another) and prints
-the digest it built (`QITS_IMAGE_DIGEST=`) and the layout (`QITS_IMAGE_LAYOUT=`). The target's
+the digest it built (`QITS_IMAGE_DIGEST=`) and the layout (`QITS_IMAGE_LAYOUT=`). A build that
+exited 0 and whose log cannot be read, as while its runner reconnects, is not decided: its log is read
+again in later passes, for 15 minutes from its end, and then the image is `FAILED` with the reason.
+One whose log names no layout is `FAILED` too. Such a build was once `BUILT` with no digest, and
+its version was released without its image (qits-5285); that record is no reason to skip a later build. The target's
 preparer then pushes that layout with the image's push token, which it takes as a file
 (`secretFiles`): `skopeo copy --preserve-digests` from `release-tools` (ci-slot's skopeo), once
 for each name (`<name>:<version>`, then `:latest` for a `latest` image), so the layers are the
@@ -1318,7 +1347,12 @@ once every name answered the build's digest, which is stored with the push. So a
 0 and whose log cannot be read is `BUILT` with that stored digest: qits-system withholds the log
 of a command that took a secret once its target's runner restarted (`EXEC_LOG_WITHHELD`), and a
 runner upgrade during a large image's push did that to qwoeo-rr-30 and qprod-rr-40 (qits-4267).
-A push that exits 0 with a readable log that names no digest fails, and says so. A copy
+A push that exits 0 with a readable log that names no digest fails, and says so. Whatever a build or
+push says, its image is `BUILT` only once the registry answers that it holds `<name>:<version>`, one
+`HEAD` for each image, and for a preparer's push at the digest it pushed (qits-5285). The publish step
+waits for that, so nothing else of a version is published without its image. A registry that does not
+answer is asked again for 30 minutes, and then the image fails. A later run of the publish phase
+asks it too before it takes an image as built, and builds one that is gone again. A copy
 that fails is tried again (qits-5117), at most five times in all, 5, 10, 20 and 40 seconds apart,
 and no try begins once two thirds of the push's 30 minutes are gone; the log has each try's error
 and its number. Not tried again is what no later try can change: a refusal (401, 403, denied), a

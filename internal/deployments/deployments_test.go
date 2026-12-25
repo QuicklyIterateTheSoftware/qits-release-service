@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"qits.wohlben.eu/qits-release-service/internal/requests"
 )
 
 func TestForReleaseReadsDeploymentRequests(t *testing.T) {
@@ -165,5 +167,48 @@ func TestCheckHostClaimsFailsClosed(t *testing.T) {
 	}
 	if _, err := (*Client)(nil).CheckHostClaims(context.Background(), "qits-x", "", ""); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("a nil client: want ErrUnavailable, got %v", err)
+	}
+}
+
+func TestDeployAsksForTheReleasedVersion(t *testing.T) {
+	var got map[string]any
+	status := http.StatusAccepted
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/deployments/api/events/software-released" {
+			t.Errorf("%s %s", r.Method, r.URL.Path)
+		}
+		got = nil
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Error(err)
+		}
+		w.WriteHeader(status)
+		if status != http.StatusAccepted {
+			_, _ = w.Write([]byte("Invalid application name"))
+		}
+	}))
+	c := &Client{BaseURL: srv.URL, HTTP: srv.Client()}
+	d := requests.Redeployment{RepoID: "r1", ProjectID: "p1", RepoName: "qits-x-service", Application: "qits-x", Version: "2026.101.1",
+		Priority: "HIGH", RequestQualifiedID: "qits-x-service-rr-1", DeployHold: true}
+	if err := c.Deploy(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]any{"repoId": "r1", "projectId": "p1", "repoName": "qits-x-service", "application": "qits-x",
+		"version": "2026.101.1", "priority": "HIGH", "releaseRequestQualifiedId": "qits-x-service-rr-1", "deployHold": true} {
+		if got[k] != want {
+			t.Errorf("%s is %v, want %v", k, got[k], want)
+		}
+	}
+	status = http.StatusBadRequest
+	if err := c.Deploy(context.Background(), d); !errors.Is(err, requests.ErrDeployRefused) || !strings.Contains(err.Error(), "Invalid application name") {
+		t.Fatal(err)
+	}
+	for _, status = range []int{http.StatusForbidden, http.StatusServiceUnavailable} {
+		if err := c.Deploy(context.Background(), d); !errors.Is(err, ErrUnavailable) || errors.Is(err, requests.ErrDeployRefused) {
+			t.Fatal(status, err)
+		}
+	}
+	srv.Close()
+	if err := c.Deploy(context.Background(), d); !errors.Is(err, ErrUnavailable) {
+		t.Fatal(err)
 	}
 }

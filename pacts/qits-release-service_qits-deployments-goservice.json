@@ -954,6 +954,131 @@
       },
       "transport": "http",
       "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-deployments-goservice",
+            "operationId": "softwareReleased"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "requests.Service.ReleasePass"
+          }
+        }
+      },
+      "description": "requests.Service.ReleasePass: softwareReleased again",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a released version of a deployable repository",
+          "params": {
+            "application": "contract-app-00000001",
+            "projectId": "contract-project-00000001",
+            "repoId": "00000000-0000-4000-8000-000000000001",
+            "repoName": "contract-app-00000001",
+            "version": "2026.101.120000"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "application": "contract-app-00000001",
+            "deployHold": false,
+            "priority": "MEDIUM",
+            "projectId": "contract-project-00000001",
+            "releaseRequestQualifiedId": "contract-app-rr-1",
+            "repoId": "00000000-0000-4000-8000-000000000001",
+            "repoName": "contract-app-00000001",
+            "version": "2026.101.120000"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.application": {
+              "expression": "${application}",
+              "type": "ProviderState"
+            },
+            "$.projectId": {
+              "expression": "${projectId}",
+              "type": "ProviderState"
+            },
+            "$.repoId": {
+              "expression": "${repoId}",
+              "type": "ProviderState"
+            },
+            "$.repoName": {
+              "expression": "${repoName}",
+              "type": "ProviderState"
+            },
+            "$.version": {
+              "expression": "${version}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.application": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.projectId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.repoId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.repoName": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.version": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/deployments/api/events/software-released"
+      },
+      "response": {
+        "status": 202
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
     }
   ],
   "metadata": {

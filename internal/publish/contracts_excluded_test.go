@@ -297,3 +297,27 @@ func keysOfBytes(m map[string][]byte) []string {
 	}
 	return out
 }
+
+// qits-5285: an attempt stored the golden masters and ended before their
+// contract docs. The next one finds the golden masters present and still
+// publishes the docs, which name this release's version of them; golden
+// masters unchanged since an earlier release bring none.
+func TestContractDocsFollowGoldenMastersOfAnEarlierAttempt(t *testing.T) {
+	bundle, err := writeDeterministicTarGz([]entry{{name: "golden-masters/a.json", data: []byte("{}")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := &ContractDocsSpec{Application: "qits-demo", Packages: []ContractDocsPackage{{ArtifactID: "a1", Ecosystem: TypeGo, Coordinate: "x"}}}
+	for outcome, want := range map[string]string{OutcomePresent: OutcomePublished, OutcomePublished: OutcomePublished, OutcomeUnchanged: OutcomeUnchanged} {
+		puts := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			puts++
+			w.WriteHeader(http.StatusCreated)
+		}))
+		p, err := registry{base: srv.URL}.publishContractDocs(spec, Manifest{Version: version}, bundle, []Published{{ID: "a1", Outcome: outcome, Version: version}}, io.Discard)
+		srv.Close()
+		if err != nil || p.Outcome != want || (puts == 1) != (want == OutcomePublished) {
+			t.Errorf("golden masters %s: %+v %v, %d uploads, want %s", outcome, p, err, puts, want)
+		}
+	}
+}

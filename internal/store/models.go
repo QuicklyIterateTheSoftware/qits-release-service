@@ -278,6 +278,7 @@ type ReleaseRelease struct {
 	Application   *string
 	TaggingSha    *string
 	Failure       *string
+	Redeploy      bool
 }
 
 type ReleaseRequest struct {

@@ -22,7 +22,7 @@ func (f *fixture) restart() {
 	f.s = &checkout.Service{
 		DB: old.DB, Githost: old.Githost, System: f.sys, Events: old.Events, Credentials: old.Credentials,
 		Platform: old.Platform, Log: old.Log, Gates: old.Gates, ToolsImage: old.ToolsImage, Now: old.Now,
-		StartTimeout: old.StartTimeout, MaxAttempts: old.MaxAttempts, TargetNames: old.TargetNames,
+		StartTimeout: old.StartTimeout, MaxAttempts: old.MaxAttempts, TargetNames: old.TargetNames, Holdings: old.Holdings,
 	}
 	if f.tgt != nil {
 		f.s.UsePipeline(f.broken, f.execs)

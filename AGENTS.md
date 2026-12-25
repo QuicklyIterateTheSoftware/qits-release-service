@@ -56,6 +56,8 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
   (`lasting` in the script; qits-5117); skopeo's own `--retry-times` stays off.
   The push exits 0 only once it pushed the build's digest, which is stored with it, so a push
   log qits-system withholds after a runner restart never fails a pushed image (qits-4267).
+  An image is BUILT, and a publish step with an unread log passes, only on what qits-artifacts
+  answers it holds (`internal/checkout/holdings.go`, qits-5285), never on an exit code alone.
   The `CREDENTIAL_IN_CONTAINER` guard has no exception for image builds. The node's shared builder
   takes a build only when the command exits 75 (the container has no builder of its own) or a
   value cannot be passed safely; keep it that way.

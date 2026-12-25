@@ -317,8 +317,9 @@ func deploymentGate(rel store.ReleaseRelease) QualityGateView {
 func (s *Service) deployPhase(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, askDeploy bool) PhaseView {
 	fallback := deployPhaseFromRelease(rel)
 	// A skipped release names no deployment, so qits-deployments has nothing
-	// to add: the verdict stored here is the answer.
-	if !askDeploy || s.Deployments == nil || strings.TrimSpace(rel.Tag) == "" || text(rel.DeployState) == PhaseSkipped {
+	// to add: the verdict stored here is the answer. Of a release that
+	// publishes again it knows only the deployment that is over.
+	if !askDeploy || rel.Redeploy || s.Deployments == nil || strings.TrimSpace(rel.Tag) == "" || text(rel.DeployState) == PhaseSkipped {
 		return fallback
 	}
 	reqs, err := s.Deployments.ForRelease(ctx, r.RepoID, rel.Tag)

@@ -273,8 +273,8 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 // deploymentsPact is this service's calls to qits-deployments: the
 // consistency step's host check of a fold's deployments.yml (qits-4001),
 // refused and passed, whose body is the one this service sends (the
-// repository and the file's text, both the provider state's); and a
-// released version's deployment requests (qits-4217).
+// repository and the file's text, both the provider state's); a released
+// version's deployment requests (qits-4217); and its deployment again.
 func deploymentsPact(t *testing.T) contracts.ConsumerPact {
 	gm := contracts.MustReadGoldenMasters(t, deploymentsgoldenmasters.FS, "qits-deployments-goservice")
 	const client = "internal/deployments.Client.post"
@@ -307,7 +307,33 @@ func deploymentsPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			}}
 	}
+	// A release that published its missing artifacts again is deployed again
+	// (qits-5285).
+	deploy := func() contracts.GoldenRow {
+		const state = "a released version of a deployable repository"
+		op, err := gm.Operation(state, "softwareReleased")
+		if err != nil {
+			t.Fatal(err)
+		}
+		of := func(key string) any {
+			return matchers.FromProviderState(op.Expression("{"+key+"}"), op.Params[key])
+		}
+		body, err := json.Marshal(map[string]any{"repoId": of("repoId"), "projectId": of("projectId"), "repoName": of("repoName"),
+			"application": of("application"), "version": of("version"), "priority": requests.DefaultPriority, "deployHold": false,
+			"releaseRequestQualifiedId": "contract-app-rr-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return contracts.GoldenRow{Trigger: contracts.OnSchedule("requests.Service.ReleasePass"), State: state, OperationID: "softwareReleased",
+			Variant: "again", Client: client, Body: body, BodyType: "application/json",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				return (&deployments.Client{BaseURL: base, HTTP: http.DefaultClient}).Deploy(ctx, requests.Redeployment{
+					RepoID: op.Params["repoId"], ProjectID: op.Params["projectId"], RepoName: op.Params["repoName"], Application: op.Params["application"],
+					Version: op.Params["version"], Priority: requests.DefaultPriority, RequestQualifiedID: "contract-app-rr-1"})
+			}}
+	}
 	return gm.Pact(t, "qits-release-service", nil,
+		deploy(),
 		row("a host another application claims", "refused", "qits", 1),
 		row("a host another application claims", "refused without the project", "", 1),
 		row("a host no application claims", "passed", "qits", 0),
@@ -325,6 +351,7 @@ func artifactsPact(t *testing.T) contracts.ConsumerPact {
 	rows = append(rows, deployedPactsRows()...)
 	rows = append(rows, changelogsRows()...)
 	rows = append(rows, imagePinsRows()...)
+	rows = append(rows, holdingsRows()...)
 	return gm.Pact(t, "qits-release-service", nil, rows...)
 }
 

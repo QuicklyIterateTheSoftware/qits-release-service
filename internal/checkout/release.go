@@ -332,9 +332,7 @@ func (s *Service) imageSteps(ctx context.Context, r store.ReleaseRequest, sha st
 
 // publishOutcomeWith reads how the steps of the release worktree's move
 // stand, for the release manifest m: a publish artifacts summary is
-// required when m declares an artifact. A publish step that
-// exited 0 with its log unread (qits-3937) passes without one, with what
-// m says it published.
+// required when m declares an artifact.
 func (s *Service) publishOutcomeWith(ctx context.Context, w store.ReleaseWorktree, m publish.Manifest) (requests.PublishOutcome, error) {
 	return s.stepsOutcome(ctx, w, m, false)
 }
@@ -374,7 +372,8 @@ func (s *Service) stepsOutcome(ctx context.Context, w store.ReleaseWorktree, m p
 		switch run.State {
 		case apigen.ReleaseStepStateFailed.String(), apigen.ReleaseStepStateSuperseded.String():
 			excerpt := lastLines(text(run.LogTail), 10)
-			if excerpt == "" {
+			if excerpt == "" || strings.HasPrefix(text(run.LogTail), UnreadLogPrefix) {
+				// Its log says nothing of why: the detail does.
 				excerpt = text(run.Detail)
 			}
 			return requests.PublishOutcome{State: requests.PhaseFailed, Detail: clip(what + " failed: " + excerpt)}, nil
@@ -400,12 +399,8 @@ func (s *Service) stepsOutcome(ctx context.Context, w store.ReleaseWorktree, m p
 			return requests.PublishOutcome{State: requests.PhasePassed, Detail: "The release worktree is ready."}, nil
 		}
 		if unread != "" {
-			published, unknown := publishedOf(m)
-			why := "Published: the publish step exited 0, but its log could not be read, so no summary says how each artifact stands."
-			if len(unknown) > 0 {
-				why += " Not announced, as whether they were published is unknown (if-changed): " + strings.Join(unknown, ", ") + "."
-			}
-			return requests.PublishOutcome{State: requests.PhasePassed, Detail: clip(why), Published: published}, nil
+			// Settled by a service from before qits-5285, on its exit code.
+			return requests.PublishOutcome{State: requests.PhaseFailed, Detail: clip("The publish step exited 0 and its log could not be read, and nothing says what it published; run the publish phase again. " + unread)}, nil
 		}
 		return requests.PublishOutcome{State: requests.PhaseFailed, Detail: "The publish step printed no summary of what it published."}, nil
 	}
@@ -418,28 +413,6 @@ func (s *Service) stepsOutcome(ctx context.Context, w store.ReleaseWorktree, m p
 		parts = append(parts, part)
 	}
 	return requests.PublishOutcome{State: requests.PhasePassed, Detail: clip("Published. " + strings.Join(parts, "; ")), Published: summary.Artifacts}, nil
-}
-
-// publishedOf is what the publish step of a release with manifest m
-// published when it exited 0 and printed no summary that could be read:
-// every artifact published always. An if-changed artifact may have been
-// left unchanged, so it is unknown and named instead.
-func publishedOf(m publish.Manifest) (published []publish.Published, unknown []string) {
-	for _, a := range m.Artifacts {
-		if a.IfChanged {
-			unknown = append(unknown, strings.TrimSpace(a.Type+" "+a.Name))
-			continue
-		}
-		version := m.Version
-		if a.Type == publish.TypeGo {
-			version = m.GoVersion
-		}
-		published = append(published, publish.Published{ID: a.ID, Type: a.Type, Name: a.Name, Version: version, Outcome: publish.OutcomePublished})
-	}
-	if m.ContractDocs != nil {
-		unknown = append(unknown, "contract docs")
-	}
-	return published, unknown
 }
 
 // dockerfileDirOf reports the directory holding the release's Dockerfile in
@@ -836,6 +809,25 @@ func (s *Service) Republish(ctx context.Context, requestID, version string) erro
 		return err
 	}
 	return s.leave(ctx, w, "its publish phase runs again")
+}
+
+// PublishAgain is Republish for a release whose publish passed and whose
+// artifacts qits-artifacts does not hold (requests.ArtifactPublisher): its
+// next move is one a publish was asked for, so its publish step runs too
+// (published). What it built is made from the tag again.
+func (s *Service) PublishAgain(ctx context.Context, requestID, version string) error {
+	w, err := s.queries().GetWorktreeByName(ctx, store.GetWorktreeByNameParams{RequestID: requestID, Kind: apigen.ReleaseWorktreeKindRelease.String(), Name: version})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	next := w.Generation + 1
+	if err := s.queries().SetWorktreeAsked(ctx, store.SetWorktreeAskedParams{ID: w.ID, AskedGeneration: &next}); err != nil {
+		return err
+	}
+	return s.leave(ctx, w, "its artifacts are published again")
 }
 
 // earlierPublishes is what the earlier runs of this release's publish

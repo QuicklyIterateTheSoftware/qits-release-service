@@ -343,7 +343,7 @@ func checkedOf(out string, m Manifest) ([]Checked, error) {
 	}
 	if m.ContractDocs != nil {
 		cd := checked[len(m.Artifacts)]
-		if cd.ID != "cdocs" || cd.Files[contractDocsStagedFile] == "" || !strings.HasPrefix(cd.ContentHash, "sha256:") {
+		if cd.ID != ContractDocsID || cd.Files[contractDocsStagedFile] == "" || !strings.HasPrefix(cd.ContentHash, "sha256:") {
 			return nil, errors.New("the check's summary does not answer contract-docs")
 		}
 	}

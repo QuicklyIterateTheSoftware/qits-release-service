@@ -146,3 +146,19 @@ where r.repo_id = any(@repo_ids::text[])
   and rr.tagged_at is not null
   and rr.stage not in ('FINALIZED', 'FAILED', 'SUPERSEDED')
 order by r.created_at, r.number;
+
+-- name: SetReleaseRedeploy :exec
+-- Whether qits-deployments is still to be asked for the release's deployment
+-- again (qits-5285), when, and what to say meanwhile. A verdict that came in
+-- since is left as it is.
+update release_release set redeploy = $2, updated_at = $3,
+    deploy_detail = case when deploy_state in ('PASSED', 'FAILED', 'SKIPPED') then deploy_detail else $4 end,
+    due_at = case when deploy_state in ('PASSED', 'FAILED', 'SKIPPED') and not $2 then due_at else $5 end
+where id = $1;
+
+-- name: GetLaterRelease :one
+-- The newest release of another request of the repository tagged after @tagged_at.
+select r.qualified_id, rr.version from release_release rr join release_request r on r.id = rr.request_id
+where r.repo_id = @repo_id and rr.request_id <> @request_id and rr.tagged_at > @tagged_at
+order by rr.tagged_at desc, rr.id desc
+limit 1;
