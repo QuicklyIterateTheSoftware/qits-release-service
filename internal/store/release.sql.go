@@ -91,6 +91,25 @@ func (q *Queries) GetLatestRelease(ctx context.Context, requestID string) (Relea
 	return i, err
 }
 
+const getNewestDeployRerun = `-- name: GetNewestDeployRerun :one
+select phase, at from release_rerun where request_id = $1 and phase in ('DEPLOY', 'PUBLISH')
+order by at desc limit 1
+`
+
+type GetNewestDeployRerunRow struct {
+	Phase string
+	At    time.Time
+}
+
+// The newest rerun of a request that has its version deployed again: DEPLOY,
+// or PUBLISH (qits-5295).
+func (q *Queries) GetNewestDeployRerun(ctx context.Context, requestID string) (GetNewestDeployRerunRow, error) {
+	row := q.db.QueryRow(ctx, getNewestDeployRerun, requestID)
+	var i GetNewestDeployRerunRow
+	err := row.Scan(&i.Phase, &i.At)
+	return i, err
+}
+
 const getPreviousPublishedVersion = `-- name: GetPreviousPublishedVersion :one
 select rr.version from release_release rr join release_request r on r.id = rr.request_id
 where r.repo_id = $1 and rr.publish_state = 'PASSED' and rr.version <> $2
@@ -674,7 +693,7 @@ func (q *Queries) ListUnfinalizedReleasedTags(ctx context.Context, repoIds []str
 }
 
 const rearmReleaseDeploy = `-- name: RearmReleaseDeploy :execrows
-update release_release set deploy_state = 'PENDING', deploy_detail = $2, updated_at = $3
+update release_release set deploy_state = 'PENDING', deploy_detail = $2, redeploy = true, due_at = null, updated_at = $3
 where id = $1 and stage = 'DEPLOYING' and deploy_state = 'FAILED'
 `
 
@@ -684,7 +703,8 @@ type RearmReleaseDeployParams struct {
 	UpdatedAt    time.Time
 }
 
-// The DEPLOY rerun: a failed deployment waits for a new verdict.
+// The DEPLOY rerun: a failed deployment waits for a new verdict, and
+// qits-deployments is to be asked for the deployment (redeploy, qits-5295).
 func (q *Queries) RearmReleaseDeploy(ctx context.Context, arg RearmReleaseDeployParams) (int64, error) {
 	result, err := q.db.Exec(ctx, rearmReleaseDeploy, arg.ID, arg.DeployDetail, arg.UpdatedAt)
 	if err != nil {
@@ -829,8 +849,10 @@ func (q *Queries) SetReleaseApplication(ctx context.Context, arg SetReleaseAppli
 }
 
 const setReleaseDeploy = `-- name: SetReleaseDeploy :execrows
-update release_release set deploy_state = $3, deploy_detail = $4, due_at = null, updated_at = $5
-where id = $1 and stage = 'DEPLOYING' and deploy_state in ('PENDING', 'FAILED') and tag = $2 and application = $6
+update release_release rr set deploy_state = $3, deploy_detail = $4, redeploy = false, due_at = null, updated_at = $5
+where rr.id = $1 and rr.stage = 'DEPLOYING' and rr.deploy_state in ('PENDING', 'FAILED') and rr.tag = $2 and rr.application = $6
+  and not ($3 = 'FAILED' and exists (select 1 from release_rerun x where x.request_id = rr.request_id
+    and x.phase in ('DEPLOY', 'PUBLISH') and x.at > $7::timestamptz))
 `
 
 type SetReleaseDeployParams struct {
@@ -840,13 +862,17 @@ type SetReleaseDeployParams struct {
 	DeployDetail *string
 	UpdatedAt    time.Time
 	Application  *string
+	FinishedAt   *time.Time
 }
 
 // A deployment verdict counts for the release waiting for exactly this
 // application at exactly this version, until one settled it: it went live
 // (PASSED; Java ReleaseFinalization.java:378-393 and 474-481) or is not
 // deployed on purpose (SKIPPED). Either clears an earlier failure, and
-// nothing counts after it.
+// nothing counts after it. With a verdict nothing is left to ask
+// qits-deployments for (redeploy). A failure of a deployment that ended before
+// the newest rerun is not the answer to that rerun and changes nothing
+// (qits-5295).
 func (q *Queries) SetReleaseDeploy(ctx context.Context, arg SetReleaseDeployParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setReleaseDeploy,
 		arg.ID,
@@ -855,6 +881,7 @@ func (q *Queries) SetReleaseDeploy(ctx context.Context, arg SetReleaseDeployPara
 		arg.DeployDetail,
 		arg.UpdatedAt,
 		arg.Application,
+		arg.FinishedAt,
 	)
 	if err != nil {
 		return 0, err
@@ -863,9 +890,10 @@ func (q *Queries) SetReleaseDeploy(ctx context.Context, arg SetReleaseDeployPara
 }
 
 const setReleaseRedeploy = `-- name: SetReleaseRedeploy :exec
-update release_release set redeploy = $2, updated_at = $3,
+update release_release set updated_at = $3,
+    redeploy = case when deploy_state in ('PASSED', 'FAILED', 'SKIPPED') then false else $2 end,
     deploy_detail = case when deploy_state in ('PASSED', 'FAILED', 'SKIPPED') then deploy_detail else $4 end,
-    due_at = case when deploy_state in ('PASSED', 'FAILED', 'SKIPPED') and not $2 then due_at else $5 end
+    due_at = case when deploy_state in ('PASSED', 'FAILED', 'SKIPPED') then due_at else $5 end
 where id = $1
 `
 
@@ -879,7 +907,7 @@ type SetReleaseRedeployParams struct {
 
 // Whether qits-deployments is still to be asked for the release's deployment
 // again (qits-5285), when, and what to say meanwhile. A verdict that came in
-// since is left as it is.
+// since is left as it is, and nothing is asked for after it.
 func (q *Queries) SetReleaseRedeploy(ctx context.Context, arg SetReleaseRedeployParams) error {
 	_, err := q.db.Exec(ctx, setReleaseRedeploy,
 		arg.ID,

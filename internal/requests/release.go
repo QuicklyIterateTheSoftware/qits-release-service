@@ -829,6 +829,9 @@ func (s *Service) liveRedDeployments(ctx context.Context, repoID, exceptID strin
 			continue
 		}
 		newest := reqs[0]
+		if overBefore(newest, s.rerunAt(ctx, other.ID)) {
+			continue
+		}
 		var why string
 		switch {
 		case newest.DeclinedAt != nil:

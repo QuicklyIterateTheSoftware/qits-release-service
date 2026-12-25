@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"gopkg.in/yaml.v3"
@@ -34,6 +35,7 @@ type deploymentEvent struct {
 	Status          string `json:"status"`
 	Detail          string `json:"detail"`
 	Variant         string `json:"variant"`
+	FinishedAt      string `json:"finishedAt"`
 }
 
 // DeploymentsListener hears the deployment verdicts. A verdict counts for
@@ -43,7 +45,8 @@ type deploymentEvent struct {
 // recorded while nothing went live, and a live verdict after a failure
 // clears it (qits-1690) and the next release pass merges. A skip counts as a
 // live verdict does: nothing more will come. After either nothing counts;
-// one for another version or with no version changes nothing. It is recorded
+// one for another version or with no version changes nothing, nor does the
+// failure of a deployment that ended before the newest rerun (qits-5295). It is recorded
 // through the service's own pool. A variant's verdict is not read: the main
 // deployment decides (Java also waits for every declared variant; not ported).
 //
@@ -84,7 +87,11 @@ func (s *Service) DeploymentsListener() eventstream.Listener {
 				}
 				state, detail = PhaseSkipped, clip("Not deployed: "+first)
 			}
-			return s.DeploymentVerdict(ctx, s.queries(), e.ApplicationName, e.Version, state, detail)
+			var ended *time.Time
+			if at, err := time.Parse(time.RFC3339Nano, e.FinishedAt); err == nil {
+				ended = &at
+			}
+			return s.verdict(ctx, s.queries(), e.ApplicationName, e.Version, state, detail, ended)
 		},
 	}
 }
@@ -93,6 +100,12 @@ func (s *Service) DeploymentsListener() eventstream.Listener {
 // for that application at that version that is not settled, and asks
 // for a release pass.
 func (s *Service) DeploymentVerdict(ctx context.Context, q *store.Queries, application, version, state, detail string) error {
+	return s.verdict(ctx, q, application, version, state, detail, nil)
+}
+
+// verdict is DeploymentVerdict of a deployment that ended at ended, nil when
+// that is not known.
+func (s *Service) verdict(ctx context.Context, q *store.Queries, application, version, state, detail string, ended *time.Time) error {
 	rows, err := q.ListReleasesDeploying(ctx, store.ListReleasesDeployingParams{Tag: version, Application: &application})
 	if err != nil {
 		return err
@@ -100,7 +113,7 @@ func (s *Service) DeploymentVerdict(ctx context.Context, q *store.Queries, appli
 	counted := 0
 	for _, rel := range rows {
 		n, err := q.SetReleaseDeploy(ctx, store.SetReleaseDeployParams{ID: rel.ID, Tag: version, Application: &application,
-			DeployState: &state, DeployDetail: &detail, UpdatedAt: now()})
+			DeployState: &state, DeployDetail: &detail, UpdatedAt: now(), FinishedAt: ended})
 		if err != nil {
 			return err
 		}
@@ -166,24 +179,101 @@ type Deployer interface {
 // ErrDeployRefused is a deployment qits-deployments refused for good.
 var ErrDeployRefused = errors.New("qits-deployments refused the deployment")
 
+// overBefore says whether d is a deployment that failed, or was declined,
+// before the rerun at rerun: it says nothing of the deployment the rerun waits
+// for (qits-5295). A zero rerun is none.
+func overBefore(d DeploymentRequestView, rerun time.Time) bool {
+	switch {
+	case d.DeclinedAt != nil:
+		return parsed(sent(d.DeclinedAt)).Before(rerun)
+	case d.DeploymentStatus != nil && failedDeploymentStatus(*d.DeploymentStatus):
+		return parsed(sent(d.CreatedAt)).Before(rerun)
+	}
+	return false
+}
+
+// rerunAt is when a person or an agent last asked to publish or to deploy the
+// request's version again; zero when nobody did, or when it cannot be read.
+func (s *Service) rerunAt(ctx context.Context, requestID string) time.Time {
+	rerun, err := s.queries().GetNewestDeployRerun(ctx, requestID)
+	if err != nil {
+		return time.Time{}
+	}
+	return rerun.At
+}
+
+// standing is the deployment of rel that a new ask would only repeat
+// (qits-5295): one under way or held for a manual start, one that is live, or
+// one this rerun already led to, whose answer was lost. nil when there is
+// none, so that qits-deployments is to be asked.
+func (s *Service) standing(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (*DeploymentRequestView, error) {
+	if s.Deployments == nil {
+		return nil, nil
+	}
+	rows, err := s.Deployments.ForRelease(ctx, r.RepoID, rel.Tag)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	newest := rows[0]
+	if newest.DeploymentStatus == nil && newest.DeclinedAt == nil {
+		return &newest, nil
+	}
+	switch text(newest.DeploymentStatus) {
+	case "QUEUED", "STARTING", "ACTIVE":
+		return &newest, nil
+	}
+	rerun, err := s.queries().GetNewestDeployRerun(ctx, r.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	// One that ended while the release still published its artifacts again
+	// is not the deployment of what it published.
+	if at := parsed(sent(newest.CreatedAt)); rerun.Phase == "DEPLOY" && !at.IsZero() && !at.Before(rerun.At) {
+		return &newest, nil
+	}
+	return nil, nil
+}
+
 // deployAgain asks qits-deployments for the deployment of a release that
-// published its missing artifacts again (qits-5285). The SoftwareRelease
-// events alone start none: qits-deployments acts on a version's first only.
-// It is asked with the release in DEPLOYING, so no verdict comes too early,
-// and again on a later pass until it took the ask. An answer lost on the way
-// deploys the same version twice, which changes nothing.
+// published its missing artifacts again (qits-5285), or whose DEPLOY phase
+// runs again (qits-5295). The SoftwareRelease events alone start none:
+// qits-deployments acts on a version's first only. It is asked with the
+// release in DEPLOYING, so no verdict comes too early, and again on a later
+// pass until it took the ask. A deployment that stands already is waited for
+// instead, and a live one is the verdict: the door starts another deployment
+// for every ask. So an answer lost on the way deploys twice only when the
+// first ask is not on record by the next pass.
 func (s *Service) deployAgain(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) error {
 	app := text(rel.Application)
+	set := store.SetReleaseRedeployParams{ID: rel.ID, UpdatedAt: now()}
+	stands, err := s.standing(ctx, r, rel)
+	switch {
+	case err != nil:
+		set.Redeploy, set.DueAt = true, ptr(set.UpdatedAt.Add(releaseRetry))
+		set.DeployDetail = ptr(clip("Is to be deployed again; qits-deployments did not say whether " + app + " " + rel.Tag + " is being deployed already, and is asked again: " + err.Error()))
+		return s.queries().SetReleaseRedeploy(ctx, set)
+	case stands != nil && text(stands.DeploymentStatus) == "ACTIVE":
+		return s.DeploymentVerdict(ctx, s.queries(), app, rel.Tag, PhasePassed, "Deployed: "+app+" "+rel.Tag+" is active.")
+	case stands != nil:
+		how := "which is under way already."
+		if stands.DeploymentStatus == nil {
+			how = "which is held for a manual start in qits-deployments."
+		}
+		set.DeployDetail = ptr("Waits for the deployment of " + app + " " + rel.Tag + ", " + how)
+		return s.queries().SetReleaseRedeploy(ctx, set)
+	}
 	d := Redeployment{RepoID: r.RepoID, ProjectID: r.ProjectID, RepoName: text(r.RepoName), Application: app,
 		Version: rel.Tag, RequestQualifiedID: r.QualifiedID, DeployHold: r.DeployHold}
-	var err error
 	if d.Priority, err = s.priorityOf(ctx, r.ID); err != nil {
 		d.Priority = DefaultPriority
 	}
 	if err = errors.New("this service has no qits-deployments client"); s.Deployer != nil {
 		err = s.Deployer.Deploy(ctx, d)
 	}
-	set := store.SetReleaseRedeployParams{ID: rel.ID, UpdatedAt: now()}
+	set.UpdatedAt = now()
 	switch {
 	case errors.Is(err, ErrDeployRefused):
 		why := clip("It could not be deployed again: " + err.Error())
@@ -194,9 +284,12 @@ func (s *Service) deployAgain(ctx context.Context, r store.ReleaseRequest, rel s
 		return s.DeploymentVerdict(ctx, s.queries(), app, rel.Tag, PhaseFailed, why)
 	case err != nil:
 		set.Redeploy, set.DueAt = true, ptr(set.UpdatedAt.Add(releaseRetry))
-		set.DeployDetail = ptr(clip("Its artifacts are published again; qits-deployments did not take the deployment and is asked again: " + err.Error()))
+		set.DeployDetail = ptr(clip("Is to be deployed again; qits-deployments did not take the deployment of " + app + " " + rel.Tag + " and is asked again: " + err.Error()))
 	default:
 		set.DeployDetail = ptr("Waits for the deployment of " + app + " " + rel.Tag + ", asked for again.")
+		if r.DeployHold {
+			set.DeployDetail = ptr("Waits for the deployment of " + app + " " + rel.Tag + ", asked for again and held for a manual start unless an earlier one of this version was approved.")
+		}
 	}
 	return s.queries().SetReleaseRedeploy(ctx, set)
 }

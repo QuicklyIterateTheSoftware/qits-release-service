@@ -1014,6 +1014,14 @@ image that is there is not built again, a package that is there is `present`. Af
 qits-deployments is asked to deploy the version (`POST /deployments/api/events/software-released`),
 again on each pass until it took that: a second `SoftwareRelease` of a version starts nothing there.
 
+`rerun --phase DEPLOY` of a release whose deployment failed uses the same path without the publish
+phase (qits-5295): the release waits in `DEPLOYING` for a new verdict, and the next pass asks. Every
+ask starts a deployment, so the pass first reads the deployments of the version: one that is queued,
+under way or held for a manual start is waited for, a live one is the verdict, and only else it asks.
+A failure that ended before the rerun does not count for it. A later version of the repository is a
+409, and so is an image the failed deployment missed (`IMAGE_MISSING`) that is still not in the
+registry: rerun `PUBLISH` then.
+
 An image's own SBOM is not asked for: the step submits it where it can, and its failure fails nothing.
 
 Step output is not proof. The service reads a decision from a step's log only for a platform step
