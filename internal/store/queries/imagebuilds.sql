@@ -45,3 +45,35 @@ delete from release_image_build where request_id = $1 and state = 'BUILDING' ret
 -- The image build whose lease or command is lease_id now (qits-5234): a
 -- reader's log cursor names it, and only a request's own is read.
 select * from release_image_build where lease_id = @lease_id::text order by updated_at desc limit 1;
+
+-- name: KeepImageBuildLog :exec
+-- Keeps the log of an image build's command (qits-5234). A command that ran
+-- again under its id replaces what was kept of it; with was_read false text
+-- only says why nothing was read, and replaces nothing.
+insert into release_image_build_log (request_id, version, generation, name, command, shared, text, stored_at)
+values (@request_id, @version, @generation, @name, @command, @shared, @text, clock_timestamp())
+on conflict (command, shared) do update
+set text = excluded.text, stored_at = excluded.stored_at
+where @was_read::boolean;
+
+-- name: ListImageBuildLogs :many
+-- The kept logs of the image builds the steps of a worktree's move waited
+-- for, in the order the commands ended.
+select l.name, l.version, l.command, l.text from release_image_build_log l
+join release_worktree w on w.request_id = l.request_id and w.name = l.version
+where w.id = @worktree_id and l.generation = @generation
+order by l.id;
+
+-- name: PruneImageBuildLogs :execrows
+-- Deletes at most batch logs stored before the instant before, or past
+-- max_bytes in all, counted from the newest. octet_length reads no text.
+with logs as (
+    select id, stored_at, sum(octet_length(text)) over (order by stored_at desc, id desc) as total
+    from release_image_build_log
+)
+delete from release_image_build_log where id in (
+    select logs.id from logs
+    where logs.stored_at < @before::timestamptz or logs.total > @max_bytes::bigint
+    order by logs.id
+    limit @batch::int
+);

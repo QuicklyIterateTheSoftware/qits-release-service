@@ -1378,11 +1378,29 @@ the command that runs now (a check, the build, its push, the SBOM export), each 
 `--- build of the image <name> <version>, command <id> ---`. A reader that follows it is taken from
 one command to the next, each read to its end first, and at last to the step's own log. Reading
 changes nothing. Output that qits-system withholds, no longer has or cannot give now is a line or an
-empty page. The shared builder's lines carry their time in brackets. Nothing of it is stored: once
-the step runs, its log is its own, and a build that ended is read only by who followed it, while its
-container lives. A failed build's detail holds the last 10 lines of its whole log. That read is
+empty page. The shared builder's lines carry their time in brackets. A failed build's detail holds the last 10 lines of its whole log. That read is
 bounded: the end is found by seeking, 64 KiB of it are read, and after 30 seconds it is given up and
 the detail says so.
+
+**The kept log of an image build** (qits-5234). When a command has ended, its log is stored in
+`release_image_build_log`, one row per command, before its lease, command or container is ended:
+after success and failure, before a build runs again for its memory or on the shared builder, and as
+far as it got when a rerun of the publish phase or the end of the request's container stops it. An
+image an earlier move of the worktree built is not built again: its logs are at that move's step.
+Once `publish artifacts` has ended, or was skipped as its image failed, its log read from the start
+answers the kept logs first, in the order the commands ended and with the lines that name them, then
+the step's own. While the step runs, a read from the start answers its own log alone. The logs are
+only for people to read: every decision reads the step's own log.
+
+- **Redacted before it is stored**, and what qits-system withholds stays withheld.
+- **At most about 1 MiB per log.** A longer one keeps its first 256 KiB, its last 768 KiB and up to
+  64 KiB of the error lines between them; a line says how many lines or bytes are missing there.
+- **Deleted after 14 days**, and the oldest before that once all logs together exceed 512 MiB of
+  text. The checkout pass deletes at most 200 at a time, every 10 minutes and in the next pass while
+  more are owed.
+- **It never fails a release.** A read is given up after 10 seconds (3 where a running build is
+  stopped) and a write after 3. A log not read is a line in its place; a log not
+  stored is a warning of the service.
 
 **Slow or hung?** (qits-5234) Each line BuildKit prints for a build in the request's own container
 has its time in UTC in brackets, `[2026-12-25T00:13:21Z] #6 DONE 3.0s`, and each full minute without

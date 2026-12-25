@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -74,7 +75,9 @@ func waitsForImages(run store.ReleaseStepRun) bool {
 // cursor after. answered is false when there is none to answer: the read
 // goes on with the step's own log. The first page of a command starts with a
 // line that names it. A command that ended is read to its end before the
-// next one starts, so a change from one to the next skips nothing.
+// next one starts, so a change from one to the next skips nothing. err is
+// errRestKept when run has ended and the rest of a command is not to be read
+// where it ran: only the kept logs have it.
 func (s *Service) imageLog(ctx context.Context, run store.ReleaseStepRun, after string) (page LogPage, answered bool, err error) {
 	at, reading := imageCursorOf(after)
 	readable := false
@@ -121,6 +124,8 @@ func (s *Service) imageLog(ctx context.Context, run store.ReleaseStepRun, after 
 		}
 	}
 	switch {
+	case lost != "" && !slices.Contains(liveStates, run.State):
+		return page, false, errRestKept
 	case now != nil && !current:
 		text, more, next, err := s.imageLogStart(ctx, *now)
 		if unread && err != nil {
@@ -134,6 +139,8 @@ func (s *Service) imageLog(ctx context.Context, run store.ReleaseStepRun, after 
 	// Nothing new, between two builds, or before the step starts.
 	return answer("", false, at)
 }
+
+var errRestKept = errors.New("the rest of an image build's log is only in the kept logs")
 
 // ownsImageCommand says whether command is one of the request's image builds
 // and may be read. One of another request is no cursor of this log
@@ -190,16 +197,21 @@ const (
 // imageLogLine is a line of this service between two commands' output.
 func imageLogLine(what string) string { return "--- " + what + " ---\n" }
 
+// imageLogHeading is the line that names an image build's command.
+func imageLogHeading(name, version, command string) string {
+	what := "build of the image "
+	if imagePushRefRule.MatchString(command) {
+		what = "push of the image "
+	}
+	return imageLogLine(what + name + " " + version + ", command " + command)
+}
+
 // imageLogStart is the first page of b's command: the line that names it and
 // what it wrote so far. err says that its log could not be read; the page
 // says so too.
 func (s *Service) imageLogStart(ctx context.Context, b store.ReleaseImageBuild) (text string, more bool, next imageCursor, err error) {
 	next = imageCursor{command: *b.LeaseID, offset: ""}
-	what := "build of the image "
-	if imagePushRefRule.MatchString(next.command) {
-		what = "push of the image "
-	}
-	text = imageLogLine(what + b.Name + " " + b.Version + ", command " + next.command)
+	text = imageLogHeading(b.Name, b.Version, next.command)
 	p, err := s.imagePage(ctx, next)
 	switch {
 	case system.LogWithheld(err):

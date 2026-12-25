@@ -7,6 +7,7 @@ package store
 
 import (
 	"context"
+	"time"
 )
 
 const deleteBuildingImageBuilds = `-- name: DeleteBuildingImageBuilds :many
@@ -140,6 +141,42 @@ func (q *Queries) GetImageBuildByLease(ctx context.Context, leaseID string) (Rel
 	return i, err
 }
 
+const keepImageBuildLog = `-- name: KeepImageBuildLog :exec
+insert into release_image_build_log (request_id, version, generation, name, command, shared, text, stored_at)
+values ($1, $2, $3, $4, $5, $6, $7, clock_timestamp())
+on conflict (command, shared) do update
+set text = excluded.text, stored_at = excluded.stored_at
+where $8::boolean
+`
+
+type KeepImageBuildLogParams struct {
+	RequestID  string
+	Version    string
+	Generation int64
+	Name       string
+	Command    string
+	Shared     bool
+	Text       string
+	WasRead    bool
+}
+
+// Keeps the log of an image build's command (qits-5234). A command that ran
+// again under its id replaces what was kept of it; with was_read false text
+// only says why nothing was read, and replaces nothing.
+func (q *Queries) KeepImageBuildLog(ctx context.Context, arg KeepImageBuildLogParams) error {
+	_, err := q.db.Exec(ctx, keepImageBuildLog,
+		arg.RequestID,
+		arg.Version,
+		arg.Generation,
+		arg.Name,
+		arg.Command,
+		arg.Shared,
+		arg.Text,
+		arg.WasRead,
+	)
+	return err
+}
+
 const listBuildingImageBuilds = `-- name: ListBuildingImageBuilds :many
 select owner_ref, request_id, version, generation, name, lease_id, credential_id, state, detail, digest, created_at, updated_at from release_image_build where request_id = $1 and state = 'BUILDING' order by owner_ref
 `
@@ -177,6 +214,81 @@ func (q *Queries) ListBuildingImageBuilds(ctx context.Context, requestID string)
 		return nil, err
 	}
 	return items, nil
+}
+
+const listImageBuildLogs = `-- name: ListImageBuildLogs :many
+select l.name, l.version, l.command, l.text from release_image_build_log l
+join release_worktree w on w.request_id = l.request_id and w.name = l.version
+where w.id = $1 and l.generation = $2
+order by l.id
+`
+
+type ListImageBuildLogsParams struct {
+	WorktreeID int64
+	Generation int64
+}
+
+type ListImageBuildLogsRow struct {
+	Name    string
+	Version string
+	Command string
+	Text    string
+}
+
+// The kept logs of the image builds the steps of a worktree's move waited
+// for, in the order the commands ended.
+func (q *Queries) ListImageBuildLogs(ctx context.Context, arg ListImageBuildLogsParams) ([]ListImageBuildLogsRow, error) {
+	rows, err := q.db.Query(ctx, listImageBuildLogs, arg.WorktreeID, arg.Generation)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListImageBuildLogsRow
+	for rows.Next() {
+		var i ListImageBuildLogsRow
+		if err := rows.Scan(
+			&i.Name,
+			&i.Version,
+			&i.Command,
+			&i.Text,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const pruneImageBuildLogs = `-- name: PruneImageBuildLogs :execrows
+with logs as (
+    select id, stored_at, sum(octet_length(text)) over (order by stored_at desc, id desc) as total
+    from release_image_build_log
+)
+delete from release_image_build_log where id in (
+    select logs.id from logs
+    where logs.stored_at < $1::timestamptz or logs.total > $2::bigint
+    order by logs.id
+    limit $3::int
+)
+`
+
+type PruneImageBuildLogsParams struct {
+	Before   time.Time
+	MaxBytes int64
+	Batch    int32
+}
+
+// Deletes at most batch logs stored before the instant before, or past
+// max_bytes in all, counted from the newest. octet_length reads no text.
+func (q *Queries) PruneImageBuildLogs(ctx context.Context, arg PruneImageBuildLogsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneImageBuildLogs, arg.Before, arg.MaxBytes, arg.Batch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const upsertImageBuildLease = `-- name: UpsertImageBuildLease :exec

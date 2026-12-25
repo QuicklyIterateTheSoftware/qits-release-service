@@ -432,6 +432,13 @@ func TestAReaderFollowsAReleasesImageToItsEnd(t *testing.T) {
 		}
 		rest = after
 	}
+	// The step ended while the reader followed it. It reads nothing twice, and
+	// who opens the log now reads the same from what is kept.
+	w.read(f, r.ID, step)
+	kept, err := f.s.StepLog(f.ctx, r.ID, step, "")
+	if followed := strings.ReplaceAll(w.text, "qits-release: no output yet.\n", ""); err != nil || kept.Source.String() != "STORED" || kept.Text != followed {
+		t.Fatalf("%v, %s\n%s\nfollowed:\n%s", err, kept.Source, kept.Text, followed)
+	}
 	for _, once := range []string{"--- build of", "--- push of", "own output ---", "fake: built"} {
 		if n := strings.Count(w.text, once); n != 1 {
 			t.Fatalf("%q is there %d times in\n%s", once, n, w.text)
@@ -474,8 +481,8 @@ func TestAFailedImageBuildNamesTheEndOfALongLog(t *testing.T) {
 			if st.State != checkout.ImageFailed || !strings.Contains(st.Detail, "fake: a RUN step failed") || !strings.Contains(st.Detail, "exited with 1") || strings.Contains(st.Detail, "Z] ") {
 				t.Fatalf("%+v", st)
 			}
-			// learn's read for the memory peak, then this one.
-			if n := tgt.LogReads() - before; n > 32+12+2+12+4 {
+			// The read for the kept log, learn's for the memory peak, then this one.
+			if n := tgt.LogReads() - before; n > 5+14+4+32+12+2+12+4 {
 				t.Fatalf("%d pages read", n)
 			}
 		})

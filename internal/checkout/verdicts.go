@@ -340,8 +340,9 @@ var ErrLogLost = errors.New("the step's log is withheld and none was kept")
 // StepLog reads one page of a step run's log after the cursor after, the
 // Next of the page before ("" from the start): from qits-system while its
 // lease has a container, else the log stored when it ended (qits-4008; a
-// step from before keeps only a failure's tail), paged by storedCursor and
-// read from its start for any other cursor: a lease's cursor is no
+// step from before keeps only a failure's tail), for a publish artifacts step
+// behind the kept logs of its image builds (keptImageLogs), paged by
+// storedCursor and read from its start for any other cursor: a lease's is no
 // position in the stored log, and a reader that paged the lease until it
 // ended must still be answered how it ended (qits-4003). A publish artifacts
 // step that waits for the release's images answers the log of the image
@@ -358,40 +359,60 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 	if err != nil {
 		return LogPage{}, err
 	}
-	// kept answers the stored log's page; found is false when none is stored.
-	kept := func() (page LogPage, found bool, err error) {
-		from, _ := StoredCursor(after)
+	// kept is what is stored of the run's log.
+	kept := func() (k keptLog, err error) {
+		if k.images, err = s.keptImageLogs(ctx, run); err != nil {
+			return k, err
+		}
 		whole, err := s.queries().GetStepLog(ctx, run.ID)
 		switch {
 		case err == nil:
-			return storedPage(run.ID, whole.Text, whole.Cut, from), true, nil
+			k.own, k.hasOwn, k.cut = whole.Text, true, whole.Cut
 		case !errors.Is(err, pgx.ErrNoRows):
-			return LogPage{}, false, err
-		case run.LogTail == nil:
-			return LogPage{StepRunID: run.ID, Source: apigen.ReleaseStepLogPageDtoSourceStored, Text: "", Truncated: false, Next: "", Cut: false}, false, nil
+			return k, err
+		case run.LogTail != nil:
+			// A step that ended before qits-4008: the tail kept when it failed.
+			k.own, k.hasOwn, k.cut = *run.LogTail, true, logCut(*run.LogTail)
 		}
-		// A step that ended before qits-4008: the tail kept when it failed.
-		return storedPage(run.ID, *run.LogTail, logCut(*run.LogTail), from), true, nil
+		k.cut = k.cut || logCut(k.images)
+		return k, nil
 	}
 	stored := func() (LogPage, error) {
-		page, _, err := kept()
-		return page, err
+		k, err := kept()
+		from, _ := StoredCursor(after)
+		return k.page(run, from), err
 	}
 	if _, ok := StoredCursor(after); ok {
 		// A reader paging the stored log: the container is gone.
 		return stored()
 	}
+	ended := !slices.Contains(liveStates, run.State)
+	if after == "" && ended && isPublishArtifacts(run) {
+		// Read from its start, the ended step shows its images' builds first,
+		// though its own log can still be read where it ran.
+		if k, err := kept(); err != nil || k.images != "" && k.hasOwn {
+			return k.page(run, 0), err
+		}
+	}
 	images := false
 	if IsImageCursor(after) || waitsForImages(run) {
 		page, answered, err := s.imageLog(ctx, run, after)
+		if errors.Is(err, errRestKept) {
+			k, kerr := kept()
+			if kerr != nil || k.images != "" {
+				return k.page(run, 0), kerr
+			}
+			answered, err = run.LeaseID == nil, nil
+			page = LogPage{StepRunID: run.ID, Text: "", Truncated: false, Next: after, Source: apigen.ReleaseStepLogPageDtoSourceLease, Cut: false}
+		}
 		if err != nil {
 			return LogPage{}, err
 		}
 		if answered {
-			if !page.Truncated && !slices.Contains(liveStates, run.State) {
+			if !page.Truncated && ended {
 				// It ended and never ran: what was stored of it, if anything.
-				if own, found, err := kept(); err != nil || found {
-					return own, err
+				if k, err := kept(); err != nil || k.hasOwn {
+					return k.page(run, 0), err
 				}
 			}
 			return page, nil
@@ -421,11 +442,12 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 			// What is stored now, if anything, is an earlier attempt's.
 			return LogPage{}, ErrLogWithheld
 		}
-		page, found, err := kept()
-		if err == nil && !found {
+		k, err := kept()
+		if err == nil && !k.hasOwn {
 			err = ErrLogLost
 		}
-		return page, err
+		from, _ := StoredCursor(after)
+		return k.page(run, from), err
 	}
 	switch {
 	case errors.Is(err, system.ErrNoLog) && (run.State == apigen.ReleaseStepStateLeased.String() || run.State == apigen.ReleaseStepStateStarting.String()):

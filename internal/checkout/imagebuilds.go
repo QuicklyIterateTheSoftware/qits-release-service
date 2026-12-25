@@ -176,6 +176,8 @@ type imageRun struct {
 	leaseID      string
 	credentialID string
 	state        ImageState
+	// kept is the command whose log was kept (keepLog).
+	kept string
 }
 
 // NeedsWorktree reports that SystemImageBuilds builds from the request's
@@ -323,6 +325,11 @@ func (sb *SystemImageBuilds) Build(ctx context.Context, b ImageBuild) (ImageStat
 		found = found && l.State != system.Ended
 	}
 	if !found {
+		if leaseID != "" {
+			// It ended without a result, or was lost: what is there of its
+			// log is kept before another starts.
+			sb.keepLog(ctx, b, ownerRef, leaseID)
+		}
 		l, found, err = sb.System.FindStep(ctx, ownerRef)
 		if err != nil {
 			return ImageState{}, err
@@ -351,6 +358,7 @@ func (sb *SystemImageBuilds) followLease(ctx context.Context, b ImageBuild, owne
 		sb.mu.Unlock()
 		return ImageState{State: ImageBuilding, Detail: "lease " + l.ID + " is " + strings.ToLower(l.State)}, nil
 	case system.Exited:
+		sb.keepLog(ctx, b, ownerRef, l.ID)
 		if sb.learn(ctx, b, l) {
 			// Out of memory under the figure it learned: it runs once more
 			// at the one it declares, as a step does (qits-3958). Its
@@ -409,6 +417,7 @@ func (sb *SystemImageBuilds) followLease(ctx context.Context, b ImageBuild, owne
 		sb.recordTerminal(ownerRef, st)
 		return st, nil
 	case system.Failed:
+		sb.keepLog(ctx, b, ownerRef, l.ID)
 		detail := l.Detail
 		if detail == "" {
 			detail = "image build lease " + l.ID + " failed"
@@ -690,6 +699,7 @@ func (sb *SystemImageBuilds) Forget(ctx context.Context, requestID string) error
 		delete(sb.runs, row.OwnerRef)
 		sb.mu.Unlock()
 		if row.LeaseID != nil && sb.System != nil {
+			sb.keepCutLog(ctx, row, ReasonRebuild)
 			if err := sb.System.EndStep(ctx, *row.LeaseID, ReasonRebuild); err != nil && sb.Log != nil {
 				sb.Log.Warn("a dropped image build's lease could not be ended", "lease", *row.LeaseID, "error", err)
 			}

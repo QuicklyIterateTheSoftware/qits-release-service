@@ -180,6 +180,18 @@ type ReleaseImageBuild struct {
 	UpdatedAt    time.Time
 }
 
+type ReleaseImageBuildLog struct {
+	ID         int64
+	RequestID  string
+	Version    string
+	Generation int64
+	Name       string
+	Command    string
+	Shared     bool
+	Text       string
+	StoredAt   time.Time
+}
+
 type ReleaseJob struct {
 	ID         int64
 	PipelineID int64

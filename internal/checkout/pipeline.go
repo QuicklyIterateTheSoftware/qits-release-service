@@ -1587,6 +1587,13 @@ func (p *pipeline) endLive(ctx context.Context, requestID, why string) error {
 	if row.ContainerID == nil {
 		return p.s.queries().EndContainer(ctx, store.EndContainerParams{ID: row.ID, Detail: &why, UpdatedAt: p.s.now()})
 	}
+	if k, ok := p.s.Builds.(interface {
+		KeepLogs(ctx context.Context, requestID, why string)
+	}); ok {
+		// An image build that runs in it is no step, and no step's end
+		// keeps its log (qits-5234).
+		k.KeepLogs(ctx, requestID, why)
+	}
 	return p.endContainer(ctx, *row.ContainerID, why)
 }
 

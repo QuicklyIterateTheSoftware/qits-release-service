@@ -209,9 +209,11 @@ type Service struct {
 	// wakes at once instead of waiting for FoldInterval.
 	OnReleaseProgress func()
 
-	mu    sync.Mutex
-	pipe  *pipeline
-	plans map[string]cachedPlan
+	mu sync.Mutex
+	// logsPruned is when the kept logs of image builds were last pruned.
+	logsPruned time.Time
+	pipe       *pipeline
+	plans      map[string]cachedPlan
 	// manifests are the bound manifests of release commits (manifest).
 	manifests map[string]cachedManifest
 	// pins are the digests of a request's step images, by request id and
@@ -294,7 +296,7 @@ func (s *Service) Pass(ctx context.Context) error {
 	if s.pipe != nil {
 		phases = append(phases, s.pipe.tryPendingImages)
 	}
-	phases = append(phases, s.volumesAnew, s.volumesMove, s.sweep, s.verdicts, s.revoke)
+	phases = append(phases, s.volumesAnew, s.volumesMove, s.sweep, s.verdicts, s.revoke, s.pruneImageLogs)
 	if s.pipe != nil {
 		phases = append(phases, s.pipe.barriers, s.pipe.syncPreparer)
 	}
