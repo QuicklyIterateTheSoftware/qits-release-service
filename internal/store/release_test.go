@@ -118,6 +118,27 @@ func TestReleaseRows(t *testing.T) {
 	if n, err := q.RearmReleaseDeploy(ctx, store.RearmReleaseDeployParams{ID: rel.ID, UpdatedAt: at(8)}); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
+	// A failure that ended before the newest rerun does not count, a later one
+	// does, and takes back that qits-deployments is to be asked (qits-5295).
+	if err := q.InsertRerun(ctx, store.InsertRerunParams{RequestID: "a", Phase: "DEPLOY", At: at(8)}); err != nil {
+		t.Fatal(err)
+	}
+	verdict.FinishedAt = ptr(at(7))
+	if n, err := q.SetReleaseDeploy(ctx, verdict); err != nil || n != 0 {
+		t.Fatal("a failure from before the rerun counted", err)
+	}
+	if again, err := q.GetLatestRelease(ctx, "a"); err != nil || !again.Redeploy {
+		t.Fatalf("%+v %v", again, err)
+	}
+	verdict.FinishedAt = ptr(at(9))
+	if n, _ := q.SetReleaseDeploy(ctx, verdict); n != 1 {
+		t.Fatal("a failure from after the rerun did not count")
+	}
+	if again, err := q.GetLatestRelease(ctx, "a"); err != nil || again.Redeploy {
+		t.Fatalf("%+v %v", again, err)
+	}
+	// A live verdict counts whenever it ended.
+	verdict.FinishedAt = ptr(at(7))
 	verdict.DeployState = ptr("PASSED")
 	if n, _ := q.SetReleaseDeploy(ctx, verdict); n != 1 {
 		t.Fatal("a live verdict did not count")

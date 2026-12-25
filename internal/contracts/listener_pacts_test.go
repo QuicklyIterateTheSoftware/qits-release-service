@@ -86,8 +86,8 @@ func githostEventsPact(t *testing.T, service func() *requests.Service) contracts
 }
 
 // deploymentEventsPact is what the release-deployments listener reads of
-// qits-deployments' verdicts (applicationName, version, and status, detail
-// and variant where the verdict carries them), from the payloads its
+// qits-deployments' verdicts (applicationName, version, and status, detail,
+// variant and finishedAt where the verdict carries them), from the payloads its
 // scenarios recorded. projectId is not read: no verdict carries it for a
 // deployed release.
 func deploymentEventsPact(t *testing.T, service func() *requests.Service) contracts.ConsumerPact {
@@ -110,7 +110,7 @@ func deploymentEventsPact(t *testing.T, service func() *requests.Service) contra
 		gm.EventPact(t, "qits-release-service", contracts.GoldenEvent{
 			Event: requests.NameDeploymentFailed, Scenario: "a-release-has-no-image",
 			Listener: requests.DeploymentsListenerID,
-			Consumes: []string{"applicationName", "version", "status", "detail"},
+			Consumes: []string{"applicationName", "version", "status", "detail", "finishedAt"},
 			Handle:   handleWith(service, verdicts, requests.NameDeploymentFailed),
 		}),
 		gm.EventPact(t, "qits-release-service", contracts.GoldenEvent{

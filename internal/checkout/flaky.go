@@ -24,7 +24,9 @@ import (
 // request goes on: a flaky test never blocks the pipeline, since it could
 // block the release that fixes it. A test that fails again is a real
 // failure. A test is flaky when it was green, red and green again, the last
-// two at one commit; each gets a bug ticket.
+// two at one commit; each gets a bug ticket. A pact test's input is not only
+// the commit but also the deployed pacts, so both runs must have verified the
+// same ones (qits-5294).
 
 // maxTestRetries is how often a step runs again because tests failed. The
 // second time is only for a run in which other tests failed than before.
@@ -43,6 +45,33 @@ func runsTests(run store.ReleaseStepRun) bool {
 	return run.Phase == string(dsl.Build) && run.Owner != string(dsl.OwnerPlatform)
 }
 
+// verifiedPacts is the set of deployed pacts the build step run verifies, as
+// its fetch told it (keepDeployedPacts); nil when it is not known.
+func (s *Service) verifiedPacts(ctx context.Context, run store.ReleaseStepRun) (*string, error) {
+	set, err := s.queries().DeployedPactsOfBuild(ctx, store.DeployedPactsOfBuildParams{WorktreeID: run.WorktreeID, Sha: run.Sha,
+		Phase: string(dsl.Dependencies), Step: dsl.DeployedPactsStep, Owner: string(dsl.OwnerPlatform), Before: run.ID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return set, err
+}
+
+// otherPacts is why failure f of a pact test does not make it flaky though
+// run passed at the same commit: run verified other deployed pacts, or it is
+// not known whether it did (qits-5294). It is "" when both verified the same
+// ones, as attempts of one step run always do, and for every other test.
+func otherPacts(f store.ReleaseTestFailure, run store.ReleaseStepRun, pacts *string) string {
+	switch {
+	case !flaky.IsPactTest(f.Name) || f.StepRunID == run.ID:
+		return ""
+	case f.DeployedPacts == nil || pacts == nil:
+		return "it is not known whether both runs verified the same deployed pacts, so it is not called flaky"
+	case *f.DeployedPacts != *pacts:
+		return "it verified other deployed pacts when it failed, so it is not called flaky"
+	}
+	return ""
+}
+
 // testsFailed records the tests that failed in run's attempt, and says
 // whether the step runs again to find out if they are flaky: only when
 // nothing but tests failed, all of them are known, and none of them failed
@@ -53,6 +82,10 @@ func (s *Service) testsFailed(ctx context.Context, r store.ReleaseRequest, run s
 	}
 	q := s.queries()
 	earlier, err := q.ListTestFailuresOfRun(ctx, run.ID)
+	if err != nil {
+		return false, err
+	}
+	pacts, err := s.verifiedPacts(ctx, run)
 	if err != nil {
 		return false, err
 	}
@@ -72,7 +105,7 @@ func (s *Service) testsFailed(ctx context.Context, r store.ReleaseRequest, run s
 		lines, _ := json.Marshal(f.Lines)
 		if err := q.AddTestFailure(ctx, store.AddTestFailureParams{ProjectID: r.ProjectID, ProjectSlug: r.ProjectSlug, RepoID: r.RepoID, RepoName: r.RepoName,
 			RequestID: r.ID, QualifiedID: r.QualifiedID, StepRunID: run.ID, Step: run.Step, Attempt: run.Attempt, Sha: run.Sha,
-			Name: f.Name, Lines: store.JSON(lines), FailedAt: s.now()}); err != nil {
+			Name: f.Name, Lines: store.JSON(lines), FailedAt: s.now(), DeployedPacts: pacts}); err != nil {
 			return false, err
 		}
 	}
@@ -91,7 +124,8 @@ func (s *Service) testAgain(ctx context.Context, run store.ReleaseStepRun, sum *
 
 // testsPassed answers run's success for the tests that failed in the same
 // step at the same commit before: they are flaky when they had passed
-// before they failed. note says so on the step.
+// before they failed, and a pact test only when both runs verified the same
+// deployed pacts. note says so on the step.
 func (s *Service) testsPassed(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun) (note string, err error) {
 	if !runsTests(run) {
 		return "", nil
@@ -99,6 +133,10 @@ func (s *Service) testsPassed(ctx context.Context, r store.ReleaseRequest, run s
 	q := s.queries()
 	open, err := q.ListOpenTestFailures(ctx, store.ListOpenTestFailuresParams{RepoID: r.RepoID, Sha: run.Sha, Step: run.Step})
 	if err != nil || len(open) == 0 {
+		return "", err
+	}
+	pacts, err := s.verifiedPacts(ctx, run)
+	if err != nil {
 		return "", err
 	}
 	type key struct {
@@ -119,7 +157,10 @@ func (s *Service) testsPassed(ctx context.Context, r store.ReleaseRequest, run s
 		}
 		p := store.SetTestFailurePassedParams{ID: f.ID, PassedAt: ptr(s.now()), Name: f.Name}
 		label := f.Name + " (it never passed before, so it is not called flaky yet)"
-		if known, ok := flaky.Match(passed, f.Name); ok {
+		known, ok := flaky.Match(passed, f.Name)
+		if why := otherPacts(f, run, pacts); ok && why != "" {
+			label = f.Name + " (" + why + ")"
+		} else if ok {
 			p.Flaky, label = true, f.Name+" (flaky)"
 			if k := (key{f.StepRunID, f.Attempt, known}); !used[k] {
 				used[k], p.Name = true, known

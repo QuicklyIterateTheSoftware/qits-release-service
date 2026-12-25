@@ -96,13 +96,19 @@ update release_release set application = $2 where id = $1;
 -- application at exactly this version, until one settled it: it went live
 -- (PASSED; Java ReleaseFinalization.java:378-393 and 474-481) or is not
 -- deployed on purpose (SKIPPED). Either clears an earlier failure, and
--- nothing counts after it.
-update release_release set deploy_state = $3, deploy_detail = $4, due_at = null, updated_at = $5
-where id = $1 and stage = 'DEPLOYING' and deploy_state in ('PENDING', 'FAILED') and tag = $2 and application = @application;
+-- nothing counts after it. With a verdict nothing is left to ask
+-- qits-deployments for (redeploy). A failure of a deployment that ended before
+-- the newest rerun is not the answer to that rerun and changes nothing
+-- (qits-5295).
+update release_release rr set deploy_state = $3, deploy_detail = $4, redeploy = false, due_at = null, updated_at = $5
+where rr.id = $1 and rr.stage = 'DEPLOYING' and rr.deploy_state in ('PENDING', 'FAILED') and rr.tag = $2 and rr.application = @application
+  and not ($3 = 'FAILED' and exists (select 1 from release_rerun x where x.request_id = rr.request_id
+    and x.phase in ('DEPLOY', 'PUBLISH') and x.at > sqlc.narg('finished_at')::timestamptz));
 
 -- name: RearmReleaseDeploy :execrows
--- The DEPLOY rerun: a failed deployment waits for a new verdict.
-update release_release set deploy_state = 'PENDING', deploy_detail = $2, updated_at = $3
+-- The DEPLOY rerun: a failed deployment waits for a new verdict, and
+-- qits-deployments is to be asked for the deployment (redeploy, qits-5295).
+update release_release set deploy_state = 'PENDING', deploy_detail = $2, redeploy = true, due_at = null, updated_at = $3
 where id = $1 and stage = 'DEPLOYING' and deploy_state = 'FAILED';
 
 -- name: ListEarlierPublishedReleases :many
@@ -150,11 +156,18 @@ order by r.created_at, r.number;
 -- name: SetReleaseRedeploy :exec
 -- Whether qits-deployments is still to be asked for the release's deployment
 -- again (qits-5285), when, and what to say meanwhile. A verdict that came in
--- since is left as it is.
-update release_release set redeploy = $2, updated_at = $3,
+-- since is left as it is, and nothing is asked for after it.
+update release_release set updated_at = $3,
+    redeploy = case when deploy_state in ('PASSED', 'FAILED', 'SKIPPED') then false else $2 end,
     deploy_detail = case when deploy_state in ('PASSED', 'FAILED', 'SKIPPED') then deploy_detail else $4 end,
-    due_at = case when deploy_state in ('PASSED', 'FAILED', 'SKIPPED') and not $2 then due_at else $5 end
+    due_at = case when deploy_state in ('PASSED', 'FAILED', 'SKIPPED') then due_at else $5 end
 where id = $1;
+
+-- name: GetNewestDeployRerun :one
+-- The newest rerun of a request that has its version deployed again: DEPLOY,
+-- or PUBLISH (qits-5295).
+select phase, at from release_rerun where request_id = $1 and phase in ('DEPLOY', 'PUBLISH')
+order by at desc limit 1;
 
 -- name: GetLaterRelease :one
 -- The newest release of another request of the repository tagged after @tagged_at.

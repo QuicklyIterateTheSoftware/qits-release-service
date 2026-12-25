@@ -34,3 +34,30 @@ func TestATestIsFoundByTheNameItsLogGivesIt(t *testing.T) {
 		}
 	}
 }
+
+// qits-5294: TestConsumerPacts and its subtests, as a log and as a report
+// name them, and nothing that only looks like it.
+func TestAPactTestIsKnownByItsName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"internal/contracts TestConsumerPacts":                                true,
+		"internal/contracts TestConsumerPacts/qits-x/qits-landing-app/a_b(c)": true,
+		"qits.wohlben.eu/x/internal/contracts.TestConsumerPacts":              true,
+		"qits.wohlben.eu/x/internal/contracts.TestConsumerPacts/qits-x/a.b":   true,
+		". TestConsumerPacts/a":                                               true,
+		"qits.wohlben.eu/x.TestConsumerPacts/a":                               true,
+		"internal/contracts TestConsumerPactsX":                               false,
+		"internal/contracts TestConsumerPactsX/a":                             false,
+		"qits.wohlben.eu/x/internal/contracts.TestOwnPacts":                   false,
+		"internal/contracts TestDoors/TestConsumerPacts":                      false,
+		"internal/contracts TestDoors/a.TestConsumerPacts/b":                  false,
+		"qits.wohlben.eu/x.TestDoors/a.TestConsumerPacts/b":                   false,
+		"eu.wohlben.qits.TestConsumerPacts.verify":                            false,
+		"TestConsumerPacts > verifies":                                        false,
+		"src/a.spec.ts > list > TestConsumerPacts holds":                      false,
+		"": false,
+	} {
+		if got := flaky.IsPactTest(name); got != want {
+			t.Errorf("%q: %v", name, got)
+		}
+	}
+}

@@ -446,26 +446,28 @@ type ReleaseStepRun struct {
 	WaitOn           *string
 	VolumeRefusedAt  *time.Time
 	TestRetries      int32
+	DeployedPacts    *string
 }
 
 type ReleaseTestFailure struct {
-	ID          int64
-	ProjectID   string
-	ProjectSlug *string
-	RepoID      string
-	RepoName    *string
-	RequestID   string
-	QualifiedID string
-	StepRunID   int64
-	Step        string
-	Attempt     int32
-	Sha         string
-	Name        string
-	Lines       []byte
-	FailedAt    time.Time
-	PassedAt    *time.Time
-	Flaky       bool
-	ReportedAt  *time.Time
+	ID            int64
+	ProjectID     string
+	ProjectSlug   *string
+	RepoID        string
+	RepoName      *string
+	RequestID     string
+	QualifiedID   string
+	StepRunID     int64
+	Step          string
+	Attempt       int32
+	Sha           string
+	Name          string
+	Lines         []byte
+	FailedAt      time.Time
+	PassedAt      *time.Time
+	Flaky         bool
+	ReportedAt    *time.Time
+	DeployedPacts *string
 }
 
 type ReleaseTestPass struct {

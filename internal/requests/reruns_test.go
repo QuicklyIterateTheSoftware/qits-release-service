@@ -487,9 +487,11 @@ func TestAReleaseWithMissingArtifactsIsPublishedAndDeployedAgain(t *testing.T) {
 // being published; one qits-deployments refuses for good fails the release.
 func TestARefusedDeploymentAfterPublishingAgainFails(t *testing.T) {
 	s, _, p, d, v := imageMissing(t)
+	p.silent = errors.New("the registry answered 503") // so it does not refuse the rerun
 	if _, err := s.RerunDeploy(ctx, repo, v.ID, sysCaller); err != nil {
 		t.Fatal(err)
 	}
+	p.silent = nil
 	d.err = fmt.Errorf("%w: Invalid application name", requests.ErrDeployRefused)
 	if _, err := s.RerunPublish(ctx, repo, v.ID, sysCaller); err != nil || len(p.repairs) != 1 {
 		t.Fatal(p.repairs, err)
@@ -557,5 +559,315 @@ func TestASupersededReleaseIsNotPublishedAgain(t *testing.T) {
 	conflict(t, err, "Superseded by release request "+next.QualifiedID)
 	if len(p.repairs) != 0 {
 		t.Fatal(p.repairs)
+	}
+}
+
+// redeploying is a release of qits-ci whose deployment failed, with a
+// qits-deployments that lists that deployment and takes asks.
+func redeploying(t *testing.T) (*requests.Service, *testkit.Githost, *stubDeployments, *deployer, requests.View) {
+	t.Helper()
+	_, s, gh := releasing(t)
+	gh.SetFile(repo, ".config/qits/deployments.yml", "application: qits-ci\n")
+	v := toReady(t, s, gh)
+	v = get(t, s, v.ID)
+	list, d := &stubDeployments{rows: []requests.DeploymentRequestView{deploymentRow("old", "FAILED", -time.Minute)}}, &deployer{}
+	deployed(t, s, requests.NameDeploymentFailed, ended(v, "FAILED", -time.Minute))
+	s.Deployments, s.Deployer = list, d
+	if v = get(t, s, v.ID); v.State != requests.Failed || text(v.Release.DeployState) != requests.PhaseFailed {
+		t.Fatalf("%s %+v", v.State, v.Release)
+	}
+	return s, gh, list, d, v
+}
+
+// deploymentRow is a deployment request that qits-deployments created after now by
+// age, with its deployment's status; "" is none yet.
+func deploymentRow(id, status string, age time.Duration) requests.DeploymentRequestView {
+	at := time.Now().Add(age).UTC().Format(time.RFC3339Nano)
+	d := requests.DeploymentRequestView{ID: id, CreatedAt: &at}
+	if status != "" {
+		d.DeploymentStatus = &status
+	}
+	return d
+}
+
+// ended is the verdict of a deployment of v that ended after now by age.
+func ended(v requests.View, status string, age time.Duration) map[string]any {
+	return map[string]any{"applicationName": "qits-ci", "version": *v.Version, "status": status, "detail": "its health check failed",
+		"finishedAt": time.Now().Add(age).UTC().Format(time.RFC3339Nano)}
+}
+
+func rerunDeploy(t *testing.T, s *requests.Service, v requests.View) requests.View {
+	t.Helper()
+	got, err := s.RerunDeploy(ctx, repo, v.ID, sysCaller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// waits holds the release to a pending verdict and a detail.
+func waits(t *testing.T, s *requests.Service, v requests.View, says string) {
+	t.Helper()
+	got := get(t, s, v.ID)
+	if got.State != requests.Released || got.Release.Stage != requests.StageDeploying || text(got.Release.DeployState) != requests.PhasePending ||
+		!strings.Contains(text(got.Release.DeployDetail), says) {
+		t.Fatalf("%s %s %s, want %q", got.State, text(got.Release.DeployState), text(got.Release.DeployDetail), says)
+	}
+}
+
+// qits-5295: a DEPLOY rerun has qits-deployments deploy the version once
+// more, and the verdict of that deployment settles the release: one of the
+// deployment before does not, nor does what is listed of it.
+func TestADeployRerunDeploysTheVersionAgain(t *testing.T) {
+	s, gh, list, d, v := redeploying(t)
+	got := rerunDeploy(t, s, v)
+	if got.State != requests.Released || !strings.Contains(text(got.Release.DeployDetail), "is asked to deploy qits-ci "+*v.Version) {
+		t.Fatalf("%s %+v", got.State, got.Release)
+	}
+	deployed(t, s, requests.NameDeploymentFailed, ended(v, "FAILED", -time.Minute))
+	pass(t, s)
+	pass(t, s)
+	forceDue(t, s, v.ID)
+	pass(t, s)
+	want := requests.Redeployment{RepoID: v.RepoID, ProjectID: v.ProjectID, RepoName: text(v.RepoName), Application: "qits-ci", Version: *v.Version,
+		Priority: requests.DefaultPriority, RequestQualifiedID: v.QualifiedID}
+	if len(d.asks) != 1 || d.asks[0] != want {
+		t.Fatalf("%+v, want %+v once", d.asks, want)
+	}
+	waits(t, s, v, "asked for again")
+
+	// Not on record yet: what is listed is still the deployment before, which
+	// neither fails the release nor lets a successor supersede it.
+	deployed(t, s, requests.NameDeploymentFailed, ended(v, "ROLLED_BACK", -time.Minute))
+	waits(t, s, v, "asked for again")
+	if p := phaseOf(t, get(t, s, v.ID), requests.PhaseDeploy); p.State != requests.PipelineRunning || p.RunID != nil {
+		t.Fatalf("%+v", p)
+	}
+	next := open(t, s, branch(gh, "ticket/qits-2")).Request
+	verdict(t, s, next, requests.VerdictGreen, "")
+	evaluate(t, s, next)
+	waits(t, s, v, "asked for again")
+
+	list.rows = append([]requests.DeploymentRequestView{deploymentRow("new", "STARTING", time.Minute)}, list.rows...)
+	if p := phaseOf(t, get(t, s, v.ID), requests.PhaseDeploy); text(p.RunID) != "new" {
+		t.Fatalf("%+v", p)
+	}
+	deployed(t, s, requests.NameDeploymentActive, ended(v, "ACTIVE", time.Minute))
+	if got := get(t, s, v.ID); got.State != requests.Finalized || len(d.asks) != 1 {
+		t.Fatalf("%s %+v %v", got.State, got.Release, d.asks)
+	}
+}
+
+// The new deployment may fail too, which fails the release again; a rerun of
+// that asks once more.
+func TestADeployRerunFailsWithItsOwnDeployment(t *testing.T) {
+	s, _, list, d, v := redeploying(t)
+	rerunDeploy(t, s, v)
+	pass(t, s)
+	list.rows = []requests.DeploymentRequestView{deploymentRow("new", "FAILED", 0)}
+	deployed(t, s, requests.NameDeploymentFailed, ended(v, "FAILED", 0))
+	if got := get(t, s, v.ID); got.State != requests.Failed || !got.Retryable || len(d.asks) != 1 {
+		t.Fatalf("%s %+v %v", got.State, got.Release, d.asks)
+	}
+	rerunDeploy(t, s, v)
+	pass(t, s)
+	if len(d.asks) != 2 {
+		t.Fatal(d.asks)
+	}
+}
+
+// While qits-deployments is away the ask waits; it is made once it is back,
+// also when only the list answers, and an ask whose answer was lost is not
+// repeated once its deployment is on record.
+func TestADeployRerunWaitsForQitsDeployments(t *testing.T) {
+	for name, lost := range map[string]bool{"never took it": false, "its answer was lost": true} {
+		t.Run(name, func(t *testing.T) {
+			s, _, list, d, v := redeploying(t)
+			list.err = errors.New("connection refused")
+			rerunDeploy(t, s, v)
+			pass(t, s)
+			waits(t, s, v, "is asked again: connection refused")
+			if len(d.asks) != 0 {
+				t.Fatal("asked without knowing what is under way", d.asks)
+			}
+			list.err, d.err = nil, errors.New("timeout")
+			forceDue(t, s, v.ID)
+			pass(t, s)
+			waits(t, s, v, "is asked again: timeout")
+			d.err = nil
+			want := 2
+			if lost {
+				// Its deployment ended already, and the verdict is on its way.
+				list.rows, want = []requests.DeploymentRequestView{deploymentRow("new", "FAILED", 0)}, 1
+			}
+			forceDue(t, s, v.ID)
+			pass(t, s)
+			forceDue(t, s, v.ID)
+			pass(t, s)
+			if len(d.asks) != want {
+				t.Fatalf("%d asks, want %d", len(d.asks), want)
+			}
+			deployed(t, s, requests.NameDeploymentActive, ended(v, "ACTIVE", time.Minute))
+			if got := get(t, s, v.ID); got.State != requests.Finalized {
+				t.Fatalf("%s %+v", got.State, got.Release)
+			}
+		})
+	}
+}
+
+// A deployment qits-deployments refuses for good fails the release again.
+func TestARefusedDeployRerunFails(t *testing.T) {
+	s, _, _, d, v := redeploying(t)
+	d.err = fmt.Errorf("%w: Invalid application name", requests.ErrDeployRefused)
+	rerunDeploy(t, s, v)
+	pass(t, s)
+	pass(t, s)
+	if got := get(t, s, v.ID); got.State != requests.Failed || !got.Retryable || !strings.Contains(text(got.Detail), "Invalid application name") || len(d.asks) != 1 {
+		t.Fatalf("%s %s %v", got.State, text(got.Detail), d.asks)
+	}
+}
+
+// A deployment of the version that stands already is waited for and no second
+// one is started; its verdict settles the release, also its failure.
+func TestADeployRerunTakesTheDeploymentThatStands(t *testing.T) {
+	held := deploymentRow("held", "", -time.Second)
+	yes := true
+	held.DeployHold = &yes
+	for name, c := range map[string]struct {
+		row  requests.DeploymentRequestView
+		says string
+	}{
+		"queued":   {deploymentRow("other", "QUEUED", -time.Second), "under way already"},
+		"starting": {deploymentRow("other", "STARTING", -time.Second), "under way already"},
+		"held":     {held, "held for a manual start"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _, list, d, v := redeploying(t)
+			list.rows = append([]requests.DeploymentRequestView{c.row}, list.rows...)
+			rerunDeploy(t, s, v)
+			pass(t, s)
+			waits(t, s, v, c.says)
+			forceDue(t, s, v.ID)
+			pass(t, s)
+			if len(d.asks) != 0 {
+				t.Fatal(d.asks)
+			}
+			deployed(t, s, requests.NameDeploymentFailed, ended(v, "FAILED", time.Minute))
+			if got := get(t, s, v.ID); got.State != requests.Failed || len(d.asks) != 0 {
+				t.Fatalf("%s %+v %v", got.State, got.Release, d.asks)
+			}
+		})
+	}
+	t.Run("ended before the pass", func(t *testing.T) {
+		s, _, _, d, v := redeploying(t)
+		rerunDeploy(t, s, v)
+		heard(t, s, requests.NameDeploymentFailed, ended(v, "FAILED", time.Minute))
+		pass(t, s)
+		if got := get(t, s, v.ID); got.State != requests.Failed || len(d.asks) != 0 {
+			t.Fatalf("%s %+v %v", got.State, got.Release, d.asks)
+		}
+	})
+	t.Run("live", func(t *testing.T) {
+		s, _, list, d, v := redeploying(t)
+		list.rows = append([]requests.DeploymentRequestView{deploymentRow("other", "ACTIVE", -time.Second)}, list.rows...)
+		rerunDeploy(t, s, v)
+		pass(t, s)
+		pass(t, s)
+		if got := get(t, s, v.ID); got.State != requests.Finalized || len(d.asks) != 0 {
+			t.Fatalf("%s %+v %v", got.State, got.Release, d.asks)
+		}
+	})
+}
+
+// A declined deployment is over: the rerun asks for another. One declined
+// after it is the answer to it, so a successor may supersede the release.
+func TestADeployRerunAfterADecline(t *testing.T) {
+	s, gh, list, d, v := redeploying(t)
+	declined := deploymentRow("held", "", -time.Hour)
+	declined.DeclinedAt = ptr(time.Now().Add(-time.Second).UTC().Format(time.RFC3339Nano))
+	list.rows = []requests.DeploymentRequestView{declined}
+	rerunDeploy(t, s, v)
+	pass(t, s)
+	if len(d.asks) != 1 {
+		t.Fatal(d.asks)
+	}
+	waits(t, s, v, "asked for again")
+	list.rows[0].DeclinedAt = ptr(time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano))
+	next := open(t, s, branch(gh, "ticket/qits-2")).Request
+	verdict(t, s, next, requests.VerdictGreen, "")
+	evaluate(t, s, next)
+	if got := get(t, s, v.ID); got.State != requests.Obsolete {
+		t.Fatalf("%s %+v", got.State, got.Release)
+	}
+}
+
+// While the verdict is pending a rerun changes nothing and asks nothing.
+func TestADeployRerunOfAPendingDeploymentDoesNothing(t *testing.T) {
+	_, s, gh := releasing(t)
+	gh.SetFile(repo, ".config/qits/deployments.yml", "application: qits-ci\n")
+	d := &deployer{}
+	s.Deployer = d
+	v := toReady(t, s, gh)
+	before := get(t, s, v.ID)
+	got := rerunDeploy(t, s, v)
+	pass(t, s)
+	if len(d.asks) != 0 || text(got.Release.DeployDetail) != text(before.Release.DeployDetail) || string(got.UpdatedAt) != string(before.UpdatedAt) {
+		t.Fatalf("%v %+v", d.asks, got.Release)
+	}
+}
+
+// The deploy hold goes with the ask.
+func TestAHeldDeployIsHeldAgain(t *testing.T) {
+	s, _, _, d, v := redeploying(t)
+	if _, err := s.DB.Exec(ctx, "update release_request set deploy_hold = true, deploy_hold_by = 't', deploy_hold_at = now() where id = $1", v.ID); err != nil {
+		t.Fatal(err)
+	}
+	rerunDeploy(t, s, v)
+	pass(t, s)
+	if len(d.asks) != 1 || !d.asks[0].DeployHold {
+		t.Fatalf("%+v", d.asks)
+	}
+	waits(t, s, v, "held for a manual start")
+}
+
+// A later release of the repository is named, and the older version is not
+// deployed over it.
+func TestADeployRerunIsRefusedAfterALaterRelease(t *testing.T) {
+	s, gh, _, d, v := redeploying(t)
+	other := open(t, s, branch(gh, "ticket/qits-2")).Request
+	if _, err := s.DB.Exec(ctx, `insert into release_release (request_id, fold_sha, mode, stage, version, tag, plan, attempts, tagged_at, created_at, updated_at)
+		select $1, fold_sha, mode, 'DEPLOYING', '2099.101.1', '2099.101.1', plan, 1, tagged_at + interval '1 hour', created_at, updated_at
+		from release_release where request_id = $2`, other.ID, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(ctx, "update release_request set state = 'FAILED', superseded_by = null where id = $1", v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(ctx, "update release_release set stage = 'DEPLOYING' where request_id = $1", v.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.RerunDeploy(ctx, repo, v.ID, sysCaller)
+	conflict(t, err, "is not deployed again: "+other.QualifiedID+" released 2099.101.1 after its "+*v.Version)
+	pass(t, s)
+	if got := get(t, s, v.ID); got.State != requests.Failed || len(d.asks) != 0 {
+		t.Fatalf("%s %v", got.State, d.asks)
+	}
+}
+
+// A deployment that missed its image is not repeated while the image is still
+// missing: the refusal names the PUBLISH rerun. Another artifact that is
+// missing, or a registry that does not answer, does not keep it back.
+func TestADeployRerunWithoutItsImageIsRefused(t *testing.T) {
+	s, _, p, d, v := imageMissing(t)
+	_, err := s.RerunDeploy(ctx, repo, v.ID, sysCaller)
+	conflict(t, err, "still does not hold docker qits/ci, so its deployment would fail again. Rerun its PUBLISH phase")
+	if got := get(t, s, v.ID); got.State != requests.Failed || len(d.asks) != 0 {
+		t.Fatalf("%s %v", got.State, d.asks)
+	}
+	p.missing = []string{"the SBOM of docker qits/ci"}
+	rerunDeploy(t, s, v)
+	pass(t, s)
+	if len(d.asks) != 1 {
+		t.Fatal(d.asks)
 	}
 }

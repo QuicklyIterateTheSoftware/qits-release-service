@@ -159,7 +159,7 @@ func waitOf(v View) queue.Wait {
 				return w(apigen.ReleasePlacementDtoWaitPush.String(), "Failed: publish failed. Rerun PUBLISH or open a successor to supersede it.")
 			}
 			if text(v.Release.DeployState) == PhaseFailed {
-				return w(apigen.ReleasePlacementDtoWaitDeploy.String(), "Failed: deploy failed. Rerun DEPLOY or open a successor to supersede it.")
+				return w(apigen.ReleasePlacementDtoWaitDeploy.String(), "Failed: "+deployFailed(*v.Release))
 			}
 		}
 		if v.Retryable {
@@ -174,7 +174,7 @@ func waitOf(v View) queue.Wait {
 				return w(apigen.ReleasePlacementDtoWaitPush.String(), "Released: publish failed. Rerun PUBLISH or open a successor to supersede it.")
 			}
 			if text(v.Release.DeployState) == PhaseFailed {
-				return w(apigen.ReleasePlacementDtoWaitDeploy.String(), "Released: deploy failed. Rerun DEPLOY or open a successor to supersede it.")
+				return w(apigen.ReleasePlacementDtoWaitDeploy.String(), "Released: "+deployFailed(*v.Release))
 			}
 		}
 		return w(apigen.ReleasePlacementDtoWaitDeploy.String(), "Released: waits for its deploy and for main to take its tag.")

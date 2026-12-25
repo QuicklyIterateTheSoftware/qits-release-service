@@ -404,6 +404,12 @@ roles.
   - **A test is flaky when it was green, red, green**: it passed before, failed, and passed again on
     the commit it failed at. Red then green alone is not enough, since a new test does that too. A
     failure that a new commit fixes is never flaky.
+  - **A pact test needs the same deployed pacts too** (qits-5294). `TestConsumerPacts` and its
+    subtests verify what `fetch deployed pacts` reads anew in every QA run, so a later run of the same
+    commit may pass only because a consumer's old version is gone. The fetch prints a digest of the
+    pacts it got, and a failure keeps the digest of its run. When the two runs' digests differ, or one
+    is not known, the test is not called flaky, and the step's detail says why. Attempts of one step
+    run always verify the same pacts. Every other test keeps the rule above.
   - Each flaky test gets one BUG ticket in qits-projects, filed within a minute and tried again until
     it is filed; the release never waits for it. A later failure is a comment on that ticket, or a
     new ticket that names the old one once the old one is DONE or DROPPED.
@@ -927,7 +933,7 @@ operation's own words.
 |---|---|---|
 | `…/repositories/{repoId}/release-requests` (create, list, get, sources, priority, move, withdraw, commits, changes, changes/diff, changes/submodule, changes/submodule/diff), `…/projects/{projectId}/release-requests…` | 14 | qits-3375, served |
 | `…/{requestId}/checkout`, `…/{requestId}/steps` (new; Java has no such reads) | 2 | qits-3376, served |
-| `…/{requestId}/approve`, `/decline`, `/approval-eligibility`, `/approvals`, `/pipeline/{phase}/rerun` (QA, a 409 while the request is SOURCE_MISSING or CONFLICTED, qits-5232; PUBLISH runs a failed publish phase again, or one that passed whose artifacts qits-artifacts lacks (qits-5285), DEPLOY re-arms a failed deployment verdict, both under the request's release lock, qits-3379), `/upstream-overrides` | 6 | qits-3377, served |
+| `…/{requestId}/approve`, `/decline`, `/approval-eligibility`, `/approvals`, `/pipeline/{phase}/rerun` (QA, a 409 while the request is SOURCE_MISSING or CONFLICTED, qits-5232; PUBLISH runs a failed publish phase again, or one that passed whose artifacts qits-artifacts lacks (qits-5285), DEPLOY has qits-deployments deploy the version of a failed deployment again, or waits for a deployment of it that stands already, and is a 409 after a later release or while the image is missing (qits-5295), both under the request's release lock, qits-3379), `/upstream-overrides` | 6 | qits-3377, served |
 | `…/{requestId}/steps/{stepRunId}/log` (new: one page of a step's log, redacted) | 1 | qits-3377, served |
 | `…/{requestId}/dependency-changes`, `…/automations/{kind}/runs`, `…/automations/waivers`, `GET …/{requestId}/automations` (new here: Java reads it from qits-maintenance) | 4 | qits-3378, served |
 | `…/{requestId}/deploy-hold`, `…/{requestId}/artifacts` `…/branch-deliveries` | 3 | qits-3379, served |

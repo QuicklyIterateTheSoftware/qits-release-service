@@ -127,6 +127,7 @@ func TestWaitReason(t *testing.T) {
 		{"ready", View{State: Ready}, "Ready: waits for its release, behind an earlier ready request of its repository if there is one."},
 		{"released", View{State: Released}, "Released: waits for its deploy and for main to take its tag."},
 		{"released, publish failed", View{State: Released, Release: &ReleaseView{PublishState: ptr(PhaseFailed)}}, "Released: publish failed. Rerun PUBLISH or open a successor to supersede it."},
+		{"released, image missing", View{State: Released, Release: &ReleaseView{DeployState: ptr(PhaseFailed), DeployDetail: ptr("IMAGE_MISSING: [no such image]")}}, "Released: deploy failed, its image is missing. Rerun PUBLISH or open a successor to supersede it."},
 		{"released, deploy failed", View{State: Released, Release: &ReleaseView{DeployState: ptr(PhaseFailed)}}, "Released: deploy failed. Rerun DEPLOY or open a successor to supersede it."},
 		{"approval", View{State: Folded, ApprovalRequired: true, ApprovalState: ptr(ApprovalWaiting)}, "Waits for approval by a person."},
 		{"gate", View{State: Folded, QualityGates: []QualityGateView{{Label: "Automations", State: GatePassed},

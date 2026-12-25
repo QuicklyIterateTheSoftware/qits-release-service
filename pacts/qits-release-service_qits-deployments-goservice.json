@@ -130,6 +130,7 @@
         "content": {
           "applicationName": "contract-app",
           "detail": "[manifest unknown]",
+          "finishedAt": "2026-01-01T00:00:00Z",
           "status": "IMAGE_MISSING",
           "version": "2026.101.120000"
         },
@@ -152,6 +153,15 @@
             "matchers": [
               {
                 "match": "type"
+              }
+            ]
+          },
+          "$.finishedAt": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
               }
             ]
           },

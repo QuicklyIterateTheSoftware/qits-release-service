@@ -304,3 +304,43 @@ func TestDeployedPactsAreCounted(t *testing.T) {
 		})
 	}
 }
+
+// The step says which pacts it fetched, as one digest of their paths, bound to
+// its nonce (qits-5294): the same for the same pacts, another for another
+// version. A fetch that failed says nothing here.
+func TestDeployedPactsAreNamedByADigest(t *testing.T) {
+	const nonce = "0123456789abcdef0123456789abcdef"
+	set := func(qits string, green bool) string {
+		t.Helper()
+		f := newPactsFetch(t)
+		out, code := f.run(qits, map[string]string{tool.EnvNonce: nonce})
+		if (code == 0) != green {
+			t.Fatalf("(%d):\n%s", code, out)
+		}
+		if got := deployedpacts.ParseSet(out); got != "" {
+			t.Fatalf("a line with the nonce still on it counts: %s", got)
+		}
+		if got := deployedpacts.ParseSet(tool.BoundLines(out, strings.Repeat("f", 32))); got != "" {
+			t.Fatalf("a line without the step's nonce counts: %s", got)
+		}
+		return deployedpacts.ParseSet(tool.BoundLines(out, nonce))
+	}
+	two := set(twoPacts, true)
+	// Made in the other order, with other contents.
+	lines := strings.Split(twoPacts, "\n")
+	again := set(lines[0]+"\n"+lines[2]+"\n"+strings.ReplaceAll(lines[1], "provider", "other"), true)
+	other := set(strings.ReplaceAll(twoPacts, "1.2.3", "1.2.4"), true)
+	none := set(`:`, true)
+	if two == "" || again != two {
+		t.Errorf("the same pacts: %q and %q", two, again)
+	}
+	if other == "" || other == two || none == "" || none == two || none == other {
+		t.Errorf("two pacts %q, another version %q, none %q", two, other, none)
+	}
+	if refused := set(`mkdir -p "$out/c/1"; echo '{}' > "$out/c/1/c_qits-other.json"`, false); refused == "" {
+		t.Error("a refused fetch does not say what it got")
+	}
+	if failed := set(`exit 4`, false); failed != "" {
+		t.Errorf("a failed fetch: %q", failed)
+	}
+}
