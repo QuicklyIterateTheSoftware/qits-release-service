@@ -66,7 +66,8 @@ type Githost interface {
 // Runner runs a kind's steps in its worktree: the standing checkout.
 type Runner interface {
 	// RunAutomation moves the kind's worktree to sha, a new move even at the same
-	// sha, so its steps run; it answers the move's generation.
+	// sha, so its steps run; it answers the move's generation. A request that
+	// holds no landed fold is refused with ErrNoLandedFold.
 	RunAutomation(ctx context.Context, requestID, kind, sha string) (int64, error)
 	// Outcome reads how the steps of that move ended; Done is false while
 	// they run.
@@ -77,6 +78,10 @@ type Runner interface {
 	// (check-outputs), from its plan.
 	CheckedOutputs(ctx context.Context, r store.ReleaseRequest, sha string) ([]string, error)
 }
+
+// ErrNoLandedFold wraps the Runner's refusal to run on a request that holds
+// no landed fold: it folds again, or it ended.
+var ErrNoLandedFold = errors.New("an automation runs on a landed fold")
 
 // Outcome is how a kind's steps ended.
 type Outcome struct {
@@ -236,6 +241,14 @@ func (s *Service) Pass(ctx context.Context) error {
 		// One automation that cannot be driven holds back no other.
 		if err := s.drive(ctx, row.ReleaseAutomation, row.ReleaseRequest); errors.Is(err, errGithost) || errors.Is(err, ErrMaintenance) {
 			s.log().Warn("an automation waits for the githost or qits-maintenance", "request", row.ReleaseRequest.QualifiedID, "kind", row.ReleaseAutomation.Kind, "error", err)
+		} else if errors.Is(err, ErrNoLandedFold) {
+			// The request was listed at a landed fold and left it before the
+			// start: a source moved, or it was withdrawn (qits-5281). No fault,
+			// and it cannot repeat for this row: the next pass lists the request
+			// as it stands, and drive then supersedes the row or leaves it to
+			// the next fold's decision. A fold that does not land shows in the
+			// request's state, the folder's own log and ReleaseRequestStalled.
+			s.log().Info("an automation was not started: its request left the fold; the next pass goes on", "request", row.ReleaseRequest.QualifiedID, "kind", row.ReleaseAutomation.Kind, "reason", err)
 		} else if err != nil {
 			shutdown.Log(s.log(), s.Lifetime, ctx, err, "an automation could not be driven; the next pass tries again", "request", row.ReleaseRequest.QualifiedID, "kind", row.ReleaseAutomation.Kind, "error", err)
 		}

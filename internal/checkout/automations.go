@@ -39,7 +39,7 @@ func (s *Service) RunAutomation(ctx context.Context, requestID, kind, sha string
 		return 0, err
 	}
 	if !slices.Contains(requests.GateStates, r.State) {
-		return 0, fmt.Errorf("%s is %s; an automation runs on a landed fold", r.QualifiedID, r.State)
+		return 0, fmt.Errorf("%s is %s; %w", r.QualifiedID, r.State, automations.ErrNoLandedFold)
 	}
 	w, err := s.worktree(ctx, r.ID, apigen.ReleaseWorktreeKindAutomation.String(), kind, dsl.AutomationWorktree(kind), r.FoldBranch)
 	if err != nil {
