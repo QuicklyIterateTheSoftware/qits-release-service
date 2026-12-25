@@ -29,12 +29,21 @@ import (
 )
 
 // The purposes each sealed value is bound to. A stored value opens only under the text it was sealed
-// with, so these stay as they are whatever the document calls the kind.
+// with, so these stay as they are whatever the document calls the kind: written out, never built from
+// an enum. The platform's key was sealed on 2026-12-19 under the lower-case texts (qits-5262).
 const (
-	purposeKeystore = "signing_key/ANDROID/keystore"
-	purposePassword = "signing_key/ANDROID/password"
+	purposeKeystore = "signing_key/android/keystore"
+	purposePassword = "signing_key/android/password"
 	purposeCheck    = "sealing_check"
 )
+
+// legacyPurposes are texts a value may have been sealed under by the releases between qits-4859 and
+// qits-5262, which wrote the kind in upper case. open tries them after the purpose itself, so a key
+// generated or imported in that window on another installation opens too. Nothing seals under them.
+var legacyPurposes = map[string]string{
+	purposeKeystore: "signing_key/ANDROID/keystore",
+	purposePassword: "signing_key/ANDROID/password",
+}
 
 // checkValue is what the check value seals.
 var checkValue = []byte("qits-release sealing check")
@@ -246,7 +255,13 @@ func (s *Service) unseal(row store.SigningKey) ([]byte, string, error) {
 }
 
 func (s *Service) open(purpose string, sealed []byte) ([]byte, error) {
-	return s.Sealer.Open(purpose, sealed)
+	plain, err := s.Sealer.Open(purpose, sealed)
+	if errors.Is(err, ErrUnsealable) {
+		if legacy, ok := legacyPurposes[purpose]; ok {
+			return s.Sealer.Open(legacy, sealed)
+		}
+	}
+	return plain, err
 }
 
 func (s *Service) row(ctx context.Context) (store.SigningKey, error) {
