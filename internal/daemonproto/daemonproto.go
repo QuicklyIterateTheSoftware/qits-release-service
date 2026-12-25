@@ -1,0 +1,257 @@
+// Package daemonproto is the wire between qits-release and the step daemon
+// in a release container (qits-5338): one WebSocket the daemon dials, JSON
+// text frames, each with a "type".
+//
+// The daemon is the container's first process. qits-release never calls into
+// the container: it offers a step (Run), asks for a page of a step's log
+// (ReadLog) and cancels a step (Cancel), all down the connection the daemon
+// opened. The daemon reports what its steps do.
+//
+// Exactly once: a step is named by its key, the exec id qits-release gives it
+// (step-<runID>-<attempt>). The daemon runs a key at most once for the life of
+// its container, also when the same Run arrives again after a reconnect, and
+// answers a repeated Run with the step's state. A Started, Exited or Refused
+// frame is sticky: the daemon sends it again after every reconnect until
+// qits-release acknowledges it (Ack.Keys). qits-release handles each of them
+// idempotently.
+//
+// Hello lists every step the daemon holds, so qits-release can tell after a
+// lost connection which of its steps run, which ended and which the daemon
+// never received (those it offers again).
+package daemonproto
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// Path is the daemon's door on qits-release (wss://release.qits.<domain>/release/daemon).
+const Path = "/release/daemon"
+
+// The environment of a release container that belongs to the daemon. None of
+// it reaches a step.
+const (
+	// EnvURL is the door's full wss URL.
+	EnvURL = "QITS_RELEASE_DAEMON_URL"
+	// EnvToken is the lease's token, the daemon's bearer on the door.
+	EnvToken = "QITS_RELEASE_DAEMON_TOKEN"
+	// EnvState is the daemon's state directory (DefaultState when unset).
+	EnvState = "QITS_RELEASE_DAEMON_STATE"
+	// EnvLeaseID and EnvTargetID are set by qits-system's runner in every
+	// RELEASE lease's container (a request's and the preparer).
+	EnvLeaseID  = "QITS_LEASE_ID"
+	EnvTargetID = "QITS_TARGET_ID"
+)
+
+// DefaultState is the daemon's state directory: on the container's own
+// filesystem, so it outlives a restart of the container (the preparer's) and
+// not the container.
+const DefaultState = "/tmp/qits-step-daemon"
+
+// Command is the subcommand of the qits-release-service binary that runs the
+// daemon.
+const Command = "step-daemon"
+
+// MaxRunning is how many steps a daemon runs at once; a Run beyond it is
+// refused Busy, as qits-system refused EXEC_BUSY (protocol.MaxRunningExecs).
+const MaxRunning = 4
+
+// PageBytes is the most a LogPage carries.
+const PageBytes = 256 * 1024
+
+// CancelGrace is how long a cancelled step has after TERM before KILL.
+const CancelGrace = 10 * time.Second
+
+// HeartbeatEvery is how often the daemon sends a Heartbeat.
+const HeartbeatEvery = 20 * time.Second
+
+// Frame types.
+const (
+	// daemon → qits-release
+	TypeHello     = "hello"
+	TypeHeartbeat = "heartbeat"
+	TypeStarted   = "started"
+	TypeExited    = "exited"
+	TypeRefused   = "refused"
+	TypeLogPage   = "logPage"
+	// qits-release → daemon
+	TypeAck     = "ack"
+	TypeRun     = "run"
+	TypeCancel  = "cancel"
+	TypeReadLog = "readLog"
+	TypeForget  = "forget"
+)
+
+// The states of a step as the daemon reports it.
+const (
+	StateRunning   = "RUNNING"
+	StateExited    = "EXITED"
+	StateCancelled = "CANCELLED"
+	// StateLost: the step's process is gone with no exit code (the
+	// container restarted under it).
+	StateLost = "LOST"
+)
+
+// Step is what the daemon holds of one step.
+type Step struct {
+	Key       string     `json:"key"`
+	State     string     `json:"state"`
+	ExitCode  *int       `json:"exitCode,omitempty"`
+	OOMKilled bool       `json:"oomKilled,omitempty"`
+	Detail    string     `json:"detail,omitempty"`
+	StartedAt *time.Time `json:"startedAt,omitempty"`
+	EndedAt   *time.Time `json:"endedAt,omitempty"`
+	// LogBytes is the size of its log now.
+	LogBytes int64 `json:"logBytes"`
+}
+
+// Hello is the daemon's first frame on every connection.
+type Hello struct {
+	Type     string `json:"type"`
+	LeaseID  string `json:"leaseId,omitempty"`
+	TargetID string `json:"targetId,omitempty"`
+	Version  string `json:"version,omitempty"`
+	Steps    []Step `json:"steps"`
+}
+
+// Heartbeat keeps the connection's idle timers apart.
+type Heartbeat struct {
+	Type string `json:"type"`
+}
+
+// Started: the daemon started Key's process. Sticky.
+type Started struct {
+	Type      string    `json:"type"`
+	Key       string    `json:"key"`
+	StartedAt time.Time `json:"startedAt"`
+}
+
+// Exited: Key ended, with its exit code (EXITED), by Cancel (CANCELLED), or
+// with no exit code (LOST). Sticky.
+type Exited struct {
+	Type string `json:"type"`
+	Step
+}
+
+// Refused: the daemon did not start Key and never will under this Run; Busy
+// says it runs MaxRunning steps now and takes Key when offered again. Sticky.
+type Refused struct {
+	Type   string `json:"type"`
+	Key    string `json:"key"`
+	Busy   bool   `json:"busy,omitempty"`
+	Reason string `json:"reason"`
+}
+
+// LogPage answers ReadLog. Text is the log's bytes from Offset, at most Max
+// (PageBytes when 0), with every secret of the step redacted. Size is the
+// log's size now; Missing says the daemon holds no such step or no log of it.
+type LogPage struct {
+	Type      string `json:"type"`
+	RequestID string `json:"requestId"`
+	Key       string `json:"key"`
+	Offset    int64  `json:"offset"`
+	Text      string `json:"text"`
+	Size      int64  `json:"size"`
+	Missing   bool   `json:"missing,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+// Ack acknowledges the Hello (Hello true) and sticky frames, by key: the
+// daemon stops re-sending what Keys names for the frame's type.
+type Ack struct {
+	Type  string   `json:"type"`
+	Hello bool     `json:"hello,omitempty"`
+	Of    string   `json:"of,omitempty"` // started, exited or refused
+	Keys  []string `json:"keys,omitempty"`
+}
+
+// Run offers a step. Script is run as bash -c (sh -c without bash) in its
+// own process group, with stdin from /dev/null and stdout and stderr to its
+// log. Env is added to the container's own environment (the daemon's
+// variables taken out) and wins. Workdir is its working directory; "" is
+// WorkKey's directory under the container's root (/work/<key>) when WorkKey
+// is set, else /tmp. SecretFiles: each secret variable of Env (by
+// IsSecret) is written to a tmpfs file and named by <KEY>_FILE instead.
+type Run struct {
+	Type        string            `json:"type"`
+	Key         string            `json:"key"`
+	Script      string            `json:"script"`
+	Env         map[string]string `json:"env,omitempty"`
+	Workdir     string            `json:"workdir,omitempty"`
+	WorkKey     string            `json:"workKey,omitempty"`
+	SecretFiles bool              `json:"secretFiles,omitempty"`
+}
+
+// Cancel stops Key: TERM to its process group, KILL after CancelGrace. One
+// ended or unknown is no error.
+type Cancel struct {
+	Type string `json:"type"`
+	Key  string `json:"key"`
+}
+
+// ReadLog asks for a page of Key's log from Offset.
+type ReadLog struct {
+	Type      string `json:"type"`
+	RequestID string `json:"requestId"`
+	Key       string `json:"key"`
+	Offset    int64  `json:"offset"`
+	Max       int    `json:"max,omitempty"`
+}
+
+// Forget lets the daemon drop an ended step's log and files. It still
+// refuses the key after (it keeps the key itself).
+type Forget struct {
+	Type string `json:"type"`
+	Key  string `json:"key"`
+}
+
+// ErrUnknown: a frame of a type this side does not know. The receiver logs
+// and skips it, so either side can be newer.
+var ErrUnknown = errors.New("daemonproto: unknown frame type")
+
+// Encode writes v as a frame; v must be one of this package's frames with its
+// Type set.
+func Encode(v any) ([]byte, error) { return json.Marshal(v) }
+
+// Decode reads one frame into the matching type of this package.
+func Decode(b []byte) (any, error) {
+	var head struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(b, &head); err != nil {
+		return nil, fmt.Errorf("daemonproto: not a frame: %w", err)
+	}
+	var v any
+	switch head.Type {
+	case TypeHello:
+		v = &Hello{}
+	case TypeHeartbeat:
+		v = &Heartbeat{}
+	case TypeStarted:
+		v = &Started{}
+	case TypeExited:
+		v = &Exited{}
+	case TypeRefused:
+		v = &Refused{}
+	case TypeLogPage:
+		v = &LogPage{}
+	case TypeAck:
+		v = &Ack{}
+	case TypeRun:
+		v = &Run{}
+	case TypeCancel:
+		v = &Cancel{}
+	case TypeReadLog:
+		v = &ReadLog{}
+	case TypeForget:
+		v = &Forget{}
+	default:
+		return nil, fmt.Errorf("%w: %q", ErrUnknown, head.Type)
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		return nil, fmt.Errorf("daemonproto: a %s frame: %w", head.Type, err)
+	}
+	return v, nil
+}
