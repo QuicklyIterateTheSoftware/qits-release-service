@@ -1613,13 +1613,33 @@ var bearer = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-
 
 func redact(s string) string { return bearer.ReplaceAllString(s, "<redacted>") }
 
-// lastLines is the last n lines of text.
+// buildTime is the time OwnBuildScript puts before a line of an image build
+// (qits-5234), and buildQuiet starts the line it prints, after its time, for
+// each minute without output.
+var buildTime = regexp.MustCompile(`^\[\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\] `)
+
+const buildQuiet = "qits-release: no output for "
+
+// lastLines are the last n lines of a log as a failure quotes them. An image
+// build's come without their times, as a detail is cut after 1000 bytes
+// (clip), and of the lines in a row that say it was silent only the last,
+// which names the whole time: an hour of them would hide the reason.
 func lastLines(text string, n int) string {
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
+	var out []string
+	silent := false // the line after this one says so
+	for i := len(lines) - 1; i >= 0 && len(out) < n; i-- {
+		l := lines[i]
+		at := buildTime.FindString(l)
+		l = l[len(at):]
+		was := silent
+		silent = at != "" && strings.HasPrefix(l, buildQuiet)
+		if !silent || !was {
+			out = append(out, l)
+		}
 	}
-	return strings.TrimSpace(strings.Join(lines, "\n"))
+	slices.Reverse(out)
+	return strings.TrimSpace(strings.Join(out, "\n"))
 }
 
 func short(sha string) string {

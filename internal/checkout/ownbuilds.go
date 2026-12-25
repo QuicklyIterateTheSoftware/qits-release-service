@@ -757,6 +757,22 @@ func (p *pipeline) tryPendingImages(ctx context.Context) error {
 // (RegistryConfigEnv), which the script writes to buildkitd.toml in the
 // run's temp dir and starts buildkitd with. Without them it starts without
 // a config.
+//
+// Each line buildctl prints gets its time in brackets, and each full minute
+// without one a line that says so (stamp, qits-5234), so that a slow build
+// and a hung one can be told apart. In brackets, as a client that saw a line
+// start with a bare time leaves lines without one out (lineStamp). This runs
+// in every image build of the platform, the one that would repair it too, so:
+//   - buildctl's exit code alone decides (PIPESTATUS), whatever stamp does.
+//   - stamp ends at the line the script writes after buildctl ended, never
+//     only at the pipe's end, which a process left behind could keep open.
+//   - stamp ignores the signals of a cancel, to print what buildctl says last.
+//   - where its loop fails, cat takes the rest, so buildctl keeps its reader.
+//   - a bash that cannot print times runs buildctl as before, with no pipe.
+//
+// The lines read from their start (QITS_IMAGE_DIGEST, QITS_IMAGE_LAYOUT,
+// unavailable's) are the script's own and take no time. No process is
+// started per line. QITS_IMAGE_BUILD_QUIET_SECONDS is set by tests alone.
 const OwnBuildScript = `set -euo pipefail
 exec 2>&1
 unavailable() { echo "qits-release: $1; this image builds on the node's shared builder"; exit 75; }
@@ -858,7 +874,62 @@ if [ -n "${QITS_IMAGE_BUILD_CACHE_FROM:-}" ]; then args+=(--import-cache "type=r
 if [ -n "${QITS_IMAGE_BUILD_CACHE_INLINE:-}" ]; then args+=(--export-cache "type=inline"); fi
 args+=(--metadata-file "$meta")
 echo "qits-release: building in this request's own BuildKit"
-timeout --kill-after=30 "${QITS_IMAGE_BUILD_TIMEOUT:-3600}" buildctl --addr "$addr" "${args[@]}"
+build=(timeout --kill-after=30 "${QITS_IMAGE_BUILD_TIMEOUT:-3600}" buildctl --addr "$addr" "${args[@]}")
+end="qits-release: end of the build in $run"
+stamp() {
+  exec 9>&-
+  trap '' HUP INT TERM
+  if (
+    set +eu
+    export TZ=UTC0
+    LC_ALL=C
+    every=${QITS_IMAGE_BUILD_QUIET_SECONDS:-60}
+    [ "$every" -gt 0 ] || every=60
+    quiet=0
+    while :; do
+      line=''
+      IFS= read -r -t "$every" line
+      st=$?
+      if [ "$st" -gt 128 ] && [ -z "$line" ]; then
+        quiet=$((quiet + every))
+        printf '[%(%Y-%m-%dT%H:%M:%SZ)T] qits-release: no output for %s s\n' -1 "$quiet"
+        continue
+      fi
+      quiet=0
+      if [ "$st" -gt 128 ]; then
+        # The minute ended inside a line: its rest follows at once, or it has none.
+        rest=''
+        IFS= read -r -t 1 rest
+        st=$?
+        line=$line$rest
+      fi
+      last=''
+      if [ "${line: -${#end}}" = "$end" ]; then last=1; line=${line:0:${#line}-${#end}}; fi
+      if [ -n "$line" ] || { [ "$st" -eq 0 ] && [ -z "$last" ]; }; then
+        printf '[%(%Y-%m-%dT%H:%M:%SZ)T] %s\n' -1 "$line"
+      fi
+      [ -z "$last" ] || exit 0
+      [ "$st" -eq 0 ] || [ "$st" -gt 128 ] || exit 1
+    done
+  ); then exit 0; fi
+  exec cat
+}
+year=''
+printf -v year '%(%Y)T' -1 >/dev/null 2>&1 || true
+case "$year" in
+  [0-9][0-9][0-9][0-9])
+    rc=0
+    {
+      st=0
+      "${build[@]}" 2>&1 || st=$?
+      trap '' PIPE
+      printf '%s\n' "$end" 2>/dev/null || true
+      exit "$st"
+    } | stamp || rc=${PIPESTATUS[0]}
+    if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+    ;;
+  *) "${build[@]}" ;;
+esac
 digest=$(sed -n 's/.*"containerimage\.digest"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$meta" | head -n 1)
 if [ -n "$digest" ]; then echo "QITS_IMAGE_DIGEST=$digest"; fi
 if [ -n "${QITS_IMAGE_BUILD_LAYOUT:-}" ]; then echo "QITS_IMAGE_LAYOUT=$QITS_IMAGE_BUILD_LAYOUT"; fi

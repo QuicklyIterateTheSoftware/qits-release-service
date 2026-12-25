@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -463,10 +464,14 @@ func TestAFailedImageBuildNamesTheEndOfALongLog(t *testing.T) {
 			f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
 			r, _ := f.folded()
 			f.until("the fold is ready", f.all(r.ID, checkout.Ready))
-			noisy(t, tgt.Env)
+			if lines > 100_000 {
+				noisyBefore(t, tgt.Env)
+			} else {
+				noisy(t, tgt.Env)
+			}
 			before := tgt.LogReads()
 			st := doneBy(t, f, ownBuilds(f), ownImage(f, r))
-			if st.State != checkout.ImageFailed || !strings.Contains(st.Detail, "fake: a RUN step failed") || !strings.Contains(st.Detail, "exited with 1") {
+			if st.State != checkout.ImageFailed || !strings.Contains(st.Detail, "fake: a RUN step failed") || !strings.Contains(st.Detail, "exited with 1") || strings.Contains(st.Detail, "Z] ") {
 				t.Fatalf("%+v", st)
 			}
 			// learn's read for the memory peak, then this one.
@@ -488,6 +493,21 @@ func noisy(t *testing.T, env []string) {
 	}
 	s := strings.Replace(string(b), `if [ -e "$FAKE_BUILDS/build-fails" ]; then`, `if [ -e "$FAKE_BUILDS/build-fails" ]; then cat "$FAKE_BUILDS/noise";`, 1)
 	if err := os.WriteFile(p, []byte(s), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// noisyBefore prints the file noise ahead of the build, from the script's
+// flock: the times of a build's lines are written by bash, which takes a
+// minute for 16 MiB, more than a real build prints.
+func noisyBefore(t *testing.T, env []string) {
+	t.Helper()
+	real, err := exec.LookPath("flock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, _, _ := strings.Cut(lastPath(env), ":")
+	if err := os.WriteFile(filepath.Join(bin, "flock"), []byte("#!/bin/bash\ncat \"$FAKE_BUILDS/noise\"\nexec "+real+" \"$@\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -143,8 +143,9 @@ func itoa(n int) string {
 	return string(d)
 }
 
-// stamp is docker's RFC 3339 timestamp before a line of a lease's log.
-var stamp = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d) `)
+// stamp is docker's RFC 3339 timestamp before a line of a lease's log, or the
+// time in brackets before a line of an image build's (qits-5234).
+var stamp = regexp.MustCompile(`^(?:\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)|\[\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\]) `)
 
 // ansi matches the colour and cursor escapes test runners print.
 var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
@@ -159,7 +160,7 @@ func Summarize(log string) Summary {
 		if j := strings.LastIndexByte(l, '\r'); j >= 0 {
 			l = l[j+1:]
 		}
-		// A lease's own log leads each line with docker's timestamp.
+		// A lease's own log and an image build's lead each line with its time.
 		lines[i] = stamp.ReplaceAllString(l, "")
 	}
 	var c collector

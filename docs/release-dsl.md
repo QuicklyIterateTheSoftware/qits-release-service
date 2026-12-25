@@ -1384,6 +1384,16 @@ container lives. A failed build's detail holds the last 10 lines of its whole lo
 bounded: the end is found by seeking, 64 KiB of it are read, and after 30 seconds it is given up and
 the detail says so.
 
+**Slow or hung?** (qits-5234) Each line BuildKit prints for a build in the request's own container
+has its time in UTC in brackets, `[2026-12-25T00:13:21Z] #6 DONE 3.0s`, and each full minute without
+output a line of its own, `[2026-12-25T00:17:21Z] qits-release: no output for 240 s`. That holds for
+every such build: a release image's checks, build and SBOM export (not its push), and QA's `build
+image` and `build daemon` and a daemon's export. Silence does not prove a hang: a stage can print
+little while a slow disk works. The script's own lines have no time (`QITS_IMAGE_DIGEST=`,
+`QITS_IMAGE_LAYOUT=`, the reason a build takes the shared builder), and a failure's detail quotes
+the lines without it, a silence as one line. The times never decide a build: its exit code is
+`buildctl`'s, and where bash cannot print them the output comes as it is.
+
 ### The `build:` map of a docker artifact
 
 qits-3883. A `docker` artifact of `release.yml` says how its image is built in an optional `build:`
