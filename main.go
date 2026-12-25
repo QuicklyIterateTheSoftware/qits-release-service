@@ -38,6 +38,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/config"
 	"qits.wohlben.eu/qits-release-service/internal/consistency"
 	"qits.wohlben.eu/qits-release-service/internal/coverage"
+	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 	"qits.wohlben.eu/qits-release-service/internal/deployedpacts"
 	"qits.wohlben.eu/qits-release-service/internal/deployments"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
@@ -57,6 +58,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/server"
 	"qits.wohlben.eu/qits-release-service/internal/signingkeys"
+	"qits.wohlben.eu/qits-release-service/internal/stepdaemon"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target/systemtarget"
 	"qits.wohlben.eu/qits-release-service/internal/tool"
@@ -95,6 +97,17 @@ var tools = map[string]tool.Main{
 func command(args []string, getenv func(string) string) (code int, ok bool) {
 	if len(args) == 0 {
 		return 0, false
+	}
+	// The step daemon of a release container (qits-5338): it runs until
+	// SIGTERM or SIGINT.
+	if args[0] == daemonproto.Command {
+		if len(args) > 1 {
+			fmt.Fprintln(os.Stderr, "qits-release: "+args[0]+" takes no arguments; it reads its environment")
+			return 2, true
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		return stepdaemon.Main(ctx, getenv), true
 	}
 	main, ok := tools[args[0]]
 	if !ok {

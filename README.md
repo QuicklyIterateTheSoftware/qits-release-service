@@ -917,6 +917,43 @@ createdBy}`; every export publishes `SigningKeyExported{kind, certificateSha256,
 exportedAt}`, `exportedBy` the caller's principal name, and an export whose event cannot be written
 is refused. An export may be done again: a one-time download is a trap.
 
+## The step daemon (qits-5338)
+
+`qits-release-service step-daemon` (`internal/stepdaemon`) runs inside a release container and
+replaces `docker exec` through qits-system's runner: it dials qits-release's door
+(`internal/daemonproto`, a WebSocket of JSON frames) and runs the steps it is offered. The
+container's first process runs `$QITS_RELEASE_STEP`, which qits-release sets to
+`/usr/local/bin/qits-release-service step-daemon; exec tail -f /dev/null`: a daemon that stops or
+is missing leaves the container held open, and the old exec path still serves it.
+
+- **Environment.** `QITS_RELEASE_DAEMON_URL` (the door's wss URL) and `QITS_RELEASE_DAEMON_TOKEN`
+  (the lease's bearer) are required: without either it exits 2. `QITS_RELEASE_DAEMON_STATE` is its
+  state directory (`/tmp/qits-step-daemon`), `QITS_LEASE_ID` and `QITS_TARGET_ID` go in its Hello.
+  At start it re-executes itself without the URL and the token in its environment, handing them
+  over through an inherited pipe (`QITS_RELEASE_DAEMON_TOKEN_FD`), and turns itself non-dumpable:
+  the token is in no `/proc/*/environ`, and no step (same uid) reads the daemon's memory. None of
+  these variables reaches a step.
+- **Connection.** `Authorization: Bearer`, a 5 s handshake, frames up to 16 MiB, the system trust
+  pool and the proxy of the environment. It reconnects for as long as it runs, also on 401/403,
+  after 500 ms·2^min(n,6), at most 30 s, from 500 ms again after a connection that held. Every
+  connection opens with Hello (every step it holds), then the sticky frames (Started, Exited,
+  Refused) not yet acked, then a heartbeat every 20 s.
+- **Steps.** A key runs at most once for the life of the container: a held key, also a forgotten
+  one, answers its state. Beyond 4 running steps a Run is refused Busy and not remembered. A step
+  is `bash -c` (`sh -c` without bash) in a session of its own, stdin `/dev/null`, its output to
+  `<state>/<key>/log`, in its workdir, `/work/<workKey>` or `/tmp`; one that cannot enter it ends
+  126 with a line in its log. `accepted` (the Run without a secret's value) is written before it
+  starts, `pid` when it starts and `exit` (`<code|-> <oom 0|1> <ended> <state>`) when it ends,
+  each by a rename. With `secretFiles`, each secret variable (`IsSecret`, the runner's) goes to
+  `/dev/shm/qits-step.<key>/<KEY>` (0400 in 0700) as `<KEY>_FILE`; a `/dev/shm` that is no tmpfs
+  refuses the step. Log pages are the bytes `[offset, min(offset+max, size))`, every secret of six
+  characters or more read as `***`, also across a page's edge. Cancel is TERM to the group, KILL
+  after 10 s. SIGTERM stops every running step the same way and exits 0.
+- **Restart.** At start it reads the state directory: an ended step keeps its state; one with no
+  exit whose process is gone (or is another process, by its start time) is LOST, with a sticky
+  Exited. The log of a step started with a secret before the restart is withheld: the secrets are
+  only in the memory of the daemon that started it.
+
 ## Routes
 
 The release APIs of the Java `qits-projects-service`, with the same sub-paths and roles under
