@@ -227,7 +227,7 @@ func (s *Service) drive(ctx context.Context, requestID, fold string) error {
 // planRelease decides the release of r's fold and stores it.
 func (s *Service) planRelease(ctx context.Context, r store.ReleaseRequest) error {
 	q := s.queries()
-	in := release.Input{RepoID: r.RepoID, RepoName: repoName(r), QualifiedID: r.QualifiedID, FoldSha: *r.MergedSha, At: now()}
+	in := release.Input{RepoID: r.RepoID, RepoName: repoName(r), QualifiedID: r.QualifiedID, FoldSha: *r.MergedSha, At: s.stampedAt()}
 	p, err := release.Make(ctx, s.Releases, in)
 	if errors.Is(err, release.ErrRead) {
 		s.log().Warn("a release could not be planned; the next pass tries again", "request", r.QualifiedID, "error", err)
@@ -420,9 +420,9 @@ func (s *Service) stamp(ctx context.Context, rel *store.ReleaseRelease, mainHead
 			rel.Detail, rel.DueAt = ptr(inFlight(*holder)), ptr(now().Add(releaseRetry))
 			return s.saveRelease(ctx, q, from, *rel)
 		}
-		in := release.Input{RepoID: cur.RepoID, RepoName: repoName(cur), QualifiedID: cur.QualifiedID, FoldSha: rel.FoldSha, At: now()}
+		in := release.Input{RepoID: cur.RepoID, RepoName: repoName(cur), QualifiedID: cur.QualifiedID, FoldSha: rel.FoldSha, At: s.stampedAt()}
 		if rel.Attempts > 0 || rel.Stage == StageFailed {
-			in.At = laterThan(rel.Version, now())
+			in.At = laterThan(rel.Version, s.stampedAt())
 		}
 		fresh, err := release.Make(ctx, s.Releases, in)
 		switch {

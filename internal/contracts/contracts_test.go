@@ -83,7 +83,8 @@ func start(t *testing.T) (*testkit.Env, *states, func(*http.Request)) {
 // qits-release-service): every deployed and rollback version of
 // qits-landing-app and the qits CLI, which build them from golden-masters/.
 // Each interaction runs in the provider state it names, from nothing, as
-// the person TestGoldenMasters records.
+// the person TestGoldenMasters records. An event a consumer reads is published
+// again, by the recorded request or scenario (golden).
 func TestConsumerPacts(t *testing.T) {
 	env, s, prepare := start(t)
 	var mu sync.Mutex
@@ -94,6 +95,7 @@ func TestConsumerPacts(t *testing.T) {
 			if !setUp {
 				return nil, nil
 			}
+			s.t = t
 			s.reset()
 			p := setup()
 			mu.Lock()
@@ -129,7 +131,7 @@ func TestConsumerPacts(t *testing.T) {
 				next.ServeHTTP(w, r)
 			})
 		},
-	}})
+	}, Golden: s.golden(prepare)})
 }
 
 // TestGoldenMasters keeps golden-masters/ (contracts.golden-masters of
@@ -138,12 +140,30 @@ func TestConsumerPacts(t *testing.T) {
 // (flows_test.go), one golden master at least for every operation of
 // docs/openapi.yml.
 func TestGoldenMasters(t *testing.T) {
-	env, s, prepare := start(t)
-	contracts.CheckGoldenMasters(t, contracts.GoldenOptions{
-		BaseURL: env.URL,
-		Prepare: prepare,
-		Setup:   s.setUp,
-	})
+	_, s, prepare := start(t)
+	contracts.CheckGoldenMasters(t, s.golden(prepare))
+}
+
+// golden is how the golden masters are replayed: the requests of index.json
+// with the events each publishes, and the scenarios of the events no request
+// publishes (scenarios_test.go).
+func (s *states) golden(prepare func(*http.Request)) contracts.GoldenOptions {
+	return contracts.GoldenOptions{
+		BaseURL:         s.env.URL,
+		Prepare:         prepare,
+		Setup:           s.setUp,
+		PublishedEvents: s.takeEvents,
+		Scenarios:       s.scenarios(),
+	}
+}
+
+// takeEvents are the events published since the last call.
+func (s *states) takeEvents() []contracts.PublishedEvent {
+	var out []contracts.PublishedEvent
+	for _, e := range s.env.Bus.Take() {
+		out = append(out, contracts.PublishedEvent{Name: e.Name, Payload: e.Payload})
+	}
+	return out
 }
 
 // setUp empties the service and brings it into one state of the golden masters.

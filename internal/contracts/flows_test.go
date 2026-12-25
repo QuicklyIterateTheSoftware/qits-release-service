@@ -40,7 +40,10 @@ const (
 	stateApproval = "a release request waiting for approval by a person"
 	stateThread   = "a release request with a review thread"
 	stateResolved = "a release request with a resolved review thread"
-	stateBump     = "a release request carrying a dependency bump"
+	// An agent's comment on a line another agent's branch wrote, the state
+	// whose ReleaseRequestThreadCommented has somebody to tell (qits-5244).
+	stateThreadOnChange = "a release request with a review thread on a line its branch changed"
+	stateBump           = "a release request carrying a dependency bump"
 	// The branch a dependency bump pushed, not asked for yet: the state of
 	// qits-maintenance's ask, with its priority and changes (qits-3875).
 	stateBumpBranch = "a repository with a dependency bump to release"
@@ -90,7 +93,19 @@ const (
 	threadFile = "src/app.go"
 	// bumpManifest is the manifest stateBump's fold changes, by bumpDiff.
 	bumpManifest = "package.json"
-	bumpDiff     = `diff --git a/package.json b/package.json
+	// threadDiff is a branch's change of threadFile, over the thread's lines.
+	threadDiff = `diff --git a/src/app.go b/src/app.go
+index 3c4d5e6..7f8091a 100644
+--- a/src/app.go
++++ b/src/app.go
+@@ -1,4 +1,5 @@
+ package app
+ 
+ func Handle() {
++	serve()
+ }
+`
+	bumpDiff = `diff --git a/package.json b/package.json
 index 1a2b3c4..5d6e7f8 100644
 --- a/package.json
 +++ b/package.json
@@ -134,8 +149,7 @@ func (s *states) flows() map[string]func() params {
 			return params{"projectId": projectSlug, "repoId": repoName, "requestId": qualifiedID}
 		},
 		stateApproval: func() params {
-			s.repository(shortSlug)
-			s.env.Githost.SetFile(repoID, ".config/qits/release-requests.yml", "manual-review: true\n")
+			s.reviewed()
 			id, sha := s.open(branchA)
 			s.passed(id, sha)
 			return params{"projectId": projectID, "repoId": repoID, "requestId": id, "mergedSha": sha}
@@ -148,6 +162,7 @@ func (s *states) flows() map[string]func() params {
 			s.call("PUT", requestPath(p["requestId"].(string))+"/threads/"+p["threadId"].(string)+"/resolved", `{"resolved":true}`)
 			return p
 		},
+		stateThreadOnChange: s.threadOnChange,
 		stateBump: func() params {
 			s.repository(shortSlug)
 			s.env.Deps.Requests.Automations = requests.StoredAutomations{Service: s.env.Deps.Requests}
@@ -219,13 +234,38 @@ func (s *states) flows() map[string]func() params {
 // thread is a folded request whose build passed, with one review thread
 // anchored to threadFile, as its caller starts it.
 func (s *states) thread() params {
-	id, sha := s.opened(branchA)
+	return s.threadOf(s.opened(branchA))
+}
+
+// threadOf is thread on the request id, folded at sha.
+func (s *states) threadOf(id, sha string) params {
 	s.passed(id, sha)
 	thread := s.call("POST", requestPath(id)+"/threads",
 		`{"body":"Why does the handler not check the caller?","anchor":{"path":"`+threadFile+`","lineStart":3,"lineEnd":4}}`)
 	comments, _ := thread["comments"].([]any)
 	first, _ := comments[0].(map[string]any)
 	return params{"projectId": projectID, "repoId": repoID, "requestId": id, "threadId": thread["id"], "commentId": first["id"]}
+}
+
+// threadOnChange is thread on a request an agent opened, whose branch wrote
+// the lines the thread is on. The state's request is another agent's, so its
+// comment is told to the thread's starter and to the agent of the branch. It
+// mentions the latter, so both are told by two rules: the pact kit binds no
+// list whose elements hold lists of different lengths.
+func (s *states) threadOnChange() params {
+	s.repository(shortSlug)
+	s.env.Githost.PushFiles(repoID, branchA, threadFile)
+	s.env.Githost.Answer(testkit.ReadDiff, http.StatusOK, githost.FileDiff{Path: threadFile, ChangeType: "MODIFIED", Diff: threadDiff})
+	id, sha := s.openAs(s.agent("tok-workspace-agent-1"), branchA)
+	p := s.threadOf(id, sha)
+	s.caller = s.agent("tok-workspace-agent-2")
+	return p
+}
+
+// agent is the Authorization of a workspace agent of the project.
+func (s *states) agent(subject string) string {
+	return "Bearer " + s.env.Idp.MintWith(s.t, map[string]any{"sub": subject, "context_kind": "workspace", "project": projectID,
+		"git_refs": []string{"refs/heads/*"}}, "qits:agent")
 }
 
 // pipeline is the green build of states_test.go as the pipeline runner
@@ -475,6 +515,20 @@ func (s *states) opened(branches ...string) (string, string) {
 	return s.open(branches...)
 }
 
+// reviewed is the repository asking a person to review every release.
+func (s *states) reviewed() {
+	s.repository(shortSlug)
+	s.env.Githost.SetFile(repoID, ".config/qits/release-requests.yml", "manual-review: true\n")
+}
+
+// openAs is open as the caller of authorization.
+func (s *states) openAs(authorization string, branches ...string) (string, string) {
+	person := s.prepare
+	defer func() { s.prepare = person }()
+	s.prepare = func(r *http.Request) { r.Header.Set("Authorization", authorization) }
+	return s.open(branches...)
+}
+
 // open pushes branches and asks for them, the first opening the request
 // and the others joining it: the request's id and its fold.
 func (s *states) open(branches ...string) (string, string) {
@@ -497,11 +551,16 @@ func (s *states) open(branches ...string) (string, string) {
 // passed is the fold's build passed, as the checkout records it, and the
 // gates read again.
 func (s *states) passed(id, sha string) {
-	s.exec(`insert into release_build_verdict (request_id, sha, state, created_at, updated_at) values ($1, $2, $3, $4, $5)`,
-		id, sha, requests.VerdictGreen, at, instant(greenSeconds))
+	s.built(id, sha)
 	if err := s.env.Deps.Requests.Evaluate(context.Background(), id); err != nil {
 		s.t.Fatal(err)
 	}
+}
+
+// built is the fold's build passed, its gates not read again.
+func (s *states) built(id, sha string) {
+	s.exec(`insert into release_build_verdict (request_id, sha, state, created_at, updated_at) values ($1, $2, $3, $4, $5)`,
+		id, sha, requests.VerdictGreen, at, instant(greenSeconds))
 }
 
 // call asks the service's API as the recorded caller and answers the JSON

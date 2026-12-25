@@ -1,6 +1,8 @@
 {
   "formatVersion": 1,
   "provider": "qits-release",
+  "publishesRecorded": true,
+  "payloadsRecorded": true,
   "states": [
     {
       "name": "a mirrored release request with a green build",
@@ -145,7 +147,28 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "ReleaseRequestCheckoutChanged"
+          ],
+          "events": [
+            {
+              "name": "ReleaseRequestCheckoutChanged",
+              "file": "a-mirrored-release-request-whose-build-failed/rerunReleasePipelinePhase.ReleaseRequestCheckoutChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.releaseRequestId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.sha",
+                  "$.wantedSha"
+                ]
+              }
+            }
+          ]
         },
         {
           "operationId": "rerunReleaseRequestStep",
@@ -169,7 +192,28 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "ReleaseRequestCheckoutChanged"
+          ],
+          "events": [
+            {
+              "name": "ReleaseRequestCheckoutChanged",
+              "file": "a-mirrored-release-request-whose-build-failed/rerunReleaseRequestStep.ReleaseRequestCheckoutChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.releaseRequestId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.sha",
+                  "$.wantedSha"
+                ]
+              }
+            }
+          ]
         },
         {
           "operationId": "cancelReleaseRequestStep",
@@ -698,7 +742,78 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "BranchDeliveryChanged",
+            "ReleaseRequestChanged",
+            "ReleaseRequestStateChanged"
+          ],
+          "events": [
+            {
+              "name": "BranchDeliveryChanged",
+              "file": "a-repository-with-a-branch-to-release/createReleaseRequest.BranchDeliveryChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.repoId",
+                  "$.requestId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": []
+              }
+            },
+            {
+              "name": "ReleaseRequestChanged",
+              "file": "a-repository-with-a-branch-to-release/createReleaseRequest.ReleaseRequestChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            },
+            {
+              "name": "ReleaseRequestStateChanged",
+              "file": "a-repository-with-a-branch-to-release/createReleaseRequest.ReleaseRequestStateChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": []
+              }
+            },
+            {
+              "name": "ReleaseRequestStateChanged",
+              "file": "a-repository-with-a-branch-to-release/createReleaseRequest.ReleaseRequestStateChanged.2.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -768,7 +883,62 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "ReleaseRequestChanged",
+            "ReleaseRequestStateChanged"
+          ],
+          "events": [
+            {
+              "name": "ReleaseRequestChanged",
+              "file": "a-repository-with-a-dependency-bump-to-release/createReleaseRequest.ReleaseRequestChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            },
+            {
+              "name": "ReleaseRequestStateChanged",
+              "file": "a-repository-with-a-dependency-bump-to-release/createReleaseRequest.ReleaseRequestStateChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": []
+              }
+            },
+            {
+              "name": "ReleaseRequestStateChanged",
+              "file": "a-repository-with-a-dependency-bump-to-release/createReleaseRequest.ReleaseRequestStateChanged.2.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -864,7 +1034,82 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "BranchDeliveryChanged",
+            "ReleaseRequestChanged",
+            "ReleaseRequestStateChanged"
+          ],
+          "events": [
+            {
+              "name": "BranchDeliveryChanged",
+              "file": "a-folded-release-request-with-two-branches/addReleaseRequestSource.BranchDeliveryChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.repoId",
+                  "$.requestId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.foldSha"
+                ]
+              }
+            },
+            {
+              "name": "ReleaseRequestChanged",
+              "file": "a-folded-release-request-with-two-branches/addReleaseRequestSource.ReleaseRequestChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            },
+            {
+              "name": "ReleaseRequestStateChanged",
+              "file": "a-folded-release-request-with-two-branches/addReleaseRequestSource.ReleaseRequestStateChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            },
+            {
+              "name": "ReleaseRequestStateChanged",
+              "file": "a-folded-release-request-with-two-branches/addReleaseRequestSource.ReleaseRequestStateChanged.2.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            }
+          ]
         },
         {
           "operationId": "setReleaseSourcePriority",
@@ -918,7 +1163,113 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "BranchDeliveryChanged",
+            "ReleaseRequestChanged",
+            "ReleaseRequestSourceMoved",
+            "ReleaseRequestStateChanged"
+          ],
+          "events": [
+            {
+              "name": "BranchDeliveryChanged",
+              "file": "a-folded-release-request-with-two-branches/moveReleaseRequestSource.BranchDeliveryChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.previousRequestId",
+                  "$.projectId",
+                  "$.repoId",
+                  "$.requestId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": []
+              }
+            },
+            {
+              "name": "ReleaseRequestChanged",
+              "file": "a-folded-release-request-with-two-branches/moveReleaseRequestSource.ReleaseRequestChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            },
+            {
+              "name": "ReleaseRequestSourceMoved",
+              "file": "a-folded-release-request-with-two-branches/moveReleaseRequestSource.ReleaseRequestSourceMoved.json",
+              "frozen": {
+                "ids": [
+                  "$.fromRequestId",
+                  "$.projectId",
+                  "$.repoId",
+                  "$.toRequestId"
+                ],
+                "instants": [
+                  "$.movedAt"
+                ],
+                "strings": []
+              }
+            },
+            {
+              "name": "ReleaseRequestStateChanged",
+              "file": "a-folded-release-request-with-two-branches/moveReleaseRequestSource.ReleaseRequestStateChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": []
+              }
+            },
+            {
+              "name": "ReleaseRequestStateChanged",
+              "file": "a-folded-release-request-with-two-branches/moveReleaseRequestSource.ReleaseRequestStateChanged.2.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            },
+            {
+              "name": "ReleaseRequestStateChanged",
+              "file": "a-folded-release-request-with-two-branches/moveReleaseRequestSource.ReleaseRequestStateChanged.3.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            }
+          ]
         },
         {
           "operationId": "withdrawReleaseRequest",
@@ -940,7 +1291,64 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "BranchDeliveryChanged",
+            "ReleaseRequestStateChanged"
+          ],
+          "events": [
+            {
+              "name": "BranchDeliveryChanged",
+              "file": "a-folded-release-request-with-two-branches/withdrawReleaseRequest.BranchDeliveryChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.repoId",
+                  "$.requestId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.foldSha"
+                ]
+              }
+            },
+            {
+              "name": "BranchDeliveryChanged",
+              "file": "a-folded-release-request-with-two-branches/withdrawReleaseRequest.BranchDeliveryChanged.2.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.repoId",
+                  "$.requestId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.foldSha"
+                ]
+              }
+            },
+            {
+              "name": "ReleaseRequestStateChanged",
+              "file": "a-folded-release-request-with-two-branches/withdrawReleaseRequest.ReleaseRequestStateChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            }
+          ]
         },
         {
           "operationId": "listReleaseRequestCommits",
@@ -1111,7 +1519,45 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "ReleaseRequestChanged",
+            "ReleaseRequestThreadCommented"
+          ],
+          "events": [
+            {
+              "name": "ReleaseRequestChanged",
+              "file": "a-folded-release-request-with-two-branches/startReleaseRequestThread.ReleaseRequestChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            },
+            {
+              "name": "ReleaseRequestThreadCommented",
+              "file": "a-folded-release-request-with-two-branches/startReleaseRequestThread.ReleaseRequestThreadCommented.json",
+              "frozen": {
+                "ids": [
+                  "$.commentId",
+                  "$.projectId",
+                  "$.repoId",
+                  "$.requestId",
+                  "$.threadId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         }
       ]
     },
@@ -1420,7 +1866,64 @@
             "instants": [],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "BranchDeliveryChanged",
+            "ReleaseRequestStateChanged"
+          ],
+          "events": [
+            {
+              "name": "BranchDeliveryChanged",
+              "file": "a-release-request-named-by-its-readable-ids/withdrawReleaseRequest.BranchDeliveryChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.repoId",
+                  "$.requestId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.foldSha"
+                ]
+              }
+            },
+            {
+              "name": "BranchDeliveryChanged",
+              "file": "a-release-request-named-by-its-readable-ids/withdrawReleaseRequest.BranchDeliveryChanged.2.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.repoId",
+                  "$.requestId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.foldSha"
+                ]
+              }
+            },
+            {
+              "name": "ReleaseRequestStateChanged",
+              "file": "a-release-request-named-by-its-readable-ids/withdrawReleaseRequest.ReleaseRequestStateChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            }
+          ]
         },
         {
           "operationId": "setReleaseRequestDeployHold",
@@ -1505,7 +2008,46 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "ApprovalRequirementChanged",
+            "ReleaseRequestStateChanged"
+          ],
+          "events": [
+            {
+              "name": "ApprovalRequirementChanged",
+              "file": "a-release-request-waiting-for-approval-by-a-person/approveReleaseRequest.ApprovalRequirementChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            },
+            {
+              "name": "ReleaseRequestStateChanged",
+              "file": "a-release-request-waiting-for-approval-by-a-person/approveReleaseRequest.ReleaseRequestStateChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            }
+          ]
         },
         {
           "operationId": "declineReleaseRequest",
@@ -1529,7 +2071,64 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "ApprovalRequirementChanged",
+            "BranchDeliveryChanged",
+            "ReleaseRequestStateChanged"
+          ],
+          "events": [
+            {
+              "name": "ApprovalRequirementChanged",
+              "file": "a-release-request-waiting-for-approval-by-a-person/declineReleaseRequest.ApprovalRequirementChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            },
+            {
+              "name": "BranchDeliveryChanged",
+              "file": "a-release-request-waiting-for-approval-by-a-person/declineReleaseRequest.BranchDeliveryChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.repoId",
+                  "$.requestId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.foldSha"
+                ]
+              }
+            },
+            {
+              "name": "ReleaseRequestStateChanged",
+              "file": "a-release-request-waiting-for-approval-by-a-person/declineReleaseRequest.ReleaseRequestStateChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -1586,7 +2185,27 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "ReleaseRequestThreadCommented"
+          ],
+          "events": [
+            {
+              "name": "ReleaseRequestThreadCommented",
+              "file": "a-release-request-with-a-review-thread/addReleaseRequestThreadComment.ReleaseRequestThreadCommented.json",
+              "frozen": {
+                "ids": [
+                  "$.commentId",
+                  "$.projectId",
+                  "$.repoId",
+                  "$.requestId",
+                  "$.threadId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         },
         {
           "operationId": "editReleaseRequestThreadComment",
@@ -1607,7 +2226,27 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "ReleaseRequestThreadCommented"
+          ],
+          "events": [
+            {
+              "name": "ReleaseRequestThreadCommented",
+              "file": "a-release-request-with-a-review-thread/editReleaseRequestThreadComment.ReleaseRequestThreadCommented.json",
+              "frozen": {
+                "ids": [
+                  "$.commentId",
+                  "$.projectId",
+                  "$.repoId",
+                  "$.requestId",
+                  "$.threadId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         },
         {
           "operationId": "setReleaseRequestThreadResolved",
@@ -1630,7 +2269,44 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "ReleaseRequestStateChanged",
+            "ReleaseRequestThreadResolved"
+          ],
+          "events": [
+            {
+              "name": "ReleaseRequestStateChanged",
+              "file": "a-release-request-with-a-review-thread/setReleaseRequestThreadResolved.ReleaseRequestStateChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            },
+            {
+              "name": "ReleaseRequestThreadResolved",
+              "file": "a-release-request-with-a-review-thread/setReleaseRequestThreadResolved.ReleaseRequestThreadResolved.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.repoId",
+                  "$.requestId",
+                  "$.threadId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         }
       ]
     },
@@ -1667,7 +2343,44 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "ReleaseRequestStateChanged",
+            "ReleaseRequestThreadResolved"
+          ],
+          "events": [
+            {
+              "name": "ReleaseRequestStateChanged",
+              "file": "a-release-request-with-a-resolved-review-thread/setReleaseRequestThreadResolved.ReleaseRequestStateChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            },
+            {
+              "name": "ReleaseRequestThreadResolved",
+              "file": "a-release-request-with-a-resolved-review-thread/setReleaseRequestThreadResolved.ReleaseRequestThreadResolved.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.repoId",
+                  "$.requestId",
+                  "$.threadId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         }
       ]
     },
@@ -1776,7 +2489,29 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "ReleaseRequestChanged"
+          ],
+          "events": [
+            {
+              "name": "ReleaseRequestChanged",
+              "file": "a-release-request-carrying-a-dependency-bump/waiveReleaseRequestAutomations.ReleaseRequestChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -2293,7 +3028,29 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "ReleaseRequestChanged"
+          ],
+          "events": [
+            {
+              "name": "ReleaseRequestChanged",
+              "file": "a-release-request-held-by-an-upstream-request/overrideReleaseRequestUpstream.ReleaseRequestChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -2463,7 +3220,48 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "ReleaseRequestCheckoutChanged",
+            "ReleaseRequestStepChanged"
+          ],
+          "events": [
+            {
+              "name": "ReleaseRequestCheckoutChanged",
+              "file": "a-project-with-steps-running-next-and-waiting/cancelReleaseRequestStep.ReleaseRequestCheckoutChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.releaseRequestId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.sha",
+                  "$.wantedSha"
+                ]
+              }
+            },
+            {
+              "name": "ReleaseRequestStepChanged",
+              "file": "a-project-with-steps-running-next-and-waiting/cancelReleaseRequestStep.ReleaseRequestStepChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.leaseId",
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId",
+                  "$.targetId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.sha"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -2604,7 +3402,23 @@
             "instants": [],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "SigningKeyExported"
+          ],
+          "events": [
+            {
+              "name": "SigningKeyExported",
+              "file": "a-generated-android-signing-key/exportSigningKey.SigningKeyExported.json",
+              "frozen": {
+                "ids": [],
+                "instants": [
+                  "$.exportedAt"
+                ],
+                "strings": []
+              }
+            }
+          ]
         },
         {
           "operationId": "createSigningKey",
@@ -2653,7 +3467,21 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "SigningKeyCreated"
+          ],
+          "events": [
+            {
+              "name": "SigningKeyCreated",
+              "file": "no-signing-key/createSigningKey.SigningKeyCreated.json",
+              "frozen": {
+                "ids": [],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         },
         {
           "operationId": "importSigningKey",
@@ -2672,7 +3500,21 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "SigningKeyCreated"
+          ],
+          "events": [
+            {
+              "name": "SigningKeyCreated",
+              "file": "no-signing-key/importSigningKey.SigningKeyCreated.json",
+              "frozen": {
+                "ids": [],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         }
       ]
     },
@@ -2765,7 +3607,62 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "ReleaseRequestChanged",
+            "ReleaseRequestStateChanged"
+          ],
+          "events": [
+            {
+              "name": "ReleaseRequestChanged",
+              "file": "a-project-whose-mirrored-apps-released-parity-reports/ignoreParityEntry.ReleaseRequestChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            },
+            {
+              "name": "ReleaseRequestStateChanged",
+              "file": "a-project-whose-mirrored-apps-released-parity-reports/ignoreParityEntry.ReleaseRequestStateChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": []
+              }
+            },
+            {
+              "name": "ReleaseRequestStateChanged",
+              "file": "a-project-whose-mirrored-apps-released-parity-reports/ignoreParityEntry.ReleaseRequestStateChanged.2.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.releaseRequestId",
+                  "$.repoId"
+                ],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -3023,6 +3920,428 @@
             "instants": [],
             "strings": [],
             "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a release request with a review thread on a line its branch changed",
+      "slug": "a-release-request-with-a-review-thread-on-a-line-its-branch-changed",
+      "params": {
+        "commentId": "00000000-0000-4000-8000-000000000032",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011",
+        "threadId": "00000000-0000-4000-8000-000000000031"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "addReleaseRequestThreadComment",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/threads/{threadId}/comments",
+          "body": {
+            "body": "@desk @tok-workspace-agent-1 The router checks it before the handler runs."
+          },
+          "status": 201,
+          "file": "a-release-request-with-a-review-thread-on-a-line-its-branch-changed/addReleaseRequestThreadComment.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [
+              "$.createdAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "ReleaseRequestThreadCommented"
+          ],
+          "events": [
+            {
+              "name": "ReleaseRequestThreadCommented",
+              "file": "a-release-request-with-a-review-thread-on-a-line-its-branch-changed/addReleaseRequestThreadComment.ReleaseRequestThreadCommented.json",
+              "frozen": {
+                "ids": [
+                  "$.commentId",
+                  "$.projectId",
+                  "$.repoId",
+                  "$.requestId",
+                  "$.threadId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "approval-required",
+      "events": [
+        {
+          "name": "ApprovalRequirementChanged",
+          "file": "events/approval-required.ApprovalRequirementChanged.json",
+          "frozen": {
+            "ids": [
+              "$.releaseRequestId",
+              "$.repoId"
+            ],
+            "instants": [
+              "$.changedAt"
+            ],
+            "strings": [
+              "$.mergedSha"
+            ]
+          }
+        },
+        {
+          "name": "ReleaseRequestChanged",
+          "file": "events/approval-required.ReleaseRequestChanged.json",
+          "frozen": {
+            "ids": [
+              "$.projectId",
+              "$.releaseRequestId",
+              "$.repoId"
+            ],
+            "instants": [
+              "$.changedAt"
+            ],
+            "strings": [
+              "$.mergedSha"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "fold-conflicts",
+      "events": [
+        {
+          "name": "BranchDeliveryChanged",
+          "file": "events/fold-conflicts.BranchDeliveryChanged.json",
+          "frozen": {
+            "ids": [
+              "$.projectId",
+              "$.repoId",
+              "$.requestId"
+            ],
+            "instants": [
+              "$.changedAt"
+            ],
+            "strings": [
+              "$.foldSha"
+            ]
+          }
+        },
+        {
+          "name": "ReleaseRequestStateChanged",
+          "file": "events/fold-conflicts.ReleaseRequestStateChanged.json",
+          "frozen": {
+            "ids": [
+              "$.projectId",
+              "$.releaseRequestId",
+              "$.repoId"
+            ],
+            "instants": [
+              "$.changedAt"
+            ],
+            "strings": [
+              "$.mergedSha"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "fold-misses-a-branch",
+      "events": [
+        {
+          "name": "BranchDeliveryChanged",
+          "file": "events/fold-misses-a-branch.BranchDeliveryChanged.json",
+          "frozen": {
+            "ids": [
+              "$.projectId",
+              "$.repoId",
+              "$.requestId"
+            ],
+            "instants": [
+              "$.changedAt"
+            ],
+            "strings": [
+              "$.foldSha"
+            ]
+          }
+        },
+        {
+          "name": "ReleaseRequestStateChanged",
+          "file": "events/fold-misses-a-branch.ReleaseRequestStateChanged.json",
+          "frozen": {
+            "ids": [
+              "$.projectId",
+              "$.releaseRequestId",
+              "$.repoId"
+            ],
+            "instants": [
+              "$.changedAt"
+            ],
+            "strings": [
+              "$.mergedSha"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "release",
+      "events": [
+        {
+          "name": "BranchDeliveryChanged",
+          "file": "events/release.BranchDeliveryChanged.json",
+          "frozen": {
+            "ids": [
+              "$.projectId",
+              "$.repoId",
+              "$.requestId"
+            ],
+            "instants": [
+              "$.changedAt"
+            ],
+            "strings": [
+              "$.foldSha"
+            ]
+          }
+        },
+        {
+          "name": "BranchDeliveryChanged",
+          "file": "events/release.BranchDeliveryChanged.2.json",
+          "frozen": {
+            "ids": [
+              "$.projectId",
+              "$.repoId",
+              "$.requestId"
+            ],
+            "instants": [
+              "$.changedAt"
+            ],
+            "strings": [
+              "$.foldSha"
+            ]
+          }
+        },
+        {
+          "name": "ReleaseRequestStateChanged",
+          "file": "events/release.ReleaseRequestStateChanged.json",
+          "frozen": {
+            "ids": [
+              "$.projectId",
+              "$.releaseRequestId",
+              "$.repoId"
+            ],
+            "instants": [
+              "$.changedAt"
+            ],
+            "strings": [
+              "$.mergedSha"
+            ]
+          }
+        },
+        {
+          "name": "ReleaseRequestStateChanged",
+          "file": "events/release.ReleaseRequestStateChanged.2.json",
+          "frozen": {
+            "ids": [
+              "$.projectId",
+              "$.releaseRequestId",
+              "$.repoId"
+            ],
+            "instants": [
+              "$.changedAt"
+            ],
+            "strings": [
+              "$.mergedSha"
+            ]
+          }
+        },
+        {
+          "name": "SCMRelease",
+          "file": "events/release.SCMRelease.json",
+          "frozen": {
+            "ids": [
+              "$.releaseRequestId",
+              "$.repository"
+            ],
+            "instants": [
+              "$.occurredAt"
+            ],
+            "strings": [
+              "$.commitSha"
+            ]
+          }
+        },
+        {
+          "name": "SoftwareRelease",
+          "file": "events/release.SoftwareRelease.json",
+          "frozen": {
+            "ids": [
+              "$.repoId",
+              "$.repository"
+            ],
+            "instants": [],
+            "strings": []
+          }
+        },
+        {
+          "name": "SoftwareRelease",
+          "file": "events/release.SoftwareRelease.2.json",
+          "frozen": {
+            "ids": [
+              "$.repoId",
+              "$.repository"
+            ],
+            "instants": [],
+            "strings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "release-with-its-deploy-held",
+      "events": [
+        {
+          "name": "BranchDeliveryChanged",
+          "file": "events/release-with-its-deploy-held.BranchDeliveryChanged.json",
+          "frozen": {
+            "ids": [
+              "$.projectId",
+              "$.repoId",
+              "$.requestId"
+            ],
+            "instants": [
+              "$.changedAt"
+            ],
+            "strings": [
+              "$.foldSha"
+            ]
+          }
+        },
+        {
+          "name": "BranchDeliveryChanged",
+          "file": "events/release-with-its-deploy-held.BranchDeliveryChanged.2.json",
+          "frozen": {
+            "ids": [
+              "$.projectId",
+              "$.repoId",
+              "$.requestId"
+            ],
+            "instants": [
+              "$.changedAt"
+            ],
+            "strings": [
+              "$.foldSha"
+            ]
+          }
+        },
+        {
+          "name": "ReleaseRequestStateChanged",
+          "file": "events/release-with-its-deploy-held.ReleaseRequestStateChanged.json",
+          "frozen": {
+            "ids": [
+              "$.projectId",
+              "$.releaseRequestId",
+              "$.repoId"
+            ],
+            "instants": [
+              "$.changedAt"
+            ],
+            "strings": [
+              "$.mergedSha"
+            ]
+          }
+        },
+        {
+          "name": "ReleaseRequestStateChanged",
+          "file": "events/release-with-its-deploy-held.ReleaseRequestStateChanged.2.json",
+          "frozen": {
+            "ids": [
+              "$.projectId",
+              "$.releaseRequestId",
+              "$.repoId"
+            ],
+            "instants": [
+              "$.changedAt"
+            ],
+            "strings": [
+              "$.mergedSha"
+            ]
+          }
+        },
+        {
+          "name": "SCMRelease",
+          "file": "events/release-with-its-deploy-held.SCMRelease.json",
+          "frozen": {
+            "ids": [
+              "$.releaseRequestId",
+              "$.repository"
+            ],
+            "instants": [
+              "$.occurredAt"
+            ],
+            "strings": [
+              "$.commitSha"
+            ]
+          }
+        },
+        {
+          "name": "SoftwareRelease",
+          "file": "events/release-with-its-deploy-held.SoftwareRelease.json",
+          "frozen": {
+            "ids": [
+              "$.repoId",
+              "$.repository"
+            ],
+            "instants": [],
+            "strings": []
+          }
+        },
+        {
+          "name": "SoftwareRelease",
+          "file": "events/release-with-its-deploy-held.SoftwareRelease.2.json",
+          "frozen": {
+            "ids": [
+              "$.repoId",
+              "$.repository"
+            ],
+            "instants": [],
+            "strings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "stall",
+      "events": [
+        {
+          "name": "ReleaseRequestStalled",
+          "file": "events/stall.ReleaseRequestStalled.json",
+          "frozen": {
+            "ids": [
+              "$.projectId",
+              "$.releaseRequestId",
+              "$.repoId"
+            ],
+            "instants": [
+              "$.since",
+              "$.stalledAt"
+            ],
+            "strings": [
+              "$.mergedSha"
+            ]
           }
         }
       ]

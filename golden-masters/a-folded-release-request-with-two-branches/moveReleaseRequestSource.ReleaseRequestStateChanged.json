@@ -1,0 +1,14 @@
+{
+  "backingBranch": "rel/csa-rr-2/fold",
+  "branches": [
+    "main"
+  ],
+  "changedAt": "2026-01-01T00:00:00Z",
+  "projectId": "00000000-0000-4000-8000-000000000001",
+  "projectSlug": "contract",
+  "releaseRequestId": "00000000-0000-4000-8000-000000000012",
+  "releaseRequestQualifiedId": "csa-rr-2",
+  "repoId": "00000000-0000-4000-8000-000000000002",
+  "repoName": "contract-suite-app",
+  "state": "QUEUED"
+}

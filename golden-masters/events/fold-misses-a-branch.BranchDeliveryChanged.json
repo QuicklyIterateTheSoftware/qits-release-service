@@ -1,0 +1,15 @@
+{
+  "branch": "ticket/qits-12",
+  "changedAt": "2026-01-01T00:00:00Z",
+  "everywhere": "JOINED",
+  "failure": "FOLD",
+  "foldAttempt": "missing:The sources could not be folded: ticket/qits-12 is not in the githost. A push of it folds again.",
+  "foldSha": "0000000000000000000000000000000000000001",
+  "projectId": "00000000-0000-4000-8000-000000000001",
+  "projectSlug": "contract",
+  "qualifiedId": "csa-rr-1",
+  "repoId": "00000000-0000-4000-8000-000000000002",
+  "repository": "contract-suite-app",
+  "requestId": "00000000-0000-4000-8000-000000000003",
+  "step": "FAILED"
+}

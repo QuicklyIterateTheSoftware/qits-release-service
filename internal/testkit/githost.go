@@ -144,6 +144,7 @@ func (g *Githost) AddRepository(r Repo) {
 	g.commits[r.ID] = map[string]commit{root: {parents: []string{}, message: "the first commit", files: []string{"README.md"}}}
 	g.files[r.ID] = map[string]string{}
 	g.conflict[r.ID] = map[string]bool{}
+	delete(g.tags, r.ID)
 }
 
 // Projects are the projects of the repositories, as qits-projects lists them.

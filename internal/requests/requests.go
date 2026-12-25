@@ -165,6 +165,10 @@ type Service struct {
 	// PublishOwed when nil.
 	Releases ReleaseGithost
 	Publish  PublishPhase
+	// Clock is the moment a release's version is stamped from; the time now
+	// when nil. The golden masters set it, since a version is no instant they
+	// could freeze.
+	Clock func() time.Time
 	// Committer makes the release commit in the request's store (the
 	// pipeline runner, qits-3545); nil: the githost writes it.
 	Committer ReleaseCommitter
@@ -419,3 +423,11 @@ func isFoldable(r store.ReleaseRequest) bool {
 func ptr[T any](v T) *T { return &v }
 
 func now() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }
+
+// stampedAt is the moment a version made now is stamped from (Clock).
+func (s *Service) stampedAt() time.Time {
+	if s.Clock != nil {
+		return s.Clock()
+	}
+	return now()
+}

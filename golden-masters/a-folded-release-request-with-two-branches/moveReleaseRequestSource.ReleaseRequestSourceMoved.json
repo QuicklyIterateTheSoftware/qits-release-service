@@ -1,0 +1,15 @@
+{
+  "branch": "ticket/qits-13",
+  "fromQualifiedId": "csa-rr-1",
+  "fromRequestId": "00000000-0000-4000-8000-000000000011",
+  "minted": true,
+  "movedAt": "2026-01-01T00:00:00Z",
+  "movedBy": "a-person",
+  "projectId": "00000000-0000-4000-8000-000000000001",
+  "projectSlug": "contract",
+  "reason": "It waits for its migration to be reviewed.",
+  "repoId": "00000000-0000-4000-8000-000000000002",
+  "repoName": "contract-suite-app",
+  "toQualifiedId": "csa-rr-2",
+  "toRequestId": "00000000-0000-4000-8000-000000000012"
+}

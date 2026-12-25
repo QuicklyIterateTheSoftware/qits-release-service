@@ -10,7 +10,8 @@ artifacts:
 # - golden-masters: this service's answers to every operation of docs/openapi.yml (qits-3669), in
 #   provider states that write real rows: those qits-landing-app and the qits CLI name
 #   (internal/contracts/states_test.go) and those of the rest of the API, made through the
-#   service's own API (flows_test.go). TestGoldenMasters keeps them current; qits-ci's golden-master
+#   service's own API (flows_test.go); and the events it publishes, those of no request from
+#   scenarios_test.go (qits-5244). TestGoldenMasters keeps them current; qits-ci's golden-master
 #   coverage gate (qits-1940) holds them to the document. Published as
 #   eu.wohlben.qits:qits-release-golden-masters, @qits/release-golden-masters and the Go module
 #   qits.<domain>/qits-release-golden-masters (for Go consumers, such as qits-workspaces-goservice),

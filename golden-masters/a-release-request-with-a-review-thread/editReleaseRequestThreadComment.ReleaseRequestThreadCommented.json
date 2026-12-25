@@ -1,0 +1,25 @@
+{
+  "anchor": {
+    "lineEnd": 4,
+    "lineStart": 3,
+    "outdated": false,
+    "path": "src/app.go"
+  },
+  "anchorBranches": [],
+  "author": "a-person",
+  "commentId": "00000000-0000-4000-8000-000000000032",
+  "edited": true,
+  "excerpt": "Why does the handler not check the caller itself?",
+  "first": false,
+  "mentions": [],
+  "projectId": "00000000-0000-4000-8000-000000000001",
+  "projectSlug": "contract",
+  "recipients": [],
+  "releaseRequestQualifiedId": "csa-rr-1",
+  "repoId": "00000000-0000-4000-8000-000000000002",
+  "repoName": "contract-suite-app",
+  "requestId": "00000000-0000-4000-8000-000000000011",
+  "revision": 2,
+  "startedBy": "a-person",
+  "threadId": "00000000-0000-4000-8000-000000000031"
+}

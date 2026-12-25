@@ -91,7 +91,7 @@ type params = map[string]any
 
 // states sets the provider states up on a running service.
 type states struct {
-	t   *testing.T
+	t   testing.TB
 	env *testkit.Env
 	// prepare adds the recorded caller's bearer: the states of flows_test.go
 	// make their rows through the service's own API, as that caller.
@@ -214,6 +214,12 @@ func (s *states) reset() {
 	s.env.Deps.Requests.Work = nil
 	s.env.Deps.Requests.Releases = nil
 	s.caller = ""
+	// Only the scenarios release, announce a stall and ask the platform's
+	// wrapper what its desk approves (scenarios_test.go).
+	rs := s.env.Deps.Requests
+	rs.Publish, rs.Clock = nil, nil
+	rs.StallPending, rs.StallReady, rs.StallReleased = 0, 0, 0
+	s.env.Githost.RemoveRepository(platformRepoID)
 	// The reader keeps qits-system's answers a few seconds by a clock that
 	// stands still here: each state reads its own.
 	s.useQueueClock()

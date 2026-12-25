@@ -237,6 +237,15 @@ func (b *Bus) Reset() {
 	b.Events = nil
 }
 
+// Take returns the events published so far and forgets them, in one step.
+func (b *Bus) Take() []eventstream.Event {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := b.Events
+	b.Events = nil
+	return out
+}
+
 // Env is a running service.
 type Env struct {
 	URL     string

@@ -1,0 +1,18 @@
+{
+  "backingBranch": "rel/csa-rr-1/fold",
+  "branches": [
+    "main",
+    "ticket/qits-12"
+  ],
+  "detail": "Waiting for approval of fdc11df77b: manual-review (the repository asks a person to review every release (.config/qits/release-requests.yml)) admits person",
+  "mergedSha": "0000000000000000000000000000000000000001",
+  "projectId": "00000000-0000-4000-8000-000000000001",
+  "projectSlug": "contract",
+  "releaseRequestId": "00000000-0000-4000-8000-000000000002",
+  "releaseRequestQualifiedId": "csa-rr-1",
+  "repoId": "00000000-0000-4000-8000-000000000003",
+  "repoName": "contract-suite-app",
+  "since": "2026-01-01T00:00:00Z",
+  "stalledAt": "2026-01-01T00:00:00Z",
+  "state": "FOLDED"
+}

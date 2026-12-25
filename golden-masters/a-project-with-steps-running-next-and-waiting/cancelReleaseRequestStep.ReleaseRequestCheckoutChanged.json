@@ -1,0 +1,13 @@
+{
+  "branch": "rel/csa-rr-3/fold",
+  "changedAt": "2026-01-01T00:00:00Z",
+  "detail": "build/npm test failed: Cancelled by a-person: It blocks a hotfix.",
+  "generation": 1,
+  "kind": "FOLD",
+  "releaseRequestId": "00000000-0000-4000-8000-000000000023",
+  "releaseRequestQualifiedId": "csa-rr-3",
+  "sha": "0000000000000000000000000000000000000001",
+  "state": "FAILED",
+  "wantedSha": "0000000000000000000000000000000000000001",
+  "worktree": "/workspace/fold"
+}

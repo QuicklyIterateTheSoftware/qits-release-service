@@ -1,0 +1,12 @@
+{
+  "branch": "rel/csa-rr-1/fold",
+  "commitSha": "0000000000000000000000000000000000000002",
+  "occurredAt": "2026-01-01T00:00:00Z",
+  "priority": "MEDIUM",
+  "projectId": "contract",
+  "releaseRequestId": "00000000-0000-4000-8000-000000000003",
+  "releaseRequestQualifiedId": "csa-rr-1",
+  "repository": "00000000-0000-4000-8000-000000000002",
+  "repositoryName": "contract-suite-app",
+  "version": "2026.1208.170000"
+}

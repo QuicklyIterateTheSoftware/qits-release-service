@@ -1,0 +1,13 @@
+{
+  "backingBranch": "rel/csc-rr-2/fold",
+  "changedAt": "2026-01-01T00:00:00Z",
+  "mergedSha": "0000000000000000000000000000000000000002",
+  "preRun": "PENDING",
+  "priority": "MEDIUM",
+  "projectId": "00000000-0000-4000-8000-000000000001",
+  "projectSlug": "contract",
+  "releaseRequestId": "00000000-0000-4000-8000-000000000044",
+  "releaseRequestQualifiedId": "csc-rr-2",
+  "repoId": "00000000-0000-4000-8000-000000000005",
+  "repoName": "contract-suite-cli"
+}

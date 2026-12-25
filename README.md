@@ -1193,11 +1193,19 @@ from `internal/contracts`:
   holds the answers to the committed files (rewrite them with
   `QITS_GOLDEN_UPDATE=true go test -run TestGoldenMasters ./internal/contracts/`).
 
+  Beside each answer is the payload of every event the request publishes
+  (`<operationId>.<Event>.json`). The events no request publishes are recorded in
+  `golden-masters/events/` by the scenarios of `internal/contracts/scenarios_test.go`, which drive
+  the service's own passes: a release (also with its deploy held), a stall, an approval that became
+  required, and a fold that conflicts or misses a branch. The services that listen for these events
+  build their message pacts from the recordings (qits-5244).
+
 - **The consumers' pacts.** `contracts.provider` is `qits-release-service`: qits-landing-app and
   the qits CLI (qits-platform-access-monorepo) publish their pacts under that name, built from these
   golden masters, and `TestConsumerPacts` verifies every one a deployed or rollback version of a
   consumer was built against (fetched with `qits artifacts fetch deployed-pacts`, or from
-  `QITS_DEPLOYED_PACTS_DIR`), in the provider states above, as the same person's sign-in.
+  `QITS_DEPLOYED_PACTS_DIR`), in the provider states above, as the same person's sign-in. An event a
+  consumer reads is published again, and that payload is held to the pact.
 
 Rewrite the pacts with `QITS_GOLDEN_UPDATE=true go test ./internal/contracts/`, and review the diff.
 

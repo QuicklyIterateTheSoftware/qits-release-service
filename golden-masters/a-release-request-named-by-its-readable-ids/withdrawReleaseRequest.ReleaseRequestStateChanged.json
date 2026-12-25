@@ -1,0 +1,19 @@
+{
+  "backingBranch": "rel/csa-rr-1/fold",
+  "branches": [
+    "main",
+    "ticket/qits-12",
+    "ticket/qits-13"
+  ],
+  "changedAt": "2026-01-01T00:00:00Z",
+  "detail": "Superseded by a smaller change.",
+  "mergedSha": "0000000000000000000000000000000000000004",
+  "previousState": "FOLDED",
+  "projectId": "00000000-0000-4000-8000-000000000003",
+  "projectSlug": "contract",
+  "releaseRequestId": "00000000-0000-4000-8000-000000000001",
+  "releaseRequestQualifiedId": "csa-rr-1",
+  "repoId": "00000000-0000-4000-8000-000000000002",
+  "repoName": "contract-suite-app",
+  "state": "WITHDRAWN"
+}

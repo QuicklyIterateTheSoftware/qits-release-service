@@ -1,0 +1,23 @@
+{
+  "attempt": 1,
+  "changedAt": "2026-01-01T00:00:00Z",
+  "detail": "Cancelled by a-person: It blocks a hotfix.",
+  "generation": 1,
+  "jobId": 332,
+  "leaseId": "00000000-0000-4000-8000-000000000024",
+  "memoryMb": 6000,
+  "phase": "build",
+  "pipelineId": 33,
+  "projectId": "00000000-0000-4000-8000-000000000001",
+  "projectSlug": "contract",
+  "releaseRequestId": "00000000-0000-4000-8000-000000000023",
+  "releaseRequestQualifiedId": "csa-rr-3",
+  "repoId": "00000000-0000-4000-8000-000000000002",
+  "repoName": "contract-suite-app",
+  "sha": "0000000000000000000000000000000000000001",
+  "state": "FAILED",
+  "step": "npm test",
+  "stepRunId": 322,
+  "targetId": "00000000-0000-4000-8000-000000000001",
+  "worktreeId": 33
+}

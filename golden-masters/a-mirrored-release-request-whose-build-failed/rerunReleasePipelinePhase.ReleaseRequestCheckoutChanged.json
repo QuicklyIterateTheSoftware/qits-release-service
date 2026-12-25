@@ -1,0 +1,12 @@
+{
+  "branch": "rel/csa-rr-1/fold",
+  "changedAt": "2026-01-01T00:00:00Z",
+  "generation": 3,
+  "kind": "FOLD",
+  "releaseRequestId": "00000000-0000-4000-8000-000000000011",
+  "releaseRequestQualifiedId": "csa-rr-1",
+  "sha": "0000000000000000000000000000000000000003",
+  "state": "WAITING",
+  "wantedSha": "0000000000000000000000000000000000000003",
+  "worktree": "/workspace/fold"
+}

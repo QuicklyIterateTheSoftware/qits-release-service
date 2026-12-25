@@ -1,0 +1,49 @@
+{
+  "anchor": {
+    "lineEnd": 4,
+    "lineStart": 3,
+    "outdated": false,
+    "path": "src/app.go"
+  },
+  "anchorBranches": [
+    {
+      "addedBy": "tok-workspace-agent-1",
+      "branch": "ticket/qits-12",
+      "workQualifiedId": "qits-12"
+    }
+  ],
+  "author": "tok-workspace-agent-2",
+  "commentId": "00000000-0000-4000-8000-000000000033",
+  "edited": false,
+  "excerpt": "@desk @tok-workspace-agent-1 The router checks it before the handler runs.",
+  "first": false,
+  "mentions": [
+    "desk",
+    "tok-workspace-agent-1"
+  ],
+  "projectId": "00000000-0000-4000-8000-000000000001",
+  "projectSlug": "contract",
+  "recipients": [
+    {
+      "principal": "a-person",
+      "rules": [
+        "starter",
+        "participant"
+      ]
+    },
+    {
+      "principal": "tok-workspace-agent-1",
+      "rules": [
+        "mention",
+        "anchor"
+      ]
+    }
+  ],
+  "releaseRequestQualifiedId": "csa-rr-1",
+  "repoId": "00000000-0000-4000-8000-000000000002",
+  "repoName": "contract-suite-app",
+  "requestId": "00000000-0000-4000-8000-000000000011",
+  "revision": 1,
+  "startedBy": "a-person",
+  "threadId": "00000000-0000-4000-8000-000000000031"
+}
