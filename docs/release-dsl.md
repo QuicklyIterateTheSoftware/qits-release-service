@@ -752,10 +752,10 @@ interaction without an operationId. A `release.yml` that cannot be read fails th
   `qits-release-reports: {json}` line.
 - **What it reads is bounded** (qits-4252, `internal/reports/reports.go`), as the build wrote it: 64 MB
   a file, 256 MB and 10000 report files in all, 2000000 coverage lines of 100000 source files. The
-  largest real reports are about a tenth of that or less; qits-landing-app's istanbul file, 20 to 40
-  MB by estimate, is the nearest to its limit. XML and coverage are read as streams, and the
-  largest input allowed takes less than 512 MB. What is past a limit is left out with a warning in
-  the step's log, counted in the summary, and never fails the fold.
+  real report nearest to its limit is qits-landing-app's istanbul file, 12.9 MB, measured 2026-12-25
+  (44227 lines of 867 source files); the others are about a tenth of their limit or less. XML and
+  coverage are read as streams, and the largest input allowed takes less than 512 MB. What is past
+  a limit is left out with a warning in the step's log, counted in the summary, and never fails the fold.
 - **It runs in the request's container**, not in the preparer (qits-4252, qits-4365): it
   parses the large files the build wrote, it is the last step before the verdict, so a wait for the
   preparer would delay every green fold, and no service takes its result yet.

@@ -120,6 +120,28 @@ func TestMalformedFilesAreSkipped(t *testing.T) {
 	}
 }
 
+// An istanbul statement counts for its start line, wherever it ends, and
+// one without a start line is left out.
+func TestIstanbulStatementsCountByTheirStartLine(t *testing.T) {
+	for name, c := range map[string]struct {
+		content                  string
+		lines, covered, warnings int
+	}{
+		"an end above the start":    {`{"/w/src/app.ts":{"path":"/w/src/app.ts","statementMap":{"0":{"start":{"line":9,"column":6},"end":{"line":5,"column":null}},"1":{"start":{"line":10,"column":29},"end":{"line":10,"column":null}}},"s":{"0":1,"1":0}}}`, 2, 1, 0},
+		"some without a start line": {`{"a":{"statementMap":{"0":{"start":{},"end":{}},"1":{"start":{"line":0},"end":{"line":0}},"2":{"start":{"line":3},"end":{"line":3}}},"s":{"0":1,"1":1,"2":0}}}`, 1, 0, 0},
+		"none with a start line":    {`{"a":{"statementMap":{"0":{"start":{},"end":{}}},"s":{"0":1}}}`, 0, 0, 1},
+	} {
+		s, warned := collected(fstest.MapFS{"coverage/coverage-final.json": file(c.content)})
+		var lines, covered int
+		if s.Coverage != nil {
+			lines, covered = s.Coverage.Lines, s.Coverage.Covered
+		}
+		if (s.Coverage != nil) != (c.lines > 0) || lines != c.lines || covered != c.covered || s.Warnings != c.warnings {
+			t.Errorf("%s: %+v %q", name, s.Coverage, warned)
+		}
+	}
+}
+
 func TestTooLargeAndUnreadable(t *testing.T) {
 	big := fstest.MapFS{"pacts/a.json": &fstest.MapFile{Data: make([]byte, maxFile+1)}, "target/surefire-reports/TEST-a.xml": file(`<testsuite/>`)}
 	var warned []string

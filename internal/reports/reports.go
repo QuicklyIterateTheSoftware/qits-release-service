@@ -40,12 +40,11 @@ const SummaryPrefix = "qits-release-reports: "
 
 // The bounds of the collection, each well above what the platform's
 // repositories write. Measured on 2026-12-22 over the newest reports of all
-// 49 repositories: 187 report files (qits-platform-access-monorepo) of at
-// most 0.8 MB each, 3924 tests (qits-landing-app), 37363 coverage lines
-// (qits-release-service), 18 pacts, 3.4 MB of pacts (qits-landing-app).
-// What no log says is qits-landing-app's istanbul file: its sources are
-// 200884 lines, so it names fewer, and at the usual 100 to 200 bytes a line
-// it is 20 to 40 MB.
+// 49 repositories: 187 report files (qits-platform-access-monorepo), 3924
+// tests (qits-landing-app), 18 pacts, 3.4 MB of pacts (qits-landing-app).
+// The largest report file is qits-landing-app's istanbul file, measured on
+// 2026-12-25: 12.9 MB, with 44227 coverage lines of 867 source files, the
+// most of any repository.
 const (
 	// maxFile is the largest report file read (64 MB).
 	maxFile = 64 << 20

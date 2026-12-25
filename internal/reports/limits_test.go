@@ -46,6 +46,7 @@ func TestALimitIsAWarning(t *testing.T) {
 		"source files": {".qits-reports/go-cover-a.out", many(maxSources+1, func(i int) string { return fmt.Sprintf("a%d.go:1.1,1.1 1 1\n", i) }),
 			"name more than 100000 source files"},
 		"statements":                 {"coverage/coverage-final.json", `{"a":{"s":{` + strings.Repeat(`"1":1,`, 3) + numbered(maxStatements+1) + `}}}`, "names more than 200000 statements of a"},
+		"statements left out":        {"coverage/coverage-final.json", `{"a":{"statementMap":{` + strings.ReplaceAll(numbered(maxStatements+1), ":1", ":{}") + `}}}`, "names more than 200000 statements of a"},
 		"XML nesting":                {".qits-reports/go-a.xml", "<testsuite>" + strings.Repeat("<a>", 5_000_000), "nests more than 1000 elements"},
 		"one XML tag":                {".qits-reports/go-a.xml", "<testsuite " + strings.Repeat(`a="" `, 2_000_000) + "/>", "a tag is larger than 4 MB"},
 		"a > in a value":             {".qits-reports/go-a.xml", "<testsuite b='>' " + strings.Repeat(`a=">" `, 2_000_000) + "/>", "a tag is larger than 4 MB"},
