@@ -3,6 +3,7 @@ package requests
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -166,6 +167,10 @@ type DeploymentRequests interface {
 type Redeployment struct {
 	RepoID, ProjectID, RepoName, Application, Version, Priority, RequestQualifiedID string
 	DeployHold                                                                      bool
+	// IdempotencyKey is the same for every ask of one rerun, so that
+	// qits-deployments starts one deployment for them (qits-5297); empty when
+	// no rerun is on record.
+	IdempotencyKey string
 }
 
 // Deployer asks qits-deployments to deploy a released version.
@@ -205,36 +210,40 @@ func (s *Service) rerunAt(ctx context.Context, requestID string) time.Time {
 // standing is the deployment of rel that a new ask would only repeat
 // (qits-5295): one under way or held for a manual start, one that is live, or
 // one this rerun already led to, whose answer was lost. nil when there is
-// none, so that qits-deployments is to be asked.
-func (s *Service) standing(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (*DeploymentRequestView, error) {
-	if s.Deployments == nil {
-		return nil, nil
+// none, so that qits-deployments is to be asked, with the idempotency key of
+// the rerun it was held against (qits-5297); without a rerun that is empty.
+func (s *Service) standing(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (*DeploymentRequestView, string, error) {
+	var rows []DeploymentRequestView
+	if s.Deployments != nil {
+		var err error
+		if rows, err = s.Deployments.ForRelease(ctx, r.RepoID, rel.Tag); err != nil {
+			return nil, "", err
+		}
 	}
-	rows, err := s.Deployments.ForRelease(ctx, r.RepoID, rel.Tag)
-	if err != nil || len(rows) == 0 {
-		return nil, err
-	}
-	newest := rows[0]
-	if newest.DeploymentStatus == nil && newest.DeclinedAt == nil {
-		return &newest, nil
-	}
-	switch text(newest.DeploymentStatus) {
-	case "QUEUED", "STARTING", "ACTIVE":
-		return &newest, nil
+	if len(rows) > 0 {
+		if rows[0].DeploymentStatus == nil && rows[0].DeclinedAt == nil {
+			return &rows[0], "", nil
+		}
+		switch text(rows[0].DeploymentStatus) {
+		case "QUEUED", "STARTING", "ACTIVE":
+			return &rows[0], "", nil
+		}
 	}
 	rerun, err := s.queries().GetNewestDeployRerun(ctx, r.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+		return nil, "", nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, "", fmt.Errorf("its newest rerun could not be read: %w", err)
 	}
 	// One that ended while the release still published its artifacts again
 	// is not the deployment of what it published.
-	if at := parsed(sent(newest.CreatedAt)); rerun.Phase == "DEPLOY" && !at.IsZero() && !at.Before(rerun.At) {
-		return &newest, nil
+	if len(rows) > 0 && rerun.Phase == "DEPLOY" {
+		if at := parsed(sent(rows[0].CreatedAt)); !at.IsZero() && !at.Before(rerun.At) {
+			return &rows[0], "", nil
+		}
 	}
-	return nil, nil
+	return nil, fmt.Sprintf("%s/%s/%d", r.QualifiedID, rerun.Phase, rerun.ID), nil
 }
 
 // deployAgain asks qits-deployments for the deployment of a release that
@@ -243,13 +252,14 @@ func (s *Service) standing(ctx context.Context, r store.ReleaseRequest, rel stor
 // qits-deployments acts on a version's first only. It is asked with the
 // release in DEPLOYING, so no verdict comes too early, and again on a later
 // pass until it took the ask. A deployment that stands already is waited for
-// instead, and a live one is the verdict: the door starts another deployment
-// for every ask. So an answer lost on the way deploys twice only when the
-// first ask is not on record by the next pass.
+// instead, and a live one is the verdict: somebody else may have started it.
+// Every ask of one rerun carries the same idempotency key, for which the door
+// starts one deployment, so an answer lost on the way does not deploy twice
+// (qits-5297). While the rerun cannot be read nothing is asked.
 func (s *Service) deployAgain(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) error {
 	app := text(rel.Application)
 	set := store.SetReleaseRedeployParams{ID: rel.ID, UpdatedAt: now()}
-	stands, err := s.standing(ctx, r, rel)
+	stands, key, err := s.standing(ctx, r, rel)
 	switch {
 	case err != nil:
 		set.Redeploy, set.DueAt = true, ptr(set.UpdatedAt.Add(releaseRetry))
@@ -266,7 +276,7 @@ func (s *Service) deployAgain(ctx context.Context, r store.ReleaseRequest, rel s
 		return s.queries().SetReleaseRedeploy(ctx, set)
 	}
 	d := Redeployment{RepoID: r.RepoID, ProjectID: r.ProjectID, RepoName: text(r.RepoName), Application: app,
-		Version: rel.Tag, RequestQualifiedID: r.QualifiedID, DeployHold: r.DeployHold}
+		Version: rel.Tag, RequestQualifiedID: r.QualifiedID, DeployHold: r.DeployHold, IdempotencyKey: key}
 	if d.Priority, err = s.priorityOf(ctx, r.ID); err != nil {
 		d.Priority = DefaultPriority
 	}

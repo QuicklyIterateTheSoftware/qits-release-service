@@ -1013,11 +1013,13 @@ its tag and version, and every step runs again from the tag, on the request's vo
 image that is there is not built again, a package that is there is `present`. After it passed,
 qits-deployments is asked to deploy the version (`POST /deployments/api/events/software-released`),
 again on each pass until it took that: a second `SoftwareRelease` of a version starts nothing there.
+Every ask of one rerun carries the same `idempotencyKey`, `<release request>/<phase>/<rerun id>`, so
+qits-deployments starts one deployment for them also when an answer is lost (qits-5297).
 
 `rerun --phase DEPLOY` of a release whose deployment failed uses the same path without the publish
-phase (qits-5295): the release waits in `DEPLOYING` for a new verdict, and the next pass asks. Every
-ask starts a deployment, so the pass first reads the deployments of the version: one that is queued,
-under way or held for a manual start is waited for, a live one is the verdict, and only else it asks.
+phase (qits-5295): the release waits in `DEPLOYING` for a new verdict, and the next pass asks. Somebody
+else may have deployed the version, so the pass first reads its deployments: one that is queued, under
+way or held for a manual start is waited for, a live one is the verdict, and only else it asks.
 A failure that ended before the rerun does not count for it. A later version of the repository is a
 409, and so is an image the failed deployment missed (`IMAGE_MISSING`) that is still not in the
 registry: rerun `PUBLISH` then.

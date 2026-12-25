@@ -986,6 +986,7 @@
           "name": "a released version of a deployable repository",
           "params": {
             "application": "contract-app-00000001",
+            "idempotencyKey": "contract-rr-1/deploy/00000001",
             "projectId": "contract-project-00000001",
             "repoId": "00000000-0000-4000-8000-000000000001",
             "repoName": "contract-app-00000001",
@@ -998,6 +999,7 @@
           "content": {
             "application": "contract-app-00000001",
             "deployHold": false,
+            "idempotencyKey": "contract-rr-1/deploy/00000001",
             "priority": "MEDIUM",
             "projectId": "contract-project-00000001",
             "releaseRequestQualifiedId": "contract-app-rr-1",
@@ -1012,6 +1014,10 @@
           "body": {
             "$.application": {
               "expression": "${application}",
+              "type": "ProviderState"
+            },
+            "$.idempotencyKey": {
+              "expression": "${idempotencyKey}",
               "type": "ProviderState"
             },
             "$.projectId": {
@@ -1040,6 +1046,14 @@
         "matchingRules": {
           "body": {
             "$.application": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.idempotencyKey": {
               "combine": "AND",
               "matchers": [
                 {

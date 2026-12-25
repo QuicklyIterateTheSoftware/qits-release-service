@@ -320,7 +320,7 @@ func deploymentsPact(t *testing.T) contracts.ConsumerPact {
 		}
 		body, err := json.Marshal(map[string]any{"repoId": of("repoId"), "projectId": of("projectId"), "repoName": of("repoName"),
 			"application": of("application"), "version": of("version"), "priority": requests.DefaultPriority, "deployHold": false,
-			"releaseRequestQualifiedId": "contract-app-rr-1"})
+			"releaseRequestQualifiedId": "contract-app-rr-1", "idempotencyKey": of("idempotencyKey")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -329,7 +329,8 @@ func deploymentsPact(t *testing.T) contracts.ConsumerPact {
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				return (&deployments.Client{BaseURL: base, HTTP: http.DefaultClient}).Deploy(ctx, requests.Redeployment{
 					RepoID: op.Params["repoId"], ProjectID: op.Params["projectId"], RepoName: op.Params["repoName"], Application: op.Params["application"],
-					Version: op.Params["version"], Priority: requests.DefaultPriority, RequestQualifiedID: "contract-app-rr-1"})
+					Version: op.Params["version"], Priority: requests.DefaultPriority, RequestQualifiedID: "contract-app-rr-1",
+					IdempotencyKey: op.Params["idempotencyKey"]})
 			}}
 	}
 	return gm.Pact(t, "qits-release-service", nil,

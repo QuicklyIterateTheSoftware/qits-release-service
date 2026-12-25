@@ -188,15 +188,24 @@ func TestDeployAsksForTheReleasedVersion(t *testing.T) {
 	}))
 	c := &Client{BaseURL: srv.URL, HTTP: srv.Client()}
 	d := requests.Redeployment{RepoID: "r1", ProjectID: "p1", RepoName: "qits-x-service", Application: "qits-x", Version: "2026.101.1",
-		Priority: "HIGH", RequestQualifiedID: "qits-x-service-rr-1", DeployHold: true}
+		Priority: "HIGH", RequestQualifiedID: "qits-x-service-rr-1", DeployHold: true, IdempotencyKey: "qits-x-service-rr-1/DEPLOY/7"}
 	if err := c.Deploy(context.Background(), d); err != nil {
 		t.Fatal(err)
 	}
 	for k, want := range map[string]any{"repoId": "r1", "projectId": "p1", "repoName": "qits-x-service", "application": "qits-x",
-		"version": "2026.101.1", "priority": "HIGH", "releaseRequestQualifiedId": "qits-x-service-rr-1", "deployHold": true} {
+		"version": "2026.101.1", "priority": "HIGH", "releaseRequestQualifiedId": "qits-x-service-rr-1", "deployHold": true,
+		"idempotencyKey": "qits-x-service-rr-1/DEPLOY/7"} {
 		if got[k] != want {
 			t.Errorf("%s is %v, want %v", k, got[k], want)
 		}
+	}
+	keyless := d
+	keyless.IdempotencyKey = ""
+	if err := c.Deploy(context.Background(), keyless); err != nil {
+		t.Fatal(err)
+	}
+	if key, sent := got["idempotencyKey"]; sent || got["version"] != "2026.101.1" {
+		t.Errorf("without a key the ask carries %v: %v", key, got)
 	}
 	status = http.StatusBadRequest
 	if err := c.Deploy(context.Background(), d); !errors.Is(err, requests.ErrDeployRefused) || !strings.Contains(err.Error(), "Invalid application name") {

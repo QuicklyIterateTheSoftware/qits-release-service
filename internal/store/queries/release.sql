@@ -166,7 +166,7 @@ where id = $1;
 -- name: GetNewestDeployRerun :one
 -- The newest rerun of a request that has its version deployed again: DEPLOY,
 -- or PUBLISH (qits-5295).
-select phase, at from release_rerun where request_id = $1 and phase in ('DEPLOY', 'PUBLISH')
+select id, phase, at from release_rerun where request_id = $1 and phase in ('DEPLOY', 'PUBLISH')
 order by at desc limit 1;
 
 -- name: GetLaterRelease :one
