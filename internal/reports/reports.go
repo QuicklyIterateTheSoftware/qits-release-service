@@ -27,6 +27,7 @@ import (
 	"io"
 	"io/fs"
 	"regexp"
+	"slices"
 	"strings"
 
 	"qits.wohlben.eu/qits-release-service/internal/tool"
@@ -263,12 +264,7 @@ func collect(fsys fs.FS, full *Full, warn func(string)) Summary {
 	}
 	src := &source{fsys: fsys, left: maxTotal}
 	tests := Tests{}
-	for _, p := range files.junit {
-		got, err := readJUnit(src, p, full)
-		if err != nil {
-			skip(p, err)
-			continue
-		}
+	take := func(got Tests) {
 		tests.Files++
 		tests.Tests += got.Tests
 		tests.Failed += got.Failed
@@ -279,6 +275,47 @@ func collect(fsys fs.FS, full *Full, warn func(string)) Summary {
 				tests.FailedTests = append(tests.FailedTests, n)
 			}
 		}
+	}
+	// fromEvents takes the tests of an event file alone, if it has any.
+	fromEvents := func(p string) bool {
+		got, err := alone(src, p, full)
+		if err != nil {
+			skip(p, err)
+		} else if got.Tests > 0 {
+			take(got)
+		}
+		return got.Tests > 0
+	}
+	var joins []joined
+	for _, p := range files.junit {
+		events := strings.TrimSuffix(p, ".xml") + ".json"
+		at := slices.Index(files.goEvents, events)
+		if at >= 0 {
+			files.goEvents = slices.Delete(files.goEvents, at, at+1)
+			// The JUnit file of an earlier attempt: the last one was stopped.
+			if newer(fsys, events, p) {
+				if fromEvents(events) {
+					continue
+				}
+				at = -1
+			}
+		}
+		from := full.tests()
+		got, err := readJUnit(src, p, full)
+		if err != nil {
+			skip(p, err)
+			if at >= 0 {
+				fromEvents(events)
+			}
+			continue
+		}
+		take(got)
+		if at >= 0 && full != nil {
+			joins = append(joins, joined{events, from, full.tests()})
+		}
+	}
+	for _, p := range files.goEvents {
+		fromEvents(p)
 	}
 	if tests.Files > 0 {
 		s.TestResults = &tests
@@ -350,6 +387,12 @@ func collect(fsys fs.FS, full *Full, warn func(string)) Summary {
 			s.GoldenMasterCoverage = &u
 		}
 	}
+	// Last, so that no other report is past the total for their size.
+	for _, j := range joins {
+		if err := full.join(src, j); err != nil {
+			skip(j.events, err)
+		}
+	}
 	return s
 }
 
@@ -361,10 +404,13 @@ type inputs struct {
 	// goMod are the go.mod files, which are no reports: they say where a Go
 	// profile's packages are.
 	goMod []string
+	// goEvents are the events of go test, beside gotestsum's JUnit files.
+	goEvents []string
 }
 
 var (
 	junitRule    = regexp.MustCompile(`(^|/)target/(surefire|failsafe)-reports/TEST-[^/]+\.xml$|^\.qits-reports/(vitest|go)-[^/]+\.xml$`)
+	goEventsRule = regexp.MustCompile(`^\.qits-reports/go-[^/]+\.json$`)
 	goCoverRule  = regexp.MustCompile(`^\.qits-reports/go-cover(-[^/]+)?\.out$`)
 	istanbulRule = regexp.MustCompile(`^(\.qits-reports/)?coverage/(.+/)?coverage-final\.json$`)
 	pactRule     = regexp.MustCompile(`^pacts/[^/]+\.json$`)
@@ -401,6 +447,8 @@ func find(fsys fs.FS) (in inputs, cut string) {
 		switch {
 		case junitRule.MatchString(p):
 			in.junit = append(in.junit, p)
+		case goEventsRule.MatchString(p):
+			in.goEvents = append(in.goEvents, p)
 		case goCoverRule.MatchString(p):
 			in.goCover = append(in.goCover, p)
 		case istanbulRule.MatchString(p):

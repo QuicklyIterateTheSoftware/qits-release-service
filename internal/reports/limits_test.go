@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -237,6 +238,18 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// endless writes the events of tests that run beside each other and never
+// end, each with lines of size bytes.
+func endless(w io.Writer, fill func(io.Writer, string, string, int, func(int) string), tests, size int) {
+	line := strings.Repeat("o", size)
+	fill(w, "", "", maxFile, func(i int) string {
+		if i < tests {
+			return fmt.Sprintf(`{"Action":"run","Package":"p","Test":"T%d"}`+"\n", i)
+		}
+		return fmt.Sprintf(`{"Action":"output","Package":"p","Test":"T%d","Output":"%s\n"}`+"\n", i%tests, line)
+	})
+}
+
 // The largest input the limits let through, in the shape that costs each
 // reader the most, is collected under 512 MB, half of what a step without a
 // memory: may use.
@@ -292,6 +305,28 @@ func TestTheLargestInputFitsTheStep(t *testing.T) {
 				fill(w, "<testsuite><testcase><system-out>", "</system-out></testcase></testsuite>", maxFile, func(int) string { return "a line of output\n" })
 			},
 		},
+		// The output of tests that never end is held to the end of the file.
+		"events of tests that do not end": {
+			".qits-reports/go-a.json": func(w io.Writer) { endless(w, fill, 45_000, 16) },
+			".qits-reports/go-b.json": func(w io.Writer) { endless(w, fill, 400, 1000) },
+		},
+		// Joined to a report that is full already.
+		"events of passed tests": {
+			".qits-reports/vitest-a.xml": func(w io.Writer) {
+				fill(w, "<testsuite>", "</testsuite>", 20<<20, func(i int) string {
+					return fmt.Sprintf(`<testcase name="t%d"><failure>%s</failure></testcase>`, i, strings.Repeat("a line of output\n", 900))
+				})
+			},
+			".qits-reports/go-a.xml": func(w io.Writer) {
+				fill(w, `<testsuite name="p">`, "</testsuite>", 40_000*45, func(i int) string { return fmt.Sprintf(`<testcase classname="p" name="T%d"/>`, i) })
+			},
+			".qits-reports/go-a.json": func(w io.Writer) {
+				out := strings.Repeat("0123456789 ", 130)
+				fill(w, "", `{"Action":"pass","Package":"p"}`, maxFile, func(i int) string {
+					return fmt.Sprintf(`{"Action":"run","Package":"p","Test":"T%d"}`+"\n"+`{"Action":"output","Package":"p","Test":"T%[1]d","Output":"%s\n"}`+"\n"+`{"Action":"pass","Package":"p","Test":"T%[1]d"}`+"\n", i, out)
+				})
+			},
+		},
 		"json": {
 			"target/surefire-reports/TEST-a.xml": func(w io.Writer) { fmt.Fprint(w, "<testsuite/>") },
 			"pacts/a.json":                       func(w io.Writer) { fill(w, "[", "0]", maxFile, func(int) string { return "0," }) },
@@ -305,9 +340,14 @@ func TestTheLargestInputFitsTheStep(t *testing.T) {
 				if err := os.MkdirAll(filepath.Dir(filepath.Join(fold, p)), 0o755); err != nil {
 					t.Fatal(err)
 				}
-				var b bytes.Buffer
-				write(&b)
-				if err := os.WriteFile(filepath.Join(fold, p), b.Bytes(), 0o644); err != nil {
+				// Not made in memory: the peak below counts this process's too.
+				f, err := os.Create(filepath.Join(fold, p))
+				if err != nil {
+					t.Fatal(err)
+				}
+				b := bufio.NewWriter(f)
+				write(b)
+				if err := errors.Join(b.Flush(), f.Close()); err != nil {
 					t.Fatal(err)
 				}
 			}
