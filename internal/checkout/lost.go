@@ -11,6 +11,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/publish"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
@@ -176,6 +177,10 @@ func (s *Service) published(ctx context.Context, w store.ReleaseWorktree, run st
 		// (RunAutomation) publishes its own output: replayed, the old summary
 		// named the old commit, which the new ask's rules refused
 		// (qsyss-rr-65).
+		return false, nil
+	}
+	if _, told := publish.ParseSummary(text(last.LogTail)); !told && !automationPublish && strings.HasPrefix(text(last.Detail), LogUnreadNote) {
+		// Nothing says what it published (qits-5285): it runs again.
 		return false, nil
 	}
 	if last.LogTail != nil {

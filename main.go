@@ -43,6 +43,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/holdings"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/imagepins"
 	"qits.wohlben.eu/qits-release-service/internal/ingress"
@@ -247,6 +248,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	// runner never pulls a tag it has again, so a lease or preparer naming
 	// :latest ran a stale image forever.
 	co.Images = imagepins.New("https://registry.qits."+cfg.Domain, tokens)
+	co.Holdings = holdings.New("https://registry.qits."+cfg.Domain, tokens)
 	// qits-3601: a fold's preparation runs in the target's standing
 	// preparer, the rest in one RELEASE lease per request, as commands.
 	// The preparer runs the tools image (ci-slot with this binary), pinned
@@ -275,7 +277,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	co.Releases, rr.Publish = gh, co
 	co.Builds = &checkout.SystemImageBuilds{
 		System: co.System, Credentials: co.Credentials, Platform: co.Platform,
-		Image: cfg.ToolsImage, Pin: co.PinImage, Log: log,
+		Image: cfg.ToolsImage, Pin: co.PinImage, Log: log, Holdings: co.Holdings,
 		// Each image's outcome survives a restart (qits-3882).
 		DB: co.DB,
 	}

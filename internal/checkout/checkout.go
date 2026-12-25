@@ -172,6 +172,10 @@ type Service struct {
 	// node pulled first, for good. Nil starts a step with its image as
 	// named (tests).
 	Images imagepins.Pinner
+	// Holdings says what qits-artifacts holds of a release, for a publish
+	// step whose log could not be read (qits-5285). Nil never answers, so
+	// such a step fails.
+	Holdings Holdings
 	// HostClaims asks qits-deployments whether the fold's deployments.yml
 	// would be refused at deploy for its host (qits-4001); the build's
 	// `check application consistency` fails on a refusal. Nil: not asked.

@@ -929,6 +929,21 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 			}
 		}
 	}
+	// The exit code of a publish step does not say what it published
+	// (qits-5285): without its log, qits-artifacts is asked.
+	var unread unreadPublish
+	if logErr != nil && *l.ExitCode == 0 && isPublishArtifacts(run) {
+		if run.ExitedAt == nil {
+			run.ExitedAt = ptr(s.now())
+		}
+		if unread, err = s.settleUnread(ctx, r, *w, run, logErr); err != nil {
+			return false, err
+		}
+		if unread.wait != "" {
+			run.Detail = ptr(clip(unread.wait))
+			return true, s.saveStep(ctx, run)
+		}
+	}
 	// Every step keeps its log (qits-4008). A step that needs none for its
 	// verdict reads it once, here, and a read that fails keeps what it read
 	// and holds nothing: the verdict never waits for it.
@@ -1089,18 +1104,28 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		}
 		if run.Phase == string(dsl.Publish) && run.Step == dsl.PublishArtifactsStep && run.Owner == string(dsl.OwnerPlatform) {
 			// What the release published, read before the lease ends.
-			// Unread, it published all the same: the run keeps its exit
-			// code and the note, which the publish outcome and a later
-			// attempt's record (earlierPublishes) read.
-			if logErr == nil {
-				sum, ok := publish.ParseSummary(tool.BoundLines(log, text(run.Nonce)))
+			// Unread, it is what qits-artifacts holds (settleUnread), stored
+			// as the summary the step would have printed.
+			switch {
+			case unread.failed != "":
+				return false, s.fail(ctx, w, run, FailStep, unread.failed)
+			case unread.again != "":
+				// It adopts what is there, so running again is safe.
+				return s.lost(ctx, w, run, unread.again)
+			}
+			sum, tail := unread.summary, log
+			if sum == nil {
+				read, ok := publish.ParseSummary(tool.BoundLines(log, text(run.Nonce)))
 				if !ok {
 					return false, s.fail(ctx, w, run, FailStep, "it printed no summary of what it published")
 				}
-				b, _ := json.Marshal(sum)
-				if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(summaryTail(log, publish.SummaryPrefix, string(b), read.Cut))}); err != nil {
-					return false, err
-				}
+				sum = &read
+			} else {
+				tail, detail = unreadLogTail(l.ID, logErr), HeldNote+logErr.Error()
+			}
+			b, _ := json.Marshal(*sum)
+			if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(summaryTail(tail, publish.SummaryPrefix, string(b), read.Cut))}); err != nil {
+				return false, err
 			}
 		}
 		if note, err := s.testsPassed(ctx, r, run); err != nil {
@@ -1182,6 +1207,11 @@ const exitedLogPatience = 10 * time.Minute
 // could not be read: it succeeded on its exit code, and what it printed
 // is lost.
 const LogUnreadNote = "It exited 0; its log could not be read, so it succeeded on its exit code and what it printed is unknown: "
+
+// HeldNote starts the detail of a publish step that exited 0 and whose log
+// could not be read, and that succeeded because qits-artifacts holds every
+// artifact of its release (qits-5285).
+const HeldNote = "It exited 0; its log could not be read, and qits-artifacts holds every artifact of the release: "
 
 // UnreadLogPrefix starts the step log stored for a step whose log could
 // not be read (qits-3969).

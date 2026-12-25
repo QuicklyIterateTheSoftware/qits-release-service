@@ -556,7 +556,7 @@ func TestSystemImageBuildsPushesAndAdoptsAndCleansUp(t *testing.T) {
 	f.s.Releases = tagReads{gitGithost: f.gh}
 	f.s.Builds = &checkout.SystemImageBuilds{
 		System: f.sys, Credentials: f.creds, Platform: f.s.Platform,
-		Image: f.s.ToolsImage, Pin: f.s.PinImage,
+		Image: f.s.ToolsImage, Pin: f.s.PinImage, Holdings: f.held,
 	}
 	r := f.open(requests.Pending)
 	f.repo.Commit(r.FoldBranch, ".config/qits/release.yml", "artifacts:\n  - { type: docker, name: qits/x }\n")
@@ -710,7 +710,7 @@ func TestSystemImageBuildsBindsManifestWithDockerAndPacts(t *testing.T) {
 	f.s.Releases = tagReads{gitGithost: f.gh}
 	f.s.Builds = &checkout.SystemImageBuilds{
 		System: f.sys, Credentials: f.creds, Platform: f.s.Platform,
-		Image: f.s.ToolsImage, Pin: f.s.PinImage,
+		Image: f.s.ToolsImage, Pin: f.s.PinImage, Holdings: f.held,
 	}
 	r := f.open(requests.Pending)
 	f.repo.Commit(r.FoldBranch, ".config/qits/release.yml",
@@ -821,7 +821,7 @@ func TestAnImageOnlyReleaseTellsThePublishStepItsSbom(t *testing.T) {
 	f.s.Releases = tagReads{gitGithost: f.gh}
 	f.s.Builds = &checkout.SystemImageBuilds{
 		System: f.sys, Credentials: f.creds, Platform: f.s.Platform,
-		Image: f.s.ToolsImage, Pin: f.s.PinImage,
+		Image: f.s.ToolsImage, Pin: f.s.PinImage, Holdings: f.held,
 	}
 	// The store is not reachable from a test: the shim stands in for the
 	// publish step and answers its summary.
@@ -1024,7 +1024,7 @@ func (f *fixture) bootstrapRelease(t *testing.T) (store.ReleaseRequest, string, 
 	f.s.Releases = tagReads{gitGithost: f.gh}
 	f.s.Builds = &checkout.SystemImageBuilds{
 		System: f.sys, Credentials: f.creds, Platform: f.s.Platform,
-		Image: f.s.ToolsImage, Pin: f.s.PinImage,
+		Image: f.s.ToolsImage, Pin: f.s.PinImage, Holdings: f.held,
 	}
 	r := f.open(requests.Pending)
 	f.repo.Commit(r.FoldBranch, ".config/qits/release.yml", "artifacts:\n"+

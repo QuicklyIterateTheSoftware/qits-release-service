@@ -206,7 +206,7 @@ func TestAnExportedSbomIsBuiltBeforeThePublishStep(t *testing.T) {
 	f.sys.run = true
 	f.s.Builds = &checkout.SystemImageBuilds{
 		System: f.sys, Credentials: f.creds, Platform: f.s.Platform,
-		Image: f.s.ToolsImage, Pin: f.s.PinImage,
+		Image: f.s.ToolsImage, Pin: f.s.PinImage, Holdings: f.held,
 	}
 	f.sys.shim = t.TempDir()
 	shim := "#!/bin/sh\nif [ \"$1\" = publish-artifacts ]; then\n" +

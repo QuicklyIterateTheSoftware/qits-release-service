@@ -25,6 +25,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/holdings"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -965,6 +966,45 @@ func (f *fakeSystem) leaseList() []system.StepLease {
 	return append([]system.StepLease(nil), f.started...)
 }
 
+// registryHoldings is a registry that holds every artifact but those a
+// test names.
+type registryHoldings struct {
+	mu sync.Mutex
+	// missing are the items not held, by their String.
+	missing map[string]bool
+	// err, when set, is every answer.
+	err error
+	// digest is every image's; "" is fakeDigest.
+	digest string
+	asked  []string
+}
+
+func (h *registryHoldings) Holds(_ context.Context, it holdings.Item) (bool, string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.asked = append(h.asked, it.String())
+	if h.err != nil || h.missing[it.String()] {
+		return false, "", h.err
+	}
+	if it.Type != holdings.TypeImage || it.Sbom {
+		return true, "", nil
+	}
+	if h.digest != "" {
+		return true, h.digest, nil
+	}
+	return true, fakeDigest, nil
+}
+
+// lacks says the registry does not hold items, and answers with err.
+func (h *registryHoldings) lacks(err error, items ...string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.err, h.missing = err, map[string]bool{}
+	for _, it := range items {
+		h.missing[it] = true
+	}
+}
+
 // bus keeps the events published.
 type bus struct {
 	mu     sync.Mutex
@@ -1128,6 +1168,8 @@ func (c *creds) liveCount() int {
 // fixture is a checkout service over a fresh database, a real git server
 // and a fake qits-system.
 type fixture struct {
+	// held is what the registry says it holds.
+	held *registryHoldings
 	t    *testing.T
 	ctx  context.Context
 	s    *checkout.Service
@@ -1399,15 +1441,17 @@ func serialFixtureOf(t *testing.T, name string) *fixture {
 	if testing.Verbose() {
 		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
+	held := &registryHoldings{}
 	s := &checkout.Service{
-		DB: pool, Githost: gh, System: sys, Events: &events.Publisher{Bus: b, Log: log},
+		Holdings: held,
+		DB:       pool, Githost: gh, System: sys, Events: &events.Publisher{Bus: b, Log: log},
 		Credentials: cr, Platform: platform, Log: log, Gates: &gates{}, ToolsImage: "qits/build-images/release-tools:test",
 		// A node is named as its id is.
 		TargetNames: func(context.Context) map[string]string {
 			return map[string]string{"target-1": "target-1", "target-2": "target-2", "target-3": "target-3"}
 		},
 	}
-	return &fixture{t: t, ctx: context.Background(), s: s, q: store.New(pool), sys: sys, gh: gh, srv: srv, repo: repo, bus: b, creds: cr, name: name}
+	return &fixture{t: t, ctx: context.Background(), s: s, q: store.New(pool), sys: sys, gh: gh, srv: srv, repo: repo, bus: b, creds: cr, name: name, held: held}
 }
 
 // open stores an open request of the repository with its sources, at

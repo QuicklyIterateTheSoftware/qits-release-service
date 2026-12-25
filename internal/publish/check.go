@@ -128,7 +128,7 @@ func Check(dir *os.Root, m Manifest, out string) ([]Checked, error) {
 			return nil, fmt.Errorf("%s cannot be copied: %v", contractDocsStagedFile, err)
 		}
 		checked = append(checked, Checked{
-			ID:          "cdocs",
+			ID:          ContractDocsID,
 			Files:       map[string]string{contractDocsStagedFile: digest},
 			ContentHash: "sha256:" + digest,
 		})

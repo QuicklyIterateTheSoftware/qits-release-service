@@ -15,6 +15,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/changelogs"
 	"qits.wohlben.eu/qits-release-service/internal/deployedpacts"
 	"qits.wohlben.eu/qits-release-service/internal/deployments"
+	"qits.wohlben.eu/qits-release-service/internal/holdings"
 	"qits.wohlben.eu/qits-release-service/internal/imagepins"
 	"qits.wohlben.eu/qits-release-service/internal/maintenance"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
@@ -227,6 +228,51 @@ func imagePinsRows() []contracts.GoldenRow {
 				}
 				return nil
 			}},
+	}
+}
+
+// holdingsRows are what the checkout pass asks of a release whose publish
+// step's log could not be read (qits-5285): whether the store holds each
+// kind of artifact at its version. An image is asked for as a step image's
+// tag is (imagePinsRows). Not pacted, for want of a recording: an APK the
+// store does not hold, which answers an empty list as a daemon does.
+func holdingsRows() []contracts.GoldenRow {
+	row := func(state, operationID string, held bool, item func(op contracts.Operation) holdings.Item, consumes ...string) contracts.GoldenRow {
+		return contracts.GoldenRow{Trigger: contracts.OnSchedule("checkout.Service.Pass"), State: state, OperationID: operationID,
+			Client: "internal/holdings.Registry.get", Consumes: consumes,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				it := item(op)
+				got, _, err := (&holdings.Registry{Origin: base, HTTP: http.DefaultClient}).Holds(ctx, it)
+				if err == nil && got != held {
+					err = fmt.Errorf("%s: held %v, want %v", it, got, held)
+				}
+				return err
+			}}
+	}
+	pkg := func(op contracts.Operation) holdings.Item {
+		return holdings.Item{Type: op.Params["type"], Name: op.Params["name"], Version: op.Params["version"]}
+	}
+	docs := func(op contracts.Operation) holdings.Item {
+		return holdings.Item{Type: publish.TypeDocs, Name: op.Params["site"], Version: op.Params["version"]}
+	}
+	daemon := func(op contracts.Operation) holdings.Item {
+		return holdings.Item{Type: publish.TypeDaemon, Name: op.Params["daemon"], Version: op.Params["version"]}
+	}
+	sbom := func(op contracts.Operation) holdings.Item {
+		return holdings.Item{Type: op.Params["packageType"], Name: op.Params["packageName"], Version: "2100.101.10101", Sbom: true}
+	}
+	const versions = "versions[].version"
+	return []contracts.GoldenRow{
+		row("a content hash recorded for the coordinate", "getContentHash", true, pkg),
+		row("no maven artifact published at the version", "getContentHash", false, pkg),
+		row("a docs site published with a content hash", "listDocsVersions", true, docs, versions),
+		row("no docs bundle published for the coordinate", "listDocsVersions", false, docs),
+		row("a daemon with two versions", "listDaemonVersions", true, daemon, versions),
+		row("a daemon nothing has published", "listDaemonVersions", false, daemon, "versions"),
+		row("an apk with two versions", "listApkVersions", true, func(op contracts.Operation) holdings.Item {
+			return holdings.Item{Type: publish.TypeApk, Name: op.Params["apk"], Version: op.Params["version"]}
+		}, versions),
+		row("a go module with an sbom", "listSbomVersions", true, sbom, versions),
 	}
 }
 

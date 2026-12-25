@@ -289,7 +289,7 @@ func TestAReleaseImageBuildsWithoutATokenAndThePreparerPushesIt(t *testing.T) {
 	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
 	r, _ := f.folded()
 	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
-	sb := &checkout.SystemImageBuilds{System: f.s.System, Credentials: f.creds, Platform: f.s.Platform, Image: f.s.ToolsImage, DB: f.s.DB}
+	sb := &checkout.SystemImageBuilds{System: f.s.System, Credentials: f.creds, Platform: f.s.Platform, Image: f.s.ToolsImage, DB: f.s.DB, Holdings: f.held}
 	b := ownImage(f, r)
 	host := "registry.qits." + f.s.Platform.Domain
 	b.Tags = []string{host + "/qits/x:latest"}
@@ -453,7 +453,7 @@ func TestAnExportWritesItsOutputDirFromTheRequestsContainer(t *testing.T) {
 	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
 	r, _ := f.folded()
 	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
-	sb := &checkout.SystemImageBuilds{System: f.s.System, Credentials: f.creds, Platform: f.s.Platform, Image: f.s.ToolsImage, DB: f.s.DB}
+	sb := &checkout.SystemImageBuilds{System: f.s.System, Credentials: f.creds, Platform: f.s.Platform, Image: f.s.ToolsImage, DB: f.s.DB, Holdings: f.held}
 	b := ownImage(f, r)
 	b.Target, b.OutputDir = "sbom", "out/sbom"
 	var st checkout.ImageState
@@ -645,7 +645,7 @@ func TestOnReleaseProgressFiresWhenOwnImageBuildExits(t *testing.T) {
 	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
 	r, _ := f.folded()
 	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
-	sb := &checkout.SystemImageBuilds{System: f.s.System, Credentials: f.creds, Platform: f.s.Platform, Image: f.s.ToolsImage, DB: f.s.DB}
+	sb := &checkout.SystemImageBuilds{System: f.s.System, Credentials: f.creds, Platform: f.s.Platform, Image: f.s.ToolsImage, DB: f.s.DB, Holdings: f.held}
 	b := ownImage(f, r)
 	b.Target, b.OutputDir = "sbom", "out/sbom"
 	st, err := sb.Build(f.ctx, b)

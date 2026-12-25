@@ -19,6 +19,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/holdings"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -173,6 +174,9 @@ type SystemImageBuilds struct {
 	// (qits-3882): a restart follows the lease or answers the outcome
 	// instead of building a pushed image again. Nil keeps them in memory.
 	DB *db.Pool
+	// Holdings says whether the registry holds an image before it is
+	// recorded BUILT (qits-5285). Nil never answers, so no image is.
+	Holdings Holdings
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 
@@ -193,9 +197,9 @@ type imageRun struct {
 	state        ImageState
 	// kept is the command whose log was kept (keepLog).
 	kept string
-	// unreadSince is when the log of the build's command, which exited 0,
-	// first could not be read (unread).
-	unreadSince time.Time
+	// waitSince is when the command, which exited 0, was first not decided
+	// (waits).
+	waitSince time.Time
 }
 
 // ownLogPatience is how long after a release image's own build exited 0 its
@@ -204,9 +208,10 @@ type imageRun struct {
 // build takes no secret, so its log is readable once its runner is back.
 const ownLogPatience = 15 * time.Minute
 
-// unread says whether l, an own build that exited 0 and whose log could not
-// be read, is read again in a later pass.
-func (sb *SystemImageBuilds) unread(ownerRef, credID string, l system.Lease) bool {
+// waits says whether l, which exited 0 and cannot be decided, is looked at
+// again in a later pass: within patience of its end, or of the first look
+// where its end is not known.
+func (sb *SystemImageBuilds) waits(ownerRef, credID string, l system.Lease, patience time.Duration) bool {
 	now := sb.now()
 	sb.mu.Lock()
 	defer sb.mu.Unlock()
@@ -215,14 +220,36 @@ func (sb *SystemImageBuilds) unread(ownerRef, credID string, l system.Lease) boo
 		run = &imageRun{leaseID: l.ID, credentialID: credID}
 		sb.runs[ownerRef] = run
 	}
-	if run.unreadSince.IsZero() {
-		run.unreadSince = now
+	if run.waitSince.IsZero() {
+		run.waitSince = now
 		// Its own end, so a restart starts no new wait.
 		if l.EndedAt != nil && l.EndedAt.Before(now) {
-			run.unreadSince = *l.EndedAt
+			run.waitSince = *l.EndedAt
 		}
 	}
-	return now.Sub(run.unreadSince) < ownLogPatience
+	return now.Sub(run.waitSince) < patience
+}
+
+// heldImage asks the registry for b's image, which l, a command that exited
+// 0, says it pushed. wait says it is not decided and asked again; else why
+// is "" when the registry holds the image at digest, and why it does not
+// count as pushed otherwise.
+func (sb *SystemImageBuilds) heldImage(ctx context.Context, ownerRef, credID string, b ImageBuild, l system.Lease) (digest, why string, wait bool) {
+	held, digest, err := holdingsOf(sb.Holdings).Holds(ctx, holdings.Item{Type: holdings.TypeImage, Name: b.Name, Version: b.Version})
+	image := b.Name + ":" + b.Version
+	switch {
+	case err != nil:
+		if sb.waits(ownerRef, credID, l, holdingsPatience) {
+			return "", fmt.Sprintf("%s exited 0, and the registry is asked again whether it holds the image %s: %v", l.ID, image, err), true
+		}
+		return "", fmt.Sprintf("%s exited 0, and for %s the registry did not say whether it holds the image %s; run the publish phase again: %v", l.ID, holdingsPatience, image, err), false
+	case !held:
+		return "", l.ID + " exited 0, and the registry holds no image " + image, false
+	case imagePushRefRule.MatchString(l.ID) && digest != l.Digest:
+		// The push compared its own digest before it exited 0.
+		return "", fmt.Sprintf("%s exited 0 for %s, and the registry holds the image %s at %s", l.ID, l.Digest, image, digest), false
+	}
+	return digest, "", false
 }
 
 // ownBuild says whether the command id is a release image's build in its
@@ -293,6 +320,17 @@ func (sb *SystemImageBuilds) builtBefore(ctx context.Context, b ImageBuild, owne
 			// No digest is no proof of a push: before qits-5285 a build
 			// whose log could not be read was recorded so, never pushed.
 			continue
+		}
+		if b.pushes() {
+			// The image may be gone from the registry since. While the
+			// registry does not say, the phase waits.
+			held, digest, err := holdingsOf(sb.Holdings).Holds(ctx, holdings.Item{Type: holdings.TypeImage, Name: b.Name, Version: b.Version})
+			if err != nil {
+				return ImageState{}, false, fmt.Errorf("whether the registry still holds the image %s:%s is not known: %w", b.Name, b.Version, err)
+			}
+			if !held || digest != row.Digest {
+				continue
+			}
 		}
 		st := ImageState{State: ImageBuilt, Detail: row.Detail, Digest: row.Digest}
 		if err := sb.finish(ctx, b, ownerRef, "", st); err != nil {
@@ -416,8 +454,22 @@ func (sb *SystemImageBuilds) followLease(ctx context.Context, b ImageBuild, owne
 		return ImageState{State: ImageBuilding, Detail: "lease " + l.ID + " is " + strings.ToLower(l.State)}, nil
 	case system.Exited:
 		unread := b.pushes() && l.LogErr != nil && (l.Layout == "" || !digestRule.MatchString(l.Digest))
-		if unread && sb.unread(ownerRef, credID, l) {
+		if unread && sb.waits(ownerRef, credID, l, ownLogPatience) {
 			return ImageState{State: ImageBuilding, Detail: clip("the image " + b.Name + " is built and not pushed yet: the log of " + l.ID + ", which names what to push, is read again: " + l.LogErr.Error())}, nil
+		}
+		notHeld := ""
+		if exited0 := l.ExitCode != nil && *l.ExitCode == 0; exited0 && b.pushes() && !unread && l.Layout == "" && !sb.ownBuild(l.ID) &&
+			(digestRule.MatchString(l.Digest) || !imagePushRefRule.MatchString(l.ID)) {
+			// It says it pushed the image: the registry must hold it, so
+			// nothing else of the version is published without it.
+			var digest string
+			var wait bool
+			if digest, notHeld, wait = sb.heldImage(ctx, ownerRef, credID, b, l); wait {
+				return ImageState{State: ImageBuilding, Detail: clip(notHeld)}, nil
+			}
+			if l.Digest == "" {
+				l.Digest = digest
+			}
 		}
 		sb.keepLog(ctx, b, ownerRef, l.ID)
 		if sb.learn(ctx, b, l) {
@@ -460,6 +512,9 @@ func (sb *SystemImageBuilds) followLease(ctx context.Context, b ImageBuild, owne
 			if unread {
 				detail = fmt.Sprintf("the image %s was built by %s and not pushed: its log, which names what to push, could not be read within %s: %v", b.Name, l.ID, ownLogPatience, l.LogErr)
 			}
+		}
+		if notHeld != "" {
+			ok, detail = false, notHeld
 		}
 		if ok && l.Layout != "" && b.pushes() {
 			// Built in the request's container, which pushes nothing

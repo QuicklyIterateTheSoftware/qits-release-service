@@ -18,7 +18,7 @@
       "name": "telemetry.Setup",
       "reason": "the OTLP export to qits-observability is an exporter's protocol, not a REST API; the Java services exclude it too",
       "where": [
-        "main.go:137"
+        "main.go:138"
       ],
       "count": 1,
       "stale": false

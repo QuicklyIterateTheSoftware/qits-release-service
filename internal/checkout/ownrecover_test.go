@@ -51,7 +51,7 @@ func recoverFixture(t *testing.T) (*fixture, *targettest.Fake, store.ReleaseRequ
 }
 
 func ownBuilds(f *fixture) *checkout.SystemImageBuilds {
-	return &checkout.SystemImageBuilds{System: f.s.System, Credentials: f.creds, Platform: f.s.Platform, Image: f.s.ToolsImage, DB: f.s.DB}
+	return &checkout.SystemImageBuilds{System: f.s.System, Credentials: f.creds, Platform: f.s.Platform, Image: f.s.ToolsImage, DB: f.s.DB, Holdings: f.held}
 }
 
 // builtBy asks sb for b until it is done, and wants it BUILT.

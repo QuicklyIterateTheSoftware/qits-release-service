@@ -194,6 +194,12 @@ func (a Artifact) hasGeneratedSbom() bool {
 	return a.ContractKind == ContractKindGoldenMasters || a.ContractKind == ContractKindPacts
 }
 
+// SubmitsSbom reports whether the publish step submits an SBOM for a: a docs
+// site and an APK have none in the store.
+func (a Artifact) SubmitsSbom() bool {
+	return (a.Sbom != "" || a.hasGeneratedSbom()) && a.Type != TypeDocs && a.Type != TypeApk
+}
+
 // FilesOf are the release directory's files of a, in order.
 func FilesOf(a Artifact) []string {
 	var out []string

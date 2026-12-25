@@ -325,6 +325,7 @@ func artifactsPact(t *testing.T) contracts.ConsumerPact {
 	rows = append(rows, deployedPactsRows()...)
 	rows = append(rows, changelogsRows()...)
 	rows = append(rows, imagePinsRows()...)
+	rows = append(rows, holdingsRows()...)
 	return gm.Pact(t, "qits-release-service", nil, rows...)
 }
 
