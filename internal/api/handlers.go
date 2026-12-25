@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -354,30 +355,6 @@ func (a API) listReleaseRequestDependencyChanges(ctx context.Context, call apige
 	return apigen.ListReleaseRequestDependencyChanges200(v), nil
 }
 
-// foldless refuses a QA rerun of a request whose sources do not fold
-// (qits-5232): no step of it starts before a new fold lands
-// (checkout.worktreeRunnable), so a rerun would only restart its release
-// time. The state is the one v was read in: a fold that lands meanwhile
-// makes the refusal old, and the caller asks again; a fold that fails
-// right after the check leaves the rerun taken, and it runs with the next
-// fold.
-func foldless(v requests.View) error {
-	var repair string
-	switch v.State {
-	case requests.SourceMissing:
-		repair = "Push the missing branch again, or take it out of the request."
-	case requests.Conflicted:
-		repair = "Solve the conflict and push the branch."
-	default:
-		return nil
-	}
-	why := strings.TrimSpace(text(v.Detail))
-	if why != "" {
-		why += " "
-	}
-	return &requests.Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s is %s: its sources do not fold, so nothing of it can be run again. %s%s", v.QualifiedID, v.State, why, repair)}
-}
-
 // rerunReleasePipelinePhase runs a phase of the request's fold again (Java
 // ReleaseRequests.java:3640-3725). QA asks the fold's failed automations
 // again and runs the fold's build again on its standing checkout; PUBLISH runs a failed publish phase again; DEPLOY
@@ -392,7 +369,10 @@ func (a API) rerunReleasePipelinePhase(ctx context.Context, call apigen.RerunRel
 	}
 	switch strings.ToUpper(strings.TrimSpace(call.Phase())) {
 	case "QA":
-		if err := foldless(v); err != nil {
+		if !slices.Contains(requests.ListedOpenStates, v.State) {
+			return none, &requests.Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s is %s: it has ended, so its QA phase cannot be run again.", v.QualifiedID, v.State)}
+		}
+		if err := requests.Foldless(v.QualifiedID, v.State, v.Detail); err != nil {
 			return none, err
 		}
 	case "PUBLISH":

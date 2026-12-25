@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -135,8 +136,8 @@ func TestAQARerunIsRefusedWhileTheSourcesDoNotFold(t *testing.T) {
 	}
 }
 
-// Every other state answers a QA rerun as it did before qits-5232: a
-// queued request refuses it, any other takes it.
+// Every other open state takes a QA rerun, as before qits-5232, but a queued
+// request; one that has ended refuses it and changes nothing (qits-5237).
 func TestAQARerunInTheOtherStates(t *testing.T) {
 	env, sys, id := twoSources(t)
 	want := 0
@@ -146,10 +147,60 @@ func TestAQARerunInTheOtherStates(t *testing.T) {
 		}
 		exec(t, env, `update release_request set state = $2, detail = 'x' where id = $1`, id, state)
 		exec(t, env, `update release_worktree set state = 'READY' where id = 901`)
+		if !slices.Contains(requests.ListedOpenStates, state) {
+			before := rowsOf(t, env, id)
+			code, body := sys.do("POST", base+"/ci-rr-1/pipeline/QA/rerun", "")
+			if code != http.StatusConflict || body["message"] != "Release request ci-rr-1 is "+state+": it has ended, so its QA phase cannot be run again." || rowsOf(t, env, id) != before {
+				t.Errorf("%s: %d %v", state, code, body)
+			}
+			continue
+		}
 		want++
 		code, body := sys.do("POST", base+"/ci-rr-1/pipeline/QA/rerun", "")
 		if n := reruns(t, env, id); code != http.StatusOK || n != want {
 			t.Errorf("%s: %d, %d reruns, want %d: %v", state, code, n, want, fmt.Sprint(body))
+		}
+	}
+}
+
+// A step of a fold, a source or an automation is not run again while the
+// sources do not fold: a 409 that says why and changes nothing (qits-5237).
+// The ask for a memory limit is taken: the next fold owes it a run.
+func TestAStepsRerunIsRefusedWhileTheSourcesDoNotFold(t *testing.T) {
+	env, sys, id := twoSources(t)
+	exec(t, env, `insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, state, updated_at)
+		select w.id, r.id, w.kind, w.name, '/workspace/' || w.name, r.fold_branch, r.merged_sha, 1, 1, 'READY', '2026-12-15T12:00:00Z'
+		from release_request r, (values (902, 'SOURCE', 'one'), (903, 'AUTOMATION', 'cli-tapes'), (904, 'AUTOMATION', 'memory-limit')) w (id, kind, name)
+		where r.id = $1`, id)
+	exec(t, env, `insert into release_automation (id, request_id, sha, kind, state, trigger, created_at, updated_at)
+		select 'a2', id, merged_sha, 'memory-limit', 'FAILED', 'FOLD', '2026-12-15T12:00:00Z', '2026-12-15T12:00:00Z'
+		from release_request where id = $1`, id)
+	exec(t, env, `insert into release_step_run (id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, attempt, created_at, updated_at)
+		select w - 900, $1, w, 1, 0, 'build', 'test', 'archetype', 'sha', 'd', 'FAILED', 1, '2026-12-15T12:00:00Z', '2026-12-15T12:00:00Z'
+		from generate_series(901, 904) w`, id)
+	rerun := func(step int) (int, map[string]any) {
+		return sys.do("POST", fmt.Sprintf("%s/ci-rr-1/steps/%d/rerun", base, step), "")
+	}
+	for _, state := range []string{requests.SourceMissing, requests.Conflicted} {
+		exec(t, env, `update release_request set state = $2, detail = 'x' where id = $1`, id, state)
+		before := rowsOf(t, env, id)
+		for step := 1; step <= 3; step++ {
+			code, body := rerun(step)
+			if message, _ := body["message"].(string); code != http.StatusConflict || !strings.Contains(message, "ci-rr-1 is "+state+": its sources do not fold") || strings.HasSuffix(message, "..") {
+				t.Errorf("%s, step %d: %d %v", state, step, code, body)
+			}
+		}
+		if after := rowsOf(t, env, id); after != before {
+			t.Errorf("%s: a refused rerun changed\n%s\nto\n%s", state, before, after)
+		}
+	}
+	if code, body := rerun(4); code != http.StatusOK || body["scope"] != "AUTOMATION" {
+		t.Errorf("the memory limit: %d %v", code, body)
+	}
+	exec(t, env, `update release_request set state = 'REJECTED' where id = $1`, id)
+	for step := 1; step <= 3; step++ {
+		if code, body := rerun(step); code != http.StatusOK {
+			t.Errorf("once it folds, step %d: %d %v", step, code, body)
 		}
 	}
 }

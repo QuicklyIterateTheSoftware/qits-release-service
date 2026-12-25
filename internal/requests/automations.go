@@ -229,9 +229,34 @@ func (s *Service) AutomationList(ctx context.Context, repoID, ref string) (Autom
 	return out, nil
 }
 
+// Foldless refuses a rerun on a request whose sources do not fold
+// (qits-5232, qits-5237): no step of its fold, sources or automations starts
+// before a new fold lands (checkout.worktreeRunnable), so a rerun would only
+// restart its release time. state is the one the caller read: a fold that
+// lands meanwhile makes the refusal old, and the caller asks again; a fold
+// that fails right after the check leaves the rerun taken, and it runs with
+// the next fold.
+func Foldless(qualifiedID, state string, detail *string) error {
+	var repair string
+	switch state {
+	case SourceMissing:
+		repair = "Push the missing branch again, or take it out of the request."
+	case Conflicted:
+		repair = "Solve the conflict and push the branch."
+	default:
+		return nil
+	}
+	why := strings.TrimSpace(text(detail))
+	if why != "" {
+		why += " "
+	}
+	return refuse(http.StatusConflict, "Release request %s is %s: its sources do not fold, so nothing of it can be run again. %s%s", qualifiedID, state, why, repair)
+}
+
 // Regenerate owes one kind of the request's fold a run again (Java
 // regenerate): 404 for an unknown kind, 409 when the request is not open,
-// has no fold, the kind does not apply or already runs.
+// has no fold or none now, the kind does not apply or already runs. The
+// memory limit is taken without a fold now: the ask is kept for the next.
 func (s *Service) Regenerate(ctx context.Context, repoID, ref, kind string, c Caller) (string, error) {
 	q := s.queries()
 	r, err := resolve(ctx, q, repoID, ref)
@@ -247,6 +272,11 @@ func (s *Service) Regenerate(ctx context.Context, repoID, ref, kind string, c Ca
 	}
 	if !isOpen(r) {
 		return "", refuse(http.StatusConflict, "Release request %s is %s; an automation runs only on an open request.", r.QualifiedID, r.State)
+	}
+	if kind != automations.MemoryLimitKind {
+		if err := Foldless(r.QualifiedID, r.State, r.Detail); err != nil {
+			return "", err
+		}
 	}
 	if r.MergedSha == nil {
 		return "", refuse(http.StatusConflict, "Release request %s has no fold yet; an automation runs on a fold.", r.QualifiedID)
