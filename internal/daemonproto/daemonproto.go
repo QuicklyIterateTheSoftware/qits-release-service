@@ -8,7 +8,8 @@
 // opened. The daemon reports what its steps do.
 //
 // Exactly once: a step is named by its key, the exec id qits-release gives it
-// (step-<runID>-<attempt>). The daemon runs a key at most once for the life of
+// (step-<runID>-<attempt>); a key matches ^[A-Za-z0-9._-]{1,200}$ and is
+// neither "." nor ".." (it names a directory), else the daemon refuses it. The daemon runs a key at most once for the life of
 // its container, also when the same Run arrives again after a reconnect, and
 // answers a repeated Run with the step's state. A Started, Exited or Refused
 // frame is sticky: the daemon sends it again after every reconnect until
@@ -60,6 +61,10 @@ const MaxRunning = 4
 
 // PageBytes is the most a LogPage carries.
 const PageBytes = 256 * 1024
+
+// MinSecret is the shortest secret value, in characters, that a log page
+// redacts, as qits-system's runner (execs.MinSecret).
+const MinSecret = 6
 
 // CancelGrace is how long a cancelled step has after TERM before KILL.
 const CancelGrace = 10 * time.Second
@@ -144,15 +149,21 @@ type Refused struct {
 	Reason string `json:"reason"`
 }
 
-// LogPage answers ReadLog. Text is the log's bytes from Offset, at most Max
-// (PageBytes when 0), with every secret of the step redacted. Size is the
-// log's size now; Missing says the daemon holds no such step or no log of it.
+// LogPage answers ReadLog. Text is the log's bytes [Offset, Next), at most
+// Max (PageBytes when 0), with every secret of the step redacted (so Text's
+// length says nothing of the bytes it covers). A page ends on a whole UTF-8
+// character, so Next may be less than Offset+Max; an invalid byte reads as
+// U+FFFD. The next ReadLog asks from Next; Next == Size means there is
+// nothing more now. Next is Offset on a page with Missing or Error, and on
+// one asked at or past Size. Size is the log's size now; Missing says the
+// daemon holds no such step or no log of it.
 type LogPage struct {
 	Type      string `json:"type"`
 	RequestID string `json:"requestId"`
 	Key       string `json:"key"`
 	Offset    int64  `json:"offset"`
 	Text      string `json:"text"`
+	Next      int64  `json:"next"`
 	Size      int64  `json:"size"`
 	Missing   bool   `json:"missing,omitempty"`
 	Error     string `json:"error,omitempty"`

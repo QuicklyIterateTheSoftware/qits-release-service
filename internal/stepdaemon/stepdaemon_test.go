@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	dp "qits.wohlben.eu/qits-release-service/internal/daemonproto"
 )
@@ -453,24 +454,135 @@ func TestPageRedactsAcrossTheEdge(t *testing.T) {
 	secrets := [][]byte{[]byte("SECRETVALUE")}
 	size := int64(len(log))
 	var got []string
-	for off := int64(0); off < size; off += 8 {
-		text, err := Page(bytes.NewReader(log), off, 8, size, secrets)
+	for off := int64(0); off < size; {
+		text, next, err := Page(bytes.NewReader(log), off, 8, size, secrets)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if next != min(off+8, size) {
+			t.Fatalf("next of %d = %d", off, next)
 		}
 		if strings.Contains(text, "SEC") || strings.Contains(text, "VAL") || strings.Contains(text, "UE") {
 			t.Fatalf("a piece of the secret in %q", text)
 		}
 		got = append(got, text)
+		off = next
 	}
 	if want := []string{"aaaa***", "***b", "bbb\n***", "***"}; strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("pages = %q, want %q", got, want)
 	}
-	if text, _ := Page(bytes.NewReader(log), 0, 0, size, secrets); text != "aaaa***bbbb\n***" {
-		t.Fatalf("whole = %q", text)
+	if text, next, _ := Page(bytes.NewReader(log), 0, 0, size, secrets); text != "aaaa***bbbb\n***" || next != size {
+		t.Fatalf("whole = %q, %d", text, next)
 	}
-	if text, _ := Page(bytes.NewReader(log), size+5, 0, size, secrets); text != "" {
-		t.Fatalf("past the end = %q", text)
+	if text, next, _ := Page(bytes.NewReader(log), size+5, 0, size, secrets); text != "" || next != size+5 {
+		t.Fatalf("past the end = %q, %d", text, next)
+	}
+}
+
+// pages reads all of log in pages of limit bytes: their texts, and the
+// offsets each started at.
+func pages(t *testing.T, log []byte, limit int) ([]string, []int64) {
+	t.Helper()
+	var texts []string
+	var offs []int64
+	size := int64(len(log))
+	for off := int64(0); off < size; {
+		text, next, err := Page(bytes.NewReader(log), off, limit, size, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next <= off || next > min(off+int64(limit), size) {
+			t.Fatalf("page at %d of %d: next %d", off, limit, next)
+		}
+		if !utf8.ValidString(text) {
+			t.Fatalf("page at %d is not UTF-8: %q", off, text)
+		}
+		texts, offs = append(texts, text), append(offs, off)
+		off = next
+	}
+	return texts, offs
+}
+
+func TestPageCutsOnWholeCharacters(t *testing.T) {
+	log := []byte("ab€cd😀e") // € is 3 bytes, 😀 4
+	texts, offs := pages(t, log, 4)
+	if want := []string{"ab", "€c", "d", "😀", "e"}; strings.Join(texts, "|") != strings.Join(want, "|") {
+		t.Fatalf("pages = %q, want %q", texts, want)
+	}
+	if fmt.Sprint(offs) != "[0 2 6 7 11]" {
+		t.Fatalf("offsets = %v", offs)
+	}
+	if strings.Join(texts, "") != string(log) {
+		t.Fatal("the pages are not the log")
+	}
+	// A character larger than the page: its first byte alone, as U+FFFD,
+	// then its rest, invalid on its own (a run of invalid bytes reads as one
+	// U+FFFD, as strings.ToValidUTF8 and the runner have it); every page
+	// advances.
+	texts, offs = pages(t, []byte("x😀"), 2)
+	if strings.Join(texts, "|") != "x|\uFFFD|\uFFFD|\uFFFD" || fmt.Sprint(offs) != "[0 1 2 4]" {
+		t.Fatalf("pages = %q at %v", texts, offs)
+	}
+	// A lone invalid byte is taken, as U+FFFD.
+	texts, _ = pages(t, []byte("a\xffb\xfe"), 1)
+	if strings.Join(texts, "|") != "a|\uFFFD|b|\uFFFD" {
+		t.Fatalf("pages = %q", texts)
+	}
+	texts, _ = pages(t, []byte("a\xffb"), 10)
+	if strings.Join(texts, "|") != "a\uFFFDb" {
+		t.Fatalf("pages = %q", texts)
+	}
+	// A character the log's end cuts off is left for the next page, unless
+	// nothing else would fit.
+	cut := []byte("ab\xe2\x82")
+	text, next, _ := Page(bytes.NewReader(cut), 0, 10, int64(len(cut)), nil)
+	if text != "ab" || next != 2 {
+		t.Fatalf("page = %q, %d", text, next)
+	}
+	text, next, _ = Page(bytes.NewReader(cut), 2, 10, int64(len(cut)), nil)
+	if text != "\uFFFD" || next != 3 {
+		t.Fatalf("page = %q, %d", text, next)
+	}
+}
+
+func TestLogPageNext(t *testing.T) {
+	dr := newDoor(t)
+	d := testDaemon(t, dr.url())
+	serve(t, d)
+	p, _ := dr.accept(t)
+	r := run("step-11-1", `printf 'x€y'; echo "$API_TOKEN"`)
+	r.Env = map[string]string{"API_TOKEN": "tok-secret-1"}
+	p.send(t, r)
+	until[dp.Exited](t, p, "step-11-1")
+	ask := func(off int64, max int) *dp.LogPage {
+		p.send(t, dp.ReadLog{Type: dp.TypeReadLog, RequestID: "q", Key: "step-11-1", Offset: off, Max: max})
+		return until[dp.LogPage](t, p, "step-11-1")
+	}
+	var texts []string
+	off := int64(0)
+	for {
+		page := ask(off, 3)
+		if page.Size != 18 || page.Offset != off {
+			t.Fatalf("page = %#v", page)
+		}
+		texts = append(texts, page.Text)
+		if page.Next == page.Size {
+			break
+		}
+		off = page.Next
+	}
+	if got := strings.Join(texts, ""); strings.Contains(got, "tok") || strings.Contains(got, "secret") || !strings.HasPrefix(got, "x€y***") {
+		t.Fatalf("pages = %q", texts)
+	}
+	if page := ask(18, 0); page.Text != "" || page.Next != 18 {
+		t.Fatalf("at the end = %#v", page)
+	}
+	if page := ask(0, 0); page.Text != "x€y***\n" || page.Next != 18 {
+		t.Fatalf("whole = %#v", page)
+	}
+	p.send(t, readLog("nope", 7))
+	if page := until[dp.LogPage](t, p, "nope"); !page.Missing || page.Next != 7 {
+		t.Fatalf("missing = %#v", page)
 	}
 }
 

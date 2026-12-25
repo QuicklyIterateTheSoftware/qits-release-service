@@ -29,9 +29,8 @@ func validKey(k string) bool { return keyRule.MatchString(k) && k != "." && k !=
 // envKeyRule is a variable a Run may set.
 var envKeyRule = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// MinSecret is the shortest secret value redacted, in characters: the
-// runner's (execs.MinSecret, Java DockerOperations.MIN_SECRET).
-const MinSecret = 6
+// MinSecret is the shortest secret value redacted, in characters.
+const MinSecret = daemonproto.MinSecret
 
 // Redacted is what a redacted secret reads as.
 const Redacted = "***"
