@@ -2,6 +2,7 @@ package requests
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -146,6 +147,58 @@ type DeploymentRequestView struct {
 // released version (Java DeploymentRequests.forRelease).
 type DeploymentRequests interface {
 	ForRelease(ctx context.Context, repoID, version string) ([]DeploymentRequestView, error)
+}
+
+// Redeployment is a released version to deploy again.
+type Redeployment struct {
+	RepoID, ProjectID, RepoName, Application, Version, Priority, RequestQualifiedID string
+	DeployHold                                                                      bool
+}
+
+// Deployer asks qits-deployments to deploy a released version.
+type Deployer interface {
+	// Deploy answers once qits-deployments took the ask; the deployment runs
+	// later, and its verdict arrives as an event. ErrDeployRefused: the same
+	// ask never will be taken.
+	Deploy(ctx context.Context, d Redeployment) error
+}
+
+// ErrDeployRefused is a deployment qits-deployments refused for good.
+var ErrDeployRefused = errors.New("qits-deployments refused the deployment")
+
+// deployAgain asks qits-deployments for the deployment of a release that
+// published its missing artifacts again (qits-5285). The SoftwareRelease
+// events alone start none: qits-deployments acts on a version's first only.
+// It is asked with the release in DEPLOYING, so no verdict comes too early,
+// and again on a later pass until it took the ask. An answer lost on the way
+// deploys the same version twice, which changes nothing.
+func (s *Service) deployAgain(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) error {
+	app := text(rel.Application)
+	d := Redeployment{RepoID: r.RepoID, ProjectID: r.ProjectID, RepoName: text(r.RepoName), Application: app,
+		Version: rel.Tag, RequestQualifiedID: r.QualifiedID, DeployHold: r.DeployHold}
+	var err error
+	if d.Priority, err = s.priorityOf(ctx, r.ID); err != nil {
+		d.Priority = DefaultPriority
+	}
+	if err = errors.New("this service has no qits-deployments client"); s.Deployer != nil {
+		err = s.Deployer.Deploy(ctx, d)
+	}
+	set := store.SetReleaseRedeployParams{ID: rel.ID, UpdatedAt: now()}
+	switch {
+	case errors.Is(err, ErrDeployRefused):
+		why := clip("It could not be deployed again: " + err.Error())
+		set.DeployDetail = &why
+		if err := s.queries().SetReleaseRedeploy(ctx, set); err != nil {
+			return err
+		}
+		return s.DeploymentVerdict(ctx, s.queries(), app, rel.Tag, PhaseFailed, why)
+	case err != nil:
+		set.Redeploy, set.DueAt = true, ptr(set.UpdatedAt.Add(releaseRetry))
+		set.DeployDetail = ptr(clip("Its artifacts are published again; qits-deployments did not take the deployment and is asked again: " + err.Error()))
+	default:
+		set.DeployDetail = ptr("Waits for the deployment of " + app + " " + rel.Tag + ", asked for again.")
+	}
+	return s.queries().SetReleaseRedeploy(ctx, set)
 }
 
 // applicationOf is the application a deployments.yml names, else the

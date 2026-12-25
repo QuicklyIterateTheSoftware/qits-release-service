@@ -1005,6 +1005,15 @@ SBOMs of the packages, the contract docs, and each image.
 - qits-artifacts does not answer: nothing is decided, the step keeps its lease, and every pass asks
   again. 30 minutes after the step's exit it fails; it never passes without an answer.
 
+A publish phase that passed runs again only for missing artifacts: `rerun --phase PUBLISH`, or a
+`rerun-step` of one of its steps, while the release waits for its deployment or that failed
+(`IMAGE_MISSING`). The service asks the registry as above. Nothing missing, or a later version of the
+repository released since, is a 409; no answer is a 503. Else the release goes back to `PUBLISHING` at
+its tag and version, and every step runs again from the tag, on the request's volume or a new one: an
+image that is there is not built again, a package that is there is `present`. After it passed,
+qits-deployments is asked to deploy the version (`POST /deployments/api/events/software-released`),
+again on each pass until it took that: a second `SoftwareRelease` of a version starts nothing there.
+
 An image's own SBOM is not asked for: the step submits it where it can, and its failure fails nothing.
 
 Step output is not proof. The service reads a decision from a step's log only for a platform step

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/holdings"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -50,7 +52,7 @@ type heldRelease struct {
 	Missing []string
 	// Unknown are if-changed ones that are not held at the release's version
 	// where nothing shows whether they were left out as unchanged.
-	Unknown []string
+	Unknown []publish.Published
 }
 
 // heldOf asks qits-artifacts for every artifact of the release: the
@@ -155,7 +157,7 @@ func (s *Service) heldOf(ctx context.Context, r store.ReleaseRequest, rel store.
 			out.Artifacts = append(out.Artifacts, u.p)
 			continue
 		}
-		out.Unknown = append(out.Unknown, u.p.Type+" "+u.p.Name+" "+u.p.Version)
+		out.Unknown = append(out.Unknown, u.p)
 	}
 	return out, nil
 }
@@ -212,7 +214,70 @@ func (s *Service) settleUnread(ctx context.Context, r store.ReleaseRequest, w st
 	case len(h.Missing) > 0:
 		return unreadPublish{failed: unread + ", and qits-artifacts does not hold: " + strings.Join(h.Missing, "; ")}, nil
 	case len(h.Unknown) > 0:
-		return unreadPublish{again: unread + ", and whether these if-changed artifacts were published or are unchanged is unknown: " + strings.Join(h.Unknown, "; ")}, nil
+		return unreadPublish{again: unread + ", and whether these if-changed artifacts were published or are unchanged is unknown: " + strings.Join(namesOf(h.Unknown), "; ")}, nil
 	}
 	return unreadPublish{summary: &publish.Summary{Artifacts: h.Artifacts}}, nil
+}
+
+func namesOf(ps []publish.Published) []string {
+	var out []string
+	for _, p := range ps {
+		out = append(out, p.Type+" "+p.Name+" "+p.Version)
+	}
+	return out
+}
+
+// MissingArtifacts names the release's artifacts that qits-artifacts does
+// not hold (requests.ArtifactPublisher). An if-changed one that is not there
+// is unchanged when the publish step's summary says so, and missing when the
+// summary says it was published. When nothing says which, it is named too:
+// only publishing again can tell.
+func (s *Service) MissingArtifacts(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) ([]string, error) {
+	h, err := s.heldOf(ctx, r, rel)
+	if err != nil {
+		return nil, err
+	}
+	outcomes, err := s.publishedOutcomes(ctx, r.ID, rel)
+	if err != nil {
+		return nil, err
+	}
+	var gone []publish.Published
+	for _, p := range h.Artifacts {
+		if o := outcomes[p.ID]; p.Outcome == publish.OutcomeUnchanged && (o == publish.OutcomePublished || o == publish.OutcomePresent) {
+			gone = append(gone, p)
+		}
+	}
+	for _, p := range h.Unknown {
+		if outcomes[p.ID] != publish.OutcomeUnchanged {
+			gone = append(gone, p)
+		}
+	}
+	return append(h.Missing, namesOf(gone)...), nil
+}
+
+// publishedOutcomes is what the release's last publish step said of each
+// artifact, by its id in the manifest; empty when it left no summary.
+func (s *Service) publishedOutcomes(ctx context.Context, requestID string, rel store.ReleaseRelease) (map[string]string, error) {
+	w, err := s.queries().GetWorktreeByName(ctx, store.GetWorktreeByNameParams{RequestID: requestID, Kind: apigen.ReleaseWorktreeKindRelease.String(), Name: rel.Version})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	runs, err := s.queries().ListStepsOfMove(ctx, store.ListStepsOfMoveParams{WorktreeID: w.ID, Generation: w.Generation})
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, run := range runs {
+		if !isPublishArtifacts(run) {
+			continue
+		}
+		sum, _ := publish.ParseSummary(text(run.LogTail))
+		for _, p := range sum.Artifacts {
+			out[p.ID] = p.Outcome
+		}
+	}
+	return out, nil
 }

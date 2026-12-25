@@ -172,11 +172,12 @@ func (s *Service) published(ctx context.Context, w store.ReleaseWorktree, run st
 	if last.ID == run.ID {
 		return false, nil
 	}
-	if automationPublish && w.AskedGeneration != nil && last.Generation < *w.AskedGeneration {
+	if w.AskedGeneration != nil && last.Generation < *w.AskedGeneration {
 		// qits-4045: it published for an earlier run. A run asked since
 		// (RunAutomation) publishes its own output: replayed, the old summary
 		// named the old commit, which the new ask's rules refused
-		// (qsyss-rr-65).
+		// (qsyss-rr-65). A release is asked when qits-artifacts lost what it
+		// published (PublishAgain, qits-5285).
 		return false, nil
 	}
 	if _, told := publish.ParseSummary(text(last.LogTail)); !told && !automationPublish && strings.HasPrefix(text(last.Detail), LogUnreadNote) {

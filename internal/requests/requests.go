@@ -176,6 +176,9 @@ type Service struct {
 	// released version on single-request reads (Java DeploymentRequests);
 	// nil falls back to the stored deploy verdict only.
 	Deployments DeploymentRequests
+	// Deployer asks qits-deployments to deploy a released version again,
+	// after its missing artifacts were published again (qits-5285).
+	Deployer Deployer
 
 	// The stall thresholds (qits-4035, stall.go): how long a request may
 	// stand in PENDING or FOLDED, in READY and in RELEASED before

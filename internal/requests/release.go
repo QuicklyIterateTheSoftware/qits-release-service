@@ -821,7 +821,7 @@ func (s *Service) liveRedDeployments(ctx context.Context, repoID, exceptID strin
 			continue
 		}
 		rel, err := currentRelease(ctx, q, other)
-		if err != nil || rel.Stage != StageDeploying || deploymentSettled(rel) || text(rel.DeployState) == PhaseFailed || strings.TrimSpace(rel.Tag) == "" {
+		if err != nil || rel.Stage != StageDeploying || rel.Redeploy || deploymentSettled(rel) || text(rel.DeployState) == PhaseFailed || strings.TrimSpace(rel.Tag) == "" {
 			continue
 		}
 		reqs, err := s.Deployments.ForRelease(ctx, other.RepoID, rel.Tag)
@@ -1470,6 +1470,9 @@ func (s *Service) deploys(ctx context.Context, r store.ReleaseRequest, rel store
 // (live, or skipped) merges it into main; FAILED moves the request to FAILED (retryable by a DEPLOY
 // rerun or superseded by a successor).
 func (s *Service) deploying(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) error {
+	if rel.Redeploy && !deploymentSettled(rel) {
+		return s.deployAgain(ctx, r, rel)
+	}
 	if !deploymentSettled(rel) {
 		if rel.DeployState != nil && *rel.DeployState == PhaseFailed && r.State == Released {
 			why := "The deployment failed"

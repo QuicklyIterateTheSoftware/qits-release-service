@@ -24,6 +24,18 @@ type Republisher interface {
 	Republish(ctx context.Context, requestID, version string) error
 }
 
+// ArtifactPublisher publishes a passed release's artifacts again where
+// qits-artifacts lost them, or never got them (qits-5285;
+// checkout.Service).
+type ArtifactPublisher interface {
+	// MissingArtifacts names the release's artifacts that qits-artifacts
+	// does not hold; an error means it did not say.
+	MissingArtifacts(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) ([]string, error)
+	// PublishAgain is Republish for a phase that passed: the publish step
+	// runs again too, where Republish takes its earlier success.
+	PublishAgain(ctx context.Context, requestID, version string) error
+}
+
 // ImageForgetter drops a request's image builds that are not done yet, so
 // they are asked again from the start (checkout.Service.ForgetImageBuilds):
 // a rerun of the publish phase never waits for a build whose command was
@@ -74,8 +86,12 @@ func rerunTarget(ctx context.Context, q *store.Queries, id, phase string) (store
 		return r, rel, err
 	}
 	if r.State != Released && !taggedFailed(r) {
-		return r, rel, &Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s is %s, so its %s phase cannot be run again: only a RELEASED or failed tagged request is still waiting on it.",
-			r.QualifiedID, r.State, strings.ToLower(phase))}
+		why := ""
+		if r.State == Obsolete && r.Detail != nil {
+			why = " " + *r.Detail
+		}
+		return r, rel, &Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s is %s, so its %s phase cannot be run again: only a RELEASED or failed tagged request is still waiting on it.%s",
+			r.QualifiedID, r.State, strings.ToLower(phase), why)}
 	}
 	return r, rel, nil
 }
@@ -147,6 +163,11 @@ func (s *Service) RerunDeploy(ctx context.Context, repoID, ref string, c Caller)
 // PUBLISHING. A phase that is still running or blocked is left as it is,
 // but for its image builds that are not done: those are asked again.
 //
+// A phase that passed runs again only while the release waits for its
+// deployment and qits-artifacts does not hold all it published
+// (missingArtifacts, qits-5285): the release goes back to PUBLISHING at the
+// same tag and version, and is deployed again after.
+//
 // A FAILED request whose release did not tag is tried again instead
 // (retryRelease, qits-3966): the publish phase begins with the release
 // commit and the tag, so that is where it runs again.
@@ -163,6 +184,10 @@ func (s *Service) RerunPublish(ctx context.Context, repoID, ref string, c Caller
 		return View{}, err
 	}
 	defer unlock()
+	missing, err := s.missingArtifacts(ctx, r.ID)
+	if err != nil {
+		return View{}, err
+	}
 	var box outbox
 	err = s.act(ctx, r, c, func(q *store.Queries) error {
 		if cur, err := q.GetRequest(ctx, r.ID); err != nil {
@@ -174,7 +199,14 @@ func (s *Service) RerunPublish(ctx context.Context, repoID, ref string, c Caller
 		if err != nil {
 			return err
 		}
-		if rel.Stage != StagePublishing && rel.Stage != StageTagged {
+		lost := len(missing) > 0 && rel.Stage == StageDeploying && !deploymentSettled(rel)
+		if lost {
+			// Again, now that no other release of the repository can tag.
+			if err := laterRelease(ctx, q, r, rel); err != nil {
+				return err
+			}
+		}
+		if rel.Stage != StagePublishing && rel.Stage != StageTagged && !lost {
 			return &Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s is past its publish phase (%s): there is nothing to publish again.", r.QualifiedID, rel.Stage)}
 		}
 		// Image builds not done yet are asked again from the start, also
@@ -185,20 +217,32 @@ func (s *Service) RerunPublish(ctx context.Context, repoID, ref string, c Caller
 				return err
 			}
 		}
-		if text(rel.PublishState) != PhaseFailed {
+		at, from, why := now(), rel.Stage, "Runs again."
+		switch rp, again := s.publishPhase().(Republisher); {
+		case lost:
+			if err := s.publishPhase().(ArtifactPublisher).PublishAgain(ctx, r.ID, rel.Version); err != nil {
+				return err
+			}
+			if err := q.SetReleaseRedeploy(ctx, store.SetReleaseRedeployParams{ID: rel.ID, Redeploy: true, UpdatedAt: at}); err != nil {
+				return err
+			}
+			rel.Stage, rel.DeployState, rel.DeployDetail = StagePublishing, nil, ptr("Is deployed again once its artifacts are published.")
+			why = clip("Runs again, for what qits-artifacts does not hold: " + strings.Join(missing, "; "))
+		case text(rel.PublishState) != PhaseFailed:
 			return nil
-		}
-		if rp, ok := s.publishPhase().(Republisher); ok {
+		case again:
 			if err := rp.Republish(ctx, r.ID, rel.Version); err != nil {
 				return err
 			}
 		}
-		at := now()
 		if err := q.InsertRerun(ctx, store.InsertRerunParams{RequestID: r.ID, Phase: "PUBLISH", At: at}); err != nil {
 			return err
 		}
-		rel.PublishState, rel.PublishDetail, rel.Detail, rel.DueAt = ptr(PhasePending), ptr("Runs again."), nil, ptr(at)
-		if err := s.saveRelease(ctx, q, rel.Stage, rel); err != nil {
+		rel.PublishState, rel.PublishDetail, rel.Detail, rel.DueAt = ptr(PhasePending), ptr(why), nil, ptr(at)
+		if err := s.saveRelease(ctx, q, from, rel); err != nil {
+			return err
+		}
+		if err := s.setRequestRelease(ctx, q, r, r.Version, false); err != nil {
 			return err
 		}
 		if r.State == Failed {
@@ -217,6 +261,49 @@ func (s *Service) RerunPublish(ctx context.Context, repoID, ref string, c Caller
 	box.send(ctx)
 	s.Kick()
 	return s.view(ctx, r.ID)
+}
+
+// missingArtifacts names what qits-artifacts does not hold of a release
+// that published and waits for its deployment, or whose deployment failed;
+// nothing for any other release, whose rerun is decided without it. It is
+// asked outside every transaction. A release the repository has a later one
+// of is refused: its artifacts would deploy an older version over it.
+func (s *Service) missingArtifacts(ctx context.Context, id string) ([]string, error) {
+	q := s.queries()
+	r, err := q.GetRequest(ctx, id)
+	if err != nil || r.State != Released && !taggedFailed(r) {
+		return nil, err
+	}
+	rel, err := currentRelease(ctx, q, r)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	p, ok := s.publishPhase().(ArtifactPublisher)
+	if err != nil || !ok || rel.ReleaseSha == nil || rel.Stage != StageDeploying || deploymentSettled(rel) {
+		return nil, err
+	}
+	if err := laterRelease(ctx, q, r, rel); err != nil {
+		return nil, err
+	}
+	missing, err := p.MissingArtifacts(ctx, r, rel)
+	if err != nil {
+		return nil, &Problem{Status: http.StatusServiceUnavailable, Message: clip(fmt.Sprintf("Release request %s is past its publish phase (%s), and whether qits-artifacts holds all it published is not known now, so nothing is published again; ask again later: %v", r.QualifiedID, rel.Stage, err))}
+	}
+	return missing, nil
+}
+
+// laterRelease refuses to publish rel again when its repository released a
+// later version since.
+func laterRelease(ctx context.Context, q *store.Queries, r store.ReleaseRequest, rel store.ReleaseRelease) error {
+	later, err := q.GetLaterRelease(ctx, store.GetLaterReleaseParams{RepoID: r.RepoID, RequestID: r.ID, TaggedAt: rel.TaggedAt})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return &Problem{Status: http.StatusConflict, Message: fmt.Sprintf("Release request %s is past its publish phase (%s), and %s released %s after its %s: the older version is not published and deployed again.",
+		r.QualifiedID, rel.Stage, later.QualifiedID, later.Version, rel.Version)}
 }
 
 // retryRelease tries the release of a FAILED request again at once, at the

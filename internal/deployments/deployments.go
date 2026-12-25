@@ -1,7 +1,8 @@
 // Package deployments is this service's client of qits-deployments: its
 // deployment-request listing (GET /deployments/api/deployment-requests?repoId=...&version=...),
-// matching Java's HttpDeploymentRequests, and its host check of a fold's
-// deployments.yml (POST /deployments/api/host-claims/check, qits-4001).
+// matching Java's HttpDeploymentRequests, its host check of a fold's
+// deployments.yml (POST /deployments/api/host-claims/check, qits-4001), and
+// the door that deploys a released version again (Deploy, qits-5285).
 // Every call carries the service's own bearer (qits:system).
 package deployments
 
@@ -145,7 +146,34 @@ func (c *Client) CheckHostClaims(ctx context.Context, repository, project, decla
 	return problems, nil
 }
 
-// post sends a JSON body: the host check's call site.
+// Deploy asks qits-deployments to deploy a released version, also one it was
+// told of before (POST /deployments/api/events/software-released, qits-5285).
+func (c *Client) Deploy(ctx context.Context, d requests.Redeployment) error {
+	if c == nil || c.BaseURL == "" {
+		return ErrUnavailable
+	}
+	ask := map[string]any{"repoId": d.RepoID, "projectId": d.ProjectID, "application": d.Application, "version": d.Version,
+		"priority": d.Priority, "deployHold": d.DeployHold, "releaseRequestQualifiedId": d.RequestQualifiedID}
+	if d.RepoName != "" {
+		ask["repoName"] = d.RepoName
+	}
+	body, err := json.Marshal(ask)
+	if err != nil {
+		return err
+	}
+	status, raw, err := c.post(ctx, "/deployments/api/events/software-released", body)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+	case status == http.StatusBadRequest:
+		return fmt.Errorf("%w: %s", requests.ErrDeployRefused, strings.TrimSpace(string(raw)))
+	case status != http.StatusAccepted:
+		return fmt.Errorf("%w: deployments answered %d", ErrUnavailable, status)
+	}
+	return nil
+}
+
+// post sends a JSON body: the call site of the host check and of Deploy.
 func (c *Client) post(ctx context.Context, path string, body []byte) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+path, bytes.NewReader(body))
 	if err != nil {

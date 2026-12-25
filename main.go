@@ -206,7 +206,8 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	co.Projects = atProjects
 	// Live deployment requests on single-request reads (Java DeploymentRequests).
 	if cfg.DeploymentsURL != "" {
-		rr.Deployments = deployments.New(cfg.DeploymentsURL, tokens)
+		atDeployments := deployments.New(cfg.DeploymentsURL, tokens)
+		rr.Deployments, rr.Deployer = atDeployments, atDeployments
 		// The host check of each fold's deployments.yml (qits-4001).
 		co.HostClaims = deployments.New(cfg.DeploymentsURL, tokens)
 	}

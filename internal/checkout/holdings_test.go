@@ -334,3 +334,68 @@ func TestABuiltImageTheRegistryLacksIsBuiltAgain(t *testing.T) {
 		t.Fatalf("%d pushes of an image the registry holds, want 2", len(n))
 	}
 }
+
+// qits-5285: a release whose publish passed is published again when the
+// registry lacks what it published: from the tag, on the volume it stands on
+// or on a new one, with the publish step run again (its earlier success is
+// not taken) and only the missing image built again.
+func TestAPassedPublishRunsAgainForMissingArtifacts(t *testing.T) {
+	for name, purged := range map[string]bool{"on its volume": false, "on a new volume": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			c := f.clock()
+			r, rel := imageAndPackageRelease(t, f)
+			first := f.untilImageLease(r, rel, "")
+			code0 := 0
+			f.sys.set(first, system.Exited, &code0, false)
+			if out := f.publishUntil(r, rel); out.State != requests.PhasePassed {
+				t.Fatalf("%+v\n%s", out, f.describe())
+			}
+			if missing, err := f.s.MissingArtifacts(f.ctx, r, rel); err != nil || len(missing) != 0 {
+				t.Fatalf("%q %v", missing, err)
+			}
+			f.held.lacks(errors.New("HEAD answered 503"))
+			if missing, err := f.s.MissingArtifacts(f.ctx, r, rel); err == nil {
+				t.Fatalf("a silent registry answered %q", missing)
+			}
+			image := "docker qits/x " + relVersion
+			f.held.lacks(nil, image)
+			if missing, err := f.s.MissingArtifacts(f.ctx, r, rel); err != nil || !slices.Equal(missing, []string{image}) {
+				t.Fatalf("%q %v", missing, err)
+			}
+			publishes := f.publishLeases()
+			if purged {
+				f.sys.lose(f.view(r.ID).Volume.WorkKey)
+				c.add(time.Minute)
+				f.until("held on target-2", f.heldOnTarget2(r.ID))
+			}
+			if err := f.s.PublishAgain(f.ctx, r.ID, rel.Version); err != nil {
+				t.Fatal(err)
+			}
+			second := f.untilImageLease(r, rel, first)
+			f.assertPublishes(publishes)
+			f.held.lacks(nil)
+			f.sys.set(second, system.Exited, &code0, false)
+			out := f.publishUntil(r, rel)
+			if out.State != requests.PhasePassed || len(out.Published) != 2 {
+				t.Fatalf("%+v\n%s", out, f.describe())
+			}
+			f.assertPublishes(publishes + 1)
+			// The rerun is over: a later move takes its success, as before.
+			if err := f.s.Republish(f.ctx, r.ID, rel.Version); err != nil {
+				t.Fatal(err)
+			}
+			if out := f.publishUntil(r, rel); out.State != requests.PhasePassed {
+				t.Fatalf("%+v\n%s", out, f.describe())
+			}
+			f.assertPublishes(publishes + 1)
+		})
+	}
+}
+
+func (f *fixture) assertPublishes(want int) {
+	f.t.Helper()
+	if got := f.publishLeases(); got != want {
+		f.t.Fatalf("%d publish leases, want %d\n%s", got, want, f.describe())
+	}
+}

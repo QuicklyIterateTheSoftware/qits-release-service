@@ -811,6 +811,25 @@ func (s *Service) Republish(ctx context.Context, requestID, version string) erro
 	return s.leave(ctx, w, "its publish phase runs again")
 }
 
+// PublishAgain is Republish for a release whose publish passed and whose
+// artifacts qits-artifacts does not hold (requests.ArtifactPublisher): its
+// next move is one a publish was asked for, so its publish step runs too
+// (published). What it built is made from the tag again.
+func (s *Service) PublishAgain(ctx context.Context, requestID, version string) error {
+	w, err := s.queries().GetWorktreeByName(ctx, store.GetWorktreeByNameParams{RequestID: requestID, Kind: apigen.ReleaseWorktreeKindRelease.String(), Name: version})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	next := w.Generation + 1
+	if err := s.queries().SetWorktreeAsked(ctx, store.SetWorktreeAskedParams{ID: w.ID, AskedGeneration: &next}); err != nil {
+		return err
+	}
+	return s.leave(ctx, w, "its artifacts are published again")
+}
+
 // earlierPublishes is what the earlier runs of this release's publish
 // step left on record: the same request and release worktree, so the same
 // version. A run that exited 0 completed the publish (its log may still
