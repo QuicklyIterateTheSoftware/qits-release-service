@@ -183,11 +183,11 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	}
 	gh := githost.New(cfg.GithostURL, tokens)
 	// The release (qits-3379).
-	rr := &requests.Service{DB: pool, Githost: gh, Log: log, GoModulePrefix: cfg.GoModulePrefix, Releases: gh,
+	rr := &requests.Service{DB: pool, Githost: gh, Log: log, Lifetime: ctx, GoModulePrefix: cfg.GoModulePrefix, Releases: gh,
 		StallPending: cfg.StallPending, StallReady: cfg.StallReady, StallReleased: cfg.StallReleased}
 	co := &checkout.Service{
 		DB: pool, Githost: gh,
-		Credentials: idptokens.New(auth.IdpURL(), tokens.ClientID, tokens.ClientSecret), Log: log,
+		Credentials: idptokens.New(auth.IdpURL(), tokens.ClientID, tokens.ClientSecret), Log: log, Lifetime: ctx,
 		StartTimeout: cfg.StepStartTimeout, IdleCap: cfg.ContainerIdleCap, GitUnconfined: !cfg.ConfineGit,
 	}
 	// The review threads (qits-3639): an unattended thread's ticket goes
@@ -220,7 +220,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	if err != nil {
 		return err
 	}
-	keys, err := signingKeys(ctx, cfg, pool, &events.Publisher{Bus: bus, Log: log}, log)
+	keys, err := signingKeys(ctx, cfg, pool, &events.Publisher{Bus: bus, Log: log, Lifetime: ctx}, log)
 	if err != nil {
 		return err
 	}
@@ -284,7 +284,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	// standing checkout, folded in by the requests' folder.
 	cl := changelogs.New("https://registry.qits."+cfg.Domain, tokens)
 	cl.Log = log
-	au := &automations.Service{DB: pool, Githost: gh, Runner: co, Folder: rr, States: requests.GateStates, Log: log,
+	au := &automations.Service{DB: pool, Githost: gh, Runner: co, Folder: rr, States: requests.GateStates, Log: log, Lifetime: ctx,
 		Domain: cfg.Domain, GoModulePrefix: cfg.GoModulePrefix, Changelogs: cl}
 	// The memory-limit decisions (qits-3831): qits-maintenance answers each
 	// application's limit, with the service's own client.
@@ -295,7 +295,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	rr.KickAutomations = au.Kick
 	rr.Automations = requests.StoredAutomations{Service: rr}
 	co.Reports = checkout.UnsentReports{}
-	co.Events = &events.Publisher{Bus: bus, Log: log}
+	co.Events = &events.Publisher{Bus: bus, Log: log, Lifetime: ctx}
 	au.Events = co.Events
 	// A request change kicks the standing checkout and automations: a new
 	// request gets its volume, a new fold moves its worktrees and decides its
@@ -304,7 +304,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	co.OnWorktreeSettled = au.Kick
 	co.OnReleaseProgress = rr.Kick
 	au.OnSettled = co.Kick
-	rr.Events = &events.Publisher{Bus: checkout.KickingBus{Bus: bus, Checkout: co, Automations: au}, Log: log}
+	rr.Events = &events.Publisher{Bus: checkout.KickingBus{Bus: bus, Checkout: co, Automations: au}, Log: log, Lifetime: ctx}
 	go bus.Run(ctx)
 	go events.Watch(ctx, events.WatchOptions{
 		Domain:   cfg.Domain,
