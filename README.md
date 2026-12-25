@@ -966,7 +966,7 @@ is missing leaves the container held open, and the old exec path still serves it
   starts, `pid` when it starts and `exit` (`<code|-> <oom 0|1> <ended> <state>`) when it ends,
   each by a rename. With `secretFiles`, each secret variable (`IsSecret`, the runner's) goes to
   `/dev/shm/qits-step.<key>/<KEY>` (0400 in 0700) as `<KEY>_FILE`; a `/dev/shm` that is no tmpfs
-  refuses the step. Log pages are the bytes `[offset, min(offset+max, size))`, every secret of six
+  refuses the step. A log page ends on a whole UTF-8 character and names `next`, where the next one starts (`next == size`: nothing more now); every secret of six
   characters or more read as `***`, also across a page's edge. Cancel is TERM to the group, KILL
   after 10 s. SIGTERM stops every running step the same way and exits 0.
 - **Restart.** At start it reads the state directory: an ended step keeps its state; one with no
