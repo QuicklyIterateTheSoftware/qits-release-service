@@ -15,9 +15,9 @@ import (
 // Stopping reports whether err is the shutdown's own: life has ended, and
 // either the call's ctx has ended too or err is a cancellation. The first
 // holds where a wrapper dropped the cancellation from err's chain. A nil
-// life never ends; a nil ctx is not ended.
+// life never ends; a nil ctx is not ended; a nil err is no failure.
 func Stopping(life, ctx context.Context, err error) bool {
-	if life == nil || life.Err() == nil {
+	if err == nil || life == nil || life.Err() == nil {
 		return false
 	}
 	return (ctx != nil && ctx.Err() != nil) || errors.Is(err, context.Canceled)

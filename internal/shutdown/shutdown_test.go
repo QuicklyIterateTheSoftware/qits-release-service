@@ -53,6 +53,9 @@ func TestLog(t *testing.T) {
 		{"a wrapper dropped the cancellation, the call's ctx ended with the process", ended, ended, fmt.Errorf("githost: %v", context.Canceled), slog.LevelInfo},
 		{"a call on the process's lifetime itself", ended, nil, context.Canceled, slog.LevelInfo},
 	}
+	if shutdown.Stopping(ended, ended, nil) {
+		t.Fatal("a pass that did not fail is no shutdown")
+	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			r := &records{}

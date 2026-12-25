@@ -15,6 +15,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/flaky"
 	"qits.wohlben.eu/qits-release-service/internal/pglock"
 	"qits.wohlben.eu/qits-release-service/internal/projects"
+	"qits.wohlben.eu/qits-release-service/internal/shutdown"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -144,7 +145,11 @@ func (s *Service) RunFlaky(ctx context.Context) {
 	t := time.NewTicker(flakyEvery)
 	defer t.Stop()
 	for {
-		if err := s.FlakyPass(ctx); err != nil && ctx.Err() == nil {
+		// The loop's ctx is its lifetime: a pass it cancelled is the
+		// shutdown, logged at INFO (qits-5238).
+		if err := s.FlakyPass(ctx); shutdown.Stopping(ctx, ctx, err) {
+			s.log().Info("a flaky test's ticket was not filed; it is tried again", "error", err, "reason", "shutdown")
+		} else if err != nil {
 			s.log().Warn("a flaky test's ticket was not filed; it is tried again", "error", err)
 		}
 		select {
