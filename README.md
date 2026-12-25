@@ -750,8 +750,8 @@ as steps of the request.
   the round that takes it in: a kind whose own output a fold changed otherwise never carries
   (qits-4155). A deferred kind runs only when asked (`regenerate`). The ask holds for the request
   until a run fails: at each later fold the kind carries while the fold holds its output, else it
-  runs again. QA checks `pacts-go` and `screenshot-baselines` too, yet they are never deferred: each
-  is owed a run as any other kind, so a changed pact or page is committed in the request
+  runs again, also when its run ended only because the request had no landed fold (qits-5296).
+  QA checks `pacts-go` and `screenshot-baselines` too, yet they are never deferred: each is owed a run as any other kind, so a changed pact or page is committed in the request
   (qits-3737, qits-5211).
   The derived kinds wait for the source kinds.
 - **The breaker** (`internal/automations/breaker.go`). Three automation-only folds in a row from the

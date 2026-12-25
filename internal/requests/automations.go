@@ -532,8 +532,14 @@ func (s *Service) reask(ctx context.Context, q *store.Queries, a Asked, stored [
 	if err != nil {
 		return nil, err
 	}
+	// THE FIRST ASK MAY COME WHILE NO FOLD LANDS (qits-5296): the next one may
+	// land on the commit decided last, the bump not applicable, and is not
+	// decided again then. So the bump is owed a run at that commit now: the
+	// gate waits for it as the fold lands, or its run is owed anew there
+	// (automations.resume), and a fold on another commit decides it anyway.
+	// A newer list never touches the row then: a fold may be taking in its commit.
 	var row *store.ReleaseAutomation
-	if r.MergedSha != nil && slices.Contains(GateStates, r.State) {
+	if r.MergedSha != nil && (slices.Contains(GateStates, r.State) || first && isFoldable(r)) {
 		got, err := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: r.ID, Sha: *r.MergedSha, Kind: "dependency-bump"})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err

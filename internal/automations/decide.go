@@ -614,6 +614,10 @@ func (s *Service) write(ctx context.Context, q *store.Queries, r store.ReleaseRe
 // stays deferred: QA runs its script at every fold already, and a second
 // run there is the cost deferring avoids (CLI tapes: 6 GB, an hour).
 // A failed ask ends it: the request waits for a person, who asks again.
+//
+// SUPERSEDED at prev is no end of the ask (qits-5296): prev is the newest
+// decision, so no later fold took the run over. drive ended it unfinished,
+// as the request had no landed fold then, and the kind is owed a run here.
 func askedAt(ctx context.Context, q *store.Queries, r store.ReleaseRequest, prev string, k Kind) (bool, error) {
 	was, err := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: r.ID, Sha: prev, Kind: k.Name})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -622,7 +626,7 @@ func askedAt(ctx context.Context, q *store.Queries, r store.ReleaseRequest, prev
 	if err != nil {
 		return false, err
 	}
-	return was.Trigger == triggerManual && slices.Contains([]string{Requested, Running, Waiting, Committed, Fresh}, was.State), nil
+	return was.Trigger == triggerManual && slices.Contains([]string{Requested, Running, Waiting, Committed, Fresh, Superseded}, was.State), nil
 }
 
 // stillFresh says whether kind k's row at sha, a fold the request came back

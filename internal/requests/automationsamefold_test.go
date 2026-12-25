@@ -18,15 +18,16 @@ import (
 )
 
 // ending is the standing checkout, whose newest runs end unchanged once
-// done is set.
+// done is set. checked are the kinds QA checks.
 type ending struct {
 	*checkout.Service
-	runs map[string]int
-	done bool
+	runs    map[string]int
+	done    bool
+	checked []string
 }
 
 func (r *ending) CheckedOutputs(context.Context, store.ReleaseRequest, string) ([]string, error) {
-	return nil, nil
+	return r.checked, nil
 }
 
 func (r *ending) RunAutomation(ctx context.Context, requestID, kind, sha string) (int64, error) {
@@ -61,6 +62,17 @@ const outer, inner = "epic/qits-2", "ticket/qits-3"
 
 func sameFolding(t *testing.T) *sameFold {
 	t.Helper()
+	f := folding(t, func(s *requests.Service) (requests.Asked, error) {
+		return s.AskBump(ctx, repo, outer, "", json.RawMessage(raceChanges), system)
+	})
+	f.pass()
+	f.are(auto.Running, auto.Waiting)
+	return f
+}
+
+// folding is the request ask opens on outer, folded and not decided yet.
+func folding(t *testing.T, ask func(*requests.Service) (requests.Asked, error)) *sameFold {
+	t.Helper()
 	_, s, fake := merging(t)
 	s.Automations = requests.StoredAutomations{Service: s}
 	fake.SetFile(repo, "Dockerfile", "ARG QITS_RELEASE_IMAGE=qits/qits-release:2026.1201.1\nFROM ${QITS_RELEASE_IMAGE}\n")
@@ -70,7 +82,7 @@ func sameFolding(t *testing.T) *sameFold {
 	mergeInto(t, s, fake, inner, outer)
 	gh := &midFold{Githost: s.Githost}
 	s.Githost = gh
-	asked, err := s.AskBump(ctx, repo, outer, "", json.RawMessage(raceChanges), system)
+	asked, err := ask(s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,8 +93,6 @@ func sameFolding(t *testing.T) *sameFold {
 	if f.v.State != requests.Folded || *f.v.MergedSha != fake.Head(repo, outer) {
 		t.Fatalf("the request is %s at %s", f.v.State, text(f.v.MergedSha))
 	}
-	f.pass()
-	f.are(auto.Running, auto.Waiting)
 	return f
 }
 
@@ -115,6 +125,37 @@ func (f *sameFold) landed() {
 	if got := get(f.t, f.s, f.v.ID); got.State != requests.Folded || *got.MergedSha != *f.v.MergedSha {
 		f.t.Fatalf("the request is %s at %s, not at %s again", got.State, text(got.MergedSha), *f.v.MergedSha)
 	}
+}
+
+// moved folds the request again once outer moved.
+func (f *sameFold) moved() {
+	f.t.Helper()
+	if err := f.s.BranchMoved(ctx, repo, outer); err != nil {
+		f.t.Fatal(err)
+	}
+	if _, err := f.s.Fold(ctx, f.v.ID); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// missing deletes outer: no fold lands.
+func (f *sameFold) missing() {
+	f.t.Helper()
+	f.fake.Delete(repo, outer)
+	f.moved()
+	if got := get(f.t, f.s, f.v.ID); got.State != requests.SourceMissing {
+		f.t.Fatal(got.State)
+	}
+}
+
+// pushedBack pushes outer back as it was: the fold lands on the same commit.
+func (f *sameFold) pushedBack() {
+	f.t.Helper()
+	if _, err := f.s.Githost.Merge(ctx, repo, githost.Merge{Target: "refs/heads/" + outer, Sources: []string{*f.v.MergedSha}}); err != nil {
+		f.t.Fatal(err)
+	}
+	f.moved()
+	f.landed()
 }
 
 // goesOn fails unless the automations run once more and the gate passes.
@@ -168,27 +209,10 @@ func TestAFoldToTheSameCommitDuringAPassGoesOn(t *testing.T) {
 // So does a branch that was missing and is pushed back as it was.
 func TestAMissingBranchPushedBackGoesOn(t *testing.T) {
 	f := sameFolding(t)
-	fold := func() {
-		t.Helper()
-		if err := f.s.BranchMoved(ctx, repo, outer); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := f.s.Fold(ctx, f.v.ID); err != nil {
-			t.Fatal(err)
-		}
-	}
-	f.fake.Delete(repo, outer)
-	fold()
-	if got := get(t, f.s, f.v.ID); got.State != requests.SourceMissing {
-		t.Fatal(got.State)
-	}
+	f.missing()
 	f.pass()
 	f.are(auto.Superseded, auto.Superseded)
-	if _, err := f.s.Githost.Merge(ctx, repo, githost.Merge{Target: "refs/heads/" + outer, Sources: []string{*f.v.MergedSha}}); err != nil {
-		t.Fatal(err)
-	}
-	fold()
-	f.landed()
+	f.pushedBack()
 	f.goesOn()
 }
 
