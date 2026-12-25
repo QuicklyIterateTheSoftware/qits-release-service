@@ -148,6 +148,7 @@ func (c *Client) CheckHostClaims(ctx context.Context, repository, project, decla
 
 // Deploy asks qits-deployments to deploy a released version, also one it was
 // told of before (POST /deployments/api/events/software-released, qits-5285).
+// A key it took before starts nothing (qits-5297).
 func (c *Client) Deploy(ctx context.Context, d requests.Redeployment) error {
 	if c == nil || c.BaseURL == "" {
 		return ErrUnavailable
@@ -156,6 +157,9 @@ func (c *Client) Deploy(ctx context.Context, d requests.Redeployment) error {
 		"priority": d.Priority, "deployHold": d.DeployHold, "releaseRequestQualifiedId": d.RequestQualifiedID}
 	if d.RepoName != "" {
 		ask["repoName"] = d.RepoName
+	}
+	if d.IdempotencyKey != "" {
+		ask["idempotencyKey"] = d.IdempotencyKey
 	}
 	body, err := json.Marshal(ask)
 	if err != nil {

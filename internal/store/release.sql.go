@@ -92,11 +92,12 @@ func (q *Queries) GetLatestRelease(ctx context.Context, requestID string) (Relea
 }
 
 const getNewestDeployRerun = `-- name: GetNewestDeployRerun :one
-select phase, at from release_rerun where request_id = $1 and phase in ('DEPLOY', 'PUBLISH')
+select id, phase, at from release_rerun where request_id = $1 and phase in ('DEPLOY', 'PUBLISH')
 order by at desc limit 1
 `
 
 type GetNewestDeployRerunRow struct {
+	ID    int64
 	Phase string
 	At    time.Time
 }
@@ -106,7 +107,7 @@ type GetNewestDeployRerunRow struct {
 func (q *Queries) GetNewestDeployRerun(ctx context.Context, requestID string) (GetNewestDeployRerunRow, error) {
 	row := q.db.QueryRow(ctx, getNewestDeployRerun, requestID)
 	var i GetNewestDeployRerunRow
-	err := row.Scan(&i.Phase, &i.At)
+	err := row.Scan(&i.ID, &i.Phase, &i.At)
 	return i, err
 }
 

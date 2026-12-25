@@ -471,8 +471,8 @@ func TestAReleaseWithMissingArtifactsIsPublishedAndDeployedAgain(t *testing.T) {
 	pass(t, s)
 	pass(t, s)
 	want := requests.Redeployment{RepoID: v.RepoID, ProjectID: v.ProjectID, RepoName: text(v.RepoName), Application: "qits-ci", Version: version,
-		Priority: requests.DefaultPriority, RequestQualifiedID: v.QualifiedID}
-	if len(d.asks) != 2 || d.asks[1] != want {
+		Priority: requests.DefaultPriority, RequestQualifiedID: v.QualifiedID, IdempotencyKey: rerunKey(t, s, v, "PUBLISH")}
+	if len(d.asks) != 2 || d.asks[0] != want || d.asks[1] != want {
 		t.Fatalf("%+v, want %+v twice", d.asks, want)
 	}
 	deployed(t, s, requests.NameDeploymentActive, map[string]any{"applicationName": "qits-ci", "version": version})
@@ -630,7 +630,7 @@ func TestADeployRerunDeploysTheVersionAgain(t *testing.T) {
 	forceDue(t, s, v.ID)
 	pass(t, s)
 	want := requests.Redeployment{RepoID: v.RepoID, ProjectID: v.ProjectID, RepoName: text(v.RepoName), Application: "qits-ci", Version: *v.Version,
-		Priority: requests.DefaultPriority, RequestQualifiedID: v.QualifiedID}
+		Priority: requests.DefaultPriority, RequestQualifiedID: v.QualifiedID, IdempotencyKey: rerunKey(t, s, v, "DEPLOY")}
 	if len(d.asks) != 1 || d.asks[0] != want {
 		t.Fatalf("%+v, want %+v once", d.asks, want)
 	}
@@ -710,6 +710,73 @@ func TestADeployRerunWaitsForQitsDeployments(t *testing.T) {
 			deployed(t, s, requests.NameDeploymentActive, ended(v, "ACTIVE", time.Minute))
 			if got := get(t, s, v.ID); got.State != requests.Finalized {
 				t.Fatalf("%s %+v", got.State, got.Release)
+			}
+		})
+	}
+}
+
+// rerunKey is the idempotency key of v's newest rerun, which is one of phase.
+func rerunKey(t *testing.T, s *requests.Service, v requests.View, phase string) string {
+	t.Helper()
+	var id int64
+	var newest string
+	if err := s.DB.QueryRow(ctx, "select id, phase from release_rerun where request_id = $1 order by id desc limit 1", v.ID).Scan(&id, &newest); err != nil || newest != phase {
+		t.Fatalf("the newest rerun is %q, want %q: %v", newest, phase, err)
+	}
+	return fmt.Sprintf("%s/%s/%d", v.QualifiedID, phase, id)
+}
+
+// qits-5297: an ask whose answer was lost, and whose deployment is not on
+// record yet, is made again with the same key, so that qits-deployments
+// starts one deployment for both; the next rerun has a key of its own.
+func TestADeployRerunAsksWithOneKey(t *testing.T) {
+	s, _, _, d, v := redeploying(t)
+	d.err = errors.New("timeout") // the ask is taken, its answer is lost
+	rerunDeploy(t, s, v)
+	first := rerunKey(t, s, v, "DEPLOY")
+	pass(t, s)
+	d.err = nil
+	forceDue(t, s, v.ID)
+	pass(t, s)
+	if len(d.asks) != 2 || d.asks[0].IdempotencyKey != first || d.asks[1].IdempotencyKey != first {
+		t.Fatalf("%+v, want two asks with %s", d.asks, first)
+	}
+	deployed(t, s, requests.NameDeploymentFailed, ended(v, "FAILED", 0))
+	rerunDeploy(t, s, v)
+	second := rerunKey(t, s, v, "DEPLOY")
+	pass(t, s)
+	if len(d.asks) != 3 || d.asks[2].IdempotencyKey != second || second == first {
+		t.Fatalf("%+v, want a third ask with %s, not %s", d.asks, second, first)
+	}
+}
+
+// qits-5297: while the rerun cannot be read nothing is asked, since the ask
+// would have no key; also when qits-deployments lists no deployment.
+func TestADeployRerunThatCannotBeReadAsksNothing(t *testing.T) {
+	for name, listed := range map[string]bool{"a failed deployment is listed": true, "none is listed": false} {
+		t.Run(name, func(t *testing.T) {
+			s, _, list, d, v := redeploying(t)
+			if !listed {
+				list.rows = nil
+			}
+			rerunDeploy(t, s, v)
+			rename := func(from, to string) {
+				t.Helper()
+				if _, err := s.DB.Exec(ctx, "alter table release_rerun rename column "+from+" to "+to); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rename("phase", "gone")
+			pass(t, s)
+			if len(d.asks) != 0 {
+				t.Fatalf("asked without the rerun: %+v", d.asks)
+			}
+			rename("gone", "phase")
+			waits(t, s, v, "is asked again: its newest rerun could not be read")
+			forceDue(t, s, v.ID)
+			pass(t, s)
+			if key := rerunKey(t, s, v, "DEPLOY"); len(d.asks) != 1 || d.asks[0].IdempotencyKey != key {
+				t.Fatalf("%+v, want one ask with %s", d.asks, key)
 			}
 		})
 	}
