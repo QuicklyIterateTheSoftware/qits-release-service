@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -196,6 +197,12 @@ func TestTheCheckoutStartsBesideALinkedWorktree(t *testing.T) {
 // The directories are swapped for links while the step makes them: whatever
 // moment the swap hits, nothing is made in the other request's directory,
 // as each directory is made from inside its parent and never by a path.
+//
+// Some tries must get through and some must be refused, else nothing was
+// raced. On a busy node a try can take longer than the directory stays in
+// place, and none gets through (qits-5236: 321 swaps, 0 made, 100 refused).
+// So after its 3 seconds the test goes on until both were seen, for a minute
+// at most, and leaves the directory in place longer while none gets through.
 func TestQitsIntoIsNotMisledByASwap(t *testing.T) {
 	for _, shell := range shells {
 		t.Run(shell, func(t *testing.T) {
@@ -205,6 +212,8 @@ func TestQitsIntoIsNotMisledByASwap(t *testing.T) {
 			mustDo(t, os.MkdirAll(root+"/cache", 0o755))
 			mustDo(t, os.Mkdir(other, 0o755))
 			stop, stopped := make(chan struct{}), make(chan int)
+			var inPlace atomic.Int64 // at most, in microseconds
+			inPlace.Store(12000)
 			go func() {
 				swaps := 0
 				for {
@@ -223,15 +232,19 @@ func TestQitsIntoIsNotMisledByASwap(t *testing.T) {
 					_ = os.Remove(root + "/cache")
 					_ = os.RemoveAll(root + "/aside/go")
 					_ = os.Rename(root+"/aside", root+"/cache")
-					time.Sleep(time.Duration(rand.IntN(12000)) * time.Microsecond)
+					time.Sleep(time.Duration(rand.Int64N(inPlace.Load())) * time.Microsecond)
 				}
 			}()
 			made, refused := 0, 0
-			for end := time.Now().Add(3 * time.Second); time.Now().Before(end); {
+			start := time.Now()
+			for time.Since(start) < 3*time.Second || ((made == 0 || refused == 0) && time.Since(start) < time.Minute) {
 				out, _ := inShell(t, shell, platformScript("into.sh")+
 					`for n in 1 2 3 4 5 6 7 8 9 10; do (qits_into "$ROOT" cache/go/build store) 2>/dev/null; if (qits_into "$ROOT" cache/go/mod make && : > mark) 2>/dev/null; then echo made; else echo refused; fi; done`, "ROOT="+root)
 				made += strings.Count(out, "made")
 				refused += strings.Count(out, "refused")
+				if made == 0 {
+					inPlace.Store(min(2*inPlace.Load(), 1_000_000))
+				}
 			}
 			close(stop)
 			swaps := <-stopped
