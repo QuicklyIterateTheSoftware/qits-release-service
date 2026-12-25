@@ -452,6 +452,10 @@ func goBlock(l string) (file string, from, to, count int, ok bool) {
 // readIstanbul adds an istanbul coverage-final.json's lines: each file's
 // statementMap and their hit counts in s. It is read as a stream, a source
 // file at a time, and of each only the lines and counts of its statements.
+// A statement counts for its start line, as in istanbul. Its end is not
+// read: coverage-v8 maps Angular decorator code to an end above the start.
+// A statement without a start line is left out; a file that has such
+// statements and no others is no coverage.
 func readIstanbul(src *source, p string, lines *lineSet) (err error) {
 	f, _, err := src.open(p)
 	if err != nil {
@@ -467,7 +471,8 @@ func readIstanbul(src *source, p string, lines *lineSet) (err error) {
 		return fmt.Errorf("it is not istanbul coverage: %w", err)
 	}
 	dec := json.NewDecoder(f)
-	limits := error(nil) // a limit is not the file's syntax
+	limits := error(nil)             // a limit is not the file's syntax
+	placed, unplaced := false, false // statements with and without a start line
 	err = members(dec, func(key string) error {
 		file, statements, hits := key, map[string]int{}, map[string]int{}
 		if err := members(dec, func(field string) error {
@@ -487,15 +492,9 @@ func readIstanbul(src *source, p string, lines *lineSet) (err error) {
 						Start struct {
 							Line int `json:"line"`
 						} `json:"start"`
-						End struct {
-							Line int `json:"line"`
-						} `json:"end"`
 					}
 					if err := dec.Decode(&st); err != nil {
 						return err
-					}
-					if st.Start.Line < 1 || st.End.Line < st.Start.Line {
-						return fmt.Errorf("statement %s of %s has no lines", clip(id), clip(file))
 					}
 					statements[id] = st.Start.Line
 					return tooMany(len(statements), file)
@@ -515,6 +514,11 @@ func readIstanbul(src *source, p string, lines *lineSet) (err error) {
 			return err
 		}
 		for id, line := range statements {
+			if line < 1 {
+				unplaced = true
+				continue
+			}
+			placed = true
 			if limits = got.add(file, line, line, hits[id] > 0); limits != nil {
 				return limits
 			}
@@ -529,6 +533,9 @@ func readIstanbul(src *source, p string, lines *lineSet) (err error) {
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return notIstanbul(errors.New("it holds more after its object"))
+	}
+	if unplaced && !placed {
+		return notIstanbul(errors.New("none of its statements has a start line"))
 	}
 	return nil
 }
