@@ -308,7 +308,8 @@ func TestTheLinesReadFromABuildsLogStay(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r := newOwnBuildRun(t, Measured(OwnBuildScript), `echo '#1 one'; echo 'java.lang.OutOfMemoryError: Java heap space'`, "QITS_MEMORY_CGROUP="+cg)
+	r := newOwnBuildRun(t, Measured(OwnBuildScript), `echo '#1 one'; echo 'java.lang.OutOfMemoryError: Java heap space'`, "QITS_MEMORY_CGROUP="+cg,
+		"QITS_MEMORY_PROC="+t.TempDir()) // not the processes of a release that runs this test
 	if err := r.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
