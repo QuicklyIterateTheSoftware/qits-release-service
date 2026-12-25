@@ -14,9 +14,9 @@ import (
 // before qits-release made their SBOMs (qits-3934), or while its publish
 // step could not submit them (the bootstrap, qits-3941), have none in the
 // store, and qits-maintenance keeps a ticket open per image until each
-// listed version has one. The GC does not collect them for it: the
-// versions are pinned (a Dockerfile or a CI step on main, a release on the
-// ledger), so they stay, and stay without an SBOM.
+// listed version has one. A version that is pinned (a Dockerfile or a CI
+// step on main, a release on the ledger) is not collected, so it stays, and
+// stays without an SBOM.
 //
 // So the service also makes, for the publish step only, the SBOM of each
 // image of the release at each of the repository's earlier released
@@ -24,7 +24,17 @@ import (
 // Dockerfile at that version's tag and the build args that version's build
 // got (Manifest.EarlierImages). The publish step, after the release's own
 // uploads, lists the versions the store holds an SBOM for, once per image,
-// and submits the rest.
+// and submits the rest whose image the store still holds.
+//
+// That is the version's tag (qits-5233), read as one list per image and only
+// when a version lacks its SBOM. The store's GC keeps an SBOM exactly as long
+// as that tag, and qits-maintenance asks for the SBOMs of the same list, so
+// an SBOM for any other version is one nobody reads and the next sweep
+// deletes: the ledger the earlier versions come from remembers every release,
+// and each release submitted the collected ones again. A manifest still held
+// by digest once its tag is gone (an untagged one waits there for the next
+// sweep) counts as gone. A tag may name an index as well as a manifest. When
+// the tags cannot be listed nothing is submitted.
 //
 // The rules are the contract backfill's (backfill.go): it never fails the
 // release, a held SBOM is never overwritten (a version the listing names
@@ -92,10 +102,24 @@ func (b *backfill) image(name string, earlier []EarlierImageSbom) {
 	if len(earlier) > ImageBackfillVersions {
 		earlier = earlier[:ImageBackfillVersions]
 	}
+	earlier = slices.DeleteFunc(earlier, func(e EarlierImageSbom) bool { return held[e.Version] })
+	if len(earlier) == 0 {
+		return
+	}
+	tags, err := b.imageTags(name)
+	if errors.Is(err, errBackfillStopped) {
+		return
+	}
+	if err != nil {
+		fmt.Fprintf(log, "qits-release: sbom backfill: docker %s: the versions whose image the store holds cannot be listed: %s; left\n", name, redact(err.Error()))
+		return
+	}
+	missing := len(earlier)
+	earlier = slices.DeleteFunc(earlier, func(e EarlierImageSbom) bool { return !tags[e.Version] })
+	if gone := missing - len(earlier); gone > 0 {
+		fmt.Fprintf(log, "qits-release: sbom backfill: docker %s: %d earlier version(s) without an SBOM passed over: the store no longer holds their image\n", name, gone)
+	}
 	for _, e := range earlier {
-		if held[e.Version] {
-			continue
-		}
 		url := b.r.base + "/artifacts/sboms/docker/" + name + "/-/" + e.Version
 		status, body, err := b.do(http.MethodPut, url, e.Sbom, "application/vnd.cyclonedx+json")
 		switch {
@@ -139,4 +163,30 @@ func (b *backfill) heldSbomVersions(packageType, name string) (map[string]bool, 
 		held[v.Version] = true
 	}
 	return held, nil
+}
+
+// imageTags are the tags the store holds of an image, from the registry's
+// tag list, which it answers whole when no page size is asked for. An image
+// it holds nothing of answers 200 with no tags, so any other status, a 404
+// too, is no answer.
+func (b *backfill) imageTags(name string) (map[string]bool, error) {
+	url := b.r.base + "/v2/" + name + "/tags/list"
+	status, body, err := b.do(http.MethodGet, url, nil, "")
+	switch {
+	case err != nil:
+		return nil, err
+	case status != http.StatusOK:
+		return nil, fmt.Errorf("GET %s answered %d", url, status)
+	}
+	var list struct {
+		Tags []string `json:"tags"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil {
+		return nil, fmt.Errorf("GET %s answered no tag list: %v", url, err)
+	}
+	tags := make(map[string]bool, len(list.Tags))
+	for _, t := range list.Tags {
+		tags[t] = true
+	}
+	return tags, nil
 }

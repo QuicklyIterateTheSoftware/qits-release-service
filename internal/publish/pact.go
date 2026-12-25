@@ -3,6 +3,7 @@ package publish
 import (
 	"io"
 	"strings"
+	"time"
 )
 
 // The registry's calls, one request each, for this service's consumer pact
@@ -68,4 +69,12 @@ func PactPublishDocs(base, repo, project, site, version string, tgz []byte) (str
 // hash; found is false when the store holds none.
 func PactNewestDocs(base, site string) (version, contentHash string, found bool, err error) {
 	return pactRegistry(base).newestDocs(site)
+}
+
+// PactImageTags reads the tags the store holds of an image, as the image
+// SBOM backfill asks for them.
+func PactImageTags(base, name string) (map[string]bool, error) {
+	r := pactRegistry(base)
+	b := &backfill{r: r, deadline: time.Now().Add(imageBackfillBudget), log: io.Discard}
+	return b.imageTags(name)
 }

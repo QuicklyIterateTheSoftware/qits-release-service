@@ -110,6 +110,26 @@ func publishRows(t *testing.T, gm *contracts.GoldenMasters) []contracts.GoldenRo
 			Call: func(_ context.Context, base string, op contracts.Operation) error {
 				return publish.PactSbom(base, op.Params["packageType"], op.Params["packageName"], op.Params["version"], op.Body)
 			}},
+		// The image SBOM backfill's list of the versions still held (qits-5233),
+		// with no page size where the recording has one: the list comes whole.
+		{Trigger: trigger, State: "an image pushed under a tag", OperationID: "listImageTags", Client: once, Query: map[string]string{},
+			Consumes: []string{"tags"},
+			Call: func(_ context.Context, base string, op contracts.Operation) error {
+				tags, err := publish.PactImageTags(base, op.Params["name"])
+				if err == nil && len(tags) == 0 {
+					err = errors.New("no tag of an image pushed under one")
+				}
+				return err
+			}},
+		{Trigger: trigger, State: "no image with the given name", OperationID: "listImageTags", Client: once, Query: map[string]string{},
+			Consumes: []string{"tags"},
+			Call: func(_ context.Context, base string, op contracts.Operation) error {
+				tags, err := publish.PactImageTags(base, op.Params["name"])
+				if err == nil && len(tags) != 0 {
+					err = fmt.Errorf("the tags %v of an image the store does not hold", tags)
+				}
+				return err
+			}},
 		{Trigger: trigger, State: "a daemon nothing has published", OperationID: "putDaemon", Client: once,
 			Call: func(_ context.Context, base string, op contracts.Operation) error {
 				outcome, err := publish.PactPublishDaemon(base, op.Params["daemon"], op.Params["version"], []byte(recordedText(t, op)))
