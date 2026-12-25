@@ -115,6 +115,14 @@ type Full struct {
 	many bool
 }
 
+// tests is how many tests f holds.
+func (f *Full) tests() int {
+	if f == nil {
+		return 0
+	}
+	return len(f.report.Tests)
+}
+
 // add takes a test, and lets go of texts once the tests are too large.
 func (f *Full) add(t apigen.StepReportTest) {
 	if f.many = f.many || len(f.report.Tests) == MaxTests; f.many {
@@ -123,6 +131,13 @@ func (f *Full) add(t apigen.StepReportTest) {
 	at := len(f.report.Tests)
 	f.report.Tests = append(f.report.Tests, t)
 	f.size += sizeOf(t)
+	f.loosen(at)
+	f.fit(fitReport)
+}
+
+// loosen lists the texts of the test at that can go.
+func (f *Full) loosen(at int) {
+	t := f.report.Tests[at]
 	kinds := map[int]string{1: t.Output, 2: t.Stack, 3: t.Message}
 	if t.Status == apigen.StepReportTestStatusPassed {
 		kinds = map[int]string{0: t.Output}
@@ -132,7 +147,6 @@ func (f *Full) add(t apigen.StepReportTest) {
 			f.loose[kind] = append(f.loose[kind], at)
 		}
 	}
-	f.fit(fitReport)
 }
 
 // back drops every test from the nth on: their file did not parse.

@@ -551,7 +551,7 @@ func daemonSteps(t *testing.T) (maven, goModules, test dsl.PlanStep) {
 }
 
 // goTree writes a Go module into dir/sub whose one test passes or fails,
-// and answers a directory with a gotestsum that writes its junit file and
+// and answers a directory with a gotestsum that writes its two files and
 // runs go test with what follows --.
 func goTree(t *testing.T, dir, sub, body string) string {
 	t.Helper()
@@ -560,7 +560,7 @@ func goTree(t *testing.T, dir, sub, body string) string {
 		filepath.Join(dir, sub, "go.mod"):    "module example.test/x\n\ngo 1.21\n",
 		filepath.Join(dir, sub, "x.go"):      "package x\n\nfunc X() int { return 1 }\n",
 		filepath.Join(dir, sub, "x_test.go"): "package x\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) { " + body + " }\n",
-		filepath.Join(bin, "gotestsum"):      "#!/bin/sh\n[ \"$1\" = --junitfile ] && [ \"$3\" = -- ] || exit 2\necho '<testsuites/>' > \"$2\"\nshift 3\nexec go test \"$@\"\n",
+		filepath.Join(bin, "gotestsum"):      "#!/bin/sh\n[ \"$1\" = --junitfile ] && [ \"$3\" = --jsonfile ] && [ \"$5\" = -- ] || exit 2\necho '<testsuites/>' > \"$2\"\n: > \"$4\"\nshift 5\nexec go test \"$@\"\n",
 	} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -616,7 +616,7 @@ func TestDaemonGoOnlyRunsTheGoSuite(t *testing.T) {
 	if err != nil || calls != "" {
 		t.Fatalf("build and test: %v, ran %q\n%s", err, calls, out)
 	}
-	for _, f := range []string{"go-root.xml", "go-cover.out", "go-tools-gen.xml", "go-cover-tools-gen.out"} {
+	for _, f := range []string{"go-root.xml", "go-root.json", "go-cover.out", "go-tools-gen.xml", "go-tools-gen.json", "go-cover-tools-gen.out"} {
 		if _, err := os.Stat(filepath.Join(dir, ".qits-reports", f)); err != nil {
 			t.Error(err)
 		}

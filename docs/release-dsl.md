@@ -768,7 +768,8 @@ interaction without an operationId. A `release.yml` that cannot be read fails th
   `internal/reports`. It reads the worktree through an `os.Root`, follows no link, enters no
   `node_modules` or `.git` and goes at most 8 directories deep. It
   reads the CLI's paths: JUnit XML (`target/surefire-reports/TEST-*.xml`, failsafe,
-  `.qits-reports/vitest-*.xml`, `.qits-reports/go-*.xml`), coverage (`.qits-reports/go-cover*.out`,
+  `.qits-reports/vitest-*.xml`, `.qits-reports/go-*.xml`), the events beside a Go module's JUnit file
+  (`.qits-reports/go-<tag>.json`, below), coverage (`.qits-reports/go-cover*.out`,
   istanbul `coverage-final.json`), contracts (`pacts/*.json`, `.qits-reports/pact-verification/*.json`,
   `golden-masters/index.json`; only with test results, as in the CLI) and
   `.qits-reports/uncovered-operations.tsv`. As in the CLI, a kind with no inputs is "not reported",
@@ -794,6 +795,17 @@ interaction without an operationId. A `release.yml` that cannot be read fails th
     duration, message, stack trace and output. gotestsum writes a failed test's output as its failure,
     so for `.qits-reports/go-*.xml` that text is the output. Coverage by file, with the uncovered
     lines as ranges and paths from the repository's root. The names in each pact and verification.
+  - **Passed and skipped Go tests** (`internal/reports/events.go`). gotestsum's JUnit file has no output
+    of theirs, so the Go archetypes also write the events of `go test -json`
+    (`gotestsum --jsonfile "$reports/go-$tag.json"`). The JUnit file stays the source of the tests, their
+    status and duration; the events add the output, by package, name, status and order of the runs,
+    without go test's own lines (`=== RUN`, `--- PASS`). Events that are missing, broken, cut or past a
+    limit add nothing, and the last three are a warning. While tests run in parallel, `go test` credits
+    what they write to stdout or through `slog` to whichever test it named last, so such a line can stand
+    under another test; `t.Log` is always right.
+  - **A stopped build** leaves events and no JUnit file, or an older one of an earlier attempt. The tests
+    then come from the events alone: those that ended as they ended, the others with the status `error`
+    and "it did not end".
   - **What it leaves out.** Output of a suite as a whole, JUnit properties, a failure's type,
     surefire's reruns, and the result of each interaction in a verification.
   - **What is cut.** A test's output past 64 KiB, its message and its stack trace past 16 KiB each
@@ -802,7 +814,8 @@ interaction without an operationId. A `release.yml` that cannot be read fails th
     stands where text is missing. Every test stays. Nothing is uploaded past 50000 tests or 2 MiB
     beside the tests.
   - **What it costs.** A generated report of 7000 tests with 1.5 KB of output each is 11.1 MB of JSON and
-    1.8 MB sent, collected in half a second. The largest input allowed still takes less than 512 MB.
+    1.8 MB sent, collected in half a second. The events of this repository's 4364 tests are 6.1 MB (measured
+    2026-12-25) and add 0.5 MB of output. The largest input allowed still takes less than 512 MB.
   - **It never decides the verdict.** With no address, a refusal or a failure the step prints why
     (`qits-release-report-upload: …`) and exits 0. It tries twice at most, 30 seconds each.
 - **The step's detail** is the summary and whether this step run stored its report, which the service

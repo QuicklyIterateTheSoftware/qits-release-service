@@ -330,22 +330,27 @@ func readJUnit(src *source, p string, full *Full) (got Tests, err error) {
 				if full != nil {
 					full.add(of.test(class, name, suites[len(suites)-1], failed, skipped))
 				}
-				t.Tests++
-				if failed {
-					t.Failed++
-					if len(t.FailedTests) < maxNames {
-						t.FailedTests = append(t.FailedTests, clip(strings.TrimPrefix(class+"."+name, ".")))
-					}
-				} else if skipped {
-					t.Skipped++
-				} else if len(t.Passed) < maxPassed {
-					t.Passed = append(t.Passed, clip(strings.TrimPrefix(class+"."+name, ".")))
-				}
+				t.count(strings.TrimPrefix(class+"."+name, "."), failed, skipped)
 			}
 			if open = open[:len(open)-1]; len(open) == 0 {
 				return t, nil
 			}
 		}
+	}
+}
+
+// count takes a test.
+func (t *Tests) count(name string, failed, skipped bool) {
+	t.Tests++
+	if failed {
+		t.Failed++
+		if len(t.FailedTests) < maxNames {
+			t.FailedTests = append(t.FailedTests, clip(name))
+		}
+	} else if skipped {
+		t.Skipped++
+	} else if len(t.Passed) < maxPassed {
+		t.Passed = append(t.Passed, clip(name))
 	}
 }
 

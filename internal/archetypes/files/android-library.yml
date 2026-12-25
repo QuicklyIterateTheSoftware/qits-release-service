@@ -65,7 +65,8 @@ build:
         (cd "$dir" && go vet ./...) || status=1
         # -timeout: go test's own default is 10m per package (qits-4044); 25m leaves headroom
         # and still ends inside this step's 1800s.
-        (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" -- \
+        (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" \
+          --jsonfile "$reports/go-$tag.json" -- \
           -timeout 25m -coverprofile="$reports/$cover" ./...) || status=1
       done
       exit "$status"
