@@ -211,6 +211,32 @@ func TestEveryEventHasTheReadableIDs(t *testing.T) {
 	}
 }
 
+// The technical ids no consumer reads stay out of the events, and the readable
+// id of the same thing is sent always (qits-4928). previousQualifiedId is there
+// only when a branch moved.
+func TestTheDroppedIDsStayOut(t *testing.T) {
+	for name, dropped := range map[string]map[string]string{
+		NameStalled:                    {"releaseRequestId": "releaseRequestQualifiedId"},
+		NameThreadCommented:            {"repoId": "repoName"},
+		NameApprovalRequirementChanged: {"releaseRequestId": "releaseRequestQualifiedId"},
+		NameBranchDeliveryChanged:      {"requestId": "qualifiedId", "previousRequestId": "previousQualifiedId"},
+	} {
+		tags := map[string]string{}
+		for _, f := range reflect.VisibleFields(reflect.TypeOf(payloads[name])) {
+			tag, options, _ := strings.Cut(f.Tag.Get("json"), ",")
+			tags[tag] = options
+		}
+		for technical, readable := range dropped {
+			if _, ok := tags[technical]; ok {
+				t.Errorf("%s has %s again", name, technical)
+			}
+			if options, ok := tags[readable]; !ok || options != "" && readable != "previousQualifiedId" {
+				t.Errorf("%s does not always have %s", name, readable)
+			}
+		}
+	}
+}
+
 // A readable id the service does not know is left out, not sent empty.
 func TestAnUnknownReadableIDIsLeftOut(t *testing.T) {
 	added := map[string][]string{

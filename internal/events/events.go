@@ -9,6 +9,14 @@
 // SCMRelease, SoftwareRelease and ApprovalRequirementChanged projectId is
 // itself the project's slug (its id where the slug is not known), so they
 // carry no projectSlug.
+//
+// A technical id that nobody reads any more is dropped (qits-4928): the
+// request's in ReleaseRequestStalled, ApprovalRequirementChanged and
+// BranchDeliveryChanged, the repository's in ReleaseRequestThreadCommented.
+// The ones left still have a reader. projectId is one that no consumer's
+// code shows: qits-events finds a project's events by that key alone
+// (?attr=projectid=), for the web app's event lists and for the checkout
+// daemon, which reads a wrapper's newest release so.
 package events
 
 import (
@@ -254,7 +262,6 @@ type StateChanged struct {
 // StalledAt. Detail is the request's; for RELEASED, where the request holds
 // none, its newest release's.
 type Stalled struct {
-	ReleaseRequestID          string   `json:"releaseRequestId"`
 	ReleaseRequestQualifiedID string   `json:"releaseRequestQualifiedId"`
 	ProjectID                 string   `json:"projectId"`
 	ProjectSlug               string   `json:"projectSlug,omitempty"`
@@ -358,9 +365,9 @@ type AutomationChanged struct {
 // ApprovalRequirementChanged is ApprovalRequirementChanged: one approval
 // requirement of one fold moved to OPEN, SATISFIED, DECLINED or VOID. It
 // goes out once per request, fold, requirement and state. The Java record's
-// fields; projectId is the project's slug where the request has one.
+// fields but the request's id; projectId is the project's slug where the
+// request has one.
 type ApprovalRequirementChanged struct {
-	ReleaseRequestID          string   `json:"releaseRequestId"`
 	ReleaseRequestQualifiedID string   `json:"releaseRequestQualifiedId"`
 	ProjectID                 string   `json:"projectId"`
 	RepoID                    string   `json:"repoId"`
@@ -382,11 +389,11 @@ type ApprovalRequirementChanged struct {
 // participant, mention, anchor); a mention counts there only when it names
 // a principal literally, roster names and @desk are left to the consumers,
 // which read Mentions. AnchorBranches are the fold's sources whose change
-// covers the anchored lines.
+// covers the anchored lines. RepoName is the repository's id where the name
+// is not known.
 type ThreadCommented struct {
 	ProjectID                 string         `json:"projectId"`
 	ProjectSlug               string         `json:"projectSlug,omitempty"`
-	RepoID                    string         `json:"repoId"`
 	RepoName                  string         `json:"repoName"`
 	RequestID                 string         `json:"requestId"`
 	ReleaseRequestQualifiedID string         `json:"releaseRequestQualifiedId"`
@@ -444,8 +451,9 @@ type ThreadResolved struct {
 	RequestEnded              bool   `json:"requestEnded"`
 }
 
-// BranchDeliveryChanged is Java's BranchDeliveryChanged (qits-1719), field for
-// field: announced whenever a tracked branch moves to a new delivery position.
+// BranchDeliveryChanged is Java's BranchDeliveryChanged (qits-1719) without the
+// requests' ids (qits-4928): announced whenever a tracked branch moves to a
+// new delivery position.
 // Optional fields use omitempty so nulls are absent, matching Java CanonicalJson.
 // Repository is the repository's name (its id where the name is not known).
 // ProjectSlug is not in Java's (qits-4876).
@@ -455,12 +463,10 @@ type BranchDeliveryChanged struct {
 	RepoID              string  `json:"repoId"`
 	Repository          string  `json:"repository"`
 	Branch              string  `json:"branch"`
-	RequestID           string  `json:"requestId"`
 	QualifiedID         string  `json:"qualifiedId"`
 	FoldSha             *string `json:"foldSha,omitempty"`
 	FoldAttempt         *string `json:"foldAttempt,omitempty"`
 	Step                string  `json:"step"`
-	PreviousRequestID   *string `json:"previousRequestId,omitempty"`
 	PreviousQualifiedID *string `json:"previousQualifiedId,omitempty"`
 	Failure             *string `json:"failure,omitempty"`
 	RunID               *string `json:"runId,omitempty"`

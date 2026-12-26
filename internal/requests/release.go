@@ -998,8 +998,8 @@ func (s *Service) carryOverFromSuperseded(ctx context.Context, q *store.Queries,
 		}
 		s.recordDelivery(ctx, q, successor, deliveryUpdate{
 			Branch: src.Branch, Step: step, FoldSha: foldSha, Version: version,
-			PreviousRequestID: &earlier.ID, PreviousQualifiedID: &earlier.QualifiedID,
-			AddedBy: src.AddedBy, At: at,
+			PreviousQualifiedID: &earlier.QualifiedID,
+			AddedBy:             src.AddedBy, At: at,
 		}, box)
 	}
 	return nil

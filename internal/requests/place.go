@@ -472,7 +472,7 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 		}
 		s.recordDelivery(ctx, q, next, deliveryUpdate{
 			Branch: branch, Step: DeliveryMoved, FoldSha: next.MergedSha,
-			PreviousRequestID: ptr(r.ID), PreviousQualifiedID: ptr(r.QualifiedID), At: at,
+			PreviousQualifiedID: ptr(r.QualifiedID), At: at,
 		}, &box)
 		moved := events.SourceMoved{
 			ProjectID: r.ProjectID, ProjectSlug: text(r.ProjectSlug), RepoID: r.RepoID, RepoName: r.RepoName, Branch: branch,

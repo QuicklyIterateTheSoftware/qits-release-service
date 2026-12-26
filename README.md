@@ -163,13 +163,13 @@ stall after `QITS_RELEASE_STALL_PENDING` (default `2h`), READY after `QITS_RELEA
 `0` turns that check off. No other state stalls. The clock is `state_since`, which a state move or
 a new fold commit restarts and a detail-only change leaves alone; the pass that runs with the
 folder claims a stay by setting `stalled_at` in one statement, so one stay is announced once across
-passes and replicas, and the next state move clears it. The payload carries the ids, `backingBranch`,
-`branches`, `state`, `mergedSha`, `detail` (for RELEASED, the newest release's detail, else its
-publish or deploy detail), `version`, `since` and `stalledAt`. All
-go out through `internal/events` under their bare names.
+passes and replicas, and the next state move clears it. The payload carries the request's qualified
+id, its project and repository, `backingBranch`, `branches`, `state`, `mergedSha`, `detail` (for
+RELEASED, the newest release's detail, else its publish or deploy detail), `version`, `since` and
+`stalledAt`. All go out through `internal/events` under their bare names.
 
-An event names a thing by its readable id beside its technical one (qits-4876); the payloads and
-their fields are the structs of `internal/events`:
+An event names a thing by its readable id, beside its technical one where that is still read
+(qits-4876); the payloads and their fields are the structs of `internal/events`:
 
 | Beside | Field | In |
 |---|---|---|
@@ -183,6 +183,13 @@ The fields qits-4876 added are absent in older events, and left out, never sent 
 service does not know the value. `repoName` is the name the request was opened under; `targetName` is
 the name as the step pass last read it from qits-system (about a minute old at most, and absent for a
 target it has not read yet).
+
+Technical ids that nobody reads are gone (qits-4928): `releaseRequestId` of `ReleaseRequestStalled`
+and `ApprovalRequirementChanged`, `requestId` and `previousRequestId` of `BranchDeliveryChanged`,
+`repoId` of `ReleaseRequestThreadCommented` (whose `repoName` is the id where no name is known). An
+older event still has them. `projectId` cannot go while qits-events finds a project's events by that
+key alone (`?attr=projectid=`): the web app's event lists and `qits checkout-daemon`, which reads the
+newest release so, would find none of the new ones.
 
 ## The standing checkout
 

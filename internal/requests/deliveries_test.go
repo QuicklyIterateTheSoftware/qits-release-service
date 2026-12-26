@@ -68,7 +68,8 @@ func TestBranchDeliveriesLifecycleAndEverywhere(t *testing.T) {
 	raw, _ := json.Marshal(evs[0].Payload)
 	_ = json.Unmarshal(raw, &payload)
 	if payload["step"] != requests.DeliveryJoined || payload["addedBy"] != "agent-1" || payload["everywhere"] != requests.DeliveryPushed ||
-		payload["projectSlug"] != "qits" || payload["projectId"] == "qits" {
+		payload["projectSlug"] != "qits" || payload["projectId"] == "qits" || payload["qualifiedId"] != asked.Request.QualifiedID ||
+		payload["repository"] != "qits-alpha-service" {
 		t.Fatalf("unexpected JOINED payload: %s", raw)
 	}
 
@@ -143,6 +144,11 @@ func TestBranchDeliveriesLifecycleAndEverywhere(t *testing.T) {
 		_ = json.Unmarshal(raw, &m)
 		if m["branch"] == "ticket/qits-201" {
 			steps = append(steps, m["step"].(string))
+			// A move names both requests, by their qualified ids alone (qits-4928).
+			if m["step"] == requests.DeliveryMoved && (m["previousQualifiedId"] != m1.Request.QualifiedID ||
+				m["qualifiedId"] != text(movedView.Deliveries[0].QualifiedID) || m["qualifiedId"] == m["previousQualifiedId"]) {
+				t.Errorf("the MOVED event %s", raw)
+			}
 		}
 	}
 	if !slices.Equal(steps, []string{requests.DeliveryJoined, requests.DeliveryMoved}) {

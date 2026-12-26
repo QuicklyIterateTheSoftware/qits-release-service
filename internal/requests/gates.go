@@ -583,7 +583,7 @@ func (s *Service) announceRequirement(ctx context.Context, q *store.Queries, r s
 		project = *r.ProjectSlug
 	}
 	e := events.ApprovalRequirementChanged{
-		ReleaseRequestID: r.ID, ReleaseRequestQualifiedID: r.QualifiedID, ProjectID: project, RepoID: r.RepoID, RepoName: r.RepoName,
+		ReleaseRequestQualifiedID: r.QualifiedID, ProjectID: project, RepoID: r.RepoID, RepoName: r.RepoName,
 		MergedSha: sha, RequirementID: req.ID, Reason: req.Reason, Admits: nonNil(req.Admits), ExcludesAuthors: req.ExcludesAuthors,
 		Authors: nonNil(authors), State: state, ChangedAt: events.Instant(at),
 	}

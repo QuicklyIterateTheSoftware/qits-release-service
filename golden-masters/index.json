@@ -797,8 +797,7 @@
               "frozen": {
                 "ids": [
                   "$.projectId",
-                  "$.repoId",
-                  "$.requestId"
+                  "$.repoId"
                 ],
                 "instants": [
                   "$.changedAt"
@@ -1089,8 +1088,7 @@
               "frozen": {
                 "ids": [
                   "$.projectId",
-                  "$.repoId",
-                  "$.requestId"
+                  "$.repoId"
                 ],
                 "instants": [
                   "$.changedAt"
@@ -1218,10 +1216,8 @@
               "file": "a-folded-release-request-with-two-branches/moveReleaseRequestSource.BranchDeliveryChanged.json",
               "frozen": {
                 "ids": [
-                  "$.previousRequestId",
                   "$.projectId",
-                  "$.repoId",
-                  "$.requestId"
+                  "$.repoId"
                 ],
                 "instants": [
                   "$.changedAt"
@@ -1345,8 +1341,7 @@
               "frozen": {
                 "ids": [
                   "$.projectId",
-                  "$.repoId",
-                  "$.requestId"
+                  "$.repoId"
                 ],
                 "instants": [
                   "$.changedAt"
@@ -1362,8 +1357,7 @@
               "frozen": {
                 "ids": [
                   "$.projectId",
-                  "$.repoId",
-                  "$.requestId"
+                  "$.repoId"
                 ],
                 "instants": [
                   "$.changedAt"
@@ -1591,7 +1585,6 @@
                 "ids": [
                   "$.commentId",
                   "$.projectId",
-                  "$.repoId",
                   "$.requestId",
                   "$.threadId"
                 ],
@@ -1920,8 +1913,7 @@
               "frozen": {
                 "ids": [
                   "$.projectId",
-                  "$.repoId",
-                  "$.requestId"
+                  "$.repoId"
                 ],
                 "instants": [
                   "$.changedAt"
@@ -1937,8 +1929,7 @@
               "frozen": {
                 "ids": [
                   "$.projectId",
-                  "$.repoId",
-                  "$.requestId"
+                  "$.repoId"
                 ],
                 "instants": [
                   "$.changedAt"
@@ -2061,7 +2052,6 @@
               "file": "a-release-request-waiting-for-approval-by-a-person/approveReleaseRequest.ApprovalRequirementChanged.json",
               "frozen": {
                 "ids": [
-                  "$.releaseRequestId",
                   "$.repoId"
                 ],
                 "instants": [
@@ -2125,7 +2115,6 @@
               "file": "a-release-request-waiting-for-approval-by-a-person/declineReleaseRequest.ApprovalRequirementChanged.json",
               "frozen": {
                 "ids": [
-                  "$.releaseRequestId",
                   "$.repoId"
                 ],
                 "instants": [
@@ -2142,8 +2131,7 @@
               "frozen": {
                 "ids": [
                   "$.projectId",
-                  "$.repoId",
-                  "$.requestId"
+                  "$.repoId"
                 ],
                 "instants": [
                   "$.changedAt"
@@ -2239,7 +2227,6 @@
                 "ids": [
                   "$.commentId",
                   "$.projectId",
-                  "$.repoId",
                   "$.requestId",
                   "$.threadId"
                 ],
@@ -2280,7 +2267,6 @@
                 "ids": [
                   "$.commentId",
                   "$.projectId",
-                  "$.repoId",
                   "$.requestId",
                   "$.threadId"
                 ],
@@ -4022,7 +4008,6 @@
                 "ids": [
                   "$.commentId",
                   "$.projectId",
-                  "$.repoId",
                   "$.requestId",
                   "$.threadId"
                 ],
@@ -4956,7 +4941,6 @@
           "file": "events/approval-required.ApprovalRequirementChanged.json",
           "frozen": {
             "ids": [
-              "$.releaseRequestId",
               "$.repoId"
             ],
             "instants": [
@@ -4995,8 +4979,7 @@
           "frozen": {
             "ids": [
               "$.projectId",
-              "$.repoId",
-              "$.requestId"
+              "$.repoId"
             ],
             "instants": [
               "$.changedAt"
@@ -5034,8 +5017,7 @@
           "frozen": {
             "ids": [
               "$.projectId",
-              "$.repoId",
-              "$.requestId"
+              "$.repoId"
             ],
             "instants": [
               "$.changedAt"
@@ -5073,8 +5055,7 @@
           "frozen": {
             "ids": [
               "$.projectId",
-              "$.repoId",
-              "$.requestId"
+              "$.repoId"
             ],
             "instants": [
               "$.changedAt"
@@ -5090,8 +5071,7 @@
           "frozen": {
             "ids": [
               "$.projectId",
-              "$.repoId",
-              "$.requestId"
+              "$.repoId"
             ],
             "instants": [
               "$.changedAt"
@@ -5186,8 +5166,7 @@
           "frozen": {
             "ids": [
               "$.projectId",
-              "$.repoId",
-              "$.requestId"
+              "$.repoId"
             ],
             "instants": [
               "$.changedAt"
@@ -5203,8 +5182,7 @@
           "frozen": {
             "ids": [
               "$.projectId",
-              "$.repoId",
-              "$.requestId"
+              "$.repoId"
             ],
             "instants": [
               "$.changedAt"
@@ -5299,7 +5277,6 @@
           "frozen": {
             "ids": [
               "$.projectId",
-              "$.releaseRequestId",
               "$.repoId"
             ],
             "instants": [

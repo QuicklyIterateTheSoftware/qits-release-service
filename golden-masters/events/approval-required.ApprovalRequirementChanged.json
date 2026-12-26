@@ -11,9 +11,8 @@
   "mergedSha": "0000000000000000000000000000000000000001",
   "projectId": "contract",
   "reason": "the repository asks a person to review every release (.config/qits/release-requests.yml)",
-  "releaseRequestId": "00000000-0000-4000-8000-000000000001",
   "releaseRequestQualifiedId": "csa-rr-1",
-  "repoId": "00000000-0000-4000-8000-000000000002",
+  "repoId": "00000000-0000-4000-8000-000000000001",
   "repoName": "contract-suite-app",
   "requirementId": "manual-review",
   "state": "OPEN"

@@ -110,7 +110,6 @@ type deliveryUpdate struct {
 	Step                string
 	FoldSha             *string
 	FoldAttempt         *string
-	PreviousRequestID   *string
 	PreviousQualifiedID *string
 	Failure             *string
 	RunID               *string
@@ -175,12 +174,10 @@ func (s *Service) recordDelivery(ctx context.Context, q *store.Queries, r store.
 		RepoID:              r.RepoID,
 		Repository:          repoName,
 		Branch:              u.Branch,
-		RequestID:           r.ID,
 		QualifiedID:         r.QualifiedID,
 		FoldSha:             u.FoldSha,
 		FoldAttempt:         u.FoldAttempt,
 		Step:                u.Step,
-		PreviousRequestID:   u.PreviousRequestID,
 		PreviousQualifiedID: u.PreviousQualifiedID,
 		Failure:             u.Failure,
 		RunID:               u.RunID,
