@@ -1,0 +1,20 @@
+{
+  "mergedSha": "0000000000000000000000000000000000000001",
+  "base": "0000000000000000000000000000000000000002",
+  "baseTag": "2026.1208.170000",
+  "files": [
+    {
+      "path": "ticket-qits-13.txt",
+      "oldPath": null,
+      "changeType": "ADDED",
+      "oldMode": null,
+      "newMode": "100644",
+      "oldSha": null,
+      "newSha": "0000000000000000000000000000000000000003",
+      "submodule": null
+    }
+  ],
+  "truncated": false,
+  "total": 3,
+  "detail": "This release touches 3 files; 3 to 3 are listed"
+}

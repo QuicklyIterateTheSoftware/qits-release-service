@@ -1321,7 +1321,7 @@ components:
             - $ref: "#/components/schemas/TestReportDto"
             - type: "null"
         released:
-          description: "The numbers of the repository's newest released version that had a report. It may be this request's own, once it is released."
+          description: "The numbers of the last version released before this request that has a report: for an open request the newest one, for a released request the one before its own version, for one that ended without a release the one its last fold was built on. It is never this request's own (qits-5227). null when no such version has a report."
           oneOf:
             - $ref: "#/components/schemas/TestReportBaselineDto"
             - type: "null"
@@ -1865,17 +1865,21 @@ components:
           type: [string, "null"]
         base:
           type: [string, "null"]
+          description: "The commit the fold is compared with; null when there is no fold to compare."
         baseTag:
           type: [string, "null"]
+          description: "The version of the release whose commit base is. null does not mean that the repository never released: base is then no release's commit (a push to main, or a release from before 2026-12-11), the empty tree, or null itself."
         files:
           type: array
           items:
             $ref: "#/components/schemas/CommitFileChangeDto"
         truncated:
           type: boolean
+          description: "More files follow this page."
         total:
           type: integer
           format: int32
+          description: "The number of all changed files, on every page."
         detail:
           type: [string, "null"]
     ReleaseRequestCommitsDto:
@@ -4530,7 +4534,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/changes:
     get:
       summary: The files this request's fold changed
-      description: "Diffed against the fold's base. The base is main as the fold took it: main's commit on the fold, or, where another source contains main, main's head while the request is open and the head the fold found once it ended, so a merged request keeps answering what it merged (qits-5176). A request from before that head was kept is read against the release before it. base names it (the empty tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904 for an old request with no release before it), and baseTag is null. An empty list is never an error — detail says whether nothing has been folded yet, the fold is no longer in the repository's history, or the fold changed nothing. Over 2000 paths the answer is the first 2000 with truncated set, and total and detail name the total. A gitlink carries submodule: the repository the fold's .gitmodules names and its two pins."
+      description: "Diffed against the fold's base. The base is main as the fold took it: main's commit on the fold, or, where another source contains main, main's head while the request is open and the head the fold found once it ended, so a merged request keeps answering what it merged (qits-5176). A request from before that head was kept is read against the release before it. base names it (the empty tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904 for an old request with no release before it), and baseTag is the version of the release whose commit it is, null when it is no release's commit. An empty list is never an error — detail says whether nothing has been folded yet, the fold is no longer in the repository's history, or the fold changed nothing. An answer holds at most 2000 paths, in path order: total counts all of them, and truncated says that more follow, which offset reads: the next page starts at offset plus the number of files answered. detail then names the total too. A gitlink carries submodule: the repository the fold's .gitmodules names and its two pins."
       operationId: listReleaseRequestChanges
       x-qits-action:
         version: 1
@@ -4566,6 +4570,12 @@ paths:
           required: true
           schema:
             type: string
+        - name: offset
+          in: query
+          description: "How many files of the list to skip: 0, or absent, for the first page. Pages are of one list only while mergedSha and base stay the same: main may move while an open request is read."
+          schema:
+            type: integer
+            format: int32
       responses:
         "200":
           description: OK

@@ -70,7 +70,7 @@ func TestADatabaseThatDoesNotAnswer(t *testing.T) {
 		"list":        func() error { _, err := s.List(ctx, repo, ""); return err },
 		"list proj":   func() error { _, err := s.ListProject(ctx, "p1", requests.ProjectList{State: ""}); return err },
 		"commits":     func() error { _, err := s.CommitsOf(ctx, repo, "ci-rr-1"); return err },
-		"changes":     func() error { _, err := s.ChangesOf(ctx, repo, "ci-rr-1"); return err },
+		"changes":     func() error { _, err := s.ChangesOf(ctx, repo, "ci-rr-1", 0); return err },
 		"diff":        func() error { _, err := s.DiffOf(ctx, repo, "ci-rr-1", "a"); return err },
 		"submodule":   func() error { _, err := s.SubmoduleOf(ctx, repo, "ci-rr-1", "c"); return err },
 		"sub diff":    func() error { _, err := s.SubmoduleDiffOf(ctx, repo, "ci-rr-1", "c", "f"); return err },

@@ -51,20 +51,25 @@ func (s *Service) readReport(ctx context.Context, repoID, ref string, read func(
 }
 
 // TestReport answers the request's report without its tests, beside the
-// numbers of its repository's newest release and last green build.
+// numbers of the last release before it and of its repository's last green
+// build.
 func (s *Service) TestReport(ctx context.Context, repoID, ref string) (out apigen.ReleaseRequestTestReportDto, _ error) {
 	err := s.readReport(ctx, repoID, ref, func(q *store.Queries, r store.ReleaseRequest, report *apigen.TestReportDto) error {
 		out = apigen.ReleaseRequestTestReportDto{Request: r.QualifiedID, Sha: r.MergedSha, Report: report, Released: nil, Green: nil}
-		totals, err := q.ListReportTotals(ctx, r.RepoID)
-		for _, t := range totals {
-			b := &apigen.TestReportBaselineDto{Request: t.QualifiedID, Version: t.Version, Sha: t.Sha, At: t.At.UTC(),
-				Numbers: apigen.TestReportNumbersDto{Tests: t.Tests, Failed: t.Failed, Skipped: t.Skipped, DurationMs: t.DurationMs, Lines: t.Lines, Covered: t.Covered}}
-			if t.Basis == "RELEASED" {
-				out.Released = b
-			} else {
-				out.Green = b
-			}
+		l, err := q.GetReleasedNumbers(ctx, store.GetReleasedNumbersParams{RepoID: r.RepoID, NotRequest: r.ID, EndedStates: EndedStates})
+		switch {
+		case err == nil:
+			out.Released = &apigen.TestReportBaselineDto{Request: l.QualifiedID, Version: &l.Version, Sha: l.Sha, At: l.TaggedAt.UTC(),
+				Numbers: apigen.TestReportNumbersDto{Tests: l.Tests, Failed: l.Failed, Skipped: l.Skipped, DurationMs: l.DurationMs, Lines: l.Lines, Covered: l.Covered}}
+		case !errors.Is(err, pgx.ErrNoRows):
+			return err
 		}
+		t, err := q.GetGreenNumbers(ctx, r.RepoID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		out.Green = &apigen.TestReportBaselineDto{Request: t.QualifiedID, Version: nil, Sha: t.Sha, At: t.At.UTC(),
+			Numbers: apigen.TestReportNumbersDto{Tests: t.Tests, Failed: t.Failed, Skipped: t.Skipped, DurationMs: t.DurationMs, Lines: t.Lines, Covered: t.Covered}}
 		return err
 	})
 	return out, err

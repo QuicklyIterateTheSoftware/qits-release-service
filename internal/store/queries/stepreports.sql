@@ -103,6 +103,25 @@ order by case when status in ('failed', 'error') then 0 when status = 'skipped' 
 -- name: GetStepReportTest :one
 select * from release_report_test where request_id = @request_id and position = @position;
 
--- name: ListReportTotals :many
--- The numbers of a repository's last green build and of its newest release.
-select * from release_report_totals where repo_id = @repo_id;
+-- name: GetGreenNumbers :one
+-- The numbers of a repository's last green build.
+select * from release_report_totals where repo_id = @repo_id and basis = 'GREEN';
+
+-- name: GetReleasedNumbers :one
+-- The numbers of the last release before not_request that has a report, by the
+-- rule of GetReleasedReport. A request that ended without a release of its own
+-- is held to those its last fold could take: the releases tagged before it.
+select q.qualified_id, l.version, l.tagged_at::timestamptz as tagged_at, r.sha, r.tests, r.failed, r.skipped, r.duration_ms, r.lines, r.covered
+from release_report r
+join release_release l on l.request_id = r.request_id and l.fold_sha = r.sha
+join release_request q on q.id = r.request_id
+where q.repo_id = @repo_id and l.mode = 'REAL' and l.tagged_at is not null
+  and r.request_id <> @not_request::text
+  and l.tagged_at < coalesce(
+      (select min(o.tagged_at) from release_release o
+       where o.request_id = @not_request::text and o.mode = 'REAL' and o.tagged_at is not null),
+      (select max(f.started_at) from release_request_fold f join release_request e on e.id = f.request_id
+       where e.id = @not_request::text and e.state = any (@ended_states::text[]) and f.sha = e.merged_sha),
+      'infinity'::timestamptz)
+order by l.tagged_at desc, l.id desc
+limit 1;

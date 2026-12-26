@@ -69,6 +69,10 @@ const (
 	// A request main has taken (qits-5176): it still answers the commits,
 	// sources and changes it merged.
 	stateMerged = "a merged release request"
+	// A request on top of stateMerged's release, whose changes take two pages
+	// (qits-5227): the first one, and the one read from an offset.
+	stateOnRelease = "a folded release request on a released version"
+	stateLastPage  = "a folded release request whose changes are read past the first page"
 	// A branch merged into another one of the request (qits-5178): the fold
 	// names no commit for it, its source keeps its head.
 	stateContained = "a folded release request with a branch merged into another"
@@ -228,6 +232,8 @@ func (s *states) flows() map[string]func() params {
 		stateMerged: func() params {
 			return params{"projectId": projectID, "repoId": repoID, "requestId": s.merged()}
 		},
+		stateOnRelease: s.onRelease,
+		stateLastPage:  s.onRelease,
 	}
 }
 
@@ -400,6 +406,16 @@ func (s *states) merged() string {
 		values ($1, $2, $3, $4, $5, $5, '{}', 1, $2, $6, $7, $7, $2, $8, $9, $10, $8)`,
 		id, sha, requests.ModeReal, requests.StageFinalized, version, instant(400), requests.PhasePassed, instant(600), repoName, instant(390))
 	return id
+}
+
+// onRelease is a folded request with three changed files on the release of
+// merged, at a githost that answers two changed files a page.
+func (s *states) onRelease() params {
+	s.merged()
+	s.env.Githost.PushFiles(repoID, branchB, threadFile, "src/bookings/store.go")
+	id, _ := s.open(branchB)
+	s.env.Githost.ChangesPage(2)
+	return params{"projectId": projectID, "repoId": repoID, "requestId": id}
 }
 
 // contained is a request with three branches: branchA with three commits of

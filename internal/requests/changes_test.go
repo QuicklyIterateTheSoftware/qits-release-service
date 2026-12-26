@@ -30,7 +30,7 @@ func readAll(t *testing.T, s *requests.Service, ref string) reads {
 	var r reads
 	var errs [5]error
 	r.commits, errs[0] = s.CommitsOf(ctx, repo, ref)
-	r.changes, errs[1] = s.ChangesOf(ctx, repo, ref)
+	r.changes, errs[1] = s.ChangesOf(ctx, repo, ref, 0)
 	r.diff, errs[2] = s.DiffOf(ctx, repo, ref, "a.txt")
 	r.submodule, errs[3] = s.SubmoduleOf(ctx, repo, ref, "components/sub")
 	r.subDiff, errs[4] = s.SubmoduleDiffOf(ctx, repo, ref, "components/sub", "b.txt")
@@ -92,7 +92,7 @@ func TestTheChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	open(t, s, "main")
-	if c, err := s.ChangesOf(ctx, repo, "ci-rr-2"); err != nil || len(c.Files) != 0 || *c.Detail != "The fold changed nothing over what it was folded onto" {
+	if c, err := s.ChangesOf(ctx, repo, "ci-rr-2", 0); err != nil || len(c.Files) != 0 || *c.Detail != "The fold changed nothing over what it was folded onto" {
 		t.Fatalf("%v %+v", err, c)
 	}
 }
@@ -183,7 +183,7 @@ func TestGitlinksAreLabelled(t *testing.T) {
 [submodule "pathless"]
 	url = ../pathless.git
 `)
-	c, err := s.ChangesOf(ctx, repo, "ci-rr-1")
+	c, err := s.ChangesOf(ctx, repo, "ci-rr-1", 0)
 	if err != nil || len(c.Files) != 7 || c.Files[0].Submodule != nil {
 		t.Fatalf("%v %+v", err, c)
 	}
@@ -214,11 +214,11 @@ func TestGitlinksAreLabelled(t *testing.T) {
 	// A .gitmodules that cannot be read declares nothing; repositories
 	// that cannot be read fail the read.
 	gh.Answer(testkit.ReadFile, http.StatusServiceUnavailable, nil)
-	if c, err := s.ChangesOf(ctx, repo, "ci-rr-1"); err != nil || *c.Files[1].Submodule.Detail != "The fold does not declare this path as a submodule" {
+	if c, err := s.ChangesOf(ctx, repo, "ci-rr-1", 0); err != nil || *c.Files[1].Submodule.Detail != "The fold does not declare this path as a submodule" {
 		t.Fatalf("%v %+v", err, c.Files[1].Submodule)
 	}
 	gh.Answer(testkit.ReadRepositories, http.StatusServiceUnavailable, nil)
-	if _, err := s.ChangesOf(ctx, repo, "ci-rr-1"); !errors.Is(err, requests.ErrGithost) {
+	if _, err := s.ChangesOf(ctx, repo, "ci-rr-1", 0); !errors.Is(err, requests.ErrGithost) {
 		t.Fatalf("%v", err)
 	}
 }
@@ -231,7 +231,7 @@ func TestGithostFailuresMap(t *testing.T) {
 	type call = func() error
 	calls := map[string]call{
 		testkit.ReadLog:           func() error { _, err := s.CommitsOf(ctx, repo, "ci-rr-1"); return err },
-		testkit.ReadChanges:       func() error { _, err := s.ChangesOf(ctx, repo, "ci-rr-1"); return err },
+		testkit.ReadChanges:       func() error { _, err := s.ChangesOf(ctx, repo, "ci-rr-1", 0); return err },
 		testkit.ReadDiff:          func() error { _, err := s.DiffOf(ctx, repo, "ci-rr-1", "a"); return err },
 		testkit.ReadSubmodule:     func() error { _, err := s.SubmoduleOf(ctx, repo, "ci-rr-1", "c"); return err },
 		testkit.ReadSubmoduleDiff: func() error { _, err := s.SubmoduleDiffOf(ctx, repo, "ci-rr-1", "c", "f"); return err },
@@ -266,7 +266,7 @@ func TestTheReadsRefuse(t *testing.T) {
 	_, err = s.SubmoduleDiffOf(ctx, repo, "ci-rr-1", "c", "")
 	refusal(t, err, http.StatusBadRequest, "file is required")
 	for name, call := range map[string]func() error{
-		"changes":   func() error { _, err := s.ChangesOf(ctx, repo, "ci-rr-9"); return err },
+		"changes":   func() error { _, err := s.ChangesOf(ctx, repo, "ci-rr-9", 0); return err },
 		"diff":      func() error { _, err := s.DiffOf(ctx, repo, "ci-rr-9", "a"); return err },
 		"submodule": func() error { _, err := s.SubmoduleOf(ctx, repo, "ci-rr-9", "c"); return err },
 		"sub diff":  func() error { _, err := s.SubmoduleDiffOf(ctx, repo, "ci-rr-9", "c", "f"); return err },

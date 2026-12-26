@@ -1676,8 +1676,10 @@ type ReleaseRequestTestReportDto struct {
 	// The request's current commit; null before its first fold.
 	Sha    *string        `json:"sha"`
 	Report *TestReportDto `json:"report"`
-	// The numbers of the repository's newest released version that had a report. It may be this
-	// request's own, once it is released.
+	// The numbers of the last version released before this request that has a report: for an open
+	// request the newest one, for a released request the one before its own version, for one that
+	// ended without a release the one its last fold was built on. It is never this request's own
+	// (qits-5227). null when no such version has a report.
 	Released *TestReportBaselineDto `json:"released"`
 	// The numbers of the repository's last green build. It is often this request's own.
 	Green *TestReportBaselineDto `json:"green"`
@@ -2133,13 +2135,19 @@ type ReleaseRequestApprovalDto struct {
 
 // ReleaseRequestChangesDto is the document's schema.
 type ReleaseRequestChangesDto struct {
-	MergedSha *string               `json:"mergedSha"`
-	Base      *string               `json:"base"`
-	BaseTag   *string               `json:"baseTag"`
-	Files     []CommitFileChangeDto `json:"files"`
-	Truncated bool                  `json:"truncated"`
-	Total     int32                 `json:"total"`
-	Detail    *string               `json:"detail"`
+	MergedSha *string `json:"mergedSha"`
+	// The commit the fold is compared with; null when there is no fold to compare.
+	Base *string `json:"base"`
+	// The version of the release whose commit base is. null does not mean that the repository
+	// never released: base is then no release's commit (a push to main, or a release from before
+	// 2026-12-11), the empty tree, or null itself.
+	BaseTag *string               `json:"baseTag"`
+	Files   []CommitFileChangeDto `json:"files"`
+	// More files follow this page.
+	Truncated bool `json:"truncated"`
+	// The number of all changed files, on every page.
+	Total  int32   `json:"total"`
+	Detail *string `json:"detail"`
 }
 
 // ReleaseRequestCommitsDto is the document's schema.
@@ -4666,6 +4674,13 @@ func (c ListReleaseRequestChangesCall) RepoID() string {
 // repository's only open request.
 func (c ListReleaseRequestChangesCall) RequestID() string {
 	return c.isListReleaseRequestChangesCall.Text("path", "requestId")
+}
+
+// Offset is the query parameter offset. How many files of the list to skip: 0, or absent, for
+// the first page. Pages are of one list only while mergedSha and base stay the same: main may
+// move while an open request is read.
+func (c ListReleaseRequestChangesCall) Offset() (*int32, error) {
+	return apicall.Optional(c.isListReleaseRequestChangesCall, "query", "offset", apicall.Int32)
 }
 
 // ListReleaseRequestChangesAnswer is an answer of listReleaseRequestChanges. Only the functions below make one.

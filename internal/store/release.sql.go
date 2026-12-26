@@ -714,6 +714,26 @@ func (q *Queries) RearmReleaseDeploy(ctx context.Context, arg RearmReleaseDeploy
 	return result.RowsAffected(), nil
 }
 
+const releaseAt = `-- name: ReleaseAt :one
+select l.version from release_release l join release_request r on r.id = l.request_id
+where r.repo_id = $1 and l.release_sha = $2::text and l.mode = 'REAL' and l.tagged_at is not null
+order by l.tagged_at desc, l.id desc
+limit 1
+`
+
+type ReleaseAtParams struct {
+	RepoID string
+	Sha    string
+}
+
+// The version of the repository's real release whose commit is sha.
+func (q *Queries) ReleaseAt(ctx context.Context, arg ReleaseAtParams) (string, error) {
+	row := q.db.QueryRow(ctx, releaseAt, arg.RepoID, arg.Sha)
+	var version string
+	err := row.Scan(&version)
+	return version, err
+}
+
 const saveRelease = `-- name: SaveRelease :execrows
 update release_release set stage = $2, version = $3, go_version = $4, tag = $5, plan = $6, attempts = $7,
     release_sha = $8, tagged_at = $9, publish_state = $10, publish_detail = $11, deploy_state = $12,

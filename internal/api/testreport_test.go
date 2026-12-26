@@ -139,11 +139,18 @@ func TestTheTestReportIsRead(t *testing.T) {
 		t.Fatalf("the details: %s", b)
 	}
 
-	// The numbers of the newest release and the last green build, of this
-	// repository only.
+	// The numbers of the last release before it and the last green build, of
+	// this repository only.
 	exec(t, env, `insert into release_report_totals (repo_id, basis, qualified_id, sha, version, at, tests, failed, skipped, duration_ms, lines, covered, suites) values
-		('r1', 'RELEASED', 'ci-rr-0', 'r', '1.2.3', now(), 4, 0, 1, 20, null, null, '{}'), ('r1', 'GREEN', 'ci-rr-1', 'g', null, now(), 6, 0, 0, 30, 9, 8, '{}'),
-		('r2', 'RELEASED', 'x-rr-1', 'x', '9.9.9', now(), 1, 0, 0, 1, 1, 1, '{}')`)
+		('r1', 'RELEASED', 'ci-rr-1', 'r', '9.9.9', now(), 1, 0, 1, 20, null, null, '{}'), ('r1', 'GREEN', 'ci-rr-1', 'g', null, now(), 6, 0, 0, 30, 9, 8, '{}'),
+		('r2', 'GREEN', 'x-rr-1', 'x', null, now(), 1, 0, 0, 1, 1, 1, '{}')`)
+	for id, repo := range map[string]string{"zero": "r1", "other": "r2"} {
+		exec(t, env, `insert into release_request (id, repo_id, project_id, short_slug, number, qualified_id, fold_branch, main_branch, state, created_at, updated_at)
+			values ($1, $2, 'p1', 'ci', 0, 'ci-rr-0', 'f', 'main', 'FINALIZED', now(), now())`, id, repo)
+		exec(t, env, `insert into release_report (request_id, step_run_id, sha, stored_at, tests, failed, skipped, duration_ms, payload, bytes) values ($1, 1, 'r', now(), $2, 0, 1, 20, '{}', 0)`, id, map[string]int{"r1": 4, "r2": 1}[repo])
+		exec(t, env, `insert into release_release (request_id, fold_sha, mode, stage, version, tag, plan, created_at, updated_at, tagged_at)
+			values ($1, 'r', 'REAL', 'FINALIZED', '1.2.3', '1.2.3', '{}', now(), now(), now())`, id)
+	}
 	if got = get("", 200); field(got, "released", "version") != "1.2.3" || field(got, "released", "request") != "ci-rr-0" || field(got, "released", "numbers", "tests") != 4.0 ||
 		field(got, "released", "numbers", "lines") != nil || field(got, "green", "version") != nil || field(got, "green", "numbers", "covered") != 8.0 {
 		t.Fatalf("the numbers to compare with: %v", got)

@@ -69,7 +69,8 @@ type SubmoduleChanges = apigen.SubmoduleChangesDto
 type Base struct {
 	// SHA is a commit, or githost.EmptyTree.
 	SHA string
-	// Tag is the release SHA stands for; nil: the base is main's commit.
+	// Tag is the version of the release whose commit SHA is; nil when it is
+	// no release's. Only namedBase reads it.
 	Tag *string
 }
 
@@ -92,6 +93,20 @@ func (s *Service) baseOf(ctx context.Context, r store.ReleaseRequest, heads []he
 		return Base{}, githost.ErrNoSuchRev
 	}
 	return Base{SHA: b.SHA}, err
+}
+
+// namedBase is baseOf with the release it is the commit of.
+func (s *Service) namedBase(ctx context.Context, r store.ReleaseRequest, heads []head) (Base, error) {
+	b, err := s.baseOf(ctx, r, heads)
+	if err != nil {
+		return b, err
+	}
+	version, err := s.queries().ReleaseAt(ctx, store.ReleaseAtParams{RepoID: r.RepoID, Sha: b.SHA})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return b, nil
+	}
+	b.Tag = &version
+	return b, err
 }
 
 // releaseSubject starts the message of a release's own commit.
@@ -305,10 +320,13 @@ func commitOf(c githost.Commit, fold bool) Commit {
 	}
 }
 
-// ChangesOf reads the files the request's fold changed against its base.
-// A gitlink is labelled with the repository the fold's .gitmodules names
-// and its two pins.
-func (s *Service) ChangesOf(ctx context.Context, repoID, ref string) (Changes, error) {
+// ChangesOf reads the files the request's fold changed against its base,
+// from the offset-th on, one page of the githost's. A gitlink is labelled
+// with the repository the fold's .gitmodules names and its two pins.
+func (s *Service) ChangesOf(ctx context.Context, repoID, ref string, offset int) (Changes, error) {
+	if offset < 0 {
+		return Changes{}, refuse(http.StatusBadRequest, "offset is 0 or more.")
+	}
 	f, err := s.foldOf(ctx, repoID, ref)
 	if err != nil {
 		return Changes{}, err
@@ -318,10 +336,14 @@ func (s *Service) ChangesOf(ctx context.Context, repoID, ref string) (Changes, e
 		out.Detail = ptr(notFolded)
 		return out, nil
 	}
-	base, err := s.baseOf(ctx, f.r, f.heads)
+	base, err := s.namedBase(ctx, f.r, f.heads)
 	var res githost.Changes
-	if err == nil {
+	switch {
+	case err != nil:
+	case offset == 0:
 		res, err = s.Githost.Changes(ctx, f.r.RepoID, f.sha(), base.SHA)
+	default:
+		res, err = s.Githost.ChangesFrom(ctx, f.r.RepoID, f.sha(), base.SHA, offset)
 	}
 	switch {
 	case errors.Is(err, githost.ErrNoSuchRev):
@@ -335,8 +357,12 @@ func (s *Service) ChangesOf(ctx context.Context, repoID, ref string) (Changes, e
 		return Changes{}, err
 	}
 	switch {
+	case len(out.Files) == 0 && offset > 0:
+		out.Detail = ptr("This release touches " + strconv.Itoa(res.Total) + " files; none is listed from " + strconv.Itoa(offset) + " on")
 	case len(out.Files) == 0:
 		out.Detail = ptr("The fold changed nothing over what it was folded onto")
+	case offset > 0:
+		out.Detail = ptr("This release touches " + strconv.Itoa(res.Total) + " files; " + strconv.Itoa(offset+1) + " to " + strconv.Itoa(offset+len(out.Files)) + " are listed")
 	case res.Truncated:
 		out.Detail = ptr("This release touches " + strconv.Itoa(res.Total) + " files; the first " + strconv.Itoa(len(out.Files)) + " are listed")
 	}

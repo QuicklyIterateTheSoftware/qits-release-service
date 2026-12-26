@@ -10,6 +10,13 @@ select * from release_release where request_id = $1 and fold_sha = $2;
 -- name: GetLatestRelease :one
 select * from release_release where request_id = $1 order by id desc limit 1;
 
+-- name: ReleaseAt :one
+-- The version of the repository's real release whose commit is sha.
+select l.version from release_release l join release_request r on r.id = l.request_id
+where r.repo_id = @repo_id and l.release_sha = @sha::text and l.mode = 'REAL' and l.tagged_at is not null
+order by l.tagged_at desc, l.id desc
+limit 1;
+
 -- name: ListReleasesOfRequest :many
 -- Every release of the request, one per fold, newest first (qits-3929).
 select * from release_release where request_id = $1 order by id desc;

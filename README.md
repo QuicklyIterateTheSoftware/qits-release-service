@@ -417,6 +417,9 @@ roles.
   - **Pruning.** The tests and the payload of an ended request's report go 14 days after its upload.
     Past 2 GiB in all the oldest go first, those of open requests last. The row keeps its numbers. The
     report goes with its request.
+  - **What a request is compared with** (qits-5227): the numbers of the last version released before
+    it that has a report, by the rule of the parity reports, never its own nor a later one. They are
+    read from that release's own report, whose numbers outlive the pruning.
   - **Numbers that stay** (`release_report_totals`): for each repository those of the last green build
     and of the newest released version, with the tests per suite. A version counts as released when a
     real release of the report's commit was tagged (`release_release.tagged_at`), as for the parity
@@ -1063,6 +1066,8 @@ roles 403, and the idp out of reach 503.
 
 Where the served APIs differ from Java:
 
+- **The changes by page** (qits-5227): `changes` answers one page of the githost's, 2000 files, and
+  `offset` reads on. `total` counts all of them on every page.
 - **The fold's base.** `commits`, `changes` and the diffs read the fold against a base: main as the
   fold took it, that is main's commit on the fold. Where another source contains main the fold names
   none; an open request is then read against main's head now, and one that ended against the head the
@@ -1071,7 +1076,8 @@ Where the served APIs differ from Java:
   kept no such head, a legacy row (`V0049`) or one from before qits-3381, is read as Java read it,
   against the release before it: the newest fold main took before the request ended, or the release
   commit on it. With no release before it the base is the empty tree: `changes` lists the whole tree
-  and `commits` says it cannot tell. `baseTag` is null. One function, `baseOf` in
+  and `commits` says it cannot tell. `baseTag` is the version of the release whose commit the base is
+  (qits-5227), null when it is no release's commit. One function, `baseOf` in
   `internal/requests/changes.go`, decides it, for the approval requirements and the threads' anchors
   too. So an open request's base may move while its fold stays; its requirements are then read again
   (qits-5220).
@@ -1314,7 +1320,8 @@ from `internal/contracts`:
     the upstream's qualified id its one check), a request waiting for a
     person's approval, one with a review thread and one with that thread resolved (opened again),
     one carrying a dependency bump with a failed automation, a pipeline runner's build, a finalized release whose steps were kept from its fold (qits-4253), a merged
-    request that still answers its commits and changes (qits-5176), a folded request with a branch
+    request that still answers its commits and changes (qits-5176), a request on a released version
+    whose changes take two pages (qits-5227), a folded request with a branch
     merged into another one and an automation's commit as its fold (qits-5178), one in state
     SOURCE_MISSING, a branch of which left the githost before it folded again (qits-5217; its QA rerun is a 409, qits-5232), and an unknown request id (the 404 of every request
     read and of two writes). Only what another component decides, a build's verdict or an

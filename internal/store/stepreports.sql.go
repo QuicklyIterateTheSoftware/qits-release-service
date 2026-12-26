@@ -53,6 +53,89 @@ func (q *Queries) DeleteStepReportTests(ctx context.Context, requestID string) e
 	return err
 }
 
+const getGreenNumbers = `-- name: GetGreenNumbers :one
+select repo_id, basis, qualified_id, sha, version, at, tests, failed, skipped, duration_ms, lines, covered, suites from release_report_totals where repo_id = $1 and basis = 'GREEN'
+`
+
+// The numbers of a repository's last green build.
+func (q *Queries) GetGreenNumbers(ctx context.Context, repoID string) (ReleaseReportTotal, error) {
+	row := q.db.QueryRow(ctx, getGreenNumbers, repoID)
+	var i ReleaseReportTotal
+	err := row.Scan(
+		&i.RepoID,
+		&i.Basis,
+		&i.QualifiedID,
+		&i.Sha,
+		&i.Version,
+		&i.At,
+		&i.Tests,
+		&i.Failed,
+		&i.Skipped,
+		&i.DurationMs,
+		&i.Lines,
+		&i.Covered,
+		&i.Suites,
+	)
+	return i, err
+}
+
+const getReleasedNumbers = `-- name: GetReleasedNumbers :one
+select q.qualified_id, l.version, l.tagged_at::timestamptz as tagged_at, r.sha, r.tests, r.failed, r.skipped, r.duration_ms, r.lines, r.covered
+from release_report r
+join release_release l on l.request_id = r.request_id and l.fold_sha = r.sha
+join release_request q on q.id = r.request_id
+where q.repo_id = $1 and l.mode = 'REAL' and l.tagged_at is not null
+  and r.request_id <> $2::text
+  and l.tagged_at < coalesce(
+      (select min(o.tagged_at) from release_release o
+       where o.request_id = $2::text and o.mode = 'REAL' and o.tagged_at is not null),
+      (select max(f.started_at) from release_request_fold f join release_request e on e.id = f.request_id
+       where e.id = $2::text and e.state = any ($3::text[]) and f.sha = e.merged_sha),
+      'infinity'::timestamptz)
+order by l.tagged_at desc, l.id desc
+limit 1
+`
+
+type GetReleasedNumbersParams struct {
+	RepoID      string
+	NotRequest  string
+	EndedStates []string
+}
+
+type GetReleasedNumbersRow struct {
+	QualifiedID string
+	Version     string
+	TaggedAt    time.Time
+	Sha         string
+	Tests       int32
+	Failed      int32
+	Skipped     int32
+	DurationMs  int64
+	Lines       *int64
+	Covered     *int64
+}
+
+// The numbers of the last release before not_request that has a report, by the
+// rule of GetReleasedReport. A request that ended without a release of its own
+// is held to those its last fold could take: the releases tagged before it.
+func (q *Queries) GetReleasedNumbers(ctx context.Context, arg GetReleasedNumbersParams) (GetReleasedNumbersRow, error) {
+	row := q.db.QueryRow(ctx, getReleasedNumbers, arg.RepoID, arg.NotRequest, arg.EndedStates)
+	var i GetReleasedNumbersRow
+	err := row.Scan(
+		&i.QualifiedID,
+		&i.Version,
+		&i.TaggedAt,
+		&i.Sha,
+		&i.Tests,
+		&i.Failed,
+		&i.Skipped,
+		&i.DurationMs,
+		&i.Lines,
+		&i.Covered,
+	)
+	return i, err
+}
+
 const getReportingStep = `-- name: GetReportingStep :one
 select s.id, s.request_id, s.sha from release_step_run s
 join release_worktree w on w.id = s.worktree_id
@@ -218,45 +301,6 @@ func (q *Queries) KeepReportTotals(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const listReportTotals = `-- name: ListReportTotals :many
-select repo_id, basis, qualified_id, sha, version, at, tests, failed, skipped, duration_ms, lines, covered, suites from release_report_totals where repo_id = $1
-`
-
-// The numbers of a repository's last green build and of its newest release.
-func (q *Queries) ListReportTotals(ctx context.Context, repoID string) ([]ReleaseReportTotal, error) {
-	rows, err := q.db.Query(ctx, listReportTotals, repoID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ReleaseReportTotal
-	for rows.Next() {
-		var i ReleaseReportTotal
-		if err := rows.Scan(
-			&i.RepoID,
-			&i.Basis,
-			&i.QualifiedID,
-			&i.Sha,
-			&i.Version,
-			&i.At,
-			&i.Tests,
-			&i.Failed,
-			&i.Skipped,
-			&i.DurationMs,
-			&i.Lines,
-			&i.Covered,
-			&i.Suites,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const listStepReportTests = `-- name: ListStepReportTests :many

@@ -424,7 +424,7 @@ func TestABaseFromMainsHead(t *testing.T) {
 	}
 	_ = s.BranchMoved(ctx, repo, "ticket/qits-1")
 	s.FoldOwed(ctx)
-	c, err := s.ChangesOf(ctx, repo, "ci-rr-1")
+	c, err := s.ChangesOf(ctx, repo, "ci-rr-1", 0)
 	if err != nil || *c.MergedSha != tip || *c.Base != gh.Head(repo, "main") || len(c.Files) != 1 {
 		t.Fatalf("%v %+v", err, c)
 	}

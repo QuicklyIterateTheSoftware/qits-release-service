@@ -120,7 +120,7 @@ func TestAFinalizedReleaseLeavesTheNextRequestsBox(t *testing.T) {
 	if got := notices(env, *next.MergedSha); !slices.Equal(got, []string{screenshots + "=OPEN", screenshots + "=VOID"}) {
 		t.Fatalf("announced %v", got)
 	}
-	changes, err := s.ChangesOf(ctx, repo, next.ID)
+	changes, err := s.ChangesOf(ctx, repo, next.ID, 0)
 	if err != nil || slices.ContainsFunc(changes.Files, func(f requests.FileChange) bool { return f.Path == shot("a") }) {
 		t.Fatalf("%v %+v", err, changes.Files)
 	}

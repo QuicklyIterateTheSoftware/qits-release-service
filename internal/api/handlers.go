@@ -161,7 +161,15 @@ func (a API) listReleaseRequestCommits(ctx context.Context, call apigen.ListRele
 }
 
 func (a API) listReleaseRequestChanges(ctx context.Context, call apigen.ListReleaseRequestChangesCall) (none apigen.ListReleaseRequestChangesAnswer, _ error) {
-	v, err := a.Requests.ChangesOf(ctx, call.RepoID(), call.RequestID())
+	offset, err := call.Offset()
+	if err != nil {
+		return none, &requests.Problem{Status: http.StatusBadRequest, Message: "offset is a whole number, 0 or more."}
+	}
+	from := 0
+	if offset != nil {
+		from = int(*offset)
+	}
+	v, err := a.Requests.ChangesOf(ctx, call.RepoID(), call.RequestID(), from)
 	if err != nil {
 		return none, err
 	}

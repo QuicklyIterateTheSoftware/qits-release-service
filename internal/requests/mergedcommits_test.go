@@ -121,7 +121,7 @@ func TestAnOpenRequestReadsAgainstMainNow(t *testing.T) {
 	_, s, gh := merging(t)
 	v := open(t, s, branch(gh, "ticket/qits-1")).Request
 	now := gh.Push(repo, "main")
-	if c, err := s.ChangesOf(ctx, repo, v.ID); err != nil || *c.Base != now {
+	if c, err := s.ChangesOf(ctx, repo, v.ID, 0); err != nil || *c.Base != now {
 		t.Fatalf("%v %+v", err, c)
 	}
 }

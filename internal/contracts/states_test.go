@@ -225,6 +225,7 @@ func (s *states) reset() {
 	for _, read := range []string{testkit.ReadChanges, testkit.ReadDiff} {
 		s.env.Githost.Answer(read, 0, nil)
 	}
+	s.env.Githost.ChangesPage(0)
 	// Only the parity states file tickets and write commits, and only one
 	// asks as another caller.
 	s.env.Deps.Requests.Work = nil
