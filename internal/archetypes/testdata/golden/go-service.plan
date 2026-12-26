@@ -295,13 +295,17 @@ script:
   # depends on it: whatever fails here ends it alone, silently.
   count_go_tests() {
     set +e
-    stop='' nap='' file='' state=''
+    stop='' last='' nap='' file='' state=''
     trap 'stop=1; kill "$nap" 2>/dev/null' TERM
-    while [ -z "$stop" ] && kill -0 "$$" 2>/dev/null; do
-      sleep 10 &
-      nap=$!
-      [ -z "$stop" ] || kill "$nap"
-      wait "$nap"
+    # A TERM that comes during a count is followed by one more: that count may have read too early.
+    while [ -z "$last" ] && kill -0 "$$" 2>/dev/null; do
+      if [ -z "$stop" ]; then
+        sleep 10 &
+        nap=$!
+        [ -z "$stop" ] || kill "$nap"
+        wait "$nap"
+      fi
+      last=$stop
       if [ -z "$file" ]; then
         [ -f "$1" ] || continue
         exec 3< "$1"

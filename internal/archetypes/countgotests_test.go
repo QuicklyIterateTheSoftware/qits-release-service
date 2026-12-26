@@ -157,6 +157,37 @@ func TestGoTestsAreCountedWhileTheyRun(t *testing.T) {
 	}
 }
 
+// The tests may end while the counter is counting: what they wrote after it had
+// read is counted still.
+func TestTestsThatEndDuringACountAreCounted(t *testing.T) {
+	awk, err := exec.LookPath("awk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, shell := range []string{"bash", "sh"} {
+		t.Run(shell, func(t *testing.T) {
+			script, dir, env := goModule(t, `case "$events" in *go-tool.json) exit 0 ;; esac
+cat "$DATA/go-events-1.json" > "$events"
+until [ -e "$READ" ]; do sleep 0.01; done
+cat "$DATA/go-events-2.json" >> "$events"
+`)
+			// The first count lasts on after its read, until the tests have ended.
+			bin := strings.TrimSuffix(strings.TrimPrefix(env[len(env)-1], "PIDS="), "pids")
+			slow := "#!/bin/sh\n\"$AWK\" \"$@\" || exit\n[ -e \"$READ\" ] || { : > \"$READ\"; sleep 0.3; }\n"
+			if err := os.WriteFile(filepath.Join(bin, "awk"), []byte(slow), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(shell, "-c", script)
+			cmd.Dir, cmd.Env = dir, append([]string{"AWK=" + awk, "READ=" + filepath.Join(t.TempDir(), "read")}, env...)
+			out, err := cmd.CombinedOutput()
+			if err != nil || !strings.Contains(string(out), testcount.Prefix+"root 6 run, 3 failed, 1 skipped\n") {
+				t.Errorf("%v: %s", err, out)
+			}
+			ended(t, env)
+		})
+	}
+}
+
 // A step that is cancelled leaves none of the counter's processes: the runner
 // tells its whole group to end, or the script alone.
 func TestTheGoTestCounterEndsWithItsStep(t *testing.T) {
