@@ -283,14 +283,12 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		return platform.Image(pinned), nil
 	}
 	preparerTarget.Logger = log
-	// The step daemon (qits-5338): with QITS_RELEASE_STEP_DAEMON=on a
-	// container of the tools image and every preparer run it first; on the
-	// targets of QITS_RELEASE_STEP_DAEMON_TARGETS a step goes through a
-	// connected daemon, everywhere else it stays an exec of qits-system.
+	// The step daemon (qits-5338): a container of the tools image and every
+	// preparer run it first, and on every target a step goes through a
+	// connected daemon; a container without one stays an exec of qits-system.
 	daemons := &daemonhost.Hub{DB: pool, Preparers: preparerTarget.Preparers, Log: log, Lifetime: ctx}
 	stepTarget := &daemontarget.Target{Inner: preparerTarget, Hub: daemons, DB: pool, Tokens: credentials, Logger: log,
-		On: cfg.StepDaemon, Routes: cfg.StepDaemonTargets, TargetNames: rr.Queue.TargetNames, ToolsImage: cfg.ToolsImage,
-		URL: "wss://release.qits." + cfg.Domain + daemonproto.Path}
+		ToolsImage: cfg.ToolsImage, URL: "wss://release.qits." + cfg.Domain + daemonproto.Path}
 	co.UsePipeline(stepTarget, cfg.PreparerExecs)
 	go stepTarget.RunSweep(ctx, 10*time.Minute)
 	// qits-3545: the release commit is made by a step in the

@@ -16,7 +16,7 @@ import (
 // The real step daemon against the door: a step runs once, exits 3, and
 // its log reads "hi".
 func TestTheStepDaemonRunsAStep(t *testing.T) {
-	e := setup(t, true, "*")
+	e := setup(t)
 	c := e.start("a")
 	d := stepdaemon.New(e.url, e.token("a").Token)
 	d.LeaseID = c.ID

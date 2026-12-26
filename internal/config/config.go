@@ -95,16 +95,6 @@ type Config struct {
 	// worktree where the node can (QITS_RELEASE_CONFINE_GIT, default true;
 	// qits-4252).
 	ConfineGit bool
-	// StepDaemon puts the step daemon (qits-5338) into every new release
-	// container of the tools image and into the standing preparers
-	// (QITS_RELEASE_STEP_DAEMON, off or on, default off). It only starts
-	// the daemon; StepDaemonTargets says where steps go through it.
-	StepDaemon bool
-	// StepDaemonTargets are the targets, by id or name, whose steps go
-	// through a connected step daemon (QITS_RELEASE_STEP_DAEMON_TARGETS,
-	// comma-separated; `*` is every target; default none). Every other
-	// step runs as an exec of qits-system, as before.
-	StepDaemonTargets []string
 	// SealingKey seals the signing key at rest (QITS_RELEASE_SEALING_KEY,
 	// 32 bytes in base64; qits-4180), a secret setting of qits-release.
 	// Without it the service starts and the signing-key doors answer 503
@@ -196,12 +186,6 @@ func Load() (Config, error) {
 	if c.ConfineGit, err = boolean("QITS_RELEASE_CONFINE_GIT", true); err != nil {
 		return Config{}, err
 	}
-	if c.StepDaemon, err = onOff("QITS_RELEASE_STEP_DAEMON", false); err != nil {
-		return Config{}, err
-	}
-	if c.StepDaemonTargets, err = targetList("QITS_RELEASE_STEP_DAEMON_TARGETS"); err != nil {
-		return Config{}, err
-	}
 	c.Domain = get("QITS_DOMAIN", "")
 	c.GoModulePrefix = "qits." + c.Domain
 	// Set but blank is refused too: it is a value that went missing.
@@ -275,47 +259,6 @@ func sealingKey(name string) ([]byte, error) {
 		return nil, fmt.Errorf("%s is not 32 bytes in base64 (make one with `openssl rand -base64 32`)", name)
 	}
 	return key, nil
-}
-
-// onOff reads off or on, in any case.
-func onOff(name string, def bool) (bool, error) {
-	switch v := strings.ToLower(strings.TrimSpace(os.Getenv(name))); v {
-	case "":
-		return def, nil
-	case "on":
-		return true, nil
-	case "off":
-		return false, nil
-	default:
-		return def, fmt.Errorf("%s: %q is neither off nor on", name, v)
-	}
-}
-
-// targetRule is a target's id or name as qits-system gives them.
-var targetRule = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
-
-// targetList reads a comma-separated list of target ids or names, or `*`
-// alone; nil when it is not set.
-func targetList(name string) ([]string, error) {
-	v := strings.TrimSpace(os.Getenv(name))
-	if v == "" {
-		return nil, nil
-	}
-	if v == "*" {
-		return []string{"*"}, nil
-	}
-	var out []string
-	for _, e := range strings.Split(v, ",") {
-		e = strings.TrimSpace(e)
-		if e == "" {
-			continue
-		}
-		if !targetRule.MatchString(e) {
-			return nil, fmt.Errorf("%s: %q is no target id or name (a list such as workstation,983a0438, or *)", name, e)
-		}
-		out = append(out, e)
-	}
-	return out, nil
 }
 
 func boolean(name string, def bool) (bool, error) {
