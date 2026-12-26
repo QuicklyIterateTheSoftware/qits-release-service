@@ -19,6 +19,7 @@ FROM registry.qits.${QITS_DOMAIN}/hub/library/golang:1.27 AS build
 ARG QITS_DOMAIN
 ARG GOPROXY
 ARG GONOSUMDB
+ARG QITS_VERSION=dev
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -40,7 +41,7 @@ RUN --mount=type=secret,id=qits-client-id \
     rm -f /tmp/qits-netrc; \
     exit "$status"
 COPY . .
-RUN GOPROXY=off go build -trimpath -ldflags '-s -w' -o /out/qits-release-service .
+RUN GOPROXY=off go build -trimpath -ldflags "-s -w -X qits.wohlben.eu/qits-release-service/internal/buildinfo.Version=${QITS_VERSION}" -o /out/qits-release-service .
 
 # --- runtime ------------------------------------------------------------------------------------
 FROM registry.qits.${QITS_DOMAIN}/redhat/ubi9/ubi-minimal:9.6

@@ -4,7 +4,12 @@
 archetype: go-service
 
 artifacts:
-  - { type: docker, name: qits/qits-release, sbom: .sbom/sbom.json }
+  - type: docker
+    name: qits/qits-release
+    sbom: .sbom/sbom.json
+    build:
+      args:
+        QITS_VERSION: "${VERSION}"
 
 # THE CONTRACTS.
 # - golden-masters: this service's answers to every operation of docs/openapi.yml (qits-3669), in

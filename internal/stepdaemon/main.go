@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"qits.wohlben.eu/qits-release-service/internal/buildinfo"
 	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 )
 
@@ -144,8 +145,12 @@ func readCredentials(fd string) (string, string, error) {
 // Scrub is env without the daemon's own variables.
 func Scrub(env []string) []string { return dropEnv(env, own) }
 
-// version is the binary's module version, or its revision, "" without either.
+// version is the version stamped in at link time (buildinfo.Version), else the
+// binary's module version, else its revision, "" without any.
 func version() string {
+	if buildinfo.Version != "" {
+		return buildinfo.Version
+	}
 	bi, ok := debug.ReadBuildInfo()
 	if !ok {
 		return ""
