@@ -12,6 +12,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"qits.wohlben.eu/qits-release-service/internal/failures"
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/testcount"
 )
 
 // View is a request's standing checkout: its volume and its worktrees.
@@ -84,7 +85,7 @@ func (s *Service) Steps(ctx context.Context, requestID string) ([]StepView, erro
 	for _, r := range runs {
 		steps = append(steps, StepView{ID: r.ID, WorktreeID: r.WorktreeID, Generation: r.Generation, Position: r.Position,
 			Phase: r.Phase, Step: r.Step, Owner: r.Owner, Sha: r.Sha, State: enum.Of(apigen.ParseReleaseStepState, r.State), Attempt: r.Attempt, LeaseID: r.LeaseID, JobID: r.JobID,
-			MemoryMb: r.MemoryMb, TargetName: targetNamed(names, r.TargetID), ExitCode: r.ExitCode, OomKilled: r.OomKilled, Detail: r.Detail, Failures: failures.Of(r.State == apigen.ReleaseStepStateFailed.String(), r.Failures), CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
+			MemoryMb: r.MemoryMb, TargetName: targetNamed(names, r.TargetID), ExitCode: r.ExitCode, OomKilled: r.OomKilled, Detail: r.Detail, Failures: failures.Of(r.State == apigen.ReleaseStepStateFailed.String(), r.Failures), Tests: testcount.View(r.Tests, r.Attempt), CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
 			FinishedAt: r.FinishedAt})
 	}
 	return steps, nil

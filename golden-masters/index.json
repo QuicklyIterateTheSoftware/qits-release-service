@@ -4654,6 +4654,297 @@
           }
         }
       ]
+    },
+    {
+      "name": "a release request whose running build step counted a part of its tests",
+      "slug": "a-release-request-whose-running-build-step-counted-a-part-of-its-tests",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011",
+        "stepRunId": "104"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getProjectReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/{qualifiedId}",
+          "status": 200,
+          "file": "a-release-request-whose-running-build-step-counted-a-part-of-its-tests/getProjectReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt",
+              "$.request.buildVerdict.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "status": 200,
+          "file": "a-release-request-whose-running-build-step-counted-a-part-of-its-tests/getReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.repoId",
+              "$.checkout.steps[*].leaseId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt",
+              "$.request.buildVerdict.updatedAt",
+              "$.checkout.volume.updatedAt",
+              "$.checkout.worktrees[*].updatedAt",
+              "$.checkout.steps[*].createdAt",
+              "$.checkout.steps[*].startedAt",
+              "$.checkout.steps[*].finishedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getProjectReleaseStep",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/steps/{stepRunId}",
+          "status": 200,
+          "file": "a-release-request-whose-running-build-step-counted-a-part-of-its-tests/getProjectReleaseStep.json",
+          "frozen": {
+            "ids": [
+              "$.step.requestId",
+              "$.step.repoId",
+              "$.step.targetId"
+            ],
+            "instants": [
+              "$.step.queuedAt",
+              "$.step.startedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listProjectReleaseSteps",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/steps",
+          "status": 200,
+          "file": "a-release-request-whose-running-build-step-counted-a-part-of-its-tests/listProjectReleaseSteps.json",
+          "frozen": {
+            "ids": [
+              "$.steps[*].requestId",
+              "$.steps[*].repoId",
+              "$.steps[*].targetId"
+            ],
+            "instants": [
+              "$.steps[*].queuedAt",
+              "$.steps[*].startedAt",
+              "$.steps[*].finishedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestSteps",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/steps",
+          "status": 200,
+          "file": "a-release-request-whose-running-build-step-counted-a-part-of-its-tests/getReleaseRequestSteps.json",
+          "frozen": {
+            "ids": [
+              "$.steps[*].leaseId"
+            ],
+            "instants": [
+              "$.steps[*].createdAt",
+              "$.steps[*].startedAt",
+              "$.steps[*].finishedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listProjectReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests",
+          "status": 200,
+          "file": "a-release-request-whose-running-build-step-counted-a-part-of-its-tests/listProjectReleaseRequests.json",
+          "frozen": {
+            "ids": [
+              "$.requests[*].id",
+              "$.requests[*].repoId"
+            ],
+            "instants": [
+              "$.requests[*].createdAt",
+              "$.requests[*].updatedAt",
+              "$.requests[*].buildVerdict.updatedAt",
+              "$.requests[*].attemptStartedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listRepositoryReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests",
+          "status": 200,
+          "file": "a-release-request-whose-running-build-step-counted-a-part-of-its-tests/listRepositoryReleaseRequests.json",
+          "frozen": {
+            "ids": [
+              "$.requests[*].id",
+              "$.requests[*].repoId"
+            ],
+            "instants": [
+              "$.requests[*].createdAt",
+              "$.requests[*].updatedAt",
+              "$.requests[*].buildVerdict.updatedAt",
+              "$.requests[*].attemptStartedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a release request whose running build step counts the tests of its repository for the first time",
+      "slug": "a-release-request-whose-running-build-step-counts-the-tests-of-its-repository-for-the-first-time",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011",
+        "stepRunId": "104"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getProjectReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/{qualifiedId}",
+          "status": 200,
+          "file": "a-release-request-whose-running-build-step-counts-the-tests-of-its-repository-for-the-first-time/getProjectReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt",
+              "$.request.buildVerdict.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getProjectReleaseStep",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/steps/{stepRunId}",
+          "status": 200,
+          "file": "a-release-request-whose-running-build-step-counts-the-tests-of-its-repository-for-the-first-time/getProjectReleaseStep.json",
+          "frozen": {
+            "ids": [
+              "$.step.requestId",
+              "$.step.repoId",
+              "$.step.targetId"
+            ],
+            "instants": [
+              "$.step.queuedAt",
+              "$.step.startedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a release request whose running build step counted failed tests",
+      "slug": "a-release-request-whose-running-build-step-counted-failed-tests",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011",
+        "stepRunId": "104"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getProjectReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/{qualifiedId}",
+          "status": 200,
+          "file": "a-release-request-whose-running-build-step-counted-failed-tests/getProjectReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt",
+              "$.request.buildVerdict.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getProjectReleaseStep",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/steps/{stepRunId}",
+          "status": 200,
+          "file": "a-release-request-whose-running-build-step-counted-failed-tests/getProjectReleaseStep.json",
+          "frozen": {
+            "ids": [
+              "$.step.requestId",
+              "$.step.repoId",
+              "$.step.targetId"
+            ],
+            "instants": [
+              "$.step.queuedAt",
+              "$.step.startedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listProjectReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests",
+          "status": 200,
+          "file": "a-release-request-whose-running-build-step-counted-failed-tests/listProjectReleaseRequests.json",
+          "frozen": {
+            "ids": [
+              "$.requests[*].id",
+              "$.requests[*].repoId"
+            ],
+            "instants": [
+              "$.requests[*].createdAt",
+              "$.requests[*].updatedAt",
+              "$.requests[*].buildVerdict.updatedAt",
+              "$.requests[*].attemptStartedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
     }
   ],
   "scenarios": [

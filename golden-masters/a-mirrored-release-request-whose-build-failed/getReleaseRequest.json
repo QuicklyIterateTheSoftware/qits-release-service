@@ -200,6 +200,7 @@
       "phase": null,
       "step": null,
       "since": null,
+      "tests": null,
       "wait": "PUSH",
       "waitNode": null,
       "detail": "Rejected: build/npm test failed: The kernel stopped the step: it used more than 2048 MB. A push or a rerun builds it again."
@@ -264,6 +265,7 @@
         "oomKilled": true,
         "detail": "The kernel stopped the step: it used more than 2048 MB.",
         "failures": [],
+        "tests": null,
         "createdAt": "2026-01-01T00:00:00Z",
         "startedAt": "2026-01-01T00:00:00Z",
         "finishedAt": "2026-01-01T00:00:00Z"
@@ -287,6 +289,7 @@
         "oomKilled": false,
         "detail": null,
         "failures": [],
+        "tests": null,
         "createdAt": "2026-01-01T00:00:00Z",
         "startedAt": "2026-01-01T00:00:00Z",
         "finishedAt": "2026-01-01T00:00:00Z"
@@ -310,6 +313,7 @@
         "oomKilled": false,
         "detail": null,
         "failures": [],
+        "tests": null,
         "createdAt": "2026-01-01T00:00:00Z",
         "startedAt": "2026-01-01T00:00:00Z",
         "finishedAt": "2026-01-01T00:00:00Z"
@@ -333,6 +337,7 @@
         "oomKilled": false,
         "detail": null,
         "failures": [],
+        "tests": null,
         "createdAt": "2026-01-01T00:00:00Z",
         "startedAt": "2026-01-01T00:00:00Z",
         "finishedAt": "2026-01-01T00:00:00Z"

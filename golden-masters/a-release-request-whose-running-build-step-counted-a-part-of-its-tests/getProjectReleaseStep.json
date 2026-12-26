@@ -1,0 +1,53 @@
+{
+  "step": {
+    "id": 104,
+    "requestId": "00000000-0000-4000-8000-000000000011",
+    "requestQualifiedId": "csa-rr-1",
+    "requestState": "FOLDED",
+    "projectSlug": "contract",
+    "repoId": "00000000-0000-4000-8000-000000000002",
+    "repository": "contract-suite-app",
+    "worktreeId": 11,
+    "worktreeKind": "FOLD",
+    "worktree": "rel/csa-rr-1/fold",
+    "jobId": null,
+    "place": null,
+    "generation": 2,
+    "position": 2,
+    "phase": "build",
+    "step": "npm test",
+    "owner": "archetype",
+    "sha": "0000000000000000000000000000000000000001",
+    "state": "RUNNING",
+    "attempt": 1,
+    "queue": {
+      "group": "RUNNING",
+      "position": null,
+      "reason": null,
+      "predictedStartAt": null,
+      "predictedFinishAt": null
+    },
+    "targetId": "00000000-0000-4000-8000-000000000001",
+    "targetName": "lab",
+    "memoryMb": 2048,
+    "memoryHeldMb": 2048,
+    "exitCode": null,
+    "oomKilled": null,
+    "failure": null,
+    "detail": null,
+    "failures": [],
+    "tests": {
+      "run": 1812,
+      "failed": 0,
+      "skipped": 3,
+      "expected": 4019,
+      "failedTests": []
+    },
+    "queuedAt": "2026-01-01T00:00:00Z",
+    "startedAt": "2026-01-01T00:00:00Z",
+    "finishedAt": null,
+    "durationSeconds": 35,
+    "expectedSeconds": null,
+    "logPath": "/release/api/repositories/00000000-0000-4000-8000-000000000002/release-requests/00000000-0000-4000-8000-000000000011/steps/104/log"
+  }
+}

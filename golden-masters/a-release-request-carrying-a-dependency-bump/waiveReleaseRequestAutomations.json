@@ -192,6 +192,7 @@
       "phase": null,
       "step": null,
       "since": null,
+      "tests": null,
       "wait": "BUILD",
       "waitNode": null,
       "detail": "Waits for Build: Waiting for the build of baf04cab5e to start."

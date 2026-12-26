@@ -146,6 +146,7 @@
         "phase": "build",
         "step": "npm test",
         "since": "2026-01-01T00:00:00Z",
+        "tests": null,
         "wait": null,
         "waitNode": null,
         "detail": null
@@ -290,6 +291,7 @@
         "phase": "build",
         "step": "npm test",
         "since": null,
+        "tests": null,
         "wait": "MEMORY",
         "waitNode": "lab",
         "detail": "build/npm test: Waiting: target lab has 4000 of 10000 MB free"
@@ -405,6 +407,7 @@
         "phase": null,
         "step": null,
         "since": null,
+        "tests": null,
         "wait": "REQUEST",
         "waitNode": null,
         "detail": "Queued behind csa-rr-3: it folds when that request ends or takes no more branches."
@@ -540,6 +543,7 @@
         "phase": null,
         "step": null,
         "since": null,
+        "tests": null,
         "wait": null,
         "waitNode": null,
         "detail": null

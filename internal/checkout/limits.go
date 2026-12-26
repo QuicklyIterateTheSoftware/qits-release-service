@@ -125,6 +125,7 @@ func (s *Service) overran(ctx context.Context, w *store.ReleaseWorktree, run sto
 	if err := s.keepLog(ctx, run.ID, l.ID, read.Whole, readErr); err != nil {
 		return err
 	}
+	s.keepTests(ctx, run, read)
 	if readErr == nil && read.Kept != "" {
 		if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(read.Kept)}); err != nil {
 			return err

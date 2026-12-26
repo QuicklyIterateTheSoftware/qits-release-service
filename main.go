@@ -351,6 +351,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	go rr.Run(ctx, cfg.FoldInterval)
 	go co.Run(ctx, cfg.StepInterval)
 	go co.RunFlaky(ctx)
+	go co.RunTestCounts(ctx)
 	go au.Run(ctx, cfg.StepInterval)
 
 	validator := auth.NewValidator()

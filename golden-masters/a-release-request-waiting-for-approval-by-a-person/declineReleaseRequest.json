@@ -212,6 +212,7 @@
       "phase": null,
       "step": null,
       "since": null,
+      "tests": null,
       "wait": "PUSH",
       "waitNode": null,
       "detail": "Rejected: Declined by a-person: The migration drops a column still read."

@@ -140,6 +140,7 @@
       "phase": null,
       "step": null,
       "since": null,
+      "tests": null,
       "wait": "SOURCES",
       "waitNode": null,
       "detail": "A source is missing: The sources could not be folded: ticket/qits-13 is not in the githost. A push of it folds again."

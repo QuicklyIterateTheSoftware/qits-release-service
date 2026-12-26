@@ -9,6 +9,7 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/testcount"
 )
 
 // VolumeWindow is s.volumeWindow, for the tests.
@@ -140,3 +141,18 @@ var Downloads = downloads
 
 // ImageBuildOwnerRef is imageBuildOwnerRef, for the tests.
 var ImageBuildOwnerRef = imageBuildOwnerRef
+
+// CounterOfTests reads the running steps' logs for their tests at every call, as
+// RunTestCounts of one process does, for the tests.
+func CounterOfTests(s *Service) func(context.Context) error {
+	reads := map[int64]*testRead{}
+	return func(ctx context.Context) error { return s.testCounts(ctx, reads) }
+}
+
+// ExpectedTests is s.expectedTests and SaveTests s.saveTests, for the tests.
+func ExpectedTests(s *Service, ctx context.Context, run store.ReleaseStepRun) (*int64, error) {
+	return s.expectedTests(ctx, run)
+}
+func SaveTests(s *Service, ctx context.Context, run store.ReleaseStepRun, t testcount.Tally) error {
+	return s.saveTests(ctx, run, t)
+}

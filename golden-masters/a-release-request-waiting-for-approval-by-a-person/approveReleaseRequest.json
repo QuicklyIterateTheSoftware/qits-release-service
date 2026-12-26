@@ -221,6 +221,7 @@
       "phase": null,
       "step": null,
       "since": null,
+      "tests": null,
       "wait": "RELEASE",
       "waitNode": null,
       "detail": "Ready: waits for its release, behind an earlier ready request of its repository if there is one."

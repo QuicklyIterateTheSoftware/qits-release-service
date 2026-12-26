@@ -514,6 +514,7 @@ type ReleaseStepRun struct {
 	VolumeRefusedAt  *time.Time
 	TestRetries      int32
 	DeployedPacts    *string
+	Tests            []byte
 }
 
 type ReleaseTestFailure struct {

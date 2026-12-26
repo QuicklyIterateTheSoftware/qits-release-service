@@ -109,6 +109,7 @@
         "phase": null,
         "step": null,
         "since": null,
+        "tests": null,
         "wait": "FOLD",
         "waitNode": null,
         "detail": "Waits for its fold."
@@ -400,6 +401,7 @@
         "phase": null,
         "step": null,
         "since": null,
+        "tests": null,
         "wait": null,
         "waitNode": null,
         "detail": null

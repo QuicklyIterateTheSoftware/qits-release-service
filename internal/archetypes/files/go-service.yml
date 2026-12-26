@@ -226,6 +226,7 @@ build:
         status=1
       fi
 
+      @count-go-tests@
       for dir in $modules; do
         if [ "$dir" = . ]; then
           tag=root
@@ -239,9 +240,14 @@ build:
         # -timeout: go test's own default is 10m per package, which a database-heavy package
         # (qits-release-service's internal/checkout, about 8m30s) overran on a slow node
         # (qits-4044). 30m leaves headroom and still ends inside this step's 2400s.
+        rm -f "$reports/go-$tag.json" || :
+        count_go_tests "$reports/go-$tag.json" "$tag" 2>/dev/null &
+        counter=$!
         (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" \
           --jsonfile "$reports/go-$tag.json" -- \
           -timeout 30m -skip "$skip" -coverprofile="$reports/$cover" ./...) || status=1
+        kill "$counter" 2>/dev/null || :
+        wait "$counter" 2>/dev/null || :
       done
       # Not a bare exit: the pacts-go check (check-outputs) runs after this script, on green only.
       [ "$status" = 0 ] || exit "$status"

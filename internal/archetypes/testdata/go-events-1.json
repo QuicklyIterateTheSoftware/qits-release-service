@@ -1,0 +1,6 @@
+{"Time":"2026-12-26T01:00:00Z","Action":"start","Package":"example.com/x/a"}
+{"Time":"2026-12-26T01:00:00Z","Action":"run","Package":"example.com/x/a","Test":"TestA"}
+{"Time":"2026-12-26T01:00:00Z","Action":"output","Package":"example.com/x/a","Test":"TestA","Output":"{\"Action\":\"pass\",\"Test\":\"TestNone\"}\n"}
+{"Time":"2026-12-26T01:00:00Z","Action":"fail","Package":"example.com/x/a","Test":"TestA/a \"b\" <1>","Elapsed":0}
+{"Time":"2026-12-26T01:00:00Z","Action":"fail","Package":"example.com/x/a","Test":"TestA","Elapsed":0.01}
+{"Time":"2026-12-26T01:00:00Z","Action":"pass","Package":"example.com/x/a","Test":"TestB","Elapsed":0}

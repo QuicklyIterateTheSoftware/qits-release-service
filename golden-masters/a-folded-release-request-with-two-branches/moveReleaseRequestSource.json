@@ -138,6 +138,7 @@
       "phase": null,
       "step": null,
       "since": null,
+      "tests": null,
       "wait": "TURN",
       "waitNode": null,
       "detail": "Waits for its next step."
@@ -263,6 +264,7 @@
       "phase": null,
       "step": null,
       "since": null,
+      "tests": null,
       "wait": "REQUEST",
       "waitNode": null,
       "detail": "Queued behind csa-rr-1: it folds when that request ends or takes no more branches."

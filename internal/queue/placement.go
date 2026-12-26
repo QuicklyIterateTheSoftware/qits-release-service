@@ -12,6 +12,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/testcount"
 )
 
 // Where each open request runs and what it does there (qits-3961): the
@@ -162,7 +163,7 @@ func Ended() Placement {
 // summary when it has any (live), else from what the request itself waits
 // for (wait).
 func PlacementOf(f Facts, sum Summary, live bool, wait Wait) Placement {
-	p := Placement{Volume: enum.Ptr(apigen.ParseReleaseVolumeState, f.Row.VolumeState), TargetID: nil, Node: nil, ContainerID: nil, ContainerState: nil, MemoryMb: nil, RequestedMb: nil, StepRunID: nil, Phase: nil, Step: nil, Since: nil, Wait: nil, WaitNode: nil, Detail: nil}
+	p := Placement{Volume: enum.Ptr(apigen.ParseReleaseVolumeState, f.Row.VolumeState), TargetID: nil, Node: nil, ContainerID: nil, ContainerState: nil, MemoryMb: nil, RequestedMb: nil, StepRunID: nil, Phase: nil, Step: nil, Since: nil, Tests: nil, Wait: nil, WaitNode: nil, Detail: nil}
 	switch {
 	case f.Row.VolumeTargetID != nil:
 		p.TargetID = f.Row.VolumeTargetID
@@ -189,7 +190,7 @@ func PlacementOf(f Facts, sum Summary, live bool, wait Wait) Placement {
 	if live && sum.Step != nil && sum.Group == Running {
 		s := sum.Step.Step
 		p.StepRunID, p.Phase, p.Step = ptr(s.ID), ptr(s.Phase), ptr(s.Step)
-		p.Since = s.StartedAt
+		p.Since, p.Tests = s.StartedAt, testcount.View(s.Tests, s.Attempt)
 		if p.Since == nil {
 			p.Since = s.GrantedAt
 		}

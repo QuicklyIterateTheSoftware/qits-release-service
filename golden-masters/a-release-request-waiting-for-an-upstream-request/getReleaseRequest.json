@@ -194,6 +194,7 @@
       "phase": null,
       "step": null,
       "since": null,
+      "tests": null,
       "wait": "UPSTREAM",
       "waitNode": null,
       "detail": "Waits for Upstream releases: Waiting for upstream releases: csl-rr-1."

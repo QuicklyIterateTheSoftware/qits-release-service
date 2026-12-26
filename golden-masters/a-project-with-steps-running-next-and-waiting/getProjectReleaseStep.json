@@ -36,6 +36,7 @@
     "failure": null,
     "detail": "Waiting: target lab has 4000 of 10000 MB free",
     "failures": [],
+    "tests": null,
     "queuedAt": "2026-01-01T00:00:00Z",
     "startedAt": null,
     "finishedAt": null,

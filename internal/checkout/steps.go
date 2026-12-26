@@ -26,6 +26,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/testcount"
 	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
@@ -1038,6 +1039,11 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 	if err := s.keepLog(ctx, run.ID, l.ID, whole, errors.Join(logErr, extraErr)); err != nil {
 		return false, err
 	}
+	if needsLog(run, *l.ExitCode) {
+		s.keepTests(ctx, run, read)
+	} else {
+		s.keepTests(ctx, run, extra)
+	}
 	if logErr != nil && read.Kept == "" {
 		// A log that cannot be read is stored as a step log that says
 		// which command and what the answer was, never as none (qits-3969).
@@ -1760,7 +1766,9 @@ func (s *Service) readLog(ctx context.Context, leaseID string) (stepLog, error) 
 			k.unread, whole.unread = true, true
 		}
 		raw := b.String()
-		return stepLog{Tail: logTail(raw), Cut: cut || len(raw) > maxLogTail, Kept: k.text(), Whole: whole.text()}, err
+		all := whole.text()
+		return stepLog{Tail: testcount.Drop(logTail(raw)), Cut: cut || len(raw) > maxLogTail, Kept: testcount.Drop(k.text()),
+			Whole: testcount.Drop(all), Tests: testcount.Of(all)}, err
 	}
 	after := ""
 	for range maxLogPages {

@@ -316,6 +316,24 @@ good once its node's runner restarted (`EXEC_LOG_WITHHELD`, qits-4763): once it 
 is answered though the container lives; while it runs, a 503 says it is withheld, and with none kept
 the answer is 410 `LOG_GONE`. A step that ends while its log is withheld keeps a log that says so.
 
+**The tests of a running step** (qits-5228, `internal/testcount`, `internal/checkout/testcounts.go`).
+`tests` on a step, and on a request's `placement` for its running step, says how many tests ran and
+failed so far, the first 20 failed names, and how many are expected. Null while none is counted.
+
+- **From the log.** Every 10 seconds `RunTestCounts` reads what is new in the log of each running step
+  of the build and of an automation: vitest's line per finished file, and lines starting with
+  `qits-release-tests: `, which the archetypes' `count-go-tests.sh` prints from gotestsum's JSON file.
+  Another runner's tests (Maven, Gradle, `go test` alone) are not counted. The position is kept in
+  memory: a service that starts reads the log from its start once, and the count comes out the same.
+- **The store.** `release_step_run.tests` (`V0067`), written only when the count changed, and once more
+  from the whole log when the step ends; it stays there, for a failed or cancelled step too. A new
+  attempt starts without one. No event tells a new count.
+- **`expected` is a guess:** what the last good run of the same step counted; for a build step
+  without one the tests of the last green report (`release_report_totals`); else null.
+- The `qits-release-tests:` lines are for the service: the running step's log shows them, the kept one
+  does not.
+- It is information only: no verdict, gate or wait reads it.
+
 Changes go out as `ReleaseRequestCheckoutChanged` and `ReleaseRequestStepChanged`, under the same
 prefix. Each change of an automation's row (qits-3378) goes out as
 `ReleaseRequestAutomationChanged`: the request, the automation's id, its kind, its fold, its state,

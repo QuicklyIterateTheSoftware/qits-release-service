@@ -1,0 +1,7 @@
+{"Time":"2026-12-26T01:00:01Z","Action":"pass","Package":"example.com/x/c","Test":"TestC","Elapsed":0}
+{"Time":"2026-12-26T01:00:01Z","Action":"skip","Package":"example.com/x/c","Test":"TestD","Elapsed":0}
+{"Time":"2026-12-26T01:00:01Z","Action":"pass","Package":"example.com/x/c","Elapsed":0.02}
+{"Time":"2026-12-26T01:00:01Z","Action":"fail","Package":"example.com/x/a","Elapsed":0.02}
+{"ImportPath":"example.com/x/b","Action":"build-output","Output":"b.go:1:1: no\n"}
+{"Time":"2026-12-26T01:00:01Z","Action":"fail","Package":"example.com/x/b","Elapsed":0,"FailedBuild":"example.com/x/b"}
+{"Time":"2026-12-26T01:00:01Z","Action":"skip","Package":"example.com/x/none","Elapsed":0}

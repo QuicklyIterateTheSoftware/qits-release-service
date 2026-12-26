@@ -26,6 +26,15 @@ var openapigenLeftOut string
 // leftOutMark is the line of go-service's script the list stands in for.
 const leftOutMark = "@openapigen-left-out@\n"
 
+// countGoTests is the shell function that prints how many tests go test ran so
+// far (qits-5228), for every script that runs gotestsum.
+//
+//go:embed count-go-tests.sh
+var countGoTests string
+
+// countMark is the line of a script the function stands in for.
+const countMark = "@count-go-tests@\n"
+
 // Names lists the archetypes, sorted.
 func Names() []string {
 	entries, err := fs.ReadDir(files, "files")
@@ -54,7 +63,7 @@ func Load(name string) (dsl.Archetype, error) {
 	}
 	a, err := dsl.ParseArchetype(Source(name), name, b)
 	for i, s := range a.Steps[dsl.Build] {
-		a.Steps[dsl.Build][i].Script = strings.ReplaceAll(s.Script, leftOutMark, openapigenLeftOut)
+		a.Steps[dsl.Build][i].Script = strings.NewReplacer(leftOutMark, openapigenLeftOut, countMark, countGoTests).Replace(s.Script)
 	}
 	return a, err
 }

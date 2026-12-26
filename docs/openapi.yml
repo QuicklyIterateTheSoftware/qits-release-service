@@ -396,7 +396,7 @@ components:
       description: "Where an open release request runs and what it does there (qits-3961). Flat: every field a value or null; every field is null once the request ended. The node is the qits-system target that holds its work volume, else the one its running step or container runs on. While a step runs, wait is null and phase, step and since name it; while the request waits, wait is the kind of what it waits for and detail says it, and phase and step name the step that waits, if one does. While a release image builds, step names that build and stepRunId the publish artifacts step that waits for it, whose log read answers the build's log (qits-5234). wait: MEMORY (release memory on waitNode, or on any node when it is null), NODE (a node to hold its volume, place its container or start its command), BUILDER (an image builder), PREPARER (its node's preparer), TURN (its turn in the scheduler's queue), STEP (the step before it), REQUEST (a request it is queued behind), FOLD, SOURCES (a source conflicts or is missing), BUILD (its build has not started), GATE (a gate pending or failed), UPSTREAM (an upstream request in flight), APPROVAL (a person), RELEASE, DEPLOY, PUSH (a push or rerun after a failure), RETRY (a failed release tried again)."
       type: object
       required: [targetId, node, volume, containerId, containerState, memoryMb, requestedMb,
-        stepRunId, phase, step, since, wait, waitNode, detail]
+        stepRunId, phase, step, since, tests, wait, waitNode, detail]
       properties:
         targetId: {type: [string, "null"]}
         node: {type: [string, "null"], description: "The target's name at qits-system; null when not placed or not known."}
@@ -413,6 +413,11 @@ components:
         phase: {type: [string, "null"]}
         step: {type: [string, "null"]}
         since: {type: [string, "null"], format: date-time, description: "When the running step started."}
+        tests:
+          oneOf:
+            - $ref: "#/components/schemas/ReleaseStepTestsDto"
+            - type: "null"
+          description: "The tests the running step stepRunId names ran so far; null when no step runs, and while none is counted."
         wait:
           type: [string, "null"]
           enum: [MEMORY, NODE, BUILDER, PREPARER, TURN, STEP, REQUEST, FOLD, SOURCES, BUILD, GATE, UPSTREAM, APPROVAL, RELEASE, DEPLOY, PUSH, RETRY, null]
@@ -479,7 +484,7 @@ components:
       required: [id, requestId, requestQualifiedId, requestState, projectSlug, repoId,
         repository, worktreeId, worktreeKind, worktree, jobId, place, generation, position, phase,
         step, owner, sha, state, attempt, queue, targetId, targetName, memoryMb, memoryHeldMb,
-        exitCode, oomKilled, failure, detail, failures, queuedAt, startedAt, finishedAt,
+        exitCode, oomKilled, failure, detail, failures, tests, queuedAt, startedAt, finishedAt,
         durationSeconds, expectedSeconds, logPath]
       properties:
         id: {type: integer, format: int64}
@@ -525,6 +530,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ReleaseStepFailureDto"
+        tests:
+          oneOf:
+            - $ref: "#/components/schemas/ReleaseStepTestsDto"
+            - type: "null"
+          description: "The tests the step's current attempt ran so far; the last count once it ended. Null while none is counted."
         queuedAt: {type: string, format: date-time}
         startedAt: {type: [string, "null"], format: date-time}
         finishedAt: {type: [string, "null"], format: date-time}
@@ -621,11 +631,24 @@ components:
     ReleaseStepPlace:
       type: string
       enum: [PREPARER, CONTAINER]
+    ReleaseStepTestsDto:
+      description: "The tests of a step's attempt (qits-5228), counted from its log about every 10 seconds while it runs: vitest file by file, Go's as they end. It is information only and no verdict reads it: the log is what the repository's code printed. No event tells a new count; a reader reads again."
+      type: object
+      required: [run, failed, skipped, expected, failedTests]
+      properties:
+        run: {type: integer, format: int64, description: "The tests that ended, with the failed and the skipped ones and Go's subtests, as the step's test report counts them."}
+        failed: {type: integer, format: int64}
+        skipped: {type: integer, format: int64}
+        expected: {type: [integer, "null"], format: int64, description: "A guess of how many run will be, to show as ~4019: what the last good run of the same step of the repository counted, or for a build step without one the tests of the repository's last green report. run may end below or above it. Null when neither is there."}
+        failedTests:
+          description: "The first failed tests by name, at most 20."
+          type: array
+          items: {type: string}
     ReleaseStepRunDto:
       description: "One step run. memoryMb is the release memory its lease asks for (0 for a checkout or dependency step) and targetName the name of the target qits-system placed the lease on; both are null until the step asks for its lease, or is placed, and the name also when it is not known."
       type: object
       required: [id, worktreeId, generation, position, phase, step, owner, sha, state, attempt,
-        leaseId, jobId, memoryMb, targetName, exitCode, oomKilled, detail, failures, createdAt,
+        leaseId, jobId, memoryMb, targetName, exitCode, oomKilled, detail, failures, tests, createdAt,
         startedAt, finishedAt]
       properties:
         id: {type: integer, format: int64}
@@ -651,6 +674,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ReleaseStepFailureDto"
+        tests:
+          oneOf:
+            - $ref: "#/components/schemas/ReleaseStepTestsDto"
+            - type: "null"
+          description: "The tests the step's current attempt ran so far; the last count once it ended. Null while none is counted."
         createdAt: {type: string, format: date-time}
         startedAt: {type: [string, "null"], format: date-time}
         finishedAt: {type: [string, "null"], format: date-time}

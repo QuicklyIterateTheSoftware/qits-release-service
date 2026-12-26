@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/testcount"
 )
 
 // What a failed step keeps of its log (qits-3944). A tail alone loses what
@@ -201,4 +202,7 @@ type stepLog struct {
 	// Whole is what every step that ended stores of it (qits-4008): whole
 	// up to maxWholeLog (logKeeper with wholeBounds).
 	Whole string
+	// Tests are the tests Whole counts, before the lines that only count them
+	// were left out of it, of Tail and of Kept (qits-5228).
+	Tests testcount.Tally
 }

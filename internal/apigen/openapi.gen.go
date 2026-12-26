@@ -623,7 +623,10 @@ type ReleasePlacementDto struct {
 	Phase       *string `json:"phase"`
 	Step        *string `json:"step"`
 	// When the running step started.
-	Since    *time.Time               `json:"since"`
+	Since *time.Time `json:"since"`
+	// The tests the running step stepRunId names ran so far; null when no step runs, and while
+	// none is counted.
+	Tests    *ReleaseStepTestsDto     `json:"tests"`
 	Wait     *ReleasePlacementDtoWait `json:"wait"`
 	WaitNode *string                  `json:"waitNode"`
 	Detail   *string                  `json:"detail"`
@@ -789,12 +792,15 @@ type ReleaseProjectStepRunDto struct {
 	Detail  *string `json:"detail"`
 	// FAILED: what failed, read from its log (qits-4026); empty otherwise, and when the log names
 	// no failure.
-	Failures        []ReleaseStepFailureDto `json:"failures"`
-	QueuedAt        time.Time               `json:"queuedAt"`
-	StartedAt       *time.Time              `json:"startedAt"`
-	FinishedAt      *time.Time              `json:"finishedAt"`
-	DurationSeconds *int64                  `json:"durationSeconds"`
-	ExpectedSeconds *int64                  `json:"expectedSeconds"`
+	Failures []ReleaseStepFailureDto `json:"failures"`
+	// The tests the step's current attempt ran so far; the last count once it ended. Null while
+	// none is counted.
+	Tests           *ReleaseStepTestsDto `json:"tests"`
+	QueuedAt        time.Time            `json:"queuedAt"`
+	StartedAt       *time.Time           `json:"startedAt"`
+	FinishedAt      *time.Time           `json:"finishedAt"`
+	DurationSeconds *int64               `json:"durationSeconds"`
+	ExpectedSeconds *int64               `json:"expectedSeconds"`
 	// The path of the step's log read (getReleaseRequestStepLog).
 	LogPath string `json:"logPath"`
 }
@@ -1087,6 +1093,24 @@ func (e *ReleaseStepPlace) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
+// ReleaseStepTestsDto: The tests of a step's attempt (qits-5228), counted from its log about
+// every 10 seconds while it runs: vitest file by file, Go's as they end. It is information
+// only and no verdict reads it: the log is what the repository's code printed. No event tells
+// a new count; a reader reads again.
+type ReleaseStepTestsDto struct {
+	// The tests that ended, with the failed and the skipped ones and Go's subtests, as the step's
+	// test report counts them.
+	Run     int64 `json:"run"`
+	Failed  int64 `json:"failed"`
+	Skipped int64 `json:"skipped"`
+	// A guess of how many run will be, to show as ~4019: what the last good run of the same step
+	// of the repository counted, or for a build step without one the tests of the repository's
+	// last green report. run may end below or above it. Null when neither is there.
+	Expected *int64 `json:"expected"`
+	// The first failed tests by name, at most 20.
+	FailedTests []string `json:"failedTests"`
+}
+
 // ReleaseStepRunDto: One step run. memoryMb is the release memory its lease asks for (0 for a
 // checkout or dependency step) and targetName the name of the target qits-system placed the
 // lease on; both are null until the step asks for its lease, or is placed, and the name also
@@ -1112,10 +1136,13 @@ type ReleaseStepRunDto struct {
 	Detail     *string `json:"detail"`
 	// FAILED: what failed, read from its log (qits-4026); empty otherwise, and when the log names
 	// no failure.
-	Failures   []ReleaseStepFailureDto `json:"failures"`
-	CreatedAt  time.Time               `json:"createdAt"`
-	StartedAt  *time.Time              `json:"startedAt"`
-	FinishedAt *time.Time              `json:"finishedAt"`
+	Failures []ReleaseStepFailureDto `json:"failures"`
+	// The tests the step's current attempt ran so far; the last count once it ended. Null while
+	// none is counted.
+	Tests      *ReleaseStepTestsDto `json:"tests"`
+	CreatedAt  time.Time            `json:"createdAt"`
+	StartedAt  *time.Time           `json:"startedAt"`
+	FinishedAt *time.Time           `json:"finishedAt"`
 }
 
 // ReleaseCheckoutPipelinesDto is the document's schema.

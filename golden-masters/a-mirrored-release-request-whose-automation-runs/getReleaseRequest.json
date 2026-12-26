@@ -233,6 +233,7 @@
       "phase": "automation",
       "step": "run screenshot-baselines",
       "since": "2026-01-01T00:00:00Z",
+      "tests": null,
       "wait": null,
       "waitNode": null,
       "detail": null
@@ -310,6 +311,7 @@
         "oomKilled": null,
         "detail": null,
         "failures": [],
+        "tests": null,
         "createdAt": "2026-01-01T00:00:00Z",
         "startedAt": null,
         "finishedAt": null
@@ -333,6 +335,7 @@
         "oomKilled": null,
         "detail": null,
         "failures": [],
+        "tests": null,
         "createdAt": "2026-01-01T00:00:00Z",
         "startedAt": "2026-01-01T00:00:00Z",
         "finishedAt": null
@@ -356,6 +359,7 @@
         "oomKilled": false,
         "detail": null,
         "failures": [],
+        "tests": null,
         "createdAt": "2026-01-01T00:00:00Z",
         "startedAt": "2026-01-01T00:00:00Z",
         "finishedAt": "2026-01-01T00:00:00Z"
@@ -379,6 +383,7 @@
         "oomKilled": null,
         "detail": null,
         "failures": [],
+        "tests": null,
         "createdAt": "2026-01-01T00:00:00Z",
         "startedAt": null,
         "finishedAt": null
@@ -402,6 +407,7 @@
         "oomKilled": false,
         "detail": null,
         "failures": [],
+        "tests": null,
         "createdAt": "2026-01-01T00:00:00Z",
         "startedAt": "2026-01-01T00:00:00Z",
         "finishedAt": "2026-01-01T00:00:00Z"
@@ -425,6 +431,7 @@
         "oomKilled": false,
         "detail": null,
         "failures": [],
+        "tests": null,
         "createdAt": "2026-01-01T00:00:00Z",
         "startedAt": "2026-01-01T00:00:00Z",
         "finishedAt": "2026-01-01T00:00:00Z"
@@ -448,6 +455,7 @@
         "oomKilled": false,
         "detail": null,
         "failures": [],
+        "tests": null,
         "createdAt": "2026-01-01T00:00:00Z",
         "startedAt": "2026-01-01T00:00:00Z",
         "finishedAt": "2026-01-01T00:00:00Z"

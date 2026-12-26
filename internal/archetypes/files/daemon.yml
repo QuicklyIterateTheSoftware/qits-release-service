@@ -101,6 +101,7 @@ build:
         export QITS_PACT_VERIFICATION_DIR="$reports/pact-verification"
         modules=$(find . \( -name .git -o -name node_modules -o -name target -o -name vendor \
           -o -name testdata \) -prune -o -type f -name go.mod -print | sed 's#/go\.mod$##' | sort)
+        @count-go-tests@
         for dir in $modules; do
           if [ "$dir" = . ]; then
             tag=root
@@ -113,9 +114,14 @@ build:
           (cd "$dir" && go vet ./...) || status=1
           # -timeout: go test's own default is 10m per package (qits-4044); 30m ends inside this
           # step's 2400s.
+          rm -f "$reports/go-$tag.json" || :
+          count_go_tests "$reports/go-$tag.json" "$tag" 2>/dev/null &
+          counter=$!
           (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" \
             --jsonfile "$reports/go-$tag.json" -- \
             -timeout 30m -coverprofile="$reports/$cover" ./...) || status=1
+          kill "$counter" 2>/dev/null || :
+          wait "$counter" 2>/dev/null || :
         done
       fi
       exit "$status"

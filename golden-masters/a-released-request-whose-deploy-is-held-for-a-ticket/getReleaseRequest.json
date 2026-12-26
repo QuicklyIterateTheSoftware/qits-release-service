@@ -262,6 +262,7 @@
       "phase": null,
       "step": null,
       "since": null,
+      "tests": null,
       "wait": "DEPLOY",
       "waitNode": null,
       "detail": "Released: waits for its deploy and for main to take its tag."

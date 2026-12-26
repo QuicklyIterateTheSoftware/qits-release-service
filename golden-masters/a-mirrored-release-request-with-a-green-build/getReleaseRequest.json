@@ -241,6 +241,7 @@
       "phase": null,
       "step": null,
       "since": null,
+      "tests": null,
       "wait": "RELEASE",
       "waitNode": null,
       "detail": "Ready: waits for its release, behind an earlier ready request of its repository if there is one."
@@ -305,6 +306,7 @@
         "oomKilled": false,
         "detail": null,
         "failures": [],
+        "tests": null,
         "createdAt": "2026-01-01T00:00:00Z",
         "startedAt": "2026-01-01T00:00:00Z",
         "finishedAt": "2026-01-01T00:00:00Z"
@@ -328,6 +330,7 @@
         "oomKilled": false,
         "detail": null,
         "failures": [],
+        "tests": null,
         "createdAt": "2026-01-01T00:00:00Z",
         "startedAt": "2026-01-01T00:00:00Z",
         "finishedAt": "2026-01-01T00:00:00Z"
@@ -351,6 +354,7 @@
         "oomKilled": false,
         "detail": null,
         "failures": [],
+        "tests": null,
         "createdAt": "2026-01-01T00:00:00Z",
         "startedAt": "2026-01-01T00:00:00Z",
         "finishedAt": "2026-01-01T00:00:00Z"
@@ -374,6 +378,7 @@
         "oomKilled": false,
         "detail": null,
         "failures": [],
+        "tests": null,
         "createdAt": "2026-01-01T00:00:00Z",
         "startedAt": "2026-01-01T00:00:00Z",
         "finishedAt": "2026-01-01T00:00:00Z"
@@ -397,6 +402,7 @@
         "oomKilled": false,
         "detail": null,
         "failures": [],
+        "tests": null,
         "createdAt": "2026-01-01T00:00:00Z",
         "startedAt": "2026-01-01T00:00:00Z",
         "finishedAt": "2026-01-01T00:00:00Z"

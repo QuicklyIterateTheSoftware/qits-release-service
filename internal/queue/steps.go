@@ -18,6 +18,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/failures"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/testcount"
 )
 
 // StepView is one step run as the project-wide reads answer it. JobID is the
@@ -292,7 +293,7 @@ func viewOf(r Row, p Place, d Durations, names map[string]string, now time.Time)
 		JobID: s.JobID, Place: enum.Ptr(apigen.ParseReleaseStepPlace, r.JobPlace),
 		Generation: s.Generation, Position: s.Position, Phase: s.Phase, Step: s.Step, Owner: s.Owner, Sha: s.Sha, State: enum.Of(apigen.ParseReleaseStepState, s.State),
 		Attempt: s.Attempt, Queue: p, TargetID: s.TargetID, MemoryMb: s.MemoryMb, ExitCode: s.ExitCode, OomKilled: s.OomKilled,
-		Failure: s.Failure, Detail: s.Detail, Failures: failures.Of(s.State == "FAILED", s.Failures), QueuedAt: s.CreatedAt, StartedAt: s.StartedAt, FinishedAt: s.FinishedAt,
+		Failure: s.Failure, Detail: s.Detail, Failures: failures.Of(s.State == "FAILED", s.Failures), Tests: testcount.View(s.Tests, s.Attempt), QueuedAt: s.CreatedAt, StartedAt: s.StartedAt, FinishedAt: s.FinishedAt,
 		LogPath:    fmt.Sprintf("/release/api/repositories/%s/release-requests/%s/steps/%d/log", r.RepoID, s.RequestID, s.ID),
 		TargetName: nil, MemoryHeldMb: 0, DurationSeconds: nil, ExpectedSeconds: nil}
 	if s.TargetID != nil {

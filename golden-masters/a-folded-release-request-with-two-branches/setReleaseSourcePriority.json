@@ -140,6 +140,7 @@
       "phase": null,
       "step": null,
       "since": null,
+      "tests": null,
       "wait": "TURN",
       "waitNode": null,
       "detail": "Waits for its next step."

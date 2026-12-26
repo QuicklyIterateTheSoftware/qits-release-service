@@ -84,7 +84,10 @@ func (s *Service) Cancel(ctx context.Context, requestID string, stepRunID int64,
 		if err != nil && !errors.Is(err, system.ErrNoLog) {
 			s.log().Warn("a cancelled step's log could not be read whole", "step run", run.ID, "error", err)
 		}
-		keep = func() error { return s.keepLog(ctx, run.ID, *ref, read.Whole, err) }
+		keep = func() error {
+			s.keepTests(ctx, run, read)
+			return s.keepLog(ctx, run.ID, *ref, read.Whole, err)
+		}
 		if err := s.System.EndStep(ctx, *ref, "cancelled by "+by); err != nil {
 			// The command may still run: the step is not marked, so the
 			// pass keeps following it.
