@@ -82,6 +82,29 @@ var Names = []string{
 	NameSigningKeyCreated, NameSigningKeyExported,
 }
 
+// keeps is how long qits-events keeps each event. The publisher decides; the
+// events consumers rebuild their state from are for good; at least 8 days,
+// as waits read 7 days back (qits-5391). A name missing here is not published.
+var keeps = map[string]eventstream.Keep{
+	NameStateChanged:    eventstream.KeepForever,
+	NameSoftwareRelease: eventstream.KeepForever,
+
+	NameCheckoutChanged:   eventstream.KeepDays(10),
+	NameStepChanged:       eventstream.KeepDays(10),
+	NameAutomationChanged: eventstream.KeepDays(10),
+
+	NameChanged:                    eventstream.KeepDays(30),
+	NameSourceMoved:                eventstream.KeepDays(30),
+	NameApprovalRequirementChanged: eventstream.KeepDays(30),
+	NameRelease:                    eventstream.KeepDays(30),
+	NameThreadCommented:            eventstream.KeepDays(30),
+	NameThreadResolved:             eventstream.KeepDays(30),
+	NameBranchDeliveryChanged:      eventstream.KeepDays(30),
+	NameStalled:                    eventstream.KeepDays(30),
+	NameSigningKeyCreated:          eventstream.KeepDays(30),
+	NameSigningKeyExported:         eventstream.KeepDays(30),
+}
+
 // SigningKeyCreated is a signing key stored: generated or imported
 // (qits-4180). createdBy is the caller's principal name.
 type SigningKeyCreated struct {
@@ -162,13 +185,20 @@ type Publisher struct {
 	Lifetime context.Context
 }
 
-// Publish sends one event. A failure is logged and returned: the work it
+// Publish sends one event, kept as long as keeps says for its name; a name
+// keeps lacks is an error. A failure is logged and returned: the work it
 // reports has already been stored.
 func (p *Publisher) Publish(ctx context.Context, name string, at time.Time, payload any) error {
 	if p == nil || p.Bus == nil {
 		return nil
 	}
-	if _, err := p.Bus.Publish(ctx, eventstream.Event{Name: name, OccurredAt: at, Payload: payload}); err != nil {
+	keep, ok := keeps[name]
+	if !ok {
+		err := fmt.Errorf("event %s declares no keep", name)
+		p.log().Error("an event was not published", "event", name, "error", err)
+		return err
+	}
+	if _, err := p.Bus.Publish(ctx, eventstream.Event{Name: name, OccurredAt: at, Payload: payload, Keep: keep}); err != nil {
 		shutdown.Log(p.log(), p.Lifetime, ctx, err, "an event was neither delivered nor stored", "event", name, "error", err)
 		return err
 	}

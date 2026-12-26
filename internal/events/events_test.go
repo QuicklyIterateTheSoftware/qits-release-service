@@ -142,6 +142,33 @@ func TestEveryNameIsPublished(t *testing.T) {
 	}
 }
 
+// Every name declares how long it is kept, and nothing else does; a name
+// that declares nothing is not published (qits-5391). That Names holds every
+// Name constant is TestEveryNameIsPublished's.
+func TestEveryNameDeclaresAKeep(t *testing.T) {
+	if len(keeps) != len(Names) {
+		t.Errorf("%d names keep, %d are published", len(keeps), len(Names))
+	}
+	b := &bus{}
+	p := &Publisher{Bus: b, Log: slog.New(slog.DiscardHandler)}
+	for _, name := range Names {
+		if !keeps[name].Declared() {
+			t.Errorf("%s declares no keep", name)
+		}
+		if err := p.Publish(context.Background(), name, time.Now(), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, e := range b.got {
+		if e.Keep != keeps[e.Name] {
+			t.Errorf("%s published with keep %s", e.Name, e.Keep)
+		}
+	}
+	if err := p.Publish(context.Background(), "Unheard", time.Now(), nil); err == nil || len(b.got) != len(Names) {
+		t.Errorf("an unknown name was published: %v", err)
+	}
+}
+
 // payloads is one payload of every event, by name.
 var payloads = map[string]any{
 	NameChanged: Changed{}, NameStateChanged: StateChanged{}, NameSourceMoved: SourceMoved{},

@@ -151,6 +151,11 @@ and fields, with the new ids. The review threads add `ReleaseRequestThreadCommen
 `ReleaseRequestThreadResolved`, which are new (see "Review threads"). The signing key adds
 `SigningKeyCreated` and `SigningKeyExported`, new too (see "The signing key").
 
+Each event declares how long qits-events keeps it (qits-5391, the table in `internal/events`):
+`ReleaseRequestStateChanged` and `SoftwareRelease` for good; `ReleaseRequestStepChanged`,
+`ReleaseRequestCheckoutChanged` and `ReleaseRequestAutomationChanged` 10 days; every other one
+30 days.
+
 `ReleaseRequestStalled` is new too (qits-4035): it goes out once when a request has stood in one
 state on one fold past that state's threshold, so the delivery desk can be told. PENDING and FOLDED
 stall after `QITS_RELEASE_STALL_PENDING` (default `2h`), READY after `QITS_RELEASE_STALL_READY`
