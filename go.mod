@@ -22,7 +22,7 @@ require (
 	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261226.101742
 	qits.wohlben.eu/qits-system-golden-masters v0.20261225.132024
 	qits.wohlben.eu/qits-system-golib v0.20261226.141100
-	qits.wohlben.eu/qits-workspaces-golden-masters v0.20261226.151205
+	qits.wohlben.eu/qits-workspaces-golden-masters v0.20261226.155435
 	software.sslmate.com/src/go-pkcs12 v0.8.0
 )
 
