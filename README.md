@@ -988,6 +988,12 @@ is missing leaves the container held open, and the old exec path still serves it
   over through an inherited pipe (`QITS_RELEASE_DAEMON_TOKEN_FD`), and turns itself non-dumpable:
   the token is in no `/proc/*/environ`, and no step (same uid) reads the daemon's memory. None of
   these variables reaches a step.
+- **Version.** The Hello's `version` is the release the binary was built for: `docker/Dockerfile`
+  links it into `internal/buildinfo` from the `QITS_VERSION` build argument, which
+  `.config/qits/release.yml` sets to the release's version. A binary built otherwise says its
+  module version or its revision, and `dev` from the Dockerfile without the argument. The daemon
+  in a release container is the binary of the release-tools image, so it says the qits-release
+  version that image pins, which may be older than the running service.
 - **Connection.** `Authorization: Bearer`, a 5 s handshake, frames up to 16 MiB, the system trust
   pool and the proxy of the environment. It reconnects for as long as it runs, also on 401/403,
   after 500 ms·2^min(n,6), at most 30 s, from 500 ms again after a connection that held. Every
