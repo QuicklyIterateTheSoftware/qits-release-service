@@ -47,9 +47,9 @@ order by updated_at desc, id;
 -- it, or, in a row without one, the token's subject starts with @subject_start
 -- (none when that is empty). By name: the subject is that of a long-running
 -- agent of the name, of any project (qits-5427): one of @subjects, or of a
--- project that has a request here.
+-- project that has a request here. An empty @project is all of them (qits-5418).
 select * from release_request r
-where (r.project_id = @project::text or r.project_slug = @project::text)
+where (@project::text = '' or r.project_id = @project::text or r.project_slug = @project::text)
   and exists (
     select 1 from release_request_participant p
     where p.request_id = r.id

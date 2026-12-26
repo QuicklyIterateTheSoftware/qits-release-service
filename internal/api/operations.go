@@ -29,6 +29,11 @@ func (a API) GetProjectReleaseStep(ctx context.Context, call apigen.GetProjectRe
 	return calls.Refusals[apigen.GetProjectReleaseStepAnswer]{404: apigen.GetProjectReleaseStep404, 409: apigen.GetProjectReleaseStep409, 503: apigen.GetProjectReleaseStep503}.In(ctx, a.Log)(a.getProjectReleaseStep(ctx, call))
 }
 
+// ListReleaseRequests answers GET /release/api/release-requests.
+func (a API) ListReleaseRequests(ctx context.Context, call apigen.ListReleaseRequestsCall) (apigen.ListReleaseRequestsAnswer, error) {
+	return calls.Refusals[apigen.ListReleaseRequestsAnswer]{400: apigen.ListReleaseRequests400}.In(ctx, a.Log)(a.listReleaseRequests(ctx, call))
+}
+
 // ListProjectReleaseRequests answers GET /release/api/projects/{projectId}/release-requests.
 func (a API) ListProjectReleaseRequests(ctx context.Context, call apigen.ListProjectReleaseRequestsCall) (apigen.ListProjectReleaseRequestsAnswer, error) {
 	return calls.Refusals[apigen.ListProjectReleaseRequestsAnswer]{400: apigen.ListProjectReleaseRequests400, 404: apigen.ListProjectReleaseRequests404, 409: apigen.ListProjectReleaseRequests409, 503: apigen.ListProjectReleaseRequests503}.In(ctx, a.Log)(a.listProjectReleaseRequests(ctx, call))

@@ -45,6 +45,9 @@ const (
 	// The requests an agent takes part in (qits-5254): the two of
 	// stateProjectFinal, beside a third that it has no part in.
 	stateAgents = "a project with release requests an agent takes part in"
+	// The same, beside a request of a second project that it takes part in
+	// (qits-5418).
+	stateAgentAcross = "release requests of two projects an agent takes part in"
 	// The released request qits-deployments' held deploy issue pass reads
 	// by its qualified id (qits-3875).
 	stateHeld = "a released request whose deploy is held for a ticket"
@@ -161,6 +164,15 @@ func (s *states) handlers() map[string]func() params {
 			s.exec(`insert into release_request_participant (request_id, principal, agent_id) values ($1, $3, $4), ($2, $3, $4)`,
 				requestID, openRequestID, "tok-workspace-agent-"+agentID[:18]+"-sHaoh_5sgQq4iNj6TLG3lg", agentID)
 			return params{"projectId": projectID, "agentId": agentID}
+		},
+		stateAgentAcross: func() params {
+			s.finalized()
+			other := repoRow{id: "00000000-0000-4000-8000-000000000022", name: "second-service", slug: "sec"}
+			s.insertRequestOf(other, request{id: otherRequestID, qualifiedID: "sec-rr-1", number: 1, state: requests.Withdrawn, created: at, updated: at})
+			s.exec(`update release_request set project_id = $2, project_slug = 'second' where id = $1`, otherRequestID, "00000000-0000-4000-8000-000000000021")
+			s.exec(`insert into release_request_participant (request_id, principal, agent_id) values ($1, $3, $4), ($2, $3, $4)`,
+				openRequestID, otherRequestID, "tok-workspace-agent-"+agentID[:18]+"-sHaoh_5sgQq4iNj6TLG3lg", agentID)
+			return params{"agentId": agentID}
 		},
 		stateHeld: func() params {
 			s.held()

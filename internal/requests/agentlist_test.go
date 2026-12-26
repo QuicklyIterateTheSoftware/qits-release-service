@@ -1,6 +1,8 @@
 package requests_test
 
 import (
+	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -100,6 +102,70 @@ func TestProjectListOfAnAgent(t *testing.T) {
 	for _, nobody := range []string{"01a2aa21-0000-7a48-bf37-e1b4e16ad0f8", "01a2aa21", "dev", "%"} {
 		if got := list(requests.ProjectList{State: "all", Agent: nobody}); len(got) != 0 {
 			t.Fatalf("%s: %v", nobody, ids(got))
+		}
+	}
+}
+
+// An agent's list of all projects is its lists of the single projects together
+// (qits-5418), each request with its project, and is never cut without a word:
+// every open one, and the newest ended ones up to the project list's limit.
+func TestListOfAnAgentInAllProjects(t *testing.T) {
+	env, s, gh := setup(t)
+	const (
+		agent = "01a2aa21-3f3d-7a48-bf37-e1b4e16ad0f8"
+		token = "tok-workspace-agent-01a2aa21-3f3d-7a48-x"
+	)
+	here := open(t, s, branch(gh, "ticket/qits-1")).Request.ID
+	env.Githost.AddRepository(testkit.Repo{ID: "n1", ProjectID: "p2", ProjectSlug: "names", Name: "names-service", ShortSlug: "svc"})
+	env.Githost.Push("n1", "ticket/names-1")
+	asked, err := s.Open(ctx, "n1", "ticket/names-1", "", system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	there := asked.Request.ID
+	takesPart(t, env, there, token)
+	list := func(agent, state string, limit int) []requests.View {
+		t.Helper()
+		views, err := s.ListAgent(ctx, agent, state, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return views
+	}
+	if got := list(agent, "", 0); !slices.Equal(ids(got), []string{there}) {
+		t.Fatalf("the request it has no part in is there: %v", ids(got))
+	}
+	takesPart(t, env, here, token)
+	takesPart(t, env, here, "tok-project-agent-names-builder")
+	endedRequests(t, env, repo, "qits-ci-service", "mine-", 1000, requests.ProjectEndedLimit+5)
+	takesPart(t, env, "mine-", token)
+
+	slugs := map[string]string{}
+	for _, v := range list(agent, "", 0) {
+		if v.ProjectSlug != nil {
+			slugs[v.ID] = *v.ProjectSlug
+		}
+	}
+	if len(slugs) != 2+requests.RecentFinalizedLimit || slugs[here] != "qits" || slugs[there] != "names" {
+		t.Fatalf("no state: %v", slugs)
+	}
+	all := list(agent, "all", 0)
+	if open, ended := checkAnswer(t, all); open != 2 || ended != requests.ProjectEndedLimit {
+		t.Fatalf("without a limit: %d open, %d ended", open, ended)
+	}
+	if got := list(agent, "all", 1000); len(got) != 2+requests.ProjectEndedLimit+5 || !slices.Equal(ids(got[:len(all)]), ids(all)) {
+		t.Fatalf("a limit reads further: %d", len(got))
+	}
+	if got := list(agent, "all", 3); !slices.Equal(ids(got), ids(all[:3])) {
+		t.Fatalf("limit: %v", ids(got))
+	}
+	if got := list("builder", "all", 0); !slices.Equal(ids(got), []string{here}) {
+		t.Fatalf("a long-running agent of another project: %v", ids(got))
+	}
+	for agent, state := range map[string]string{"": "all", "builder": "nonsense"} {
+		var p *requests.Problem
+		if _, err := s.ListAgent(ctx, agent, state, 0); !errors.As(err, &p) || p.Status != http.StatusBadRequest {
+			t.Fatalf("agent %q, state %q: %v", agent, state, err)
 		}
 	}
 }

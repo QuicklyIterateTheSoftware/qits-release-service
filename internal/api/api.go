@@ -138,6 +138,9 @@ var Routes = []Route{
 	// ProjectReleaseRequestsController: a project's release requests, across its
 	// repositories.
 	op(apigen.OpListProjectReleaseRequests, callers...),
+	// Those of all projects that an agent takes part in (new with qits-5418):
+	// the project list's roles.
+	op(apigen.OpListReleaseRequests, callers...),
 	op(apigen.OpGetProjectReleaseRequest, callers...),
 	// Each repository's last release request (new with qits-4011): what a
 	// repository's card shows, without the project's whole history.

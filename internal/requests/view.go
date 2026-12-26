@@ -287,6 +287,37 @@ func (s *Service) ListProject(ctx context.Context, project string, l ProjectList
 	return views, nil
 }
 
+// ListAgent reads the requests of all projects that the agent takes part in
+// (qits-5418): the rows and the order of ListProject with the agent. Without a
+// limit it answers at most the ProjectEndedLimit newest ended ones.
+func (s *Service) ListAgent(ctx context.Context, agent, state string, limit int) ([]View, error) {
+	if agent == "" {
+		return nil, refuse(http.StatusBadRequest, "the release requests of all projects need an agent: agent=<its id, or the name of a long-running one>.")
+	}
+	keep, recentFinalized, err := stateFilter(state)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.queries().ListAgentRequests(ctx, store.ListAgentRequestsParams{
+		Project: "", SubjectStart: agentSubjectStart(agent), Agent: agent, Subjects: s.standingSubjects(ctx, agent)})
+	if err != nil {
+		return nil, err
+	}
+	wanted := ProjectEndedLimit
+	if limit > 0 {
+		wanted = limit
+	}
+	views, err := s.render(ctx, s.queries(), keepEnded(filterListing(rows, keep, recentFinalized), wanted, limit > 0), false)
+	if err != nil {
+		return nil, err
+	}
+	queueOrder(views)
+	if limit > 0 && len(views) > limit {
+		views = views[:limit]
+	}
+	return views, nil
+}
+
 // LastReleases reads each repository's last release request in a project
 // (its id or slug; qits-4011): its newest open request, else its newest
 // RELEASED or FINALIZED one with a version. A repository with neither is
