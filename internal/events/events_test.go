@@ -212,15 +212,23 @@ func TestEveryEventHasTheReadableIDs(t *testing.T) {
 }
 
 // The technical ids no consumer reads stay out of the events, and the readable
-// id of the same thing is sent always (qits-4928). previousQualifiedId is there
-// only when a branch moved.
+// id of the same thing is sent always (qits-4928), but for two kinds:
+// previousQualifiedId is there only when a branch moved, and the name of a
+// repository without one is left out of the events whose consumers store it.
 func TestTheDroppedIDsStayOut(t *testing.T) {
 	for name, dropped := range map[string]map[string]string{
+		NameStateChanged:               {"releaseRequestId": "releaseRequestQualifiedId", "repoId": "repoName"},
 		NameStalled:                    {"releaseRequestId": "releaseRequestQualifiedId"},
-		NameThreadCommented:            {"repoId": "repoName"},
+		NameRelease:                    {"releaseRequestId": "releaseRequestQualifiedId", "repository": "repositoryName"},
+		NameSoftwareRelease:            {"repository": "repoName"},
+		NameThreadCommented:            {"repoId": "repoName", "requestId": "releaseRequestQualifiedId"},
 		NameApprovalRequirementChanged: {"releaseRequestId": "releaseRequestQualifiedId"},
-		NameBranchDeliveryChanged:      {"requestId": "qualifiedId", "previousRequestId": "previousQualifiedId"},
+		NameBranchDeliveryChanged:      {"requestId": "qualifiedId", "previousRequestId": "previousQualifiedId", "repoId": "repository"},
 	} {
+		absent := []string{"previousQualifiedId"}
+		if name == NameStateChanged || name == NameRelease || name == NameSoftwareRelease {
+			absent = append(absent, "repoName", "repositoryName")
+		}
 		tags := map[string]string{}
 		for _, f := range reflect.VisibleFields(reflect.TypeOf(payloads[name])) {
 			tag, options, _ := strings.Cut(f.Tag.Get("json"), ",")
@@ -230,8 +238,25 @@ func TestTheDroppedIDsStayOut(t *testing.T) {
 			if _, ok := tags[technical]; ok {
 				t.Errorf("%s has %s again", name, technical)
 			}
-			if options, ok := tags[readable]; !ok || options != "" && readable != "previousQualifiedId" {
-				t.Errorf("%s does not always have %s", name, readable)
+			if options, ok := tags[readable]; !ok || (options != "") != slices.Contains(absent, readable) {
+				t.Errorf("%s has %s with the options %q", name, readable, options)
+			}
+		}
+	}
+	// What stays, though it is a technical id.
+	for name, kept := range map[string][]string{
+		NameStateChanged: {"projectId"}, NameRelease: {"projectId"}, NameSoftwareRelease: {"projectId", "repoId"},
+		NameThreadCommented: {"projectId"}, NameBranchDeliveryChanged: {"projectId"}, NameStalled: {"projectId", "repoId"},
+		NameApprovalRequirementChanged: {"projectId", "repoId"},
+		NameChanged:                    {"projectId", "repoId", "releaseRequestId"},
+		NameStepChanged:                {"projectId", "repoId", "releaseRequestId", "targetId"},
+	} {
+		for _, id := range kept {
+			if !slices.ContainsFunc(reflect.VisibleFields(reflect.TypeOf(payloads[name])), func(f reflect.StructField) bool {
+				tag, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+				return tag == id
+			}) {
+				t.Errorf("%s has %s no more", name, id)
 			}
 		}
 	}

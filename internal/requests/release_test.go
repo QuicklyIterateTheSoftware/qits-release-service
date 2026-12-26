@@ -98,8 +98,8 @@ func TestRealReleaseTagsMergesAndFinalizes(t *testing.T) {
 		t.Fatalf("SCMRelease %d times", len(rel))
 	}
 	e := rel[0].Payload.(events.Release)
-	if e.ProjectID != "qits" || e.Repository != repo || text(e.RepositoryName) != "qits-ci-service" || e.Branch != "rel/ci-rr-1/fold" ||
-		e.Version != version || e.CommitSha != sha || e.ReleaseRequestID != v.ID || e.ReleaseRequestQualifiedID != "ci-rr-1" ||
+	if e.ProjectID != "qits" || text(e.RepositoryName) != "qits-ci-service" || e.Branch != "rel/ci-rr-1/fold" ||
+		e.Version != version || e.CommitSha != sha || e.ReleaseRequestQualifiedID != "ci-rr-1" ||
 		e.Priority != "MEDIUM" || e.DeployHold != nil || e.OccurredAt == "" {
 		t.Fatalf("%+v", e)
 	}
@@ -173,7 +173,7 @@ func TestReleasePublishAndDeployGates(t *testing.T) {
 		t.Fatalf("SoftwareRelease %d times", len(sw))
 	}
 	e := sw[0].Payload.(events.SoftwareRelease)
-	if e.Repository != repo || e.RepoID != repo || e.ProjectID != "qits" || text(e.RepoName) != "qits-ci-service" || e.Version != got.Release.Version ||
+	if e.RepoID != repo || e.ProjectID != "qits" || text(e.RepoName) != "qits-ci-service" || e.Version != got.Release.Version ||
 		e.PackageType != "maven" || e.PackageName != "eu.wohlben.qits:a" || e.Section != "artifacts" || e.Priority != "MEDIUM" ||
 		e.ReleaseRequestQualifiedID != "ci-rr-1" || e.DeployHold != nil || e.RunID != "" {
 		t.Fatalf("%+v", e)

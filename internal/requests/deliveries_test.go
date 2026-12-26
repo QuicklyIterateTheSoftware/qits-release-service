@@ -3,12 +3,39 @@ package requests_test
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 )
+
+// A request that knows no name of its repository: the delivery names it by its
+// id, and the state event leaves the name out, since qits-maintenance would
+// store the id as one (qits-4928).
+func TestTheEventsOfARequestWithoutARepositoryName(t *testing.T) {
+	env, s, gh := setup(t)
+	v := open(t, s, branch(gh, "ticket/qits-1")).Request
+	if _, err := env.Deps.DB.Exec(ctx, "update release_request set repo_name = null where id = $1", v.ID); err != nil {
+		t.Fatal(err)
+	}
+	env.Bus.Reset()
+	if _, err := s.Withdraw(ctx, repo, v.ID, "", system); err != nil {
+		t.Fatal(err)
+	}
+	states, moved := env.Bus.Of(events.NameStateChanged), env.Bus.Of(events.NameBranchDeliveryChanged)
+	if len(states) != 1 || len(moved) != 1 {
+		t.Fatalf("%v", env.Bus.Names())
+	}
+	raw, _ := json.Marshal(states[0].Payload)
+	if strings.Contains(string(raw), "repoName") || strings.Contains(string(raw), repo) || !strings.Contains(string(raw), `"ci-rr-1"`) {
+		t.Errorf("%s", raw)
+	}
+	if e := moved[0].Payload.(events.BranchDeliveryChanged); e.Repository != repo || e.QualifiedID != "ci-rr-1" {
+		t.Errorf("%+v", e)
+	}
+}
 
 func TestBranchDeliveriesLifecycleAndEverywhere(t *testing.T) {
 	env := testkit.Start(t)
@@ -213,7 +240,7 @@ func TestBranchDeliveriesOfTwoProjects(t *testing.T) {
 			continue
 		}
 		live++
-		if m["repoId"] != "r1" || m["everywhere"] != requests.DeliveryJoined {
+		if m["repository"] != "qits-alpha-service" || m["everywhere"] != requests.DeliveryJoined {
 			t.Errorf("the LIVE event %s, want everywhere JOINED", raw)
 		}
 	}
