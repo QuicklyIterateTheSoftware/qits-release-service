@@ -1054,7 +1054,9 @@ the two apart.
 - **Containers.** Every new container of the tools image, and the preparers' spec, carries the
   daemon; no setting turns it off or limits it to some targets (deployment settings are for
   secrets). The preparers' spec is put once (a change waits for the preparers' commands to drain,
-  like a newer image). The door's URL is `wss://release.qits.<QITS_DOMAIN>/release/daemon`.
+  like a newer image). It waits only for commands that run by the target's own answer, never past
+  their time limit, and after 5 minutes the log names the one it waits for (qits-5444,
+  `internal/checkout/preparerwait.go`). The door's URL is `wss://release.qits.<QITS_DOMAIN>/release/daemon`.
 - **The exec path** stays, for now, for every step the daemon cannot take (above): an older
   release-tools binary without the `step-daemon` subcommand takes it for no command, tries to start
   the service, stops on its missing settings, and the hold keeps the container, whose steps then run

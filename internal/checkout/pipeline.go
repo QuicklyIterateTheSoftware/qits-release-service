@@ -71,6 +71,12 @@ type pipeline struct {
 	// need is the memory each command running in a request's container
 	// declared.
 	need map[string]map[string]int
+	// synced says the preparers' spec was put, or found put, while nothing
+	// ran in them; starting counts the preparer commands on their way to a
+	// start; wait is the update that waits (syncPreparer, preparerwait.go).
+	synced   bool
+	starting int
+	wait     updateWait
 	// prepping is the command each request runs in a preparer: one at a
 	// time per request, as the runner runs them. The commands a preparer
 	// runs are counted from it (preparing).
@@ -362,25 +368,6 @@ type preparerSyncer interface {
 	PreparerPendingUpdate() bool
 }
 
-func (p *pipeline) preparerBusy() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return len(p.prepping) > 0
-}
-
-// syncPreparer pins and periodically refreshes the standing release preparers'
-// image digest so targets roll onto newly released tools images automatically.
-func (p *pipeline) syncPreparer(ctx context.Context) error {
-	syncer, ok := p.t.(preparerSyncer)
-	if !ok {
-		return nil
-	}
-	if err := syncer.SyncPreparer(ctx, p.preparerBusy()); err != nil {
-		p.s.log().Warn("standing release preparer image could not be synced; a later pass tries again", "error", err)
-	}
-	return nil
-}
-
 // errWaitContainer: the request's container runs another image.
 var errWaitContainer = errors.New("the request's container runs another image; this step waits until it ends")
 
@@ -598,14 +585,21 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	var c target.Container
 	var err error
 	if l.Place == apigen.ReleaseStepPlacePreparer.String() {
+		// Counted before it asks whether an update waits, so that
+		// syncPreparer, which looks the other way round, never replaces the
+		// preparer under a command it did not see.
+		p.mu.Lock()
+		p.starting++
+		p.mu.Unlock()
+		defer func() {
+			p.mu.Lock()
+			p.starting--
+			p.mu.Unlock()
+		}()
 		if syncer, ok := p.t.(preparerSyncer); ok && syncer.PreparerPendingUpdate() {
-			if !p.preparerBusy() {
-				_ = syncer.SyncPreparer(ctx, false)
-			}
-			if syncer.PreparerPendingUpdate() {
-				out.Detail = "the preparer is updating to a newer image; this step waits"
-				return out, nil
-			}
+			// The pass puts it once nothing runs in a preparer.
+			out.Detail = p.updateDetail()
+			return out, nil
 		}
 		if err := p.provision(ctx, l); err != nil {
 			out.Detail = err.Error()

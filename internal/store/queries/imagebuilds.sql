@@ -35,6 +35,20 @@ where release_image_build.state not in ('BUILT', 'FAILED');
 -- back the memory of those that run in the request's own container.
 select * from release_image_build where request_id = $1 and state = 'BUILDING' order by owner_ref;
 
+-- name: ListBuildingImagePushes :many
+-- The BUILDING image builds a preparer pushes, or is asked to (qits-5444):
+-- what may run in a preparer and is no step.
+select * from release_image_build where state = 'BUILDING' and lease_id like 'imgp-%' order by created_at, owner_ref;
+
+-- name: ListMovedImageBuilds :many
+-- The BUILDING image builds of a release worktree that moved on since
+-- (qits-5444): its images are asked under its newest generation only, so
+-- nothing asks for these any more.
+select b.* from release_image_build b
+join release_worktree w on w.request_id = b.request_id and w.kind = 'RELEASE' and w.name = b.version
+where b.state = 'BUILDING' and b.generation < w.generation
+order by b.created_at, b.owner_ref;
+
 -- name: DeleteBuildingImageBuilds :many
 -- Drops the BUILDING image builds of a request (qits-3959): a rerun of its
 -- publish phase asks each of them again from the start. BUILT and FAILED

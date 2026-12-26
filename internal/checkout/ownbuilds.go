@@ -629,7 +629,8 @@ func (p *pipeline) forget(ref string) {
 
 // ownWhere finds where a release image's command runs after a restart:
 // its own build in its request's live container, its push in the preparer
-// of the target that holds the request's volume.
+// that knows it, else in the one of the target that holds the request's
+// volume.
 func (p *pipeline) ownWhere(ctx context.Context, ref string) (string, error) {
 	owner, ok := imageCommandOwner(ref)
 	if !ok {
@@ -644,6 +645,15 @@ func (p *pipeline) ownWhere(ctx context.Context, ref string) (string, error) {
 		return "", err
 	}
 	if imagePushRefRule.MatchString(ref) {
+		// It runs where it was started: its request may have moved since
+		// (qits-5444).
+		if cs, err := p.t.Preparers(ctx); err == nil {
+			for _, c := range cs {
+				if _, err := p.state(ctx, c.ID, ref); err == nil {
+					return c.ID, nil
+				}
+			}
+		}
 		v, err := q.GetVolume(ctx, b.RequestID)
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && v.TargetID == nil {
 			return "", nil

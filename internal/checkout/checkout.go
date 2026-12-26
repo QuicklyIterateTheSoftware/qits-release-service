@@ -298,7 +298,7 @@ func (s *Service) Pass(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
-	phases := []func(context.Context) error{s.volumes, s.volumesLost, s.sync, s.replanStale, s.plan}
+	phases := []func(context.Context) error{s.endMovedImages, s.volumes, s.volumesLost, s.sync, s.replanStale, s.plan}
 	if s.pipe != nil {
 		// What the pipeline holds in this process is held up against the
 		// store before any step is followed or started (qits-3876), and

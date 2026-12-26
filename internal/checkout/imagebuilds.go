@@ -836,6 +836,57 @@ func (sb *SystemImageBuilds) Forget(ctx context.Context, requestID string) error
 	return nil
 }
 
+// ReasonMoved ends the image builds of a request that moved.
+const ReasonMoved = "the request moved, and its image builds start anew where it is now"
+
+// EndMoved ends the image builds of release worktrees that moved on since
+// (qits-5444): the publish phase asks for a build under its worktree's newest
+// generation only, so nobody read the end of the earlier ones. Their push ran
+// on in the preparer of the node the request left, and they stayed BUILDING.
+// One whose command cannot be ended now stays, and the next pass ends it.
+func (sb *SystemImageBuilds) EndMoved(ctx context.Context) error {
+	if sb.DB == nil {
+		return nil
+	}
+	rows, err := store.Open(sb.DB).ListMovedImageBuilds(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.LeaseID != nil && sb.System != nil {
+			sb.keepCutLog(ctx, row, ReasonMoved)
+			if err := sb.System.EndStep(ctx, *row.LeaseID, ReasonMoved); err != nil {
+				sb.log().Warn("the image build of a request that moved could not be ended; the next pass ends it", "request", row.RequestID, "command", *row.LeaseID, "error", err)
+				continue
+			}
+		}
+		if err := store.Open(sb.DB).FinishImageBuild(ctx, store.FinishImageBuildParams{
+			OwnerRef: row.OwnerRef, RequestID: row.RequestID, Version: row.Version, Generation: row.Generation, Name: row.Name,
+			State: ImageFailed, Detail: "ended: " + ReasonMoved, Digest: row.Digest,
+		}); err != nil {
+			return err
+		}
+		sb.mu.Lock()
+		delete(sb.runs, row.OwnerRef)
+		sb.mu.Unlock()
+		if row.CredentialID != nil && sb.Credentials != nil {
+			sb.Credentials.Delete(ctx, *row.CredentialID)
+		}
+		sb.log().Info("an image build of a request that moved is ended", "request", row.RequestID, "image", row.Name, "version", row.Version, "command", text(row.LeaseID))
+	}
+	return nil
+}
+
+// endMovedImages is the phase of a pass that ends the image builds of requests
+// that moved, before their old volumes go (volumes) and before the pipeline
+// is held up against the store (prune).
+func (s *Service) endMovedImages(ctx context.Context) error {
+	if e, ok := s.Builds.(interface{ EndMoved(context.Context) error }); ok {
+		return e.EndMoved(ctx)
+	}
+	return nil
+}
+
 // ForgetImageBuilds drops the request's BUILDING image builds, where its
 // builder keeps them (SystemImageBuilds.Forget; requests.ImageForgetter).
 func (s *Service) ForgetImageBuilds(ctx context.Context, requestID string) error {
