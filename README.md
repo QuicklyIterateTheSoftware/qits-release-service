@@ -1009,7 +1009,7 @@ is missing leaves the container held open, and the old exec path still serves it
   Exited. The log of a step started with a secret before the restart is withheld: the secrets are
   only in the memory of the daemon that started it.
 
-### The door and the rollout
+### The door and the exec path
 
 qits-release's side is `internal/daemonhost` (the door) and `internal/target/daemontarget`, which
 wraps the exec target (`systemtarget`) that `internal/checkout` drives; the checkout does not tell
@@ -1027,30 +1027,28 @@ the two apart.
   is LOST, one offered and not taken is offered again (or, after a restart of this service, its row
   is deleted and the checkout offers it again under the same key), a cancel asked meanwhile is sent.
   Started, Exited and Refused are stored idempotently and acked. Forget is never sent.
-- **A step.** On a routed target with its container's daemon connected, a step with no exec of its
+- **A step.** On every target, with its container's daemon connected, a step with no exec of its
   id is offered (row OFFERED) and Run waits 10 s: Started is RUNNING, Refused Busy
   `target.ErrBusy`, another refusal or no answer `target.ErrNotReady` (the step waits and is offered
   again). A step with a row stays the daemon's: its state, log pages (by the daemon's `next`
   offset) and cancel go down the connection; a RUNNING step whose daemon is away and whose
-  container ended is LOST. Everything else is an exec of qits-system, as before.
+  container ended is LOST. Everything else is an exec of qits-system, as before: a container of
+  another image than the tools image (it has no binary), one whose daemon is not connected, and a
+  step whose exec already ran or runs.
 - **Tokens.** End of a request container deletes its token at qits-idp and its rows; a sweep every
   10 minutes does it for containers that went without an End, and deletes `release-daemon`
   tokens at qits-idp that no row holds (older than 10 minutes). The raw token is stored, as
   qits-workspaces stores its lease token, so the same spec is asked for again; it is in the
   container's spec (`QITS_RELEASE_DAEMON_TOKEN`), never logged or answered.
-- **Settings.** `QITS_RELEASE_STEP_DAEMON` (`off`, default, or `on`) puts the daemon into every new
-  container of the tools image (another image has no binary) and into the preparers' spec, which is
-  put once (a change waits for the preparers' commands to drain, like a newer image).
-  `QITS_RELEASE_STEP_DAEMON_TARGETS` (comma-separated target ids or names, or `*`; default none)
-  are the targets whose steps go through a connected daemon. The door's URL is
-  `wss://release.qits.<QITS_DOMAIN>/release/daemon`.
-- **Rollout.** Keep `QITS_RELEASE_STEP_DAEMON=off` until release-tools carries a binary with the
-  `step-daemon` subcommand (an older binary takes it for no command, tries to start the service,
-  stops on its missing settings, and the hold keeps the container) and
-  every node's runner sets `QITS_LEASE_ID` (a preparer's daemon is refused without it; a request
-  container's still binds by its token). Then turn it on, and widen the targets list one node at a
-  time, watching that node's releases. The exec path stays until the daemon carried real releases
-  on every node: a step already started either way finishes the way it started.
+- **Containers.** Every new container of the tools image, and the preparers' spec, carries the
+  daemon; no setting turns it off or limits it to some targets (deployment settings are for
+  secrets). The preparers' spec is put once (a change waits for the preparers' commands to drain,
+  like a newer image). The door's URL is `wss://release.qits.<QITS_DOMAIN>/release/daemon`.
+- **The exec path** stays, for now, for every step the daemon cannot take (above): an older
+  release-tools binary without the `step-daemon` subcommand takes it for no command, tries to start
+  the service, stops on its missing settings, and the hold keeps the container, whose steps then run
+  as execs; a preparer's daemon is refused without `QITS_LEASE_ID` from its node's runner, and its
+  steps run as execs too. A step already started either way finishes the way it started.
 
 ## Routes
 
@@ -1258,7 +1256,6 @@ environment and takes each caller's credential form through the gate on both por
 | `QITS_RELEASE_CONTAINER_IDLE_CAP` | How long a request's container may idle at the memory floor (at a gate, an upstream wait, between its steps, between the build and the release) before it ends; the request gets a new one when it can run. Default `60m`. A kept container holds its node's request place. |
 | `QITS_RELEASE_PREPARER_EXECS` | The most commands one preparer runs at once, for all requests on its target. Default `4`, from 1 to 64; any other value stops the start. |
 | `QITS_RELEASE_CONFINE_GIT` | Whether the checkout steps have the kernel hold git to the worktree (`docs/release-dsl.md`, "The volume"). Default `true`. If confined git breaks checkouts, `false` turns it off with no release, for every step that starts after the redeploy: `echo false \| qits deployments settings set --application qits-release --environment dev --key QITS_RELEASE_CONFINE_GIT && qits deployments redeploy --application qits-release --environment dev`. |
-| `QITS_RELEASE_STEP_DAEMON`, `QITS_RELEASE_STEP_DAEMON_TARGETS` | The step daemon (qits-5338): `off` (default) or `on` puts it into new containers of the tools image and the preparers; the targets (ids or names, comma-separated, or `*`; default none) whose steps go through a connected daemon. See "The door and the rollout". |
 | `QITS_RELEASE_TOOLS_IMAGE` | The step image, under `qits/build-images/` with a tag or a digest, that holds this service's binary for the checks that read the worktree (`internal/tool`). Default `qits/build-images/release-tools:latest`, which each request resolves to a digest once, as qits-ci does with its step images. Set it only to override: a fixed version tag breaks once the registry collects it. |
 | `QITS_RELEASE_SEALING_KEY` | Optional, secret. 32 bytes in base64 (`openssl rand -base64 32`) that seal the signing key at rest. Without it the signing-key doors answer 503 `sealing-key-missing`; a value that is not 32 bytes of base64, or that does not open the stored check value, stops the start. Never change it once a key is stored. |
 | `QITS_TELEMETRY_ENDPOINT` | Optional. Where logs, traces and metrics go; without it nothing is exported. |

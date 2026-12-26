@@ -114,7 +114,7 @@ type env struct {
 	url    string
 }
 
-func setup(t *testing.T, on bool, routes ...string) *env {
+func setup(t *testing.T) *env {
 	t.Helper()
 	pool := testkit.Database(t)
 	idp := testkit.NewIdp(t)
@@ -132,7 +132,7 @@ func setup(t *testing.T, on bool, routes ...string) *env {
 	tk := &tokens{t: t, idp: idp, live: map[string]idptokens.Live{}, minted: map[string]string{}}
 	e := &env{t: t, pool: pool, idp: idp, tokens: tk, fake: f, inner: in, hub: hub,
 		url: "ws" + strings.TrimPrefix(srv.URL, "http") + daemonproto.Path}
-	e.dt = &daemontarget.Target{Inner: in, Hub: hub, DB: pool, Tokens: tk, Logger: log, On: on, Routes: routes,
+	e.dt = &daemontarget.Target{Inner: in, Hub: hub, DB: pool, Tokens: tk, Logger: log,
 		ToolsImage: "qits/build-images/release-tools:latest", URL: e.url, OfferWait: 2 * time.Second}
 	return e
 }
@@ -313,28 +313,36 @@ func (e *env) waitRow(lease, key, state string) store.ReleaseDaemonStep {
 	}
 }
 
-// Off: the spec is the checkout's, no token is minted, every step is an exec.
-func TestOffKeepsTheSpecAndTheExecPath(t *testing.T) {
-	e := setup(t, false, "*")
-	c := e.start("a")
+// The exec path stays for what the daemon cannot take: a container of
+// another image carries no daemon and no token, and its steps are execs; so
+// are the steps of a tools container whose daemon is not connected.
+func TestTheExecPathWithoutADaemon(t *testing.T) {
+	e := setup(t)
+	other, err := e.dt.Start(t.Context(), target.Spec{OwnerRef: "b", WorkKey: "rel-b", Image: "registry.qits.example.test/qits/build-images/maven:latest",
+		Env: map[string]string{"REG": "r"}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	spec := e.fake.Specs()[0]
 	if len(spec.Env) != 1 || spec.Env["REG"] != "r" || e.tokens.mints() != 0 {
 		t.Fatalf("%v %d", spec.Env, e.tokens.mints())
 	}
-	if _, err := e.dt.Preparer(t.Context(), "target-1"); err != nil || e.inner.env != nil {
-		t.Fatal(err, e.inner.env)
+	s, err := e.dt.Run(t.Context(), other.ID, target.Exec{ID: "step-1-1", Script: "true", Workdir: "/tmp"})
+	if err != nil || s.State != target.ExecRunning || len(e.fake.Ran()) != 1 || len(e.rows(other.ID)) != 0 {
+		t.Fatal(s, err, e.fake.Ran(), e.rows(other.ID))
 	}
-	s, err := e.dt.Run(t.Context(), c.ID, target.Exec{ID: "step-1-1", Script: "true", Workdir: "/tmp"})
-	if err != nil || s.State != target.ExecRunning || len(e.fake.Ran()) != 1 {
-		t.Fatal(s, err, e.fake.Ran())
+	c := e.start("a")
+	s, err = e.dt.Run(t.Context(), c.ID, target.Exec{ID: "step-1-1", Script: "true", Workdir: "/tmp"})
+	if err != nil || s.State != target.ExecRunning || len(e.fake.Ran()) != 2 || len(e.rows(c.ID)) != 0 {
+		t.Fatal(s, err, e.fake.Ran(), e.rows(c.ID))
 	}
 }
 
-// On: a container of the tools image, by any registry and digest, and the
+// A container of the tools image, by any registry and digest, and the
 // preparers carry the daemon; one token per owner ref, reused; another
 // image carries nothing.
-func TestOnPutsTheDaemonIntoTheSpec(t *testing.T) {
-	e := setup(t, true)
+func TestTheDaemonIsInTheSpec(t *testing.T) {
+	e := setup(t)
 	c := e.start("a")
 	again := e.start("a")
 	if again.ID != c.ID || e.tokens.mints() != 1 {
@@ -362,7 +370,7 @@ func TestOnPutsTheDaemonIntoTheSpec(t *testing.T) {
 		t.Fatalf("%v %d", e.inner.env, e.tokens.mints())
 	}
 	// A restart reuses the preparers' token.
-	fresh := &daemontarget.Target{Inner: &inner{Fake: e.fake}, Hub: e.hub, DB: e.pool, Tokens: e.tokens, On: true,
+	fresh := &daemontarget.Target{Inner: &inner{Fake: e.fake}, Hub: e.hub, DB: e.pool, Tokens: e.tokens,
 		ToolsImage: e.dt.ToolsImage, URL: e.url}
 	if _, err := fresh.Preparers(t.Context()); err != nil || e.tokens.mints() != 2 {
 		t.Fatal(err, e.tokens.mints())
@@ -372,7 +380,7 @@ func TestOnPutsTheDaemonIntoTheSpec(t *testing.T) {
 // A step through the daemon: offered, started, read, ended; asked again
 // it is answered from its row and never offered again.
 func TestAStepRunsThroughTheDaemon(t *testing.T) {
-	e := setup(t, true, "*")
+	e := setup(t)
 	c := e.start("a")
 	d := e.connect(c, "a")
 	x := target.Exec{ID: "step-1-1", Script: "echo hi", Env: map[string]string{"A": "b"}, Workdir: "/work/rel-a", WorkKey: "rel-a", SecretFiles: true}
@@ -468,7 +476,7 @@ func TestAStepRunsThroughTheDaemon(t *testing.T) {
 // with no row; no answer in time is ErrNotReady with the row kept OFFERED,
 // which State reads as never started.
 func TestRefusalsAndTimeouts(t *testing.T) {
-	e := setup(t, true, "*")
+	e := setup(t)
 	e.dt.OfferWait = 300 * time.Millisecond
 	c := e.start("a")
 	d := e.connect(c, "a")
@@ -515,7 +523,7 @@ func TestRefusalsAndTimeouts(t *testing.T) {
 
 // Cancel sends Cancel; while the daemon is away it is sent on its Hello.
 func TestCancelIsSentAgainAfterAReconnect(t *testing.T) {
-	e := setup(t, true, "*")
+	e := setup(t)
 	c := e.start("a")
 	d := e.connect(c, "a")
 	ch := e.runAsync(c.ID, target.Exec{ID: "step-1-1", Script: "sleep 60", Workdir: "/tmp"})
@@ -552,7 +560,7 @@ func TestCancelIsSentAgainAfterAReconnect(t *testing.T) {
 // lacks is offered again; one this process lost the offer of is deleted,
 // so the checkout offers it from the start.
 func TestAHelloReconciles(t *testing.T) {
-	e := setup(t, true, "*")
+	e := setup(t)
 	e.dt.OfferWait = 200 * time.Millisecond
 	c := e.start("a")
 	d := e.connect(c, "a")
@@ -592,35 +600,9 @@ func TestAHelloReconciles(t *testing.T) {
 	}
 }
 
-// Routing off for a target: the exec path, a daemon connected or not. By
-// name, the target's name counts.
-func TestRoutingByTarget(t *testing.T) {
-	e := setup(t, true, "other")
-	c := e.start("a")
-	d := e.connect(c, "a")
-	if s, err := e.dt.Run(t.Context(), c.ID, target.Exec{ID: "step-1-1", Script: "true", Workdir: "/tmp"}); err != nil || s.State != target.ExecRunning {
-		t.Fatal(s, err)
-	}
-	d.quiet()
-	if len(e.fake.Ran()) != 1 || len(e.rows(c.ID)) != 0 {
-		t.Fatal(e.fake.Ran(), e.rows(c.ID))
-	}
-	e.dt.Routes = []string{"workstation"}
-	e.dt.TargetNames = func(context.Context) map[string]string { return map[string]string{"target-1": "workstation"} }
-	ch := e.runAsync(c.ID, target.Exec{ID: "step-2-1", Script: "true", Workdir: "/tmp"})
-	if r := d.run(); r.Key != "step-2-1" {
-		t.Fatal(r.Key)
-	}
-	d.send(daemonproto.Started{Type: daemonproto.TypeStarted, Key: "step-2-1", StartedAt: time.Now()})
-	d.ack(daemonproto.TypeStarted, "step-2-1")
-	if got := <-ch; got.err != nil {
-		t.Fatal(got)
-	}
-}
-
 // An exec the inner target holds stays one, once a daemon connects too.
 func TestAnExecIsNeverOffered(t *testing.T) {
-	e := setup(t, true, "*")
+	e := setup(t)
 	c := e.start("a")
 	x := target.Exec{ID: "step-1-1", Script: "sleep 1", Workdir: "/tmp"}
 	if _, err := e.dt.Run(t.Context(), c.ID, x); err != nil {
@@ -640,7 +622,7 @@ func TestAnExecIsNeverOffered(t *testing.T) {
 // the sweep does it for a container that went without an End, and deletes
 // an old release-daemon token no row holds.
 func TestEndAndSweep(t *testing.T) {
-	e := setup(t, true, "*")
+	e := setup(t)
 	c := e.start("a")
 	d := e.connect(c, "a")
 	ch := e.runAsync(c.ID, target.Exec{ID: "step-1-1", Script: "true", Workdir: "/tmp"})
@@ -690,7 +672,7 @@ func TestEndAndSweep(t *testing.T) {
 // The door: no daemon token's subject is 403; a container's token speaks
 // for its own lease only; a preparer's names a live preparer.
 func TestTheDoorRefuses(t *testing.T) {
-	e := setup(t, true, "*")
+	e := setup(t)
 	c := e.start("a")
 	_, resp, err := e.dial(e.idp.MintWith(t, map[string]any{"sub": "stranger"}, "qits:agent"), daemonproto.Hello{})
 	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {

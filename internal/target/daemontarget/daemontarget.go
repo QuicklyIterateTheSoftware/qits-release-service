@@ -4,16 +4,17 @@
 // (internal/daemonhost), else as an exec, as before. internal/checkout does
 // not tell the two apart.
 //
-//   - With On, a request container of the tools image, and every standing
+//   - A request container of the tools image, and every standing
 //     preparer, starts the daemon as its first process: its spec carries
 //     QITS_RELEASE_STEP (the daemon, then the hold), the door's URL and a
 //     token of its own (kind release-daemon at qits-idp, no platform role).
 //     A request container's token is its owner ref's, minted once and
 //     reused, so the same spec is asked for again; the preparers share one
 //     (owner ref `preparer`), kept across restarts.
-//   - A step goes through a daemon only on the targets of Routes, and only
-//     when that daemon is connected to this process when the step is first
-//     run. A step that has a row of release_daemon_step stays the daemon's;
+//   - A step goes through a daemon on every target, when that daemon is
+//     connected to this process when the step is first run; a container of
+//     another image, or one whose daemon is not connected, runs it as an
+//     exec. A step that has a row of release_daemon_step stays the daemon's;
 //     one the exec target already holds stays an exec. Everything else, and
 //     every other call, is the inner target's.
 //   - End deletes the container's token and rows; Sweep deletes those of
@@ -27,7 +28,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -91,15 +91,6 @@ type Target struct {
 	DB     store.DBTX
 	Tokens Tokens
 	Logger *slog.Logger
-	// On puts the daemon into new containers of the tools image and into
-	// the preparers (QITS_RELEASE_STEP_DAEMON).
-	On bool
-	// Routes are the targets, by id or name, whose steps go through a
-	// connected daemon; "*" is every target (QITS_RELEASE_STEP_DAEMON_TARGETS).
-	Routes []string
-	// TargetNames are the targets' names by their ids, for Routes by name;
-	// nil names none.
-	TargetNames func(ctx context.Context) map[string]string
 	// ToolsImage is the tools image, by any tag or digest: a container of
 	// another image has no daemon binary.
 	ToolsImage string
@@ -203,10 +194,10 @@ func (t *Target) token(ctx context.Context, owner string) (store.ReleaseDaemonTo
 	return row, err
 }
 
-// Start asks for a request's container; with On and the tools image, one
-// whose first process is the daemon.
+// Start asks for a request's container; of the tools image, one whose
+// first process is the daemon.
 func (t *Target) Start(ctx context.Context, s target.Spec) (target.Container, error) {
-	if !t.On || !t.tools(s.Image) {
+	if !t.tools(s.Image) {
 		c, err := t.Inner.Start(ctx, s)
 		t.remember(c, false)
 		return c, err
@@ -259,9 +250,6 @@ func (t *Target) isPreparer(id string) bool {
 // tried again at most every 30 s, and the preparers run without it
 // meanwhile.
 func (t *Target) prepare(ctx context.Context) {
-	if !t.On {
-		return
-	}
 	setter, ok := t.Inner.(preparerEnv)
 	if !ok {
 		return
@@ -343,39 +331,6 @@ func (t *Target) Resize(ctx context.Context, containerID string, mb int) (target
 	return t.Inner.Resize(ctx, containerID, mb)
 }
 
-// routed says whether containerID's target takes steps through its daemon.
-func (t *Target) routed(ctx context.Context, containerID string) bool {
-	if len(t.Routes) == 0 {
-		return false
-	}
-	if slices.Contains(t.Routes, "*") {
-		return true
-	}
-	t.mu.Lock()
-	id := t.targetOf[containerID]
-	t.mu.Unlock()
-	if id == "" {
-		c, err := t.Inner.Get(ctx, containerID)
-		if err != nil {
-			return false
-		}
-		t.remember(c, false)
-		id = c.TargetID
-	}
-	if id == "" {
-		return false
-	}
-	if slices.Contains(t.Routes, id) {
-		return true
-	}
-	if t.TargetNames != nil {
-		if name := t.TargetNames(ctx)[id]; name != "" && slices.Contains(t.Routes, name) {
-			return true
-		}
-	}
-	return false
-}
-
 // stateOf is a row's exec state.
 func stateOf(r store.ReleaseDaemonStep) target.ExecState {
 	s := target.ExecState{ID: r.Key, OOMKilled: r.OomKilled, StartedAt: r.StartedAt, EndedAt: r.EndedAt}
@@ -420,7 +375,7 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 		}
 		return stateOf(r), nil
 	}
-	if !t.routed(ctx, containerID) || t.Hub == nil || !t.Hub.Connected(containerID) {
+	if t.Hub == nil || !t.Hub.Connected(containerID) {
 		return t.Inner.Run(ctx, containerID, e)
 	}
 	// An exec of that id already ran or runs: it stays one.
