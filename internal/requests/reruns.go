@@ -108,7 +108,7 @@ func (s *Service) RerunDeploy(ctx context.Context, repoID, ref string, c Caller)
 	if err != nil {
 		return View{}, err
 	}
-	if err := c.admitRequest(ctx, s.queries(), ruleRerun, r); err != nil {
+	if err := c.admitRequest(ctx, s.queries(), ruleRerun, r, ""); err != nil {
 		return View{}, err
 	}
 	unlock, err := s.lockRelease(ctx, r.ID)
@@ -185,7 +185,7 @@ func (s *Service) RerunPublish(ctx context.Context, repoID, ref string, c Caller
 	if err != nil {
 		return View{}, err
 	}
-	if err := c.admitRequest(ctx, s.queries(), ruleRerun, r); err != nil {
+	if err := c.admitRequest(ctx, s.queries(), ruleRerun, r, ""); err != nil {
 		return View{}, err
 	}
 	unlock, err := s.lockRelease(ctx, r.ID)
@@ -434,7 +434,7 @@ func (s *Service) SetDeployHold(ctx context.Context, repoID, ref string, hold *b
 	if err != nil {
 		return View{}, err
 	}
-	if err := c.admit(ruleHold, r.ProjectID, ""); err != nil {
+	if err := c.admitRequest(ctx, s.queries(), ruleHold, r, ""); err != nil {
 		return View{}, err
 	}
 	err = s.act(ctx, r, c, func(q *store.Queries) error {
@@ -523,7 +523,7 @@ func (s *Service) RerunAutomations(ctx context.Context, repoID, ref string, c Ca
 	if err != nil {
 		return 0, err
 	}
-	if err := c.admitRequest(ctx, s.queries(), ruleRerun, r); err != nil {
+	if err := c.admitRequest(ctx, s.queries(), ruleRerun, r, ""); err != nil {
 		return 0, err
 	}
 	var again []store.ReleaseAutomation

@@ -238,6 +238,9 @@ type Caller struct {
 	// else agent, whichever is a UUID; "" for anyone else (qits-5274). It is
 	// for display and links only: no rule reads it.
 	AgentID string
+	// TwoAgents: the token's claims agent_id and agent are both there and
+	// differ. Without a project claim such a token is no agent's (qits-5427).
+	TwoAgents bool
 	// Roles are the token's groups.
 	Roles []string
 	// Project is an agent token's project claim.
@@ -293,12 +296,28 @@ func CallerFrom(ctx context.Context) Caller {
 				break
 			}
 		}
+		out.TwoAgents = twoAgents(claims.AgentID, claims.Agent)
 		// A project claim that is no string fails the Unmarshal.
 		out.NoProject = strings.TrimSpace(claims.Project) == ""
 		out.Project, out.GitRefs = claims.Project, claims.GitRefs
 		out.ContextKind, out.CredentialType = claims.ContextKind, claims.CredentialType
 	}
 	return out
+}
+
+// twoAgents says whether both claims name an agent, and not the same one.
+// UUIDs are compared without case; null and a blank string name none.
+func twoAgents(a, b any) bool {
+	none := func(v any) bool {
+		s, text := v.(string)
+		return v == nil || text && strings.TrimSpace(s) == ""
+	}
+	if none(a) || none(b) {
+		return false
+	}
+	x, xText := a.(string)
+	y, yText := b.(string)
+	return !xText || !yText || !strings.EqualFold(strings.TrimSpace(x), strings.TrimSpace(y))
 }
 
 // SystemCaller is this service acting on its own, as principal, with

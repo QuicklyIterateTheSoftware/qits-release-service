@@ -52,7 +52,8 @@ const maxBody = 64 << 10
 const excerptLen = 200
 
 // ruleThread: comment and resolve. A bound agent, the desk too, is held to
-// its own project.
+// its own project, and an agent without a project claim to the requests that
+// carry its branch.
 var ruleThread = rule{}
 
 // endedStates are the states a request ends in; its unresolved threads are
@@ -276,7 +277,7 @@ func (s *Service) SetResolved(ctx context.Context, repoID, ref, threadID string,
 	if err != nil {
 		return ThreadView{}, err
 	}
-	if err := c.admit(ruleThread, r.ProjectID, ""); err != nil {
+	if err := c.admitRequest(ctx, s.queries(), ruleThread, r, ""); err != nil {
 		return ThreadView{}, err
 	}
 	if asked == nil {
@@ -349,7 +350,7 @@ func (s *Service) threadRequest(ctx context.Context, repoID, ref string, c Calle
 	if err != nil {
 		return r, err
 	}
-	return r, c.admit(ruleThread, r.ProjectID, "")
+	return r, c.admitRequest(ctx, s.queries(), ruleThread, r, "")
 }
 
 // threadOf reads a thread of request r; 404 for one of another request.

@@ -341,7 +341,7 @@ func (s *Service) SetPriority(ctx context.Context, repoID, ref, rawBranch, rawPr
 	if err != nil {
 		return View{}, err
 	}
-	if err := c.admit(rulePriority, r.ProjectID, branch); err != nil {
+	if err := c.admitRequest(ctx, s.queries(), rulePriority, r, branch); err != nil {
 		return View{}, err
 	}
 	err = s.act(ctx, r, c, func(q *store.Queries) error {
@@ -381,7 +381,7 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 	if err != nil {
 		return Moved{}, err
 	}
-	if err := c.admit(ruleMove, r.ProjectID, branch); err != nil {
+	if err := c.admitRequest(ctx, s.queries(), ruleMove, r, branch); err != nil {
 		return Moved{}, err
 	}
 	live, err := s.repository(ctx, r.RepoID)
@@ -521,7 +521,7 @@ func (s *Service) Withdraw(ctx context.Context, repoID, ref, reason string, c Ca
 		}
 		// Admitted under the lock: the rule reads the request's branches,
 		// and no other may join between the check and the end.
-		if err := c.admitRequest(ctx, q, ruleWithdraw, r); err != nil {
+		if err := c.admitRequest(ctx, q, ruleWithdraw, r, ""); err != nil {
 			return err
 		}
 		switch {

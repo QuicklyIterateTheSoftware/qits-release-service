@@ -128,6 +128,8 @@ func (s *Service) parityEntry(ctx context.Context, project string, ref ParityEnt
 // project's parity is refused by who asks, never by what it asks.
 // project is the path's id or slug; a slug is resolved through the
 // project's requests, and one that names no project admits no bound caller.
+// An entry belongs to no request and no branch, so an agent without a project
+// claim is refused in every project.
 func (s *Service) AdmitParity(ctx context.Context, project string, c Caller) error {
 	if !c.boundAgent() || c.coversProject(project) {
 		return c.admit(ruleParity, project, "")

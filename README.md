@@ -412,7 +412,8 @@ roles.
     subject is `chore(<ticket that introduced it>): …`, or `chore(platform): …` when that commit
     names no ticket. The branch then goes on the app's release request through `Open`.
   - Both writes hold a bound caller (an agent, a desk that is not the platform's) to its own project before the body is
-    read: the path's project, by id or slug, must be the token's, or the answer is 403.
+    read: the path's project, by id or slug, must be the token's, or the answer is 403. An agent
+    without a `project` claim is refused in every project.
   - Whether an entry is ignored is the lacking app's to say. So the project's parity takes an
     entry's status from that app's own newest released report when the report names the entry. An
     ignore reads ignored once its request releases.
@@ -515,7 +516,8 @@ roles.
 - **Approval** with Java's rules: who holds which approval role, the requirements of a fold, a
   decision bound to one fold by `mergedSha`, a decline lifted by its own approver. Where this
   service is stricter: an approval needs the fold's verdict `GREEN`, read in the transaction that
-  records it; `{repoId}` is checked; a bound agent of another project is refused first.
+  records it; `{repoId}` is checked; a bound agent of another project is refused first,
+  and one without a `project` claim where the request carries no branch of its own.
 - **Two kinds of approval** (qits-4032). Approve takes `kind`: `SHA`, the default, holds for the
   fold `mergedSha` names and lapses on a re-fold (a join, a dependency bump, an automation commit);
   `REQUEST` holds at every later fold of the same request too. Whether a carried `REQUEST`
@@ -659,7 +661,8 @@ threads, and nothing of them is ported.
 - **A thread** is a list of comments on a request. Any caller of approve's roles comments: the
   first comment starts a thread (`POST …/{requestId}/threads`), later ones reply in it
   (`POST …/threads/{threadId}/comments`). A new thread or a reply needs an open request; a bound
-  agent is held to its own project, the platform's desk to none. The author is the caller's principal, never a body field.
+  agent is held to its own project, or without a `project` claim to the requests that carry its
+  branch, the platform's desk to none. The author is the caller's principal, never a body field.
 - **An anchor** (`{path, lineStart, lineEnd?}`) is taken on the request's current fold: 400 when the
   path is no file there or the lines are not in it, 409 with no fold yet. It **follows the folds**:
   when a fold lands with a new commit (after its own transaction, never inside it), each unresolved,
@@ -737,7 +740,10 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
 - **An agent's requests** (qits-5254). `agent` on `GET …/projects/{projectId}/release-requests` keeps
   the requests an agent takes part in: a participant is its token subject, matched by the part that
   outlives a renewal (`tok-workspace-agent-<first 18 characters of its id>-`), or the one of a
-  long-running agent, by its name. Such a list has no bound on its ended requests.
+  long-running agent, by its name. A stored agent id (qits-5274) decides before the subject does.
+  A long-running agent is found by its name whichever project it was created for, as its subject
+  keeps that project's slug (qits-5427); agents of one name in two projects are told apart by id
+  only. Such a list has no bound on its ended requests.
 - **Predictions.** A step is expected to take the median of the last five good runs of the same
   step of the same repository. A running step ends at its start and that time (now, once past it);
   a `NEXT` step on a target starts when the k-th running step there ends; a step behind another
@@ -1205,6 +1211,16 @@ fold's own sha is stored; without `mergedSha` the call stays a 400.
   opens or joins; it moves any source. Within the caller's own
   project, priority and withdraw check no branch. `internal/requests/rules.go` holds one rule per
   write, each naming its Java method.
+- **An agent without a `project` claim** (absent, null or blank; qits-5427) is held to its items, not
+  to a project: in any project it may do what an agent with the claim may do in its own, when the
+  branch it opens or joins with, or the request it acts on, is or carries a branch its `git_refs`
+  cover. `main` and a pattern that covers every branch do not count; without such a branch every
+  write is refused, and so are the parity writes, which are about no request. It withdraws a request
+  that carries others' branches too. Kind `workspace` or `workspace-admin` holds the approval role
+  `agent` on a request that carries its branch, and on no other; the authors stay excluded. The
+  token's `context_kind` is `workspace`, `workspace-admin`, `project-agent`, `named-agent`,
+  `refinement` or `desk-session`; any other token without the claim is refused, and so is one whose
+  claims `agent` and `agent_id` differ.
 - **One delivery desk serves every project** (qits-5058): that of the project with the slug `qits`
   (`internal/requests/platformdesk.go`). Its token carries `qits:desk`, no wider role and that
   project's id as its `project` claim; the id is read for each request of a desk, and while it cannot

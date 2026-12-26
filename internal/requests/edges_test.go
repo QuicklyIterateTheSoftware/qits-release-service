@@ -110,6 +110,21 @@ func TestCallerFrom(t *testing.T) {
 	if !requests.CallerFrom(claims(plain)).NoProject || requests.CallerFrom(ctx).NoProject || requests.CallerFrom(claims("a.b")).NoProject {
 		t.Error("only a token that was read can have no project claim")
 	}
+	// Two claims that name different agents are told; the id is read as ever.
+	const id, other = "01a2aa21-3f3d-7a48-bf37-e1b4e16ad0f8", "01a2aa21-3f3e-7a48-bf37-e1b4e16ad0f8"
+	for _, c := range []struct {
+		agentID, agent any
+		want           bool
+	}{{id, id, false}, {id, strings.ToUpper(id), false}, {id, nil, false}, {nil, id, false}, {id, " ", false}, {nil, nil, false},
+		{id, other, true}, {id, "developer", true}, {7, id, true}} {
+		for _, project := range []any{nil, "p1"} {
+			raw := idp.MintWith(t, map[string]any{"agent_id": c.agentID, "agent": c.agent, "project": project}, "qits:agent")
+			got := requests.CallerFrom(claims(raw))
+			if got.TwoAgents != c.want || c.agentID == id && got.AgentID != id {
+				t.Errorf("agent_id %v, agent %v: %+v", c.agentID, c.agent, got)
+			}
+		}
+	}
 	body := base64.RawURLEncoding.EncodeToString([]byte(`[1]`))
 	for _, bad := range []string{"", "a.b", "a.%%%.c", "a." + body + ".c"} {
 		if c := requests.CallerFrom(claims(bad)); c.Principal != "sub-1" || c.Project != "" || c.GitRefs != nil {

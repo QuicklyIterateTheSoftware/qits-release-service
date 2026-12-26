@@ -154,7 +154,6 @@ func TestRulesInAnotherProject(t *testing.T) {
 		{"a desk of another kind without a claim", Caller{Roles: []string{roleDeskAdmin, roleDesk, roleAgent}, NoProject: true, PlatformProject: "p1", ContextKind: "desk-session"}, []string{own}, nil},
 		{"a desk without a claim and a kind", Caller{Roles: []string{roleDeskAdmin, roleDesk, roleAgent}, NoProject: true, PlatformProject: "p1"}, []string{own}, nil},
 		{"a desk-admin that is no desk, without a claim", Caller{Roles: []string{roleDeskAdmin, roleAgent}, NoProject: true, PlatformProject: "p1", ContextKind: kindDesk}, []string{own}, []string{"move"}},
-		{"an agent without a claim", Caller{Roles: []string{roleAgent}, NoProject: true, ContextKind: kindWorkspace, GitRefs: refs}, []string{own}, nil},
 		{"another project's desk", Caller{Roles: []string{roleDeskAdmin, roleDesk, roleAgent}, Project: "p1", PlatformProject: "p0"}, []string{own}, nil},
 		{"the platform's agent", Caller{Roles: []string{roleAgent}, Project: "p1", PlatformProject: "p1"}, []string{own}, nil},
 		{"the platform's desk-admin that is no desk", Caller{Roles: []string{roleDeskAdmin, roleAgent}, Project: "p1", PlatformProject: "p1"}, []string{own}, []string{"move"}},
@@ -190,6 +189,79 @@ func TestRulesInAnotherProject(t *testing.T) {
 		t.Error("a shared request was withdrawn")
 	}
 	if err := a.admit(ruleWithdraw, "", "", own); err == nil {
+		t.Error("a request without a project was withdrawn")
+	}
+}
+
+// Every write for every agent without a project claim (qits-5427), in the
+// platform's project and in another: its items' branch on the request opens
+// what an agent with the claim may do in its own project, and nothing else
+// does. A parity write names no branch, so none opens it.
+func TestRulesWithoutAProject(t *testing.T) {
+	const own, foreign = "ticket/qits-1", "ticket/names-7"
+	refs := []string{"refs/heads/" + own, "refs/heads/" + own + "-*"}
+	rules := map[string]rule{"open": ruleOpen, "join": ruleJoin, "withdraw": ruleWithdraw, "rerun": ruleRerun,
+		"priority": rulePriority, "move": ruleMove, "steer": ruleSteer, "hold": ruleHold, "decide": ruleDecide, "thread": ruleThread, "parity": ruleParity}
+	every := []string{"open", "join", "withdraw", "rerun", "priority", "move", "steer", "hold", "decide", "thread"}
+	unnamed := []string{"withdraw", "rerun", "priority", "steer", "hold", "decide", "thread"}
+	agent := func(kind string, refs ...string) Caller {
+		return Caller{Roles: []string{roleAgent}, NoProject: true, ContextKind: kind, GitRefs: refs}
+	}
+	with := func(c Caller, change func(*Caller)) Caller { change(&c); return c }
+	type row struct {
+		name   string
+		caller Caller
+		// branch is the one the write names; sources are those it acts on.
+		branch  string
+		sources []string
+		may     []string
+	}
+	rows := []row{
+		{"a source of its own", agent(kindWorkspace, refs...), own, []string{own}, every},
+		{"a source by its pattern", agent(kindWorkspace, refs...), own + "-fix", []string{own + "-fix"}, every},
+		{"a source of its own beside another's", agent(kindWorkspace, refs...), own, []string{foreign, own}, every},
+		{"another's branch beside its own", agent(kindWorkspace, refs...), foreign, []string{foreign, own}, unnamed},
+		{"another's branch", agent(kindWorkspace, refs...), foreign, []string{foreign}, nil},
+		{"main only", agent(kindWorkspace, append(refs, "refs/heads/main")...), "main", nil, nil},
+		{"every branch", agent(kindWorkspace, "refs/heads/*", "refs/*", "*"), own, []string{own}, nil},
+		{"every branch and its own", agent(kindWorkspace, "refs/heads/*", "refs/heads/"+own), own, []string{own}, every},
+		{"no git_refs", agent(kindWorkspace), own, []string{own}, nil},
+		{"a claim that is no string", with(agent(kindWorkspace, refs...), func(c *Caller) { c.NoProject = false }), own, []string{own}, nil},
+		{"two agents", with(agent(kindWorkspace, refs...), func(c *Caller) { c.TwoAgents = true }), own, []string{own}, nil},
+		{"a desk", with(agent(kindWorkspace, refs...), func(c *Caller) { c.Roles = []string{roleAgent, roleDesk} }), own, []string{own}, nil},
+		{"workspace-admin with its role", with(agent(kindWorkspaceAdmin), func(c *Caller) { c.Roles = []string{roleAgent, roleAdminAgent} }),
+			foreign, []string{foreign}, append([]string{"parity"}, every...)},
+	}
+	for _, kind := range []string{kindWorkspace, kindWorkspaceAdmin, "project-agent", "named-agent", "refinement", "desk-session"} {
+		rows = append(rows, row{"kind " + kind, agent(kind, refs...), own, []string{own}, every},
+			row{"kind " + kind + ", another's branch", agent(kind, refs...), foreign, []string{foreign}, nil})
+	}
+	for _, kind := range []string{"", "agent-container", "node-mirror", "ci-run", "bootstrap-publish", "repo-read", "target-runner", kindDesk} {
+		rows = append(rows, row{"kind '" + kind + "'", agent(kind, refs...), own, []string{own}, nil})
+	}
+	for _, project := range []string{"qits-id", "names-id"} {
+		for _, row := range rows {
+			for op, r := range rules {
+				t.Run(project+"/"+row.name+"/"+op, func(t *testing.T) {
+					caller, sources := row.caller, row.sources
+					caller.PlatformProject = "qits-id"
+					if op == "parity" {
+						sources = nil // AdmitParity has none
+					}
+					err := caller.admit(r, project, row.branch, sources...)
+					var p *Problem
+					if slices.Contains(row.may, op) {
+						if err != nil {
+							t.Fatalf("refused: %v", err)
+						}
+					} else if !errors.As(err, &p) || p.Status != http.StatusForbidden {
+						t.Fatalf("got %v, want 403", err)
+					}
+				})
+			}
+		}
+	}
+	if err := agent(kindWorkspace, refs...).admit(ruleWithdraw, "", "", own); err == nil {
 		t.Error("a request without a project was withdrawn")
 	}
 }

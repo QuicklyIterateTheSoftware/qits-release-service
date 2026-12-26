@@ -132,8 +132,9 @@ func TestNoWriteReachesAnotherProject(t *testing.T) {
 		guestMay["POST /release/api/repositories/{repoId}/release-requests"+tail] = true
 	}
 	callers := map[string]string{
-		"agent": env.Idp.MintWith(t, map[string]any{"project": "p2", "context_kind": "workspace", "git_refs": []string{"refs/heads/ticket/names-1"}}, "qits:agent"),
-		guest:   env.Idp.MintWith(t, map[string]any{"project": "p2", "context_kind": "workspace", "git_refs": refs}, "qits:agent"),
+		"agent":                   env.Idp.MintWith(t, map[string]any{"project": "p2", "context_kind": "workspace", "git_refs": []string{"refs/heads/ticket/names-1"}}, "qits:agent"),
+		guest:                     env.Idp.MintWith(t, map[string]any{"project": "p2", "context_kind": "workspace", "git_refs": refs}, "qits:agent"),
+		"agent without a project": env.Idp.MintWith(t, map[string]any{"context_kind": "workspace", "git_refs": []string{"refs/heads/ticket/names-1"}}, "qits:agent"),
 		"desk": env.Idp.MintWith(t, map[string]any{"project": "p2", "context_kind": "desk-delivery", "git_refs": refs},
 			"qits:agent", "qits:desk", "qits:desk-admin"),
 	}
@@ -186,6 +187,71 @@ func TestNoWriteReachesAnotherProject(t *testing.T) {
 	}
 	if n != 21 {
 		t.Errorf("%d write routes, want 21", n)
+	}
+}
+
+// An agent's token without a project claim, through the real checks of a
+// bearer: it acts on the request that carries a branch of its items, and any
+// other token without the claim is refused (qits-5427).
+func TestAnAgentWithoutAProjectOverHTTP(t *testing.T) {
+	env := testkit.Start(t)
+	env.Githost.AddRepository(testkit.Repo{ID: "n1", ProjectID: "p2", ProjectSlug: "names", Name: "names-service", ShortSlug: "svc"})
+	env.Githost.Push("n1", "ticket/qits-1")
+	const id, other = "01a2aa21-3f3d-7a48-bf37-e1b4e16ad0f8", "01a2aa21-3f3e-7a48-bf37-e1b4e16ad0f8"
+	token := func(change map[string]any) string {
+		claims := map[string]any{"sub": "tok-1", "context_kind": "workspace", "agent": id, "agent_id": id,
+			"git_refs": []string{"refs/heads/ticket/qits-1", "refs/heads/ticket/qits-1-*"}}
+		for k, v := range change {
+			claims[k] = v
+		}
+		return env.Idp.MintWith(t, claims, "qits:agent")
+	}
+	call := func(method, path, body, bearer string) (int, string) {
+		req, _ := http.NewRequest(method, env.URL+"/release/api/repositories/n1/release-requests"+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	refused := map[string]string{
+		"another item":              token(map[string]any{"git_refs": []string{"refs/heads/ticket/qits-10"}}),
+		"every branch":              token(map[string]any{"git_refs": []string{"refs/heads/*"}}),
+		"a kind not in the list":    token(map[string]any{"context_kind": "agent-container"}),
+		"no kind":                   token(map[string]any{"context_kind": nil}),
+		"a claim that is no string": token(map[string]any{"project": []string{"p2"}}),
+		"two agents":                token(map[string]any{"agent": other}),
+	}
+	for who, bearer := range refused {
+		if code, b := call("POST", "", `{"branch":"ticket/qits-1"}`, bearer); code != http.StatusForbidden {
+			t.Errorf("open, %s: %d %s", who, code, b)
+		}
+	}
+	own := token(map[string]any{"agent": strings.ToUpper(id), "project": " "})
+	if code, b := call("POST", "", `{"branch":"ticket/qits-1"}`, own); code/100 != 2 {
+		t.Fatalf("open: %d %s", code, b)
+	}
+	const hold = `{"hold":true,"reason":"r"}`
+	for who, bearer := range refused {
+		if code, b := call("PUT", "/svc-rr-1/deploy-hold", hold, bearer); code != http.StatusForbidden {
+			t.Errorf("hold, %s: %d %s", who, code, b)
+		}
+		if code, b := call("GET", "/svc-rr-1/approval-eligibility", "", bearer); code != http.StatusOK || !strings.Contains(b, `"heldRoles":[]`) {
+			t.Errorf("eligibility, %s: %d %s", who, code, b)
+		}
+	}
+	if code, b := call("PUT", "/svc-rr-1/deploy-hold", hold, own); code != http.StatusOK {
+		t.Fatalf("hold: %d %s", code, b)
+	}
+	if code, b := call("GET", "/svc-rr-1/approval-eligibility", "", own); code != http.StatusOK || !strings.Contains(b, `"heldRoles":["agent"]`) {
+		t.Fatalf("eligibility: %d %s", code, b)
+	}
+	if code, b := call("POST", "/svc-rr-1/withdraw", `{"reason":"r"}`, own); code != http.StatusOK {
+		t.Fatalf("withdraw: %d %s", code, b)
 	}
 }
 

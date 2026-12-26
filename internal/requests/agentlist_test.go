@@ -2,6 +2,7 @@ package requests_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -63,6 +64,38 @@ func TestProjectListOfAnAgent(t *testing.T) {
 	}
 	if got := list(requests.ProjectList{State: "all", Agent: "developer"}); !slices.Equal(ids(got), []string{opened}) {
 		t.Fatalf("a long-running agent's: %v", ids(got))
+	}
+	// An agent of another project is found by the slug in its subject, whether
+	// that project has a request (names) or only a repository (fresh), and by
+	// its stored id under any name. A stored id decides before the subject.
+	env.Githost.AddRepository(testkit.Repo{ID: "n1", ProjectID: "p2", ProjectSlug: "names", Name: "names-service", ShortSlug: "svc"})
+	env.Githost.AddRepository(testkit.Repo{ID: "f1", ProjectID: "p3", ProjectSlug: "fresh", Name: "fresh-service", ShortSlug: "fr"})
+	env.Githost.Push("n1", "ticket/names-1")
+	if _, err := s.Open(ctx, "n1", "ticket/names-1", "", system); err != nil {
+		t.Fatal(err)
+	}
+	takesPart(t, env, opened, "tok-project-agent-names-builder")
+	takesPart(t, env, opened, "tok-project-agent-fresh-painter")
+	const standing, taken = "01a2aa21-3f40-7a48-bf37-e1b4e16ad0f8", "01a2aa21-3f41-7a48-bf37-e1b4e16ad0f8"
+	if _, err := env.Deps.DB.Exec(ctx, `update release_request_participant set agent_id = $1 where principal = 'tok-project-agent-names-builder'`, standing); err != nil {
+		t.Fatal(err)
+	}
+	takesPart(t, env, opened, "tok-workspace-agent-01a2aa21-3f41-7a48-x")
+	if _, err := env.Deps.DB.Exec(ctx, `update release_request_participant set agent_id = $1 where principal = 'tok-workspace-agent-01a2aa21-3f41-7a48-x'`, other); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []string{"builder", "painter", standing, strings.ToUpper(standing)} {
+		if got := list(requests.ProjectList{State: "all", Agent: a}); !slices.Equal(ids(got), []string{opened}) {
+			t.Fatalf("%s: %v", a, ids(got))
+		}
+	}
+	if got := list(requests.ProjectList{State: "all", Agent: taken}); len(got) != 0 {
+		t.Fatalf("a row of another agent's id: %v", ids(got))
+	}
+	// Without qits-projects the projects with a request are known.
+	s.Projects = nil
+	if got := list(requests.ProjectList{State: "all", Agent: "builder"}); len(got) != 1 {
+		t.Fatalf("without qits-projects: %v", ids(got))
 	}
 	for _, nobody := range []string{"01a2aa21-0000-7a48-bf37-e1b4e16ad0f8", "01a2aa21", "dev", "%"} {
 		if got := list(requests.ProjectList{State: "all", Agent: nobody}); len(got) != 0 {

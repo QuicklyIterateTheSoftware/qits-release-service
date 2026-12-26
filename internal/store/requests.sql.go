@@ -661,22 +661,35 @@ where (r.project_id = $1::text or r.project_slug = $1::text)
   and exists (
     select 1 from release_request_participant p
     where p.request_id = r.id
-      and (($2::text <> '' and starts_with(p.principal, $2::text))
-        or p.principal = 'tok-project-agent-' || r.project_slug || '-' || $3::text))
+      and (p.agent_id = lower($2::text)
+        or (p.agent_id is null and $3::text <> '' and starts_with(p.principal, $3::text))
+        or p.principal = any($4::text[])
+        or p.principal in (
+          select 'tok-project-agent-' || s.project_slug || '-' || $2::text
+          from release_request s where s.project_slug is not null)))
 order by r.updated_at desc, r.id
 `
 
 type ListAgentRequestsParams struct {
 	Project      string
-	SubjectStart string
 	Agent        string
+	SubjectStart string
+	Subjects     []string
 }
 
 // The project's requests an agent takes part in (qits-5254), most recently
-// changed first: its token's subject starts with @subject_start (none when
-// that is empty), or is the one of the project's agent of the name @agent.
+// changed first. @agent is its id or its name. By id: the stored agent id is
+// it, or, in a row without one, the token's subject starts with @subject_start
+// (none when that is empty). By name: the subject is that of a long-running
+// agent of the name, of any project (qits-5427): one of @subjects, or of a
+// project that has a request here.
 func (q *Queries) ListAgentRequests(ctx context.Context, arg ListAgentRequestsParams) ([]ReleaseRequest, error) {
-	rows, err := q.db.Query(ctx, listAgentRequests, arg.Project, arg.SubjectStart, arg.Agent)
+	rows, err := q.db.Query(ctx, listAgentRequests,
+		arg.Project,
+		arg.Agent,
+		arg.SubjectStart,
+		arg.Subjects,
+	)
 	if err != nil {
 		return nil, err
 	}

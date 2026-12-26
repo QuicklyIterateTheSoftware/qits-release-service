@@ -43,15 +43,22 @@ order by updated_at desc, id;
 
 -- name: ListAgentRequests :many
 -- The project's requests an agent takes part in (qits-5254), most recently
--- changed first: its token's subject starts with @subject_start (none when
--- that is empty), or is the one of the project's agent of the name @agent.
+-- changed first. @agent is its id or its name. By id: the stored agent id is
+-- it, or, in a row without one, the token's subject starts with @subject_start
+-- (none when that is empty). By name: the subject is that of a long-running
+-- agent of the name, of any project (qits-5427): one of @subjects, or of a
+-- project that has a request here.
 select * from release_request r
 where (r.project_id = @project::text or r.project_slug = @project::text)
   and exists (
     select 1 from release_request_participant p
     where p.request_id = r.id
-      and ((@subject_start::text <> '' and starts_with(p.principal, @subject_start::text))
-        or p.principal = 'tok-project-agent-' || r.project_slug || '-' || @agent::text))
+      and (p.agent_id = lower(@agent::text)
+        or (p.agent_id is null and @subject_start::text <> '' and starts_with(p.principal, @subject_start::text))
+        or p.principal = any(@subjects::text[])
+        or p.principal in (
+          select 'tok-project-agent-' || s.project_slug || '-' || @agent::text
+          from release_request s where s.project_slug is not null)))
 order by r.updated_at desc, r.id;
 
 -- name: ListProjectLastReleases :many

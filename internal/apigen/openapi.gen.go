@@ -3377,8 +3377,8 @@ func (c ListProjectReleaseRequestsCall) HasRepository() bool {
 }
 
 // Agent is the query parameter agent. Only the requests this agent takes part in: it opened
-// or joined them, or added a branch. The agent's id at qits-workspaces, or the name of one of
-// the project's long-running agents. An agent that takes part in none, or that nobody knows,
+// or joined them, or added a branch. The agent's id at qits-workspaces, or the name of a
+// long-running agent, of any project. An agent that takes part in none, or that nobody knows,
 // has an empty list. Not with last.
 func (c ListProjectReleaseRequestsCall) Agent() string {
 	return c.isListProjectReleaseRequestsCall.Text("query", "agent")
@@ -3675,7 +3675,7 @@ func FileParityTicket400(body APIError) FileParityTicketAnswer {
 func FileParityTicket401() FileParityTicketAnswer { return FileParityTicketAnswer{apicall.Empty(401)} }
 
 // FileParityTicket403 answers 403. Not Allowed; also an agent, or a desk that is not the
-// platform's, outside its own project
+// platform's, outside its own project; an agent without a project claim
 func FileParityTicket403(body APIError) FileParityTicketAnswer {
 	return FileParityTicketAnswer{apicall.JSON(403, body)}
 }
@@ -3957,7 +3957,7 @@ func CreateReleaseRequest401() CreateReleaseRequestAnswer {
 }
 
 // CreateReleaseRequest403 answers 403. Not Allowed; also the delivery desk; an agent for a
-// branch not in its git_refs, or outside its own project for main
+// branch not in its git_refs, or outside its own project or without a project claim for main
 func CreateReleaseRequest403(body APIError) CreateReleaseRequestAnswer {
 	return CreateReleaseRequestAnswer{apicall.JSON(403, body)}
 }
@@ -4266,7 +4266,8 @@ func ApproveReleaseRequest401() ApproveReleaseRequestAnswer {
 
 // ApproveReleaseRequest403 answers 403. Not Allowed; also a caller that is neither a person's
 // own sign-in, the delivery desk nor a workspace agent; an agent, or a desk that is not the
-// platform's, outside its own project; a caller that meets none of the open requirements
+// platform's, outside its own project; an agent without a project claim, when the request
+// carries no branch in its git_refs; a caller that meets none of the open requirements
 func ApproveReleaseRequest403(body APIError) ApproveReleaseRequestAnswer {
 	return ApproveReleaseRequestAnswer{apicall.JSON(403, body)}
 }
@@ -5106,7 +5107,8 @@ func RerunReleaseRequestAutomation401() RerunReleaseRequestAutomationAnswer {
 
 // RerunReleaseRequestAutomation403 answers 403. Not Allowed; also a desk that is not the
 // platform's, outside its own project; an agent there, when the request carries no branch in
-// its git_refs
+// its git_refs; an agent without a project claim, when the request carries no branch in its
+// git_refs
 func RerunReleaseRequestAutomation403(body APIError) RerunReleaseRequestAutomationAnswer {
 	return RerunReleaseRequestAutomationAnswer{apicall.JSON(403, body)}
 }
@@ -5806,7 +5808,8 @@ func CancelReleaseRequestStep401() CancelReleaseRequestStepAnswer {
 }
 
 // CancelReleaseRequestStep403 answers 403. Not Allowed; also an agent, or a desk that is not
-// the platform's, outside its own project
+// the platform's, outside its own project; an agent without a project claim, when the request
+// carries no branch in its git_refs
 func CancelReleaseRequestStep403(body APIError) CancelReleaseRequestStepAnswer {
 	return CancelReleaseRequestStepAnswer{apicall.JSON(403, body)}
 }
@@ -5888,7 +5891,8 @@ func RerunReleaseRequestStep401() RerunReleaseRequestStepAnswer {
 
 // RerunReleaseRequestStep403 answers 403. Not Allowed; also a desk that is not the
 // platform's, outside its own project; an agent there, when the request carries no branch in
-// its git_refs
+// its git_refs; an agent without a project claim, when the request carries no branch in its
+// git_refs
 func RerunReleaseRequestStep403(body APIError) RerunReleaseRequestStepAnswer {
 	return RerunReleaseRequestStepAnswer{apicall.JSON(403, body)}
 }
@@ -5979,7 +5983,8 @@ func RelocateReleaseRequest401() RelocateReleaseRequestAnswer {
 }
 
 // RelocateReleaseRequest403 answers 403. Not Allowed; also an agent, or a desk that is not
-// the platform's, outside its own project, and force with a node named by a caller that is no
+// the platform's, outside its own project; an agent without a project claim, when the request
+// carries no branch in its git_refs, and force with a node named by a caller that is no
 // person (qits-4022)
 func RelocateReleaseRequest403(body APIError) RelocateReleaseRequestAnswer {
 	return RelocateReleaseRequestAnswer{apicall.JSON(403, body)}
@@ -6322,8 +6327,9 @@ func DeclineReleaseRequest401() DeclineReleaseRequestAnswer {
 }
 
 // DeclineReleaseRequest403 answers 403. Not Allowed; also a caller that is neither a person's
-// own sign-in nor a workspace agent; an agent outside its own project; a caller that meets
-// none of the requirements. The delivery desk does not decline
+// own sign-in nor a workspace agent; an agent outside its own project; an agent without a
+// project claim, when the request carries no branch in its git_refs; a caller that meets none
+// of the requirements. The delivery desk does not decline
 func DeclineReleaseRequest403(body APIError) DeclineReleaseRequestAnswer {
 	return DeclineReleaseRequestAnswer{apicall.JSON(403, body)}
 }
@@ -6482,7 +6488,8 @@ func SetReleaseRequestDeployHold401() SetReleaseRequestDeployHoldAnswer {
 }
 
 // SetReleaseRequestDeployHold403 answers 403. Not Allowed; also an agent, or a desk that is
-// not the platform's, outside its own project
+// not the platform's, outside its own project; an agent without a project claim, when the
+// request carries no branch in its git_refs
 func SetReleaseRequestDeployHold403(body APIError) SetReleaseRequestDeployHoldAnswer {
 	return SetReleaseRequestDeployHoldAnswer{apicall.JSON(403, body)}
 }
@@ -6563,7 +6570,8 @@ func RerunReleasePipelinePhase401() RerunReleasePipelinePhaseAnswer {
 
 // RerunReleasePipelinePhase403 answers 403. Not Allowed; also a desk that is not the
 // platform's, outside its own project; an agent there, when the request carries no branch in
-// its git_refs
+// its git_refs; an agent without a project claim, when the request carries no branch in its
+// git_refs
 func RerunReleasePipelinePhase403(body APIError) RerunReleasePipelinePhaseAnswer {
 	return RerunReleasePipelinePhaseAnswer{apicall.JSON(403, body)}
 }
@@ -6647,7 +6655,7 @@ func AddReleaseRequestSource401() AddReleaseRequestSourceAnswer {
 }
 
 // AddReleaseRequestSource403 answers 403. Not Allowed; also the delivery desk; an agent for a
-// branch not in its git_refs, or outside its own project for main
+// branch not in its git_refs, or outside its own project or without a project claim for main
 func AddReleaseRequestSource403(body APIError) AddReleaseRequestSourceAnswer {
 	return AddReleaseRequestSourceAnswer{apicall.JSON(403, body)}
 }
@@ -6732,8 +6740,9 @@ func MoveReleaseRequestSource401() MoveReleaseRequestSourceAnswer {
 }
 
 // MoveReleaseRequestSource403 answers 403. Not Allowed; also an agent, or a desk that is not
-// the platform's, outside its own project; an agent for a branch not in its git_refs, unless
-// it is qits:desk-admin
+// the platform's, outside its own project; an agent without a project claim, when the request
+// carries no branch in its git_refs; an agent for a branch not in its git_refs, unless it is
+// qits:desk-admin
 func MoveReleaseRequestSource403(body APIError) MoveReleaseRequestSourceAnswer {
 	return MoveReleaseRequestSourceAnswer{apicall.JSON(403, body)}
 }
@@ -6817,7 +6826,8 @@ func SetReleaseSourcePriority401() SetReleaseSourcePriorityAnswer {
 }
 
 // SetReleaseSourcePriority403 answers 403. Not Allowed; also an agent, or a desk that is not
-// the platform's, outside its own project
+// the platform's, outside its own project; an agent without a project claim, when the request
+// carries no branch in its git_refs
 func SetReleaseSourcePriority403(body APIError) SetReleaseSourcePriorityAnswer {
 	return SetReleaseSourcePriorityAnswer{apicall.JSON(403, body)}
 }
@@ -6981,7 +6991,8 @@ func StartReleaseRequestThread401() StartReleaseRequestThreadAnswer {
 }
 
 // StartReleaseRequestThread403 answers 403. Not Allowed; also an agent, or a desk that is not
-// the platform's, outside its own project
+// the platform's, outside its own project; an agent without a project claim, when the request
+// carries no branch in its git_refs
 func StartReleaseRequestThread403(body APIError) StartReleaseRequestThreadAnswer {
 	return StartReleaseRequestThreadAnswer{apicall.JSON(403, body)}
 }
@@ -7072,7 +7083,8 @@ func AddReleaseRequestThreadComment401() AddReleaseRequestThreadCommentAnswer {
 }
 
 // AddReleaseRequestThreadComment403 answers 403. Not Allowed; also an agent, or a desk that
-// is not the platform's, outside its own project
+// is not the platform's, outside its own project; an agent without a project claim, when the
+// request carries no branch in its git_refs
 func AddReleaseRequestThreadComment403(body APIError) AddReleaseRequestThreadCommentAnswer {
 	return AddReleaseRequestThreadCommentAnswer{apicall.JSON(403, body)}
 }
@@ -7169,7 +7181,8 @@ func EditReleaseRequestThreadComment401() EditReleaseRequestThreadCommentAnswer 
 }
 
 // EditReleaseRequestThreadComment403 answers 403. Not Allowed; also anyone but the comment's
-// author; an agent, or a desk that is not the platform's, outside its own project
+// author; an agent, or a desk that is not the platform's, outside its own project; an agent
+// without a project claim, when the request carries no branch in its git_refs
 func EditReleaseRequestThreadComment403(body APIError) EditReleaseRequestThreadCommentAnswer {
 	return EditReleaseRequestThreadCommentAnswer{apicall.JSON(403, body)}
 }
@@ -7432,7 +7445,8 @@ func WithdrawReleaseRequest401() WithdrawReleaseRequestAnswer {
 
 // WithdrawReleaseRequest403 answers 403. Not Allowed; also a desk that is not the platform's,
 // outside its own project; an agent there, unless every branch on the request but main is in
-// its git_refs
+// its git_refs; an agent without a project claim, when the request carries no branch in its
+// git_refs
 func WithdrawReleaseRequest403(body APIError) WithdrawReleaseRequestAnswer {
 	return WithdrawReleaseRequestAnswer{apicall.JSON(403, body)}
 }

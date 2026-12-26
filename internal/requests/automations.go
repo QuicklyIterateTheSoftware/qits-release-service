@@ -263,7 +263,7 @@ func (s *Service) Regenerate(ctx context.Context, repoID, ref, kind string, c Ca
 	if err != nil {
 		return "", err
 	}
-	if err := c.admitRequest(ctx, q, ruleRerun, r); err != nil {
+	if err := c.admitRequest(ctx, q, ruleRerun, r, ""); err != nil {
 		return "", err
 	}
 	kind = strings.ToLower(kind)
