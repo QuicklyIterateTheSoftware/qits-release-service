@@ -18,10 +18,11 @@ const PlatformProject = "qits"
 type platformKey struct{}
 
 // WithPlatformProject puts the id of the platform's own project into the
-// context of a desk's request, for CallerFrom. When it cannot be read the
-// desk is held to its own project and approves nothing.
+// context of a desk's request, for CallerFrom. When it cannot be read a desk
+// with a project claim is held to its own project and approves nothing. The
+// platform's desk without the claim is known without it, so nothing is read.
 func (s *Service) WithPlatformProject(ctx context.Context) context.Context {
-	if !CallerFrom(ctx).desk() {
+	if c := CallerFrom(ctx); !c.desk() || c.platformDesk() {
 		return ctx
 	}
 	id, err := s.queries().ProjectIDOf(ctx, PlatformProject)
@@ -35,7 +36,14 @@ func (s *Service) WithPlatformProject(ctx context.Context) context.Context {
 }
 
 // platformDesk: the platform's delivery desk, which serves every project. Its
-// token names that project itself; the claim "*" is no desk's.
+// token names that project itself, or has no project claim and the context
+// kind desk-delivery (qits-5426); the claim "*" is no desk's.
 func (c Caller) platformDesk() bool {
-	return c.desk() && c.PlatformProject != "" && c.Project == c.PlatformProject
+	if !c.desk() {
+		return false
+	}
+	if c.NoProject {
+		return c.ContextKind == kindDesk
+	}
+	return c.PlatformProject != "" && c.Project == c.PlatformProject
 }

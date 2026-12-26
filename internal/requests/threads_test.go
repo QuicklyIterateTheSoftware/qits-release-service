@@ -258,6 +258,12 @@ func TestAnUnresolvedThreadBlocksApproval(t *testing.T) {
 		th.ResolvedAt == nil {
 		t.Fatalf("%+v %v", th, err)
 	}
+	// The desk without a project claim resolves as the one with it does.
+	for _, resolved := range []bool{false, true} {
+		if th, err = s.SetResolved(ctx, repo, v.ID, th.ID, ptr(resolved), claimless); err != nil || th.Resolved != resolved {
+			t.Fatalf("%+v %v", th, err)
+		}
+	}
 	if th, err = s.SetResolved(ctx, repo, v.ID, th.ID, ptr(false), desk); err != nil || th.Resolved || th.ResolvedBy != nil {
 		t.Fatalf("%+v %v", th, err)
 	}

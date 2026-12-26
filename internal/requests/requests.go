@@ -242,6 +242,9 @@ type Caller struct {
 	Roles []string
 	// Project is an agent token's project claim.
 	Project string
+	// NoProject: the token was read and has no project claim (absent, null or
+	// blank). False for a claim that is no string, whose Project is "" too.
+	NoProject bool
 	// GitRefs are the refs an agent token may push.
 	GitRefs []string
 	// ContextKind is a commissioned token's context_kind (workspace,
@@ -290,6 +293,8 @@ func CallerFrom(ctx context.Context) Caller {
 				break
 			}
 		}
+		// A project claim that is no string fails the Unmarshal.
+		out.NoProject = strings.TrimSpace(claims.Project) == ""
 		out.Project, out.GitRefs = claims.Project, claims.GitRefs
 		out.ContextKind, out.CredentialType = claims.ContextKind, claims.CredentialType
 	}

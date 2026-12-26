@@ -191,7 +191,8 @@ func TestNoWriteReachesAnotherProject(t *testing.T) {
 
 // The delivery desk of the project with the slug qits writes in every project
 // (qits-5058); while that project cannot be told, and for every other caller
-// of it, nothing opens.
+// of it, nothing opens. The desk without a project claim is the same desk, and
+// needs no such project (qits-5426).
 func TestThePlatformsDeskWritesInEveryProject(t *testing.T) {
 	env := testkit.Start(t)
 	env.Githost.AddRepository(testkit.Repo{ID: "n1", ProjectID: "p2", ProjectSlug: "names", Name: "names-service", ShortSlug: "svc"})
@@ -223,12 +224,23 @@ func TestThePlatformsDeskWritesInEveryProject(t *testing.T) {
 	if got := withdraw(id, desk); got != http.StatusForbidden {
 		t.Fatalf("a desk of a platform project nobody can tell: %d", got)
 	}
+	unbound := func(claims map[string]any, roles ...string) string { return env.Idp.MintWith(t, claims, roles...) }
+	claimless := unbound(map[string]any{"context_kind": "desk-delivery"}, "qits:agent", "qits:desk")
+	if got := withdraw(id, claimless); got != http.StatusOK {
+		t.Fatalf("the desk without a claim, before the platform's project is known: %d", got)
+	}
+	id = open("n1")
 	open("r1")
 	for who, bearer := range map[string]string{
 		"an agent of qits":       token("p1", "workspace", "qits:agent"),
 		"a desk session of qits": token("p1", "desk-session", "qits:agent"),
 		"another project's desk": token("p3", "desk-delivery", "qits:agent", "qits:desk", "qits:desk-admin"),
-		"a desk of no project":   env.Idp.MintWith(t, map[string]any{"context_kind": "desk-delivery"}, "qits:agent", "qits:desk"),
+		"a desk whose claim is a list": unbound(map[string]any{"project": []string{"p1"}, "context_kind": "desk-delivery"},
+			"qits:agent", "qits:desk", "qits:desk-admin"),
+		"a desk session without a claim": unbound(map[string]any{"context_kind": "desk-session"}, "qits:agent", "qits:desk"),
+		"a desk without a claim or kind": unbound(nil, "qits:agent", "qits:desk"),
+		"a desk-admin without a claim":   unbound(map[string]any{"context_kind": "desk-delivery"}, "qits:agent", "qits:desk-admin"),
+		"an agent without a claim":       unbound(map[string]any{"context_kind": "workspace"}, "qits:agent"),
 	} {
 		if got := withdraw(id, bearer); got != http.StatusForbidden {
 			t.Errorf("%s: %d", who, got)
@@ -236,5 +248,8 @@ func TestThePlatformsDeskWritesInEveryProject(t *testing.T) {
 	}
 	if got := withdraw(id, desk); got != http.StatusOK {
 		t.Errorf("the platform's desk: %d", got)
+	}
+	if got := withdraw(open("n1"), claimless); got != http.StatusOK {
+		t.Errorf("the platform's desk without a claim: %d", got)
 	}
 }

@@ -70,8 +70,9 @@ func TestOnlyAPersonForcesAMoveToANodeByName(t *testing.T) {
 	path := base + "/ci-rr-1/relocate"
 	agent := client{t, env, env.Idp.MintWith(t, map[string]any{"sub": "tok-workspace-agent-1", "project": "p1", "context_kind": "workspace"}, "qits:agent")}
 	desk := client{t, env, env.Idp.MintWith(t, map[string]any{"sub": "desk-p1", "project": "p1", "context_kind": "desk-delivery"}, "qits:agent", "qits:desk")}
+	claimless := client{t, env, env.Idp.MintWith(t, map[string]any{"sub": "desk-p1", "context_kind": "desk-delivery"}, "qits:agent", "qits:desk")}
 	person := client{t, env, env.Idp.MintWith(t, map[string]any{"preferred_username": "alice", "credential_type": "cli"}, "qits:admin")}
-	for name, c := range map[string]client{"an agent": agent, "the desk": desk, "a service": sys} {
+	for name, c := range map[string]client{"an agent": agent, "the desk": desk, "the desk without a claim": claimless, "a service": sys} {
 		code, body := c.do("POST", path, `{"target":"laptop","force":true}`)
 		if msg, _ := body["message"].(string); code != http.StatusForbidden || !strings.Contains(msg, "only a person's own sign-in may ask") {
 			t.Fatalf("%s forces a move by name: %d %v", name, code, body)

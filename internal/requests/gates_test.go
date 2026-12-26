@@ -26,6 +26,9 @@ var (
 		Project: "p1", ContextKind: "workspace"}
 	desk = requests.Caller{Principal: "desk-p1", Subject: "desk-p1", Roles: []string{"qits:agent", "qits:desk"},
 		Project: "p1", PlatformProject: "p1", ContextKind: "desk-delivery"}
+	// claimless is the platform's desk whose token has no project claim.
+	claimless = requests.Caller{Principal: "desk-p1", Subject: "desk-p1", Roles: []string{"qits:agent", "qits:desk"},
+		NoProject: true, ContextKind: "desk-delivery"}
 )
 
 // releaser records the requests handed over at READY.
@@ -934,6 +937,12 @@ func TestDeskApprovalPolicy(t *testing.T) {
 // the approvals the platform's own project.yml lists. What the request's own
 // project says of a desk counts for nothing, and its desk decides nothing.
 func TestThePlatformsDeskDecidesInEveryProject(t *testing.T) {
+	for name, by := range map[string]requests.Caller{"with the claim": desk, "without the claim": claimless} {
+		t.Run(name, func(t *testing.T) { decidesInEveryProject(t, by) })
+	}
+}
+
+func decidesInEveryProject(t *testing.T, by requests.Caller) {
 	_, s, gh, rel := gated(t)
 	gh.AddRepository(testkit.Repo{ID: "w", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-qits", Archetype: "PROJECT"})
 	gh.AddRepository(testkit.Repo{ID: "nw", ProjectID: "p2", ProjectSlug: "names", Name: "names-names", Archetype: "PROJECT"})
@@ -975,7 +984,7 @@ func TestThePlatformsDeskDecidesInEveryProject(t *testing.T) {
 		if len(v.ApprovalRequirements) != 2 || len(admitsDesk(v)) != 0 {
 			t.Fatalf("%q: %+v", settings, v.ApprovalRequirements)
 		}
-		_, err := s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, desk)
+		_, err := s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, by)
 		refusal(t, err, http.StatusForbidden, "manual-review")
 		if _, err := s.Withdraw(ctx, "n1", v.ID, "", system); err != nil {
 			t.Fatal(err)
@@ -995,24 +1004,32 @@ func TestThePlatformsDeskDecidesInEveryProject(t *testing.T) {
 	session.ContextKind = "desk-session"
 	plain := desk
 	plain.Roles = []string{"qits:agent"}
+	list, kindless, admin, every := claimless, claimless, claimless, desk
+	list.NoProject = false
+	kindless.ContextKind = ""
+	admin.Roles = []string{"qits:agent", "qits:desk-admin"}
+	every.Project = "*"
 	for name, c := range map[string]requests.Caller{"the project's own desk": own, "a desk of an unread platform project": unknown,
-		"a desk session": session, "no desk role": plain} {
+		"a desk session": session, "no desk role": plain, "a claim that is no string": list, "no claim and no kind": kindless,
+		"a desk-admin without a claim": admin, "a desk of every project": every} {
 		_, err := s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, c)
 		refusal(t, err, http.StatusForbidden, "verified approver")
 		if e, err := s.EligibilityOf(ctx, "n1", v.ID, c); err != nil || len(e.HeldRoles)+len(e.EligibleRequirementIds) != 0 {
 			t.Fatalf("%s: %+v %v", name, e, err)
 		}
 	}
-	if e, err := s.EligibilityOf(ctx, "n1", v.ID, desk); err != nil || !slices.Equal(e.HeldRoles, []string{"desk"}) ||
-		!slices.Equal(e.EligibleRequirementIds, []string{"manual-review"}) {
-		t.Fatalf("%+v %v", e, err)
+	for _, c := range []requests.Caller{desk, claimless} {
+		if e, err := s.EligibilityOf(ctx, "n1", v.ID, c); err != nil || !slices.Equal(e.HeldRoles, []string{"desk"}) ||
+			!slices.Equal(e.EligibleRequirementIds, []string{"manual-review"}) {
+			t.Fatalf("%+v %v", e, err)
+		}
 	}
-	v, err := s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, desk)
+	v, err := s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, by)
 	if err != nil || rel.count() != 0 {
 		t.Fatalf("%v, %d releases", err, rel.count())
 	}
 	// The rest stays a person's.
-	_, err = s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, desk)
+	_, err = s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, by)
 	refusal(t, err, http.StatusForbidden, "config-directory")
 	if v, err = s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, alice); err != nil || v.State != requests.Ready {
 		t.Fatalf("%v %s", err, v.State)

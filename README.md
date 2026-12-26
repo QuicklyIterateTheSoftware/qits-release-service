@@ -1209,7 +1209,9 @@ fold's own sha is stored; without `mergedSha` the call stays a 400.
   (`internal/requests/platformdesk.go`). Its token carries `qits:desk`, no wider role and that
   project's id as its `project` claim; the id is read for each request of a desk, and while it cannot
   be read (no request or branch of `qits` is known, or the read fails) the desk is held to its own
-  project and approves nothing. It approves in every project what `front_desk.delivery.approves` of
+  project and approves nothing. A token with `qits:desk`, no wider role, no `project` claim (absent,
+  null or blank) and the `context_kind` `desk-delivery` is that desk too (qits-5426); it needs no
+  read of the id. The desk approves in every project what `front_desk.delivery.approves` of
   `qits`'s own `.config/qits/project.yml` lists; without a readable list, nothing. What another
   project's file says of its desk is ignored, and another project's desk approves, waives and
   overrides nothing. Requirements keep the approvers they were read with for the fold: a list that

@@ -148,6 +148,13 @@ func TestRulesInAnotherProject(t *testing.T) {
 		{"desk-admin, own project", Caller{Roles: []string{roleDeskAdmin, roleDesk, roleAgent}, Project: "p2"}, []string{own}, append([]string{"move"}, unnamed...)},
 		{"desk-admin, other project", Caller{Roles: []string{roleDeskAdmin, roleDesk, roleAgent}, Project: "p1", GitRefs: refs}, []string{own}, nil},
 		{"the platform's desk", Caller{Roles: []string{roleDeskAdmin, roleDesk, roleAgent}, Project: "p1", PlatformProject: "p1"}, []string{own}, append([]string{"move"}, unnamed...)},
+		{"the desk without a claim", Caller{Roles: []string{roleDeskAdmin, roleDesk, roleAgent}, NoProject: true, ContextKind: kindDesk}, []string{own}, append([]string{"move"}, unnamed...)},
+		{"the desk without a claim and qits:desk-admin", Caller{Roles: []string{roleDesk, roleAgent}, NoProject: true, ContextKind: kindDesk}, []string{own}, unnamed},
+		{"a desk whose claim is no string", Caller{Roles: []string{roleDeskAdmin, roleDesk, roleAgent}, PlatformProject: "p1", ContextKind: kindDesk}, []string{own}, nil},
+		{"a desk of another kind without a claim", Caller{Roles: []string{roleDeskAdmin, roleDesk, roleAgent}, NoProject: true, PlatformProject: "p1", ContextKind: "desk-session"}, []string{own}, nil},
+		{"a desk without a claim and a kind", Caller{Roles: []string{roleDeskAdmin, roleDesk, roleAgent}, NoProject: true, PlatformProject: "p1"}, []string{own}, nil},
+		{"a desk-admin that is no desk, without a claim", Caller{Roles: []string{roleDeskAdmin, roleAgent}, NoProject: true, PlatformProject: "p1", ContextKind: kindDesk}, []string{own}, []string{"move"}},
+		{"an agent without a claim", Caller{Roles: []string{roleAgent}, NoProject: true, ContextKind: kindWorkspace, GitRefs: refs}, []string{own}, nil},
 		{"another project's desk", Caller{Roles: []string{roleDeskAdmin, roleDesk, roleAgent}, Project: "p1", PlatformProject: "p0"}, []string{own}, nil},
 		{"the platform's agent", Caller{Roles: []string{roleAgent}, Project: "p1", PlatformProject: "p1"}, []string{own}, nil},
 		{"the platform's desk-admin that is no desk", Caller{Roles: []string{roleDeskAdmin, roleAgent}, Project: "p1", PlatformProject: "p1"}, []string{own}, []string{"move"}},
@@ -238,6 +245,15 @@ func TestTheProjectWildcard(t *testing.T) {
 		if c.coversProject("") {
 			t.Errorf("%v: a claim covers no project", roles)
 		}
+	}
+	// It makes no desk the platform's, and the desk without a claim covers no project named "".
+	desk := Caller{Roles: []string{roleDesk, roleAgent}, Project: "*", PlatformProject: "p1", ContextKind: kindDesk, Subject: "d"}
+	if desk.platformDesk() || desk.approvingDesk() {
+		t.Error("a desk of project * is the platform's")
+	}
+	desk.Project, desk.NoProject = "", true
+	if !desk.platformDesk() || !desk.approvingDesk() || desk.coversProject("") {
+		t.Error("the desk without a claim")
 	}
 }
 

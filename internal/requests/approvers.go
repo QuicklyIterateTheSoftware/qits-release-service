@@ -20,8 +20,8 @@ import (
 //   - desk: the platform's delivery desk, on every project's requests
 //     (qits-5058; Java's desk@<project> decided only its own project's):
 //     context_kind desk-delivery, qits:agent and qits:desk with no wider
-//     role, no foreign clients/ group, a sub and the platform's project
-//     (ApproverCheck.java:120-138). It is checked before the agent. Another
+//     role, no foreign clients/ group, a sub and the platform's project, or no
+//     project claim (ApproverCheck.java:120-138, qits-5426). It is checked before the agent. Another
 //     project's desk holds no approval role.
 //   - agent@<project>: a workspace agent: context_kind workspace or
 //     workspace-admin, qits:agent, no foreign clients/ group and a project

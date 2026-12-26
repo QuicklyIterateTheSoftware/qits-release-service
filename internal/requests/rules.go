@@ -202,7 +202,8 @@ func (c Caller) desk() bool { return c.has(roleDesk) && !c.wider() }
 // AgentAccess.coversProject, through MachineIdentity.claimMatches). As in
 // Java, "*" counts for any caller kind; only the idp's service clients
 // (qits:system) are minted it, and a commission may never state it. The
-// platform's delivery desk covers every project (qits-5058, no Java).
+// platform's delivery desk, with a project claim or without one, covers every
+// project (qits-5058, no Java).
 func (c Caller) coversProject(projectID string) bool {
 	return projectID != "" && (c.Project == anyProject || c.Project == projectID || c.platformDesk())
 }
