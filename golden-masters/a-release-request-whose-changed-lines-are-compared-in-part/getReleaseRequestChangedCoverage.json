@@ -1,0 +1,31 @@
+{
+  "report": {
+    "sha": "0000000000000000000000000000000000000001",
+    "outdated": false,
+    "storedAt": "2026-01-01T00:00:00Z",
+    "stepRunId": 105,
+    "prunedAt": null,
+    "warnings": 1,
+    "numbers": {
+      "tests": 4,
+      "failed": 2,
+      "skipped": 1,
+      "durationMs": 1320,
+      "lines": 40,
+      "covered": 31
+    }
+  },
+  "state": "INCOMPLETE",
+  "base": "0000000000000000000000000000000000000002",
+  "baseTag": "2026.1209.104500",
+  "changedFiles": 2,
+  "measuredFiles": 1,
+  "uncoveredLines": 0,
+  "files": [],
+  "leftOut": [
+    {
+      "path": "clock/clock.go",
+      "reason": "PATCH_TOO_LARGE"
+    }
+  ]
+}

@@ -52,6 +52,9 @@ func TestTheTestReportIsRead(t *testing.T) {
 	if got := get("/details", 200); got["report"] != nil || got["coverage"] != nil {
 		t.Fatalf("no details: %v", got)
 	}
+	if got := get("/changed-coverage", 200); got["report"] != nil || got["state"] != "NO_REPORT" || len(got["files"].([]any)) != 0 || len(got["leftOut"].([]any)) != 0 {
+		t.Fatalf("no changed coverage: %v", got)
+	}
 	if got := get(one(0), 404); got["code"] != "NO_SUCH_TEST" {
 		t.Fatalf("a test of no report: %v", got)
 	}
@@ -175,6 +178,9 @@ func TestTheTestReportIsRead(t *testing.T) {
 	if got = get("/details", 200); field(got, "report", "prunedAt") == nil || got["coverage"] != nil || got["contracts"] != nil || got["goldenMasterCoverage"] != nil {
 		t.Fatalf("its details: %v", got)
 	}
+	if got = get("/changed-coverage", 200); field(got, "report", "prunedAt") == nil || got["state"] != "PRUNED" || got["base"] != nil {
+		t.Fatalf("its changed coverage: %v", got)
+	}
 	if got = get(one(3), 410); got["code"] != "TEST_REPORT_PRUNED" {
 		t.Fatalf("a test of a pruned report: %v", got)
 	}
@@ -206,7 +212,7 @@ func TestTheTestReportIsReadAsItsRequest(t *testing.T) {
 				path := "/release/api/repositories/" + request
 				want, _ := c.do("GET", path+"?project="+project, "")
 				seen[want] = true
-				for _, tail := range []string{"/test-report?", "/test-report/tests?", "/test-report/details?", fmt.Sprintf("/test-report/tests/0?stepRunId=%d&", run)} {
+				for _, tail := range []string{"/test-report?", "/test-report/tests?", "/test-report/details?", "/test-report/changed-coverage?", fmt.Sprintf("/test-report/tests/0?stepRunId=%d&", run)} {
 					if code, body := c.do("GET", path+tail+"project="+project, ""); code != want {
 						t.Errorf("%s, %s%sproject=%s: %d %v, the request itself %d", who, path, tail, project, code, body, want)
 					}

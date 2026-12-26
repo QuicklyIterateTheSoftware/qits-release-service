@@ -125,12 +125,8 @@ func (s *Service) TestReportDetails(ctx context.Context, repoID, ref string) (ou
 		if report == nil {
 			return nil
 		}
-		b, err := q.GetStepReportPayload(ctx, r.ID)
+		payload, err := reportPayload(ctx, q, r.ID)
 		if err != nil {
-			return err
-		}
-		var payload apigen.StepReport
-		if err := json.Unmarshal(b, &payload); err != nil {
 			return err
 		}
 		// The upload may name a list null.
@@ -153,4 +149,13 @@ func (s *Service) TestReportDetails(ctx context.Context, repoID, ref string) (ou
 		return nil
 	})
 	return out, err
+}
+
+// reportPayload is what the request's stored report holds beside its tests.
+func reportPayload(ctx context.Context, q *store.Queries, requestID string) (out apigen.StepReport, _ error) {
+	b, err := q.GetStepReportPayload(ctx, requestID)
+	if err != nil {
+		return out, err
+	}
+	return out, json.Unmarshal(b, &out)
 }

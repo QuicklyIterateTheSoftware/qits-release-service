@@ -17,6 +17,14 @@ where r.repo_id = @repo_id and l.release_sha = @sha::text and l.mode = 'REAL' an
 order by l.tagged_at desc, l.id desc
 limit 1;
 
+-- name: MainAt :one
+-- Where the last release merged before the instant at left the repository's
+-- main.
+select l.merged_sha::text as merged_sha from release_release l join release_request r on r.id = l.request_id
+where r.repo_id = @repo_id and l.mode = 'REAL' and l.merged_sha is not null and l.merged_at < @at::timestamptz
+order by l.merged_at desc, l.id desc
+limit 1;
+
 -- name: ListReleasesOfRequest :many
 -- Every release of the request, one per fold, newest first (qits-3929).
 select * from release_release where request_id = $1 order by id desc;

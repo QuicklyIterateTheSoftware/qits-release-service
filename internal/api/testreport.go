@@ -61,3 +61,11 @@ func (a API) getReleaseRequestTestReportDetails(ctx context.Context, call apigen
 	}
 	return apigen.GetReleaseRequestTestReportDetails200(v), nil
 }
+
+func (a API) getReleaseRequestChangedCoverage(ctx context.Context, call apigen.GetReleaseRequestChangedCoverageCall) (none apigen.GetReleaseRequestChangedCoverageAnswer, _ error) {
+	v, err := a.Requests.ChangedCoverage(ctx, call.RepoID(), call.RequestID())
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetReleaseRequestChangedCoverage200(v), nil
+}

@@ -101,6 +101,11 @@ func (s *Service) namedBase(ctx context.Context, r store.ReleaseRequest, heads [
 	if err != nil {
 		return b, err
 	}
+	return s.name(ctx, r, b)
+}
+
+// name names b by the release of r's repository it is the commit of.
+func (s *Service) name(ctx context.Context, r store.ReleaseRequest, b Base) (Base, error) {
 	version, err := s.queries().ReleaseAt(ctx, store.ReleaseAtParams{RepoID: r.RepoID, Sha: b.SHA})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return b, nil

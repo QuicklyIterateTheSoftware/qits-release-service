@@ -122,6 +122,7 @@ var Routes = []Route{
 	// The full test report of its newest build (new with qits-5225): the
 	// request reads' roles.
 	op(apigen.OpGetReleaseRequestTestReport, callers...),
+	op(apigen.OpGetReleaseRequestChangedCoverage, callers...),
 	op(apigen.OpListReleaseRequestTests, callers...),
 	op(apigen.OpGetReleaseRequestTest, callers...),
 	op(apigen.OpGetReleaseRequestTestReportDetails, callers...),

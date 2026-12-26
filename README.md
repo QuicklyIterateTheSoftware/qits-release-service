@@ -430,6 +430,14 @@ roles.
     `/details`, the coverage and the contracts. A request that never had a report answers `report`
     null, and a pruned one names its `prunedAt`. A position counts in one report only, so the read of
     one test names the report by its `stepRunId`, and is a 409 once a newer one took its place.
+  - **The changed lines no test ran** (qits-5227, `internal/requests/changedcoverage.go`),
+    `/changed-coverage`: the report's uncovered lines that its commit added or changed. It is worked out
+    at each read and stored nowhere; no gate reads it. The report's own commit is compared with main as
+    that fold took it, so an outdated report stays right about its commit. Where an earlier fold names no
+    commit for main, main is where the last release merged before that fold left it. The patches of at
+    most 300 files are read, 6 at a time, for 10 seconds; a file left out is named with the reason. A
+    githost that does not answer is a 503. A Java build has no measured line (`NO_COVERAGE`), as JaCoCo's
+    file is not read.
 - **Flaky tests** (qits-4741, `internal/checkout/flaky.go`). A build step in which only tests failed
   runs again on the same commit, in the same container. When it passes, the request goes on, and the
   step's detail names the tests that failed. When a test fails a second time, the request is
@@ -1056,7 +1064,7 @@ operation's own words.
 | `GET /release/api/preparers` (new: each target's release preparer and what it runs) | 1 | qits-4253, served |
 | `GET …/projects/{projectId}/last-releases` (new: each repository's newest open request, else its newest released one) | 1 | qits-4011, served |
 | `GET …/{requestId}/reports` (new: the fold's pact parity report, with what it adds to and closes of the newest release's), `GET …/projects/{projectId}/parity` (new: each repository's parity at its newest release, its own operations only, each with its actions); stored from the parity check's log in `release_request_report`, never a gate. `POST …/projects/{projectId}/parity/tickets` and `…/parity/ignores` (new: the parity view's actions, see "Parity actions") | 4 | qits-3721, served |
-| `GET …/{requestId}/test-report`, `…/test-report/tests`, `…/test-report/tests/{position}`, `…/test-report/details` (new: the full test report of the newest build, see "The full report") | 4 | qits-5225, served |
+| `GET …/{requestId}/test-report`, `…/test-report/tests`, `…/test-report/tests/{position}`, `…/test-report/details`, `…/test-report/changed-coverage` (new: the full test report of the newest build, see "The full report") | 5 | qits-5225, qits-5227, served |
 | `GET …/projects/{projectId}/flaky-tests` (new: the project's flaky tests, each with how often it failed, its newest failure and its ticket) | 1 | qits-4741, served |
 | `/release/api/signing-keys/android` (get, generate), `…/keystore` (import), `…/export` (new: the Android signing key, see "The signing key") | 4 | qits-4180, served |
 | `GET /release/q/health/ready`, `…/live`, `…/started`, `GET /release/q/openapi` | | |

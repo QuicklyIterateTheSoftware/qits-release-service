@@ -72,3 +72,11 @@ func NoEmptyFoldGrace() func() {
 // branch on, before it answers: where an automations pass can read a request
 // an ask opened (qits-3995).
 func (s *Service) AfterOpen(f func(ctx context.Context, requestID string)) { s.opened = f }
+
+// SetPatchTime sets how long one read of the changed coverage reads patches;
+// it answers the old.
+func SetPatchTime(d time.Duration) time.Duration {
+	old := patchTime
+	patchTime = d
+	return old
+}

@@ -1,10 +1,13 @@
 package contracts_test
 
 import (
+	"net/http"
 	"strings"
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/testkit"
 )
 
 // The provider state of the report step's upload (qits-5225): the caller has
@@ -20,6 +23,11 @@ const (
 	// one of step 95.
 	stateOutdatedReport = "a release request whose newer test report is outdated"
 	statePrunedReport   = "a release request whose test report was pruned"
+	// The other answers of the changed lines no test ran (qits-5227), beside
+	// those of the states above.
+	stateChangesCovered = "a release request whose changed lines a test ran"
+	stateChangesInPart  = "a release request whose changed lines are compared in part"
+	stateNoCoverage     = "a release request whose test report has no coverage"
 )
 
 func (s *states) stepReportStates() map[string]func() params {
@@ -32,11 +40,26 @@ func (s *states) stepReportStates() map[string]func() params {
 		return p
 	}, stateOutdatedReport: func() params {
 		s.testReport(sourceSHA)
+		heads := `[{"branch": "main", "sha": "` + mainSHA + `"}, {"branch": "` + sourceBranch + `", "sha": "` + sourceSHA + `"}]`
+		s.exec(`insert into release_request_fold (request_id, started_at, finished_at, outcome, sha, parents, heads) values ($1, $2, $2, 'FOLDED', $3, '{}', $4)`,
+			requestID, instant(-50), sourceSHA, heads)
 		return params{"projectId": projectID, "repoId": repoID, "requestId": requestID, "stepRunId": "95"}
 	}, statePrunedReport: func() params {
 		s.testReport(foldSHA)
 		s.exec(`delete from release_report_test`)
 		s.exec(`update release_report set payload = '{}', bytes = 0, pruned_at = $1`, instant(15*24*3600))
+		return p
+	}, stateChangesCovered: func() params {
+		s.testReport(foldSHA)
+		s.changedClock("@@ -30 +30 @@ func Zone() string {\n-\treturn \"\"\n+\treturn zone\n", false)
+		return p
+	}, stateChangesInPart: func() params {
+		s.testReport(foldSHA)
+		s.changedClock("", true)
+		return p
+	}, stateNoCoverage: func() params {
+		s.testReport(foldSHA)
+		s.exec(`update release_report set lines = null, covered = null, payload = '{"warnings": 0, "coverage": {"unmeasured": [".qits-reports/jacoco.exec"], "files": []}}' where request_id = $1`, requestID)
 		return p
 	}, stateReporting: func() params {
 		s.building(apigen.ReleaseStepStateRunning.String(), 2048, true)
@@ -46,10 +69,42 @@ func (s *states) stepReportStates() map[string]func() params {
 	}}
 }
 
+// clockDiff changes the lines 6 to 8 and 21 of clock/clock.go, which no test
+// ran, and 30, which one did.
+const clockDiff = `@@ -5,3 +5,6 @@ func Read() time.Time {
+ 	if frozen {
++		if at.IsZero() {
++			return epoch
++		}
+ 		return at
+ 	}
+@@ -17,3 +20,3 @@ func Tick() {
+ 	for range ticks {
+-		beat()
++		beat(now)
+ 	}
+@@ -27 +30 @@ func Zone() string {
+-	return ""
++	return zone
+`
+
+// changedClock is the request's change of clock/clock.go by diff, beside one
+// of a file no coverage names.
+func (s *states) changedClock(diff string, truncated bool) {
+	file := func(path, before, after string) githost.FileChange {
+		return githost.FileChange{Path: path, OldPath: nil, ChangeType: "MODIFIED", OldMode: ptr("100644"), NewMode: ptr("100644"),
+			OldSha: ptr(strings.Repeat(before, 40)), NewSha: ptr(strings.Repeat(after, 40))}
+	}
+	s.env.Githost.Answer(testkit.ReadChanges, http.StatusOK, githost.Changes{Total: 2, Truncated: false,
+		Files: []githost.FileChange{file("README.md", "1", "2"), file("clock/clock.go", "3", "4")}})
+	s.env.Githost.Answer(testkit.ReadDiff, http.StatusOK, githost.FileDiff{Path: "clock/clock.go", ChangeType: "MODIFIED", Diff: diff, Truncated: truncated})
+}
+
 // testReport is a green request whose build stored a report made from sha,
 // in a repository with the numbers of a release and of a green build.
 func (s *states) testReport(sha string) {
 	s.green()
+	s.changedClock(clockDiff, false)
 	s.exec(`insert into release_report (request_id, step_run_id, sha, stored_at, tests, failed, skipped, duration_ms, lines, covered, payload, bytes)
 		values ($1, 105, $2, $3, 4, 2, 1, 1320, 40, 31, $4, 600)`, requestID, sha, instant(300), `{"warnings": 1,
 		"coverage": {"unmeasured": ["web/dist/app.js"], "files": [{"path": "clock/clock.go", "lines": 40, "covered": 31, "uncovered": [[4, 9], [20, 22]]}]},

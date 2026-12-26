@@ -1776,6 +1776,161 @@ type ReleaseRequestTestReportDetailsDto struct {
 	GoldenMasterCoverage *StepReportUncovered `json:"goldenMasterCoverage"`
 }
 
+// ReleaseRequestChangedCoverageDto is the document's schema.
+type ReleaseRequestChangedCoverageDto struct {
+	Report *TestReportDto       `json:"report"`
+	State  ChangedCoverageState `json:"state"`
+	// The commit the report's commit is compared with; null when nothing was compared.
+	Base *string `json:"base"`
+	// The version of the release whose commit base is; null when it is no release's commit.
+	BaseTag *string `json:"baseTag"`
+	// The number of files changed between base and the report's commit, deleted ones too.
+	ChangedFiles int32 `json:"changedFiles"`
+	// How many of them the report has coverage of. Coverage names no test, no document and no
+	// file that no test loads, so nothing is said of the others.
+	MeasuredFiles int32 `json:"measuredFiles"`
+	// The changed lines no test ran, of all files together; those of the files in leftOut are not
+	// counted.
+	UncoveredLines int64 `json:"uncoveredLines"`
+	// The files with changed lines no test ran, by path.
+	Files []ChangedCoverageFileDto `json:"files"`
+	// The files with uncovered lines that were not compared, so whether the request changed those
+	// lines is not known.
+	LeftOut []ChangedCoverageLeftOutDto `json:"leftOut"`
+}
+
+// ChangedCoverageState: NO_REPORT: the request has no test report. PRUNED: only the report's
+// numbers are kept. NO_COVERAGE: the report measured no line; the coverage's unmeasured in
+// …/test-report/details names what was found and not measured, such as a Java build's.
+// COMMIT_GONE: the githost no longer holds the report's commit or its base. In these four
+// nothing was compared. NOTHING_UNCOVERED: a test ran every changed line that was measured;
+// measuredFiles 0 says that none was. UNCOVERED: files names the changed lines no test ran.
+// INCOMPLETE: leftOut names files that were not compared; files holds what the others have,
+// which may be nothing.
+type ChangedCoverageState struct{ isChangedCoverageState string }
+
+// The values of ChangedCoverageState. There are no others: the zero ChangedCoverageState is no value, and is not written.
+var (
+	ChangedCoverageStateNoReport         = ChangedCoverageState{"NO_REPORT"}
+	ChangedCoverageStatePruned           = ChangedCoverageState{"PRUNED"}
+	ChangedCoverageStateNoCoverage       = ChangedCoverageState{"NO_COVERAGE"}
+	ChangedCoverageStateCommitGone       = ChangedCoverageState{"COMMIT_GONE"}
+	ChangedCoverageStateNothingUncovered = ChangedCoverageState{"NOTHING_UNCOVERED"}
+	ChangedCoverageStateUncovered        = ChangedCoverageState{"UNCOVERED"}
+	ChangedCoverageStateIncomplete       = ChangedCoverageState{"INCOMPLETE"}
+)
+
+// ParseChangedCoverageState is the ChangedCoverageState that s names, or an *apicall.EnumError.
+func ParseChangedCoverageState(s string) (ChangedCoverageState, error) {
+	switch s {
+	case "NO_REPORT":
+		return ChangedCoverageStateNoReport, nil
+	case "PRUNED":
+		return ChangedCoverageStatePruned, nil
+	case "NO_COVERAGE":
+		return ChangedCoverageStateNoCoverage, nil
+	case "COMMIT_GONE":
+		return ChangedCoverageStateCommitGone, nil
+	case "NOTHING_UNCOVERED":
+		return ChangedCoverageStateNothingUncovered, nil
+	case "UNCOVERED":
+		return ChangedCoverageStateUncovered, nil
+	case "INCOMPLETE":
+		return ChangedCoverageStateIncomplete, nil
+	}
+	return ChangedCoverageState{}, &apicall.EnumError{Enum: "ChangedCoverageState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ChangedCoverageState.
+func (e ChangedCoverageState) String() string { return e.isChangedCoverageState }
+
+// IsZero reports whether e is no value.
+func (e ChangedCoverageState) IsZero() bool { return e == ChangedCoverageState{} }
+
+// MarshalText refuses the zero ChangedCoverageState.
+func (e ChangedCoverageState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ChangedCoverageState"}
+	}
+	return []byte(e.isChangedCoverageState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ChangedCoverageState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseChangedCoverageState(string(text))
+	return err
+}
+
+// ChangedCoverageFileDto is the document's schema.
+type ChangedCoverageFileDto struct {
+	Path string `json:"path"`
+	// The measured lines of the whole file.
+	Lines int64 `json:"lines"`
+	// Those of them a test ran.
+	Covered int64 `json:"covered"`
+	// The changed lines no test ran, as pairs [first, last] in the numbers of the file at the
+	// report's commit.
+	Uncovered [][]int64 `json:"uncovered"`
+}
+
+// ChangedCoverageLeftOutDto is the document's schema.
+type ChangedCoverageLeftOutDto struct {
+	Path   string                       `json:"path"`
+	Reason ChangedCoverageLeftOutReason `json:"reason"`
+}
+
+// ChangedCoverageLeftOutReason: TOO_MANY_FILES: past the number of files one read compares.
+// TIME: the time of one read ran out. PATCH_TOO_LARGE: its patch is over the githost's limit
+// of 1 MiB. SUBMODULE: it is in a submodule the request moves. CHANGES_CUT: the githost did
+// not list every changed file, and this one was not among them.
+type ChangedCoverageLeftOutReason struct{ isChangedCoverageLeftOutReason string }
+
+// The values of ChangedCoverageLeftOutReason. There are no others: the zero ChangedCoverageLeftOutReason is no value, and is not written.
+var (
+	ChangedCoverageLeftOutReasonTooManyFiles  = ChangedCoverageLeftOutReason{"TOO_MANY_FILES"}
+	ChangedCoverageLeftOutReasonTime          = ChangedCoverageLeftOutReason{"TIME"}
+	ChangedCoverageLeftOutReasonPatchTooLarge = ChangedCoverageLeftOutReason{"PATCH_TOO_LARGE"}
+	ChangedCoverageLeftOutReasonSubmodule     = ChangedCoverageLeftOutReason{"SUBMODULE"}
+	ChangedCoverageLeftOutReasonChangesCut    = ChangedCoverageLeftOutReason{"CHANGES_CUT"}
+)
+
+// ParseChangedCoverageLeftOutReason is the ChangedCoverageLeftOutReason that s names, or an *apicall.EnumError.
+func ParseChangedCoverageLeftOutReason(s string) (ChangedCoverageLeftOutReason, error) {
+	switch s {
+	case "TOO_MANY_FILES":
+		return ChangedCoverageLeftOutReasonTooManyFiles, nil
+	case "TIME":
+		return ChangedCoverageLeftOutReasonTime, nil
+	case "PATCH_TOO_LARGE":
+		return ChangedCoverageLeftOutReasonPatchTooLarge, nil
+	case "SUBMODULE":
+		return ChangedCoverageLeftOutReasonSubmodule, nil
+	case "CHANGES_CUT":
+		return ChangedCoverageLeftOutReasonChangesCut, nil
+	}
+	return ChangedCoverageLeftOutReason{}, &apicall.EnumError{Enum: "ChangedCoverageLeftOutReason", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ChangedCoverageLeftOutReason.
+func (e ChangedCoverageLeftOutReason) String() string { return e.isChangedCoverageLeftOutReason }
+
+// IsZero reports whether e is no value.
+func (e ChangedCoverageLeftOutReason) IsZero() bool { return e == ChangedCoverageLeftOutReason{} }
+
+// MarshalText refuses the zero ChangedCoverageLeftOutReason.
+func (e ChangedCoverageLeftOutReason) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ChangedCoverageLeftOutReason"}
+	}
+	return []byte(e.isChangedCoverageLeftOutReason), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ChangedCoverageLeftOutReason) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseChangedCoverageLeftOutReason(string(text))
+	return err
+}
+
 // RepositoryParityDto is the document's schema.
 type RepositoryParityDto struct {
 	RepoID string `json:"repoId"`
@@ -4401,6 +4556,80 @@ func GetReleaseRequestTestReportDetails409(body APIError) GetReleaseRequestTestR
 // GetReleaseRequestTestReportDetails503 answers 503. A service this one needs is not there
 func GetReleaseRequestTestReportDetails503(body APIError) GetReleaseRequestTestReportDetailsAnswer {
 	return GetReleaseRequestTestReportDetailsAnswer{apicall.JSON(503, body)}
+}
+
+// OpGetReleaseRequestChangedCoverage is the operation getReleaseRequestChangedCoverage.
+var OpGetReleaseRequestChangedCoverage = apicall.Operation{ID: "getReleaseRequestChangedCoverage", Pattern: "GET /release/api/repositories/{repoId}/release-requests/{requestId}/test-report/changed-coverage"}
+
+// GetReleaseRequestChangedCoverageCall is a call of getReleaseRequestChangedCoverage.
+type GetReleaseRequestChangedCoverageCall struct{ isGetReleaseRequestChangedCoverageCall apicall.Call }
+
+// Project is the query parameter project. The project whose repositories and requests the
+// names are of: its slug, name or id. Left out, a name of two projects is refused.
+func (c GetReleaseRequestChangedCoverageCall) Project() string {
+	return c.isGetReleaseRequestChangedCoverageCall.Text("query", "project")
+}
+
+// HasProject reports whether the call has the parameter project, be it empty.
+func (c GetReleaseRequestChangedCoverageCall) HasProject() bool {
+	return c.isGetReleaseRequestChangedCoverageCall.Given("query", "project")
+}
+
+// RepoID is the path parameter repoId. The repository: its name or id, or - for the
+// repository of the request.
+func (c GetReleaseRequestChangedCoverageCall) RepoID() string {
+	return c.isGetReleaseRequestChangedCoverageCall.Text("path", "repoId")
+}
+
+// RequestID is the path parameter requestId. The release request: its qualified id
+// (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the
+// repository's only open request.
+func (c GetReleaseRequestChangedCoverageCall) RequestID() string {
+	return c.isGetReleaseRequestChangedCoverageCall.Text("path", "requestId")
+}
+
+// GetReleaseRequestChangedCoverageAnswer is an answer of getReleaseRequestChangedCoverage. Only the functions below make one.
+type GetReleaseRequestChangedCoverageAnswer struct{ isGetReleaseRequestChangedCoverageAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetReleaseRequestChangedCoverageAnswer) With(name, value string) GetReleaseRequestChangedCoverageAnswer {
+	return GetReleaseRequestChangedCoverageAnswer{a.isGetReleaseRequestChangedCoverageAnswer.With(name, value)}
+}
+
+// GetReleaseRequestChangedCoverage200 answers 200. OK
+func GetReleaseRequestChangedCoverage200(body ReleaseRequestChangedCoverageDto) GetReleaseRequestChangedCoverageAnswer {
+	return GetReleaseRequestChangedCoverageAnswer{apicall.JSON(200, body)}
+}
+
+// GetReleaseRequestChangedCoverage400 answers 400. A malformed request
+func GetReleaseRequestChangedCoverage400(body APIError) GetReleaseRequestChangedCoverageAnswer {
+	return GetReleaseRequestChangedCoverageAnswer{apicall.JSON(400, body)}
+}
+
+// GetReleaseRequestChangedCoverage401 answers 401. Not Authorized
+func GetReleaseRequestChangedCoverage401() GetReleaseRequestChangedCoverageAnswer {
+	return GetReleaseRequestChangedCoverageAnswer{apicall.Empty(401)}
+}
+
+// GetReleaseRequestChangedCoverage403 answers 403. Not Allowed
+func GetReleaseRequestChangedCoverage403() GetReleaseRequestChangedCoverageAnswer {
+	return GetReleaseRequestChangedCoverageAnswer{apicall.Empty(403)}
+}
+
+// GetReleaseRequestChangedCoverage404 answers 404. NO_SUCH_RELEASE_REQUEST: no such request
+// in the repository
+func GetReleaseRequestChangedCoverage404(body APIError) GetReleaseRequestChangedCoverageAnswer {
+	return GetReleaseRequestChangedCoverageAnswer{apicall.JSON(404, body)}
+}
+
+// GetReleaseRequestChangedCoverage409 answers 409. The name names several
+func GetReleaseRequestChangedCoverage409(body APIError) GetReleaseRequestChangedCoverageAnswer {
+	return GetReleaseRequestChangedCoverageAnswer{apicall.JSON(409, body)}
+}
+
+// GetReleaseRequestChangedCoverage503 answers 503. A service this one needs is not there
+func GetReleaseRequestChangedCoverage503(body APIError) GetReleaseRequestChangedCoverageAnswer {
+	return GetReleaseRequestChangedCoverageAnswer{apicall.JSON(503, body)}
 }
 
 // OpListReleaseRequestAutomations is the operation listReleaseRequestAutomations.
@@ -7215,6 +7444,9 @@ type ReleaseRequestControllerEndpoints interface {
 	// GetReleaseRequestTestReportDetails answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/test-report/details.
 	// The coverage and contracts of the request's test report
 	GetReleaseRequestTestReportDetails(ctx context.Context, call GetReleaseRequestTestReportDetailsCall) (GetReleaseRequestTestReportDetailsAnswer, error)
+	// GetReleaseRequestChangedCoverage answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/test-report/changed-coverage.
+	// The changed lines no test ran
+	GetReleaseRequestChangedCoverage(ctx context.Context, call GetReleaseRequestChangedCoverageCall) (GetReleaseRequestChangedCoverageAnswer, error)
 	// ListReleaseRequestAutomations answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/automations.
 	// The release-request automations of this request's current fold
 	ListReleaseRequestAutomations(ctx context.Context, call ListReleaseRequestAutomationsCall) (ListReleaseRequestAutomationsAnswer, error)
@@ -7357,6 +7589,10 @@ func RegisterReleaseRequestController(mux apicall.Mux, h ReleaseRequestControlle
 	mux.Handle(OpGetReleaseRequestTestReportDetails.Pattern, gate(OpGetReleaseRequestTestReportDetails, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetReleaseRequestTestReportDetails(ctx, GetReleaseRequestTestReportDetailsCall{c})
 		return a.isGetReleaseRequestTestReportDetailsAnswer, err
+	}, options...)))
+	mux.Handle(OpGetReleaseRequestChangedCoverage.Pattern, gate(OpGetReleaseRequestChangedCoverage, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetReleaseRequestChangedCoverage(ctx, GetReleaseRequestChangedCoverageCall{c})
+		return a.isGetReleaseRequestChangedCoverageAnswer, err
 	}, options...)))
 	mux.Handle(OpListReleaseRequestAutomations.Pattern, gate(OpListReleaseRequestAutomations, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListReleaseRequestAutomations(ctx, ListReleaseRequestAutomationsCall{c})

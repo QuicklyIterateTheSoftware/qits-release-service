@@ -1489,6 +1489,82 @@ components:
           oneOf:
             - $ref: "#/components/schemas/StepReportUncovered"
             - type: "null"
+    ReleaseRequestChangedCoverageDto:
+      type: object
+      required: [report, state, base, baseTag, changedFiles, measuredFiles, uncoveredLines, files, leftOut]
+      properties:
+        report:
+          oneOf:
+            - $ref: "#/components/schemas/TestReportDto"
+            - type: "null"
+        state:
+          $ref: "#/components/schemas/ChangedCoverageState"
+        base:
+          type: [string, "null"]
+          description: "The commit the report's commit is compared with; null when nothing was compared."
+        baseTag:
+          type: [string, "null"]
+          description: "The version of the release whose commit base is; null when it is no release's commit."
+        changedFiles:
+          type: integer
+          format: int32
+          description: "The number of files changed between base and the report's commit, deleted ones too."
+        measuredFiles:
+          type: integer
+          format: int32
+          description: "How many of them the report has coverage of. Coverage names no test, no document and no file that no test loads, so nothing is said of the others."
+        uncoveredLines:
+          type: integer
+          format: int64
+          description: "The changed lines no test ran, of all files together; those of the files in leftOut are not counted."
+        files:
+          type: array
+          description: "The files with changed lines no test ran, by path."
+          items:
+            $ref: "#/components/schemas/ChangedCoverageFileDto"
+        leftOut:
+          type: array
+          description: "The files with uncovered lines that were not compared, so whether the request changed those lines is not known."
+          items:
+            $ref: "#/components/schemas/ChangedCoverageLeftOutDto"
+    ChangedCoverageState:
+      type: string
+      enum: [NO_REPORT, PRUNED, NO_COVERAGE, COMMIT_GONE, NOTHING_UNCOVERED, UNCOVERED, INCOMPLETE]
+      description: "NO_REPORT: the request has no test report. PRUNED: only the report's numbers are kept. NO_COVERAGE: the report measured no line; the coverage's unmeasured in …/test-report/details names what was found and not measured, such as a Java build's. COMMIT_GONE: the githost no longer holds the report's commit or its base. In these four nothing was compared. NOTHING_UNCOVERED: a test ran every changed line that was measured; measuredFiles 0 says that none was. UNCOVERED: files names the changed lines no test ran. INCOMPLETE: leftOut names files that were not compared; files holds what the others have, which may be nothing."
+    ChangedCoverageFileDto:
+      type: object
+      required: [path, lines, covered, uncovered]
+      properties:
+        path:
+          type: string
+        lines:
+          type: integer
+          format: int64
+          description: "The measured lines of the whole file."
+        covered:
+          type: integer
+          format: int64
+          description: "Those of them a test ran."
+        uncovered:
+          type: array
+          description: "The changed lines no test ran, as pairs [first, last] in the numbers of the file at the report's commit."
+          items:
+            type: array
+            items:
+              type: integer
+              format: int64
+    ChangedCoverageLeftOutDto:
+      type: object
+      required: [path, reason]
+      properties:
+        path:
+          type: string
+        reason:
+          $ref: "#/components/schemas/ChangedCoverageLeftOutReason"
+    ChangedCoverageLeftOutReason:
+      type: string
+      enum: [TOO_MANY_FILES, TIME, PATCH_TOO_LARGE, SUBMODULE, CHANGES_CUT]
+      description: "TOO_MANY_FILES: past the number of files one read compares. TIME: the time of one read ran out. PATCH_TOO_LARGE: its patch is over the githost's limit of 1 MiB. SUBMODULE: it is in a submodule the request moves. CHANGES_CUT: the githost did not list every changed file, and this one was not among them."
     RepositoryParityDto:
       type: object
       required: [repoId, repoName, version, sha, counterpart, counterpartAt, unmatched, ignored,
@@ -4236,6 +4312,73 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ReleaseRequestTestReportDetailsDto"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "The name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/test-report/changed-coverage:
+    get:
+      summary: "The changed lines no test ran"
+      description: "The lines the request adds or changes that no test ran, by its newest test report (qits-5227). The report's own commit is compared with its base, which base and baseTag name: main as that fold took it, so an outdated report is still right about its commit. For the request's current commit it is the base …/changes names. It is worked out at each read and only informs: no gate reads it. state says how to read the answer. At most 300 files are compared, for about 10 seconds; leftOut names every file that was not, with the reason. A githost that cannot be read is a 503, never an empty answer."
+      operationId: getReleaseRequestChangedCoverage
+      parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
+        - name: repoId
+          in: path
+          description: "The repository: its name or id, or - for the repository of the request."
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseRequestChangedCoverageDto"
         "400":
           description: "A malformed request"
           content:

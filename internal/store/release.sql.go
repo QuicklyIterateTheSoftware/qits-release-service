@@ -693,6 +693,27 @@ func (q *Queries) ListUnfinalizedReleasedTags(ctx context.Context, repoIds []str
 	return items, nil
 }
 
+const mainAt = `-- name: MainAt :one
+select l.merged_sha::text as merged_sha from release_release l join release_request r on r.id = l.request_id
+where r.repo_id = $1 and l.mode = 'REAL' and l.merged_sha is not null and l.merged_at < $2::timestamptz
+order by l.merged_at desc, l.id desc
+limit 1
+`
+
+type MainAtParams struct {
+	RepoID string
+	At     time.Time
+}
+
+// Where the last release merged before the instant at left the repository's
+// main.
+func (q *Queries) MainAt(ctx context.Context, arg MainAtParams) (string, error) {
+	row := q.db.QueryRow(ctx, mainAt, arg.RepoID, arg.At)
+	var merged_sha string
+	err := row.Scan(&merged_sha)
+	return merged_sha, err
+}
+
 const rearmReleaseDeploy = `-- name: RearmReleaseDeploy :execrows
 update release_release set deploy_state = 'PENDING', deploy_detail = $2, redeploy = true, due_at = null, updated_at = $3
 where id = $1 and stage = 'DEPLOYING' and deploy_state = 'FAILED'

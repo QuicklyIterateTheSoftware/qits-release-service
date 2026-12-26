@@ -1,0 +1,11 @@
+{
+  "report": null,
+  "state": "NO_REPORT",
+  "base": null,
+  "baseTag": null,
+  "changedFiles": 0,
+  "measuredFiles": 0,
+  "uncoveredLines": 0,
+  "files": [],
+  "leftOut": []
+}
