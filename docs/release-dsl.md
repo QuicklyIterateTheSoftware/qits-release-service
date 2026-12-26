@@ -447,13 +447,13 @@ follow the preparation in the same job. Its container is made with the checkout,
 checks run, and keeps its memory unless another ask waits on the target. An automation's move
 ends with a third job, its publish, in the preparer, and a release's publish phase alternates between
 the container and the preparer. A command
-given a token takes it as a file (`secretFiles`): the runner writes it to a 0400 file on a tmpfs
+given a token takes it as a file (`secretFiles`): the step daemon writes it to a 0400 file on a tmpfs
 and exports only `QITS_TOKEN_FILE`, so the token is in no process's environment; the platform's
 scripts read it from there (or from `QITS_TOKEN` on an older runner) and send it to curl as a
 header file, never on a command line. A step that runs this service's binary from the tools
 image (`exec qits-release-service …`: an automation's publish, publish artifacts, the release
 commit) reads it from the file too (`tool.Secret`, qits-4249; release-tools pins a binary that
-does). A request's container holds no platform credential: the runner refuses
+does). A request's container holds no platform credential: the checkout refuses
 (`CREDENTIAL_IN_CONTAINER`) a command bound for it whose environment holds `QITS_TOKEN`,
 `QITS_TOKEN_SUBJECT`, the signing keystore or its password, an image build's registry auth
 (`QITS_IMAGE_BUILD_REGISTRY_AUTH`) or git token (`QITS_IMAGE_BUILD_GIT_TOKEN`), or that asks for
@@ -475,14 +475,16 @@ as they ended there, its one `pipeline`, and its `pipelines`: the build attempts
 worktree, each with that move's jobs. A move that planned no step (its plan does not compose, its
 branch is no name a step takes) is an attempt with no jobs (`release_jobless_move`).
 
-Jobs are planned with every move. The steps run as commands (`internal/target/systemtarget`, on
-qits-system's API):
+Jobs are planned with every move. The containers are qits-system's leases
+(`internal/target/systemtarget`); the steps run through the step daemon that is each container's
+first process (`internal/target/daemontarget`, qits-5338), never as qits-system commands:
 
 - The preparer is the RELEASE lease qits-system keeps on each target from one spec (`PUT
   /release-preparer`: the tools image); a request's container is a RELEASE lease of 0 MB. Both are
-  resized in place (`PUT /leases/{id}/memory`); a step is a command in either (`POST
-  /leases/{id}/execs`), found again after a restart by an environment variable named after the
-  step's attempt.
+  resized in place (`PUT /leases/{id}/memory`); a step is offered to the step daemon of either,
+  under its attempt's key, which the daemon runs at most once (also after a restart of either
+  side). A request's container runs the tools image alone: a step that names another image fails
+  when it is planned, unless it is an image build or runs in the preparer.
   - The root of the volume is the variable `QITS_RELEASE_ROOT`, which the driver sets on every
     step. No script names a root. It is `/workspace` in a RELEASE lease and in the request's
     container, and `<root>/<work key>` in the preparer (qits-system-runner-daemon: `/work`). A
@@ -1257,7 +1259,7 @@ JVM), so the preparer grows for it. A repository step can not take its name.
 - **What it is handed.** The service unseals the platform's key (`internal/signingkeys`,
   `Unseal`) only for this step and puts it in the lease as `QITS_ANDROID_KEYSTORE_SECRET` (the
   PKCS#12 keystore, base64) and `QITS_ANDROID_KEYSTORE_PASSWORD`. The lease asks for secret files
-  (qits-3510): the runner writes both to `/dev/shm/qits-exec.<exec>/<KEY>` (directory 0700, files
+  (qits-3510): the step daemon writes both to `/dev/shm/qits-step.<key>/<KEY>` (directory 0700, files
   0400) and exports only `<KEY>_FILE`, so the key is in no process's environment. Generalised from
   the token: a step that declares secrets (`declaresSecrets`, today only this one) always gets
   them as files, and any other step handed one fails. It is also told
@@ -1409,9 +1411,10 @@ ones the build made and the manifest lands as it was built. A push that lands un
 than the build made fails, and only a push that ran to its end makes the image `BUILT`, with that
 digest, as before. The push prints the digest it pushed (`QITS_IMAGE_DIGEST=`), and exits 0 only
 once every name answered the build's digest, which is stored with the push. So a push that exits
-0 and whose log cannot be read is `BUILT` with that stored digest: qits-system withholds the log
-of a command that took a secret once its target's runner restarted (`EXEC_LOG_WITHHELD`), and a
-runner upgrade during a large image's push did that to qwoeo-rr-30 and qprod-rr-40 (qits-4267).
+0 and whose log cannot be read is `BUILT` with that stored digest: the step daemon withholds the log
+of a step that took a secret once it restarted (`target.ErrLogWithheld`; under qits-system's
+commands a runner upgrade during a large image's push did that to qwoeo-rr-30 and qprod-rr-40,
+qits-4267).
 A push that exits 0 with a readable log that names no digest fails, and says so. Whatever a build or
 push says, its image is `BUILT` only once the registry answers that it holds `<name>:<version>`, one
 `HEAD` for each image, and for a preparer's push at the digest it pushed (qits-5285). The publish step

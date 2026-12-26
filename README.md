@@ -304,15 +304,15 @@ once on every request change:
 
 Nothing here pushes, tags, merges or publishes. Every step that ends with an exit code, runs
 past its time limit or is cancelled by a person keeps its log (`release_step_log`, qits-4008), redacted, read from qits-system
-before its lease or command ends: whole up
+before its lease or step ends: whole up
 to 8 MiB, past that its head, its error lines and its end, a line marking each cut. A failed step
 also keeps what its summary and failure are read from (`log_tail`). `GET …/steps/{stepRunId}/log`
 pages the live log while the container lives and the kept one after (`stored:<offset>`); with
 `wait` (1 to 20 s) it holds an empty page of a live step until the step writes lines, so a reader
 follows the log by asking again. The `publish artifacts` step answers the running image build's log
 while it waits for it (`image:<command>:<offset>`, qits-5234), and once it ended the kept logs of its
-image builds (`release_image_build_log`, about 1 MiB each, 14 days, 512 MiB in all) before its own. A step that took a secret has its log withheld by qits-system for
-good once its node's runner restarted (`EXEC_LOG_WITHHELD`, qits-4763): once it ended, the kept log
+image builds (`release_image_build_log`, about 1 MiB each, 14 days, 512 MiB in all) before its own. A step that took a secret has its log withheld by its step daemon for
+good once that daemon restarted (`target.ErrLogWithheld`, qits-4763): once it ended, the kept log
 is answered though the container lives; while it runs, a 503 says it is withheld, and with none kept
 the answer is 410 `LOG_GONE`. A step that ends while its log is withheld keeps a log that says so.
 
@@ -974,12 +974,14 @@ is refused. An export may be done again: a one-time download is a trap.
 
 ## The step daemon (qits-5338)
 
-`qits-release-service step-daemon` (`internal/stepdaemon`) runs inside a release container and
-replaces `docker exec` through qits-system's runner: it dials qits-release's door
-(`internal/daemonproto`, a WebSocket of JSON frames) and runs the steps it is offered. The
-container's first process runs `$QITS_RELEASE_STEP`, which qits-release sets to
-`/usr/local/bin/qits-release-service step-daemon; exec tail -f /dev/null`: a daemon that stops or
-is missing leaves the container held open, and the old exec path still serves it.
+`qits-release-service step-daemon` (`internal/stepdaemon`) runs inside every release container, a
+request's and every standing preparer, and is the only way a step runs: qits-system runs no command
+in a release container. It dials qits-release's door (`internal/daemonproto`, a WebSocket of JSON
+frames) and runs the steps it is offered. The container's first process runs `$QITS_RELEASE_STEP`,
+which qits-release sets to `exec /usr/local/bin/qits-release-service step-daemon`: the container
+lives as long as the daemon does. The daemon ends, and the container with it, when it is stopped
+(SIGTERM, as at the container's end), or at once when its environment names no door or token
+(exit 2). It keeps dialling a door that refuses its token (401/403) rather than exiting.
 
 - **Environment.** `QITS_RELEASE_DAEMON_URL` (the door's wss URL) and `QITS_RELEASE_DAEMON_TOKEN`
   (the lease's bearer) are required: without either it exits 2. `QITS_RELEASE_DAEMON_STATE` is its
@@ -1009,11 +1011,11 @@ is missing leaves the container held open, and the old exec path still serves it
   Exited. The log of a step started with a secret before the restart is withheld: the secrets are
   only in the memory of the daemon that started it.
 
-### The door and the exec path
+### The door
 
-qits-release's side is `internal/daemonhost` (the door) and `internal/target/daemontarget`, which
-wraps the exec target (`systemtarget`) that `internal/checkout` drives; the checkout does not tell
-the two apart.
+qits-release's side is `internal/daemonhost` (the door) and `internal/target/daemontarget`, the
+target `internal/checkout` drives: its containers are `systemtarget`'s (qits-system's leases:
+`target.Containers`), its steps go through each container's daemon (`target.Steps`).
 
 - **The door**, `GET /release/daemon`, a WebSocket (an `x-qits-subtrees` entry of
   `docs/openapi.yml`, `x-qits-any-caller`). The guard admits any valid bearer, since a daemon's
@@ -1026,29 +1028,39 @@ the two apart.
   dropped. A Hello is acked, then reconciled with `release_daemon_step`: a step it lacks that ran
   is LOST, one offered and not taken is offered again (or, after a restart of this service, its row
   is deleted and the checkout offers it again under the same key), a cancel asked meanwhile is sent.
-  Started, Exited and Refused are stored idempotently and acked. Forget is never sent.
-- **A step.** On every target, with its container's daemon connected, a step with no exec of its
-  id is offered (row OFFERED) and Run waits 10 s: Started is RUNNING, Refused Busy
-  `target.ErrBusy`, another refusal or no answer `target.ErrNotReady` (the step waits and is offered
-  again). A step with a row stays the daemon's: its state, log pages (by the daemon's `next`
-  offset) and cancel go down the connection; a RUNNING step whose daemon is away and whose
-  container ended is LOST. Everything else is an exec of qits-system, as before: a container of
-  another image than the tools image (it has no binary), one whose daemon is not connected, and a
-  step whose exec already ran or runs.
+  Started, Exited and Refused are stored idempotently and acked. Forget is never sent. A step's
+  end, once stored, wakes the checkout at once (`Hub.OnEnded`); qits-system's `TargetExecChanged`
+  is not subscribed to.
+- **A step.** A step is offered to its container's daemon (row OFFERED) and Run waits 10 s:
+  Started is RUNNING, Refused Busy `target.ErrBusy`, another refusal or no answer
+  `target.ErrNotReady` (the step waits and is offered again). A container whose daemon is not
+  connected answers `target.ErrNotReady` ("the step daemon of … is not connected; … waits for it"):
+  the step waits for it. Its state, log pages (by the daemon's `next` offset) and cancel go down
+  the connection; a RUNNING step whose daemon is away and whose container ended is LOST. A step
+  with no row of the daemon's is none (`target.ErrNotFound`; cancelling it does nothing). A log the
+  daemon withholds (`daemonproto.Withheld`) is `target.ErrLogWithheld`.
+- **A preparer step refused for its volume.** A preparer step that cannot enter
+  `/work/<workKey>` (the request's volume was made while no preparer ran, qits-3956) ends at once
+  with 126 and `qits: cannot enter /work/<workKey>`, having run nothing. daemontarget answers it as
+  `target.ErrNotReady` with "the work volume of <workKey> is not held on this target", the words
+  qits-system's runner refused it with, so the checkout holds the request's volume anew after five
+  minutes, as before. The daemon never runs that key again, so the step waits for the new volume
+  even when the directory appears meanwhile. In a request's container the same end is the step's
+  exit.
 - **Tokens.** End of a request container deletes its token at qits-idp and its rows; a sweep every
   10 minutes does it for containers that went without an End, and deletes `release-daemon`
   tokens at qits-idp that no row holds (older than 10 minutes). The raw token is stored, as
   qits-workspaces stores its lease token, so the same spec is asked for again; it is in the
   container's spec (`QITS_RELEASE_DAEMON_TOKEN`), never logged or answered.
-- **Containers.** Every new container of the tools image, and the preparers' spec, carries the
-  daemon; no setting turns it off or limits it to some targets (deployment settings are for
-  secrets). The preparers' spec is put once (a change waits for the preparers' commands to drain,
-  like a newer image). The door's URL is `wss://release.qits.<QITS_DOMAIN>/release/daemon`.
-- **The exec path** stays, for now, for every step the daemon cannot take (above): an older
-  release-tools binary without the `step-daemon` subcommand takes it for no command, tries to start
-  the service, stops on its missing settings, and the hold keeps the container, whose steps then run
-  as execs; a preparer's daemon is refused without `QITS_LEASE_ID` from its node's runner, and its
-  steps run as execs too. A step already started either way finishes the way it started.
+- **Containers.** Every request container and the preparers' spec carry the daemon; no setting
+  turns it off. A request container runs the tools image (`QITS_RELEASE_TOOLS_IMAGE`, defaulted,
+  never empty) alone, since only it carries the daemon: the checkout fails a step that names
+  another image when it plans it (`FailPlan`, the message names the image), unless it is an image
+  build or runs in the preparer, and daemontarget's Start refuses one all the same. No preparer is
+  asked for until the preparers' token exists (`target.ErrNotReady`, tried again every 30 s), so
+  no preparer runs without the daemon. The preparers' spec is put once (a change waits for the
+  preparers' steps to drain, like a newer image). The door's URL is
+  `wss://release.qits.<QITS_DOMAIN>/release/daemon`.
 
 ## Routes
 
@@ -1256,7 +1268,7 @@ environment and takes each caller's credential form through the gate on both por
 | `QITS_RELEASE_CONTAINER_IDLE_CAP` | How long a request's container may idle at the memory floor (at a gate, an upstream wait, between its steps, between the build and the release) before it ends; the request gets a new one when it can run. Default `60m`. A kept container holds its node's request place. |
 | `QITS_RELEASE_PREPARER_EXECS` | The most commands one preparer runs at once, for all requests on its target. Default `4`, from 1 to 64; any other value stops the start. |
 | `QITS_RELEASE_CONFINE_GIT` | Whether the checkout steps have the kernel hold git to the worktree (`docs/release-dsl.md`, "The volume"). Default `true`. If confined git breaks checkouts, `false` turns it off with no release, for every step that starts after the redeploy: `echo false \| qits deployments settings set --application qits-release --environment dev --key QITS_RELEASE_CONFINE_GIT && qits deployments redeploy --application qits-release --environment dev`. |
-| `QITS_RELEASE_TOOLS_IMAGE` | The step image, under `qits/build-images/` with a tag or a digest, that holds this service's binary for the checks that read the worktree (`internal/tool`). Default `qits/build-images/release-tools:latest`, which each request resolves to a digest once, as qits-ci does with its step images. Set it only to override: a fixed version tag breaks once the registry collects it. |
+| `QITS_RELEASE_TOOLS_IMAGE` | The step image, under `qits/build-images/` with a tag or a digest, that holds this service's binary: the image of every request container and preparer, whose first process is the step daemon, and of the checks that read the worktree (`internal/tool`). A step that names another image fails when it is planned. Default `qits/build-images/release-tools:latest`, which each request resolves to a digest once, as qits-ci does with its step images. Set it only to override: a fixed version tag breaks once the registry collects it. |
 | `QITS_RELEASE_SEALING_KEY` | Optional, secret. 32 bytes in base64 (`openssl rand -base64 32`) that seal the signing key at rest. Without it the signing-key doors answer 503 `sealing-key-missing`; a value that is not 32 bytes of base64, or that does not open the stored check value, stops the start. Never change it once a key is stored. |
 | `QITS_TELEMETRY_ENDPOINT` | Optional. Where logs, traces and metrics go; without it nothing is exported. |
 
