@@ -216,6 +216,45 @@ func (q *Queries) ListBuildingImageBuilds(ctx context.Context, requestID string)
 	return items, nil
 }
 
+const listBuildingImagePushes = `-- name: ListBuildingImagePushes :many
+select owner_ref, request_id, version, generation, name, lease_id, credential_id, state, detail, digest, created_at, updated_at from release_image_build where state = 'BUILDING' and lease_id like 'imgp-%' order by created_at, owner_ref
+`
+
+// The BUILDING image builds a preparer pushes, or is asked to (qits-5444):
+// what may run in a preparer and is no step.
+func (q *Queries) ListBuildingImagePushes(ctx context.Context) ([]ReleaseImageBuild, error) {
+	rows, err := q.db.Query(ctx, listBuildingImagePushes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseImageBuild
+	for rows.Next() {
+		var i ReleaseImageBuild
+		if err := rows.Scan(
+			&i.OwnerRef,
+			&i.RequestID,
+			&i.Version,
+			&i.Generation,
+			&i.Name,
+			&i.LeaseID,
+			&i.CredentialID,
+			&i.State,
+			&i.Detail,
+			&i.Digest,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listImageBuildLogs = `-- name: ListImageBuildLogs :many
 select l.name, l.version, l.command, l.text from release_image_build_log l
 join release_worktree w on w.request_id = l.request_id and w.name = l.version
@@ -251,6 +290,49 @@ func (q *Queries) ListImageBuildLogs(ctx context.Context, arg ListImageBuildLogs
 			&i.Version,
 			&i.Command,
 			&i.Text,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMovedImageBuilds = `-- name: ListMovedImageBuilds :many
+select b.owner_ref, b.request_id, b.version, b.generation, b.name, b.lease_id, b.credential_id, b.state, b.detail, b.digest, b.created_at, b.updated_at from release_image_build b
+join release_worktree w on w.request_id = b.request_id and w.kind = 'RELEASE' and w.name = b.version
+where b.state = 'BUILDING' and b.generation < w.generation
+order by b.created_at, b.owner_ref
+`
+
+// The BUILDING image builds of a release worktree that moved on since
+// (qits-5444): its images are asked under its newest generation only, so
+// nothing asks for these any more.
+func (q *Queries) ListMovedImageBuilds(ctx context.Context) ([]ReleaseImageBuild, error) {
+	rows, err := q.db.Query(ctx, listMovedImageBuilds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseImageBuild
+	for rows.Next() {
+		var i ReleaseImageBuild
+		if err := rows.Scan(
+			&i.OwnerRef,
+			&i.RequestID,
+			&i.Version,
+			&i.Generation,
+			&i.Name,
+			&i.LeaseID,
+			&i.CredentialID,
+			&i.State,
+			&i.Detail,
+			&i.Digest,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

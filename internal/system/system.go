@@ -76,6 +76,10 @@ type StepLease struct {
 	// ImageBuild, when non-nil, asks qits-system for a platform-owned
 	// IMAGE_BUILD lease instead of a RELEASE lease (qits-3379).
 	ImageBuild *leases.ImageBuild
+	// Builds is the name of the repository an image build builds from, for
+	// the node's shared builder to know its latest build by (qits-5447).
+	// qits-system's lease API does not read it.
+	Builds string
 	// KeepTimestamps: the image build's export leaves the layers' file
 	// times as they are (qits-5243). It is for the pipeline runner's own
 	// build; qits-system's lease API does not read it.

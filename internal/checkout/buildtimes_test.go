@@ -323,6 +323,79 @@ func TestTheLinesReadFromABuildsLogStay(t *testing.T) {
 	}
 }
 
+// qits-5447: a build runs on the shared builder where the runner gives its
+// address; one that went away for good leaves it to the request's own builder,
+// and a build that failed for its own reasons is never built twice.
+func TestABuildUsesTheSharedBuilderAndSurvivesItsLoss(t *testing.T) {
+	const (
+		address = "QITS_IMAGE_BUILD_BUILDKIT_HOST=tcp://shared:1234"
+		onNode  = "qits-release: building on the node's shared builder\n"
+		marker  = "\nQITS_IMAGE_SHARED_BUILD=1\n"
+	)
+	run := func(t *testing.T, shared, build string) (int, string) {
+		t.Helper()
+		t.Parallel()
+		gone := filepath.Join(t.TempDir(), "gone")
+		r := newOwnBuildRun(t, OwnBuildScript, build, address, "GONE="+gone)
+		bin := strings.TrimPrefix(strings.SplitN(r.cmd.Env[0], ":", 2)[0], "PATH=")
+		b, err := os.ReadFile(filepath.Join(bin, "buildctl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Replace(string(b), "#!/bin/bash\n", "#!/bin/bash\nif [ \"$2 $3\" = 'tcp://shared:1234 debug' ]; then "+shared+"; fi\non=$2\n", 1)
+		if err := os.WriteFile(filepath.Join(bin, "buildctl"), []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// The waits take no time here.
+		if err := os.WriteFile(filepath.Join(bin, "sleep"), []byte("#!/bin/bash\n[ \"$1\" = 1 ] || exec /bin/sleep \"$@\"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return r.end(t)
+	}
+	t.Run("it builds there", func(t *testing.T) {
+		code, log := run(t, "exit 0", `echo "#1 on $on"`)
+		if code != 0 || !strings.HasPrefix(log, onNode) || !strings.Contains(log, "#1 on tcp://shared:1234\n") ||
+			strings.Contains(log, builtFirst) || !strings.Contains(log, marker) || !strings.HasSuffix(log, builtLast) {
+			t.Fatalf("exit %d:\n%s", code, log)
+		}
+	})
+	t.Run("a failed build is not built again", func(t *testing.T) {
+		code, log := run(t, "exit 0", `echo "#1 broken"; exit 1`)
+		if code != 1 || strings.Count(log, "#1 broken") != 1 || !strings.Contains(log, marker) {
+			t.Fatalf("exit %d:\n%s", code, log)
+		}
+	})
+	t.Run("no answer", func(t *testing.T) {
+		code, log := run(t, "exit 1", `echo "#1 on ${on%%:*}"`)
+		if code != 0 || !strings.Contains(log, builtFirst) || !strings.Contains(log, "#1 on unix\n") || strings.Contains(log, marker) {
+			t.Fatalf("exit %d:\n%s", code, log)
+		}
+	})
+	t.Run("gone and back", func(t *testing.T) {
+		code, log := run(t, `if [ -e "$GONE" ]; then n=$(cat "$GONE"); echo $((n - 1)) > "$GONE"; [ "$n" -le 0 ]; exit; fi; exit 0`,
+			`if [ ! -e "$GONE" ]; then echo 3 > "$GONE"; echo '#1 lost'; exit 1; fi; echo "#1 on $on"`)
+		if code != 0 || !strings.Contains(log, "is back; building again\n") || !strings.Contains(log, "#1 on tcp://shared:1234\n") || strings.Contains(log, builtFirst) {
+			t.Fatalf("exit %d:\n%s", code, log)
+		}
+	})
+	t.Run("back at once", func(t *testing.T) {
+		code, log := run(t, "exit 0", `if [ ! -e "$GONE" ]; then : > "$GONE"
+echo 'error: failed to receive status: rpc error: code = Unavailable desc = error reading from server: EOF' >&2; exit 1; fi; echo "#1 on $on"`)
+		if code != 0 || !strings.Contains(log, "is back; building again\n") || !strings.Contains(log, "#1 on tcp://shared:1234\n") {
+			t.Fatalf("exit %d:\n%s", code, log)
+		}
+	})
+	t.Run("gone for good", func(t *testing.T) {
+		code, log := run(t, `[ ! -e "$GONE" ]; exit`, `if [ ! -e "$GONE" ]; then : > "$GONE"; exit 1; fi; echo "#1 on ${on%%:*}"`)
+		if code != 0 || !strings.Contains(log, "shared builder went away\n"+builtFirst) || !strings.Contains(log, "#1 on unix\n") || strings.Contains(log, marker) {
+			t.Fatalf("exit %d:\n%s", code, log)
+		}
+	})
+}
+
 // A failure quotes a build's last lines without their times, and a long
 // silence as one line; what failed is read from it as without times.
 func TestAFailureQuotesABuildWithoutItsTimes(t *testing.T) {

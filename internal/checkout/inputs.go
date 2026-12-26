@@ -341,7 +341,7 @@ func (s *Service) lease(r store.ReleaseRequest, v store.ReleaseVolume, w store.R
 			OwnerRef: ownerRef, WorkKey: v.WorkKey, ProjectID: r.ProjectID, Image: s.Platform.Image(step.Image),
 			User: step.User, Env: map[string]string{}, MemoryMB: step.MemoryMB,
 			Place: place, TargetID: text(v.TargetID), TimeoutSeconds: step.TimeoutSeconds,
-			ImageBuild: ib,
+			ImageBuild: ib, Builds: name,
 		}, nil
 	}
 	env := s.Platform.Registries()

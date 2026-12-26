@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -654,6 +655,87 @@ func TestPreparerImagePinAndRefresh(t *testing.T) {
 	if err != nil || c.State != target.Running || f.puts != putsBefore || f.preparer.Spec.Image != imgD3 {
 		t.Fatalf("replica downgraded or failed to adopt D3: c=%+v err=%v puts=%d->%d spec=%+v",
 			c, err, putsBefore, f.puts, f.preparer.Spec)
+	}
+}
+
+// qits-5444: a process that just started does not replace the preparers another
+// one put while commands run in them: it follows what is there, reads them
+// too, and a newer image waits. Once nothing runs it puts its own spec, also
+// when nothing visible changed, as env values are not answered.
+func TestANewProcessReplacesNoPreparerThatIsBusy(t *testing.T) {
+	ctx := t.Context()
+	for name, c := range map[string]struct {
+		image   string
+		env     map[string]string
+		pending bool
+	}{
+		"a newer image":     {image: "img@new", env: map[string]string{"D": "2"}, pending: true},
+		"another variable":  {image: "img@old", env: map[string]string{"E": "1"}, pending: true},
+		"nothing to be put": {image: "img@old", env: map[string]string{"D": "2"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake()
+			old := New(f, leases.LeaseSpec{Image: "img@old", Env: map[string]string{"D": "1"}})
+			if err := old.SyncPreparer(ctx, false); err != nil {
+				t.Fatal(err)
+			}
+			f.preparer.Leases[0].Spec = &leases.LeaseSpec{Image: "img@old"}
+			tg := New(f, leases.LeaseSpec{Image: "img", Env: c.env})
+			tg.Pin = func(context.Context) (string, error) { return c.image, nil }
+			// A log or step read may come before the first pass.
+			if p, err := tg.Preparer(ctx, "t-1"); err != nil || p.State != target.Running {
+				t.Fatal(p, err)
+			}
+			if err := tg.SyncPreparer(ctx, true); err != nil {
+				t.Fatal(err)
+			}
+			if f.puts != 1 || tg.PreparerPendingUpdate() != c.pending {
+				t.Fatalf("puts %d, pending %v", f.puts, tg.PreparerPendingUpdate())
+			}
+			for range 2 {
+				if err := tg.SyncPreparer(ctx, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if f.puts != 2 || f.preparer.Spec.Image != c.image || !maps.Equal(f.preparer.Spec.Env, c.env) || tg.PreparerPendingUpdate() {
+				t.Fatalf("puts %d, spec %+v", f.puts, f.preparer.Spec)
+			}
+		})
+	}
+}
+
+// qits-5444: two replicas during a deployment. One that finds another image
+// than its own does not replace it on a read, and one whose update waits
+// learns that the other put it.
+func TestTwoReplicasReplaceThePreparersOnce(t *testing.T) {
+	ctx := t.Context()
+	f := newFake()
+	img := "img@1"
+	replica := func() *Target {
+		tg := New(f, leases.LeaseSpec{Image: "img"})
+		tg.Pin = func(context.Context) (string, error) { return img, nil }
+		tg.RefreshEvery = time.Nanosecond
+		return tg
+	}
+	a, b := replica(), replica()
+	if err := errors.Join(a.SyncPreparer(ctx, false), b.SyncPreparer(ctx, true)); err != nil || f.puts != 1 {
+		t.Fatal(err, f.puts)
+	}
+	img = "img@2"
+	if err := errors.Join(a.SyncPreparer(ctx, true), b.SyncPreparer(ctx, true)); err != nil || !a.PreparerPendingUpdate() || !b.PreparerPendingUpdate() {
+		t.Fatal(err)
+	}
+	if err := a.SyncPreparer(ctx, false); err != nil || f.puts != 2 {
+		t.Fatal(err, f.puts)
+	}
+	if err := b.SyncPreparer(ctx, true); err != nil || b.PreparerPendingUpdate() || f.puts != 2 {
+		t.Fatal("the other replica still waits", err, f.puts)
+	}
+	// b reads the preparer while the registry names a third image.
+	f.preparer.Spec = &leases.LeaseSpec{Image: "img@other"}
+	img = "img@3"
+	if _, err := b.Preparer(ctx, "t-1"); err != nil || f.puts != 2 || !b.PreparerPendingUpdate() {
+		t.Fatal("a read replaced the preparers", err, f.puts)
 	}
 }
 

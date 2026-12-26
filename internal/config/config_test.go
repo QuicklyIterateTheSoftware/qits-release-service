@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ func set(t *testing.T) {
 	t.Setenv("QITS_RELEASE_STALL_RELEASED", "")
 	t.Setenv("QITS_RELEASE_STEP_START_TIMEOUT", "")
 	t.Setenv("QITS_RELEASE_PREPARER_EXECS", "")
+	t.Setenv("QITS_RELEASE_SHARED_BUILDERS", "")
 	t.Setenv("QITS_RELEASE_GITHOST_URL", "")
 	t.Setenv("QITS_RELEASE_PROJECTS_URL", "")
 	t.Setenv("QITS_RELEASE_SEALING_KEY", "")
@@ -39,6 +41,16 @@ func TestLoadDefaults(t *testing.T) {
 		c.StepInterval != 10*time.Second || c.StepStartTimeout != 900*time.Second || c.PreparerExecs != 4 || c.ContainerIdleCap != time.Hour || !c.ConfineGit || c.Domain != "example.test" ||
 		c.GithostURL != "https://githost.qits.example.test" || c.ProjectsURL != "https://projects.qits.example.test" {
 		t.Fatalf("defaults: %+v", c)
+	}
+}
+
+func TestSharedBuildersNameTargets(t *testing.T) {
+	for value, want := range map[string][]string{"": {"workstation"}, "none": nil, "*": {"*"}, " a , b,": {"a", "b"}} {
+		set(t)
+		t.Setenv("QITS_RELEASE_SHARED_BUILDERS", value)
+		if c, err := Load(); err != nil || !slices.Equal(c.SharedBuilders, want) {
+			t.Errorf("%q: %q %v, want %q", value, c.SharedBuilders, err, want)
+		}
 	}
 }
 

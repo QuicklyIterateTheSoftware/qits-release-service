@@ -54,6 +54,12 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   the fold's layers, and one that compiles again needs what the step needs (qits-4369).
   Out of memory under that, it runs once more at its declared figure, under a new command id. A
   build on the node's shared builder is measured by nothing and asks its declared figure.
+- **One BuildKit per node, where it is switched on** (qits-5447, `QITS_RELEASE_SHARED_BUILDERS`). An
+  image build is still a command of its request's container, but it builds in the node's BuildKit, so
+  a base image is unpacked once for the node. qits-system-runner-godaemon gives the address and
+  deletes what neither a pin, an open request nor an image's latest build needs. When the builder goes
+  away, the command waits for it up to a minute and builds again; without it, it uses the request's
+  own. Such a build teaches no memory figure.
 - **The fold is made in the githost**, through its merge API.
 - **Shadow run by toggle.** While a toggle in qits-toggles is off, the service mirrors every Java
   request and stops before the tag: no tag, no `SCMRelease`, no publish, no deploy, and its events
@@ -1080,7 +1086,9 @@ the two apart.
 - **Containers.** Every new container of the tools image, and the preparers' spec, carries the
   daemon; no setting turns it off or limits it to some targets (deployment settings are for
   secrets). The preparers' spec is put once (a change waits for the preparers' commands to drain,
-  like a newer image). The door's URL is `wss://release.qits.<QITS_DOMAIN>/release/daemon`.
+  like a newer image). It waits only for commands that run by the target's own answer, never past
+  their time limit, and after 5 minutes the log names the one it waits for (qits-5444,
+  `internal/checkout/preparerwait.go`). The door's URL is `wss://release.qits.<QITS_DOMAIN>/release/daemon`.
 - **The exec path** stays, for now, for every step the daemon cannot take (above): an older
   release-tools binary without the `step-daemon` subcommand takes it for no command, tries to start
   the service, stops on its missing settings, and the hold keeps the container, whose steps then run
@@ -1304,6 +1312,7 @@ environment and takes each caller's credential form through the gate on both por
 | `QITS_RELEASE_STEP_INTERVAL` | How often the standing checkout follows its volumes and steps. Default `10s`. |
 | `QITS_RELEASE_STEP_START_TIMEOUT` | How long a step's lease may stay granted on a target and not start before it is ended and asked for again. Default `900s`: a cold pull of a step image on a slow target can take minutes. |
 | `QITS_RELEASE_CONTAINER_IDLE_CAP` | How long a request's container may idle at the memory floor (at a gate, an upstream wait, between its steps, between the build and the release) before it ends; the request gets a new one when it can run. Default `60m`. A kept container holds its node's request place. |
+| `QITS_RELEASE_SHARED_BUILDERS` | The targets whose image builds use the node's one shared BuildKit, comma-separated: `*` is every target, `none` is none. Default `workstation`. Elsewhere each request builds with its own (qits-5447). |
 | `QITS_RELEASE_PREPARER_EXECS` | The most commands one preparer runs at once, for all requests on its target. Default `4`, from 1 to 64; any other value stops the start. |
 | `QITS_RELEASE_CONFINE_GIT` | Whether the checkout steps have the kernel hold git to the worktree (`docs/release-dsl.md`, "The volume"). Default `true`. If confined git breaks checkouts, `false` turns it off with no release, for every step that starts after the redeploy: `echo false \| qits deployments settings set --application qits-release --environment dev --key QITS_RELEASE_CONFINE_GIT && qits deployments redeploy --application qits-release --environment dev`. |
 | `QITS_RELEASE_TOOLS_IMAGE` | The step image, under `qits/build-images/` with a tag or a digest, that holds this service's binary for the checks that read the worktree (`internal/tool`). Default `qits/build-images/release-tools:latest`, which each request resolves to a digest once, as qits-ci does with its step images. Set it only to override: a fixed version tag breaks once the registry collects it. |

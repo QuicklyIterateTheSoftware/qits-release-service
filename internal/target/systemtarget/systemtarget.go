@@ -36,6 +36,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -106,6 +107,10 @@ type Target struct {
 	// envOwed: SetPreparerEnv changed the spec after it was put; the
 	// change waits for the preparers' commands as a newer image does.
 	envOwed bool
+	// adopted: the spec qits-system held was taken over as it is, by a new
+	// process while commands ran under it (adopt). Its env's values are not
+	// answered, so this process's own spec is put once nothing runs.
+	adopted bool
 	// ids maps lease/caller exec id to qits-system's exec id.
 	ids map[string]string
 	// preparers are the preparer leases' ids.
@@ -179,7 +184,9 @@ func (t *Target) spec() leases.LeaseSpec {
 // RefreshEvery) and puts the updated spec to qits-system so standing preparers
 // automatically roll onto new release-tools releases. When busy is true and a
 // pinned spec was already put, the replacement waits for active preparer
-// commands to drain instead of cutting them mid-flight.
+// commands to drain instead of cutting them mid-flight. A new process that
+// finds the spec another one put does the same (qits-5444): busy, it takes that
+// one over as it stands, and a newer image waits.
 func (t *Target) SyncPreparer(ctx context.Context, busy bool) error {
 	_, _, err := t.syncPreparer(ctx, busy)
 	return err
@@ -218,14 +225,21 @@ func (t *Target) syncPreparer(ctx context.Context, busy bool) (leases.ReleasePre
 		t.mu.Unlock()
 	}
 	t.mu.Lock()
-	owed := t.envOwed
+	owed, adopted := t.envOwed, t.adopted
 	t.mu.Unlock()
 
-	if put && wantedImage == putImage && !owed {
+	if put && wantedImage == putImage && !owed && (busy || !adopted) {
 		return leases.ReleasePreparer{}, false, nil
 	}
-	if put && busy {
-		return leases.ReleasePreparer{}, false, nil
+	if busy {
+		cur, err := t.L.GetReleasePreparer(ctx)
+		if err != nil {
+			return leases.ReleasePreparer{}, false, err
+		}
+		if t.adopt(cur, wantedImage) || put {
+			return cur, true, nil
+		}
+		// qits-system holds no spec: there is nothing to cut off.
 	}
 
 	spec := t.spec()
@@ -240,7 +254,7 @@ func (t *Target) syncPreparer(ctx context.Context, busy bool) (leases.ReleasePre
 	t.putImage = wantedImage
 	// What was owed is put, unless the env changed again meanwhile.
 	if maps.Equal(spec.Env, t.Spec.Env) {
-		t.envOwed = false
+		t.envOwed, t.adopted = false, false
 	}
 	t.mu.Unlock()
 	if prev != "" && prev != wantedImage {
@@ -251,8 +265,29 @@ func (t *Target) syncPreparer(ctx context.Context, busy bool) (leases.ReleasePre
 	return p, true, nil
 }
 
+// adopt takes over cur, the spec qits-system holds, while commands may run
+// under it: false when it holds none. A process that put none yet follows it,
+// with this process's env owed when it names other variables. One whose own
+// update waits only learns whether another replica put it already.
+func (t *Target) adopt(cur leases.ReleasePreparer, want string) bool {
+	if cur.OwnerApp == "" || cur.Spec == nil || cur.Spec.Image == "" {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.put {
+		t.put, t.adopted, t.putImage = true, true, cur.Spec.Image
+		t.envOwed = !slices.Equal(slices.Sorted(maps.Keys(cur.Spec.Env)), slices.Sorted(maps.Keys(t.Spec.Env)))
+	} else if cur.Spec.Image == want {
+		t.putImage = want
+	}
+	return true
+}
+
 // Preparer answers the standing preparer of targetID, putting the pinned spec
-// first when qits-system holds another or none.
+// first when qits-system holds none. It replaces none that is there, as it
+// does not know what runs in it: SyncPreparer does, once told that nothing
+// runs (qits-5444).
 func (t *Target) Preparer(ctx context.Context, targetID string) (target.Container, error) {
 	t.mu.Lock()
 	put := t.put
@@ -262,7 +297,7 @@ func (t *Target) Preparer(ctx context.Context, targetID string) (target.Containe
 	var haveP bool
 	var err error
 	if !put {
-		if p, haveP, err = t.syncPreparer(ctx, false); err != nil {
+		if p, haveP, err = t.syncPreparer(ctx, true); err != nil {
 			return target.Container{}, err
 		}
 	}
@@ -296,25 +331,9 @@ func (t *Target) Preparer(ctx context.Context, targetID string) (target.Containe
 			// the registry what the tag resolves to now so replicas never
 			// downgrade each other.
 			if img, perr := t.Pin(ctx); perr == nil {
-				now := t.now()
-				if p.Spec.Image == img {
-					t.mu.Lock()
-					t.checkedAt = now
-					t.wantedImage = img
-					t.putImage = img
-					t.mu.Unlock()
-				} else {
-					spec := t.spec()
-					spec.Image = img
-					if p, err = t.L.PutReleasePreparer(ctx, spec); err != nil {
-						return target.Container{}, err
-					}
-					t.mu.Lock()
-					t.checkedAt = now
-					t.wantedImage = img
-					t.putImage = img
-					t.mu.Unlock()
-				}
+				t.mu.Lock()
+				t.checkedAt, t.wantedImage, t.putImage = t.now(), img, p.Spec.Image
+				t.mu.Unlock()
 			}
 		}
 	}
