@@ -72,45 +72,74 @@ while IFS= read -r ref_rel; do
   printf '%s\t%s\n' "$hex" "$target_rel" >> "$manifest"
 done < "$work/refs"
 
-# 1. With the token: download each unique blob into /tmp in parallel and verify sha256. curl
-# reads the bearer from a header file in /tmp, never from its command line or its environment
-# (qits-3510).
+# 1. With the token: download each unique blob into /tmp and verify its sha256. A curl per blob
+# looked the host up and shook hands once per picture, thousands of times a step, and flooded the
+# platform's resolver (qits-5359): so one curl fetches every blob still missing, --parallel, on
+# one name lookup and a few connections. The node mirror first (qits-3986), with no bearer: it
+# adds the node's; then the registry, whose bearer curl reads from a header file in /tmp, never
+# from its command line, its environment or its list (qits-3510).
 qits_bearer_header "$work/auth" || qits_refuse "the step's bearer cannot be written to its header file"
-cat > "$work/fetch.sh" <<'FETCH_EOF'
-#!/bin/sh
-set -eu
-hex="$1"
-path="/artifacts/api/repositories/ci-baselines/blobs/$hex"
-url="https://registry.qits.$QITS_DOMAIN$path"
-dst="$WORK_DIR/blobs/$hex"
-ok=0
-for wait in 0 1 2 4 8 15; do
-  [ "$wait" -eq 0 ] || sleep "$wait"
-  # The node mirror first (qits-3986), with no bearer: it adds the node's.
-  if [ -n "$NODE_REGISTRY" ] && curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 \
-    -o "$dst" "$NODE_REGISTRY$path"; then
-    ok=1
-    break
+blobs_path=/artifacts/api/repositories/ci-baselines/blobs
+node=$(qits_node_registry)
+case "$node" in
+  *'"'* | *'\'*) qits_refuse "the node mirror's address cannot go into curl's list" ;;
+esac
+cut -f1 "$manifest" | LC_ALL=C sort -u > "$work/digests"
+: > "$work/from-node"
+: > "$work/from-registry"
+# qits_baselines_missing writes the digests with no verified blob yet to $work/missing.
+qits_baselines_missing() {
+  LC_ALL=C sort -u "$work/from-node" "$work/from-registry" > "$work/verified"
+  LC_ALL=C comm -23 "$work/digests" "$work/verified" > "$work/missing"
+}
+# qits_baselines_fetch BASE SOURCE [CURL-OPTION...] fetches every missing blob from BASE in one
+# curl, then hashes what it wrote, many files a sha256sum. A failed transfer leaves no file
+# (--remove-on-error) and only makes curl's status non-zero: what is missing after it is what
+# counts. A blob that is not what its name says fails the step at once. curl 7.88 draws its
+# parallel progress meter despite -s, so --no-progress-meter keeps it out of the log.
+qits_baselines_fetch() {
+  qits_bf_base=$1
+  qits_bf_from=$2
+  shift 2
+  while IFS= read -r hex; do
+    printf 'url = "%s%s/%s"\noutput = "%s/blobs/%s"\n' "$qits_bf_base" "$blobs_path" "$hex" "$work" "$hex"
+  done < "$work/missing" > "$work/list"
+  curl --parallel --parallel-max 16 -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 \
+    --no-progress-meter --remove-on-error "$@" -K "$work/list" || true
+  while IFS= read -r hex; do
+    [ ! -f "$work/blobs/$hex" ] || printf '%s\n' "$hex"
+  done < "$work/missing" > "$work/written"
+  [ -s "$work/written" ] || return 0
+  (cd "$work/blobs" && xargs -r sha256sum --) < "$work/written" > "$work/sums" ||
+    qits_refuse "the fetched baseline blobs cannot be hashed"
+  while read -r got hex; do
+    if [ "$got" != "$hex" ]; then
+      echo "qits-release: baseline blob $hex digest mismatch (got $got)" >&2
+      exit 1
+    fi
+    printf '%s\n' "$hex" >> "$work/from-$qits_bf_from"
+  done < "$work/sums"
+}
+qits_baselines_missing
+for wait in now ${QITS_BASELINES_DELAYS-1 2 4 8 15}; do
+  [ -s "$work/missing" ] || break
+  [ "$wait" = now ] || sleep "$wait"
+  if [ -n "$node" ]; then
+    qits_baselines_fetch "$node" node
+    qits_baselines_missing
+    [ -s "$work/missing" ] || break
   fi
-  if curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 \
-    -H @"$WORK_DIR/auth" -o "$dst" "$url"; then
-    ok=1
-    break
-  fi
+  qits_baselines_fetch "https://registry.qits.$QITS_DOMAIN" registry -H @"$work/auth"
+  qits_baselines_missing
 done
-if [ "$ok" -ne 1 ]; then
-  echo "qits-release: could not fetch baseline blob $hex" >&2
+if [ -s "$work/missing" ]; then
+  while IFS= read -r hex; do
+    echo "qits-release: could not fetch baseline blob $hex" >&2
+  done < "$work/missing"
   exit 1
 fi
-got=$(sha256sum "$dst" | awk '{print $1}')
-if [ "$got" != "$hex" ]; then
-  echo "qits-release: baseline blob $hex digest mismatch (got $got)" >&2
-  exit 1
-fi
-FETCH_EOF
-chmod +x "$work/fetch.sh"
-WORK_DIR="$work" cut -f1 "$manifest" | LC_ALL=C sort -u |
-  WORK_DIR="$work" NODE_REGISTRY="$(qits_node_registry)" xargs -r -n 1 -P 16 "$work/fetch.sh"
+echo "qits-release: $(wc -l < "$work/from-node" | tr -d ' ') baseline blob(s) from the node mirror," \
+  "$(wc -l < "$work/from-registry" | tr -d ' ') from the registry"
 rm -f -- "$work/auth"
 qits_drop_token
 
