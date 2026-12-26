@@ -330,7 +330,7 @@ var ErrNoLogYet = errors.New("the step has no log yet")
 var ErrBadCursor = errors.New("after is not a cursor of the step's log")
 
 // ErrLogWithheld says a step that has not ended has a log qits-system
-// withholds for good (system.LogWithheld, qits-4763).
+// withholds for good (target.ErrLogWithheld, qits-4763).
 var ErrLogWithheld = errors.New("the step's log is withheld")
 
 // ErrLogLost says a step ended, its log is withheld for good and none was
@@ -430,7 +430,7 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 	}
 	lease := *run.LeaseID
 	p, err := s.System.LogPage(ctx, lease, after)
-	if system.LogWithheld(err) {
+	if errors.Is(err, target.ErrLogWithheld) {
 		// The step may have ended, or run again, since it was read.
 		if run, err = s.queries().GetStepRun(ctx, stepRunID); err != nil {
 			return LogPage{}, err

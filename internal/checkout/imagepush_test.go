@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
 )
@@ -397,7 +398,7 @@ func TestARestartFollowsThePushInThePreparer(t *testing.T) {
 }
 
 // When a preparer image push (imgp-*) exits, checkout's readStates notices it
-// on the TargetExecChanged pass and fires OnReleaseProgress so ReleasePass
+// on the pass its step daemon's Exited wakes and fires OnReleaseProgress so ReleasePass
 // marks the image BUILT and starts the next image or publish step immediately.
 func TestOnReleaseProgressFiresWhenPreparerImagePushExits(t *testing.T) {
 	f := newFixture(t)
@@ -433,20 +434,21 @@ func TestOnReleaseProgressFiresWhenPreparerImagePushExits(t *testing.T) {
 	}
 }
 
-// withheld makes tgt refuse every log read of a preparer push, as
-// qits-system withholds the log of a command that took a secret once its
-// runner restarted (EXEC_LOG_WITHHELD; qwoeo-rr-30 and qprod-rr-40).
+// withheld makes tgt refuse every log read of a preparer push, as the step
+// daemon withholds the log of a step that took a secret once it restarted
+// (target.ErrLogWithheld; under qits-system's commands, qwoeo-rr-30 and
+// qprod-rr-40).
 func withheld(tgt *targettest.Fake) {
 	tgt.LogHook = func(execID string, page target.LogPage) (target.LogPage, error) {
 		if strings.HasPrefix(execID, "imgp-") {
-			return target.LogPage{}, errors.New("EXEC_LOG_WITHHELD: it was started with a secret this runner no longer holds (it restarted)")
+			return target.LogPage{}, fmt.Errorf("%w: %s", target.ErrLogWithheld, daemonproto.Withheld)
 		}
 		return page, nil
 	}
 }
 
-// qits-4267: the runner restarts while the preparer pushes a large image,
-// and qits-system withholds the push's log. The push exited 0, which it
+// qits-4267: the step daemon restarts while the preparer pushes a large
+// image, and withholds the push's log. The push exited 0, which it
 // does only once it pushed the digest its build made: the image is BUILT
 // with that digest, never FAILED for a digest it did not read.
 func TestAPushWhoseLogIsWithheldRecordsTheBuildsDigest(t *testing.T) {
@@ -494,7 +496,7 @@ func TestAFailedPushWhoseLogIsWithheldSaysWhy(t *testing.T) {
 	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
 	st := doneBy(t, f, ownBuilds(f), ownImage(f, r))
 	if st.State != checkout.ImageFailed || !strings.Contains(st.Detail, "exited with 1") ||
-		!strings.Contains(st.Detail, "its log could not be read") || !strings.Contains(st.Detail, "EXEC_LOG_WITHHELD") {
+		!strings.Contains(st.Detail, "its log could not be read") || !strings.Contains(st.Detail, daemonproto.Withheld) {
 		t.Fatalf("%+v", st)
 	}
 }

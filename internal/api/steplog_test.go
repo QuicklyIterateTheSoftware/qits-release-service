@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -9,8 +10,10 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/api"
+	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 )
 
@@ -150,7 +153,9 @@ func TestAWithheldStepLog(t *testing.T) {
 		}
 	}
 
-	l.set(system.LogPage{}, system.Refusal("read", http.StatusConflict, "EXEC_LOG_WITHHELD"))
+	// The step daemon withholds the log of a step that took a secret once
+	// it restarted (qits-4763, qits-5338).
+	l.set(system.LogPage{}, fmt.Errorf("%w: the step daemon of c1: %s", target.ErrLogWithheld, daemonproto.Withheld))
 	refused("running", http.StatusServiceUnavailable, "LOG_UNAVAILABLE", "is withheld")
 
 	if _, err := env.Deps.DB.Exec(context.Background(), `update release_step_run set state = 'FAILED' where id = $1`, run); err != nil {

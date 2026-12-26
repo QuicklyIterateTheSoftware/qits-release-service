@@ -114,7 +114,10 @@ func TestPlacementOfAWaitingRequest(t *testing.T) {
 			"the preparer runs 2 commands; this one waits for its turn")}, kind: apigen.ReleasePlacementDtoWaitPreparer.String(), node: true},
 		{name: "its step waits for a node to hold its work volume", rows: []queue.Row{leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
 			"the target cannot start the command yet; it waits: target: the command cannot start yet: "+
-				"leases: qits-system answered 409 EXEC_REFUSED: the work volume of rel-a is not held on this target")}, kind: apigen.ReleasePlacementDtoWaitNode.String()},
+				"the work volume of rel-a is not held on this target (its step daemon qits: cannot enter /work/rel-a)")}, kind: apigen.ReleasePlacementDtoWaitNode.String()},
+		{name: "its step waits for its container's step daemon", rows: []queue.Row{leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
+			"Waiting: the target cannot start the command yet; it waits: target: the command cannot start yet: "+
+				"the step daemon of c1 is not connected; step-2-1 waits for it")}, kind: apigen.ReleasePlacementDtoWaitNode.String()},
 		{name: "its node did not start its command, whatever the words say", rows: []queue.Row{waitsOnNode(leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
 			"Waiting: its node did not start the command: the builder's preparer has no memory for it"))},
 			edit: func(f *queue.Facts) {

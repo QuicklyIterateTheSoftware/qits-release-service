@@ -354,7 +354,8 @@ func kindOf(detail string) string {
 		return apigen.ReleasePlacementDtoWaitMemory.String()
 	case strings.Contains(d, "waits for a target"), strings.Contains(d, "not signed in"), strings.Contains(d, "not connected"),
 		strings.Contains(d, "quarantined"), strings.Contains(d, "release targets"),
-		// qits-system's EXEC_REFUSED: no node holds its work volume yet.
+		// The preparer's step daemon cannot enter the request's directory:
+		// no node holds its work volume yet (daemontarget.VolumeRefused).
 		strings.Contains(d, "work volume"):
 		return apigen.ReleasePlacementDtoWaitNode.String()
 	case strings.Contains(d, "the step before it"):

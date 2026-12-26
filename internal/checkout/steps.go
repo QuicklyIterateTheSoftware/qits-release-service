@@ -26,6 +26,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/testcount"
 	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
@@ -500,13 +501,16 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	if err != nil {
 		return s.fail(ctx, w, run, FailPlan, err.Error())
 	}
-	if s.pipe != nil && s.ToolsImage != "" && step.Image == dsl.DefaultImage {
+	if s.pipe != nil && s.ToolsImage == "" {
+		return s.fail(ctx, w, run, FailPlan, "the step cannot run: no image carries the step daemon (QITS_RELEASE_TOOLS_IMAGE is not set)")
+	}
+	if s.pipe != nil && step.Image == dsl.DefaultImage {
 		// One image per request container: the tools image is ci-slot with
 		// this service's binary, so every step that names no image of its
-		// own runs in it, pinned once per request (s.pin). Only an image a
-		// step names costs a container of its own (pipeline.container).
+		// own runs in it, pinned once per request (s.pin).
 		step.Image = s.ToolsImage
 	}
+	named := step.Image
 	if step.Image, err = s.pin(ctx, r, step.Image); errors.Is(err, imagepins.ErrNoImage) {
 		// A tag that is gone (a pin in the settings the registry no longer
 		// keeps) never comes back by waiting: the step fails, loud.
@@ -523,6 +527,13 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	l, err := s.lease(r, v, *w, run, step, ownerRef, at.of(run))
 	if err != nil {
 		return s.fail(ctx, w, run, FailPlan, err.Error())
+	}
+	if s.pipe != nil && l.ImageBuild == nil && at.of(run) != apigen.ReleaseStepPlacePreparer.String() && !target.SameImage(named, s.ToolsImage) {
+		// A request container runs the tools image alone: its first process
+		// is the step daemon, which runs every step (qits-5338), and no
+		// other image carries it.
+		return s.fail(ctx, w, run, FailPlan, fmt.Sprintf("the step names the image %s, and a release step runs in the tools image %s alone: "+
+			"only it carries the step daemon that runs the steps. Run the step in the tools image (name no image), or as an image build.", named, s.ToolsImage))
 	}
 	if l.ImageBuild != nil && step.Name == "build image" && l.ImageBuild.CacheFrom == "" && s.Platform.Domain != "" {
 		l.ImageBuild.CacheFrom = s.qaImageCacheFrom(ctx, r, run.Sha)
@@ -1259,7 +1270,7 @@ func unreadLogTail(ref string, err error) string {
 // nothing read, nothing is stored.
 func (s *Service) keepLog(ctx context.Context, runID int64, ref, whole string, readErr error) error {
 	if whole == "" && readErr != nil {
-		if !system.LogWithheld(readErr) {
+		if !errors.Is(readErr, target.ErrLogWithheld) {
 			return nil
 		}
 		whole = unreadLogTail(ref, readErr)

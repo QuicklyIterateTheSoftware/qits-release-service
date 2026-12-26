@@ -111,7 +111,7 @@ func (s *Service) imageLog(ctx context.Context, run store.ReleaseStepRun, after 
 		switch {
 		case err == nil && (current || p.Text != "" || p.Truncated):
 			return answer(p.Text, p.Truncated || follows, imageCursor{at.command, p.Next})
-		case system.LogWithheld(err):
+		case errors.Is(err, target.ErrLogWithheld):
 			return answer(imageLogWithheld, follows, imageCursor{at.command, imageWithheld})
 		case badLogCursor(err) && current:
 			// The build went to the shared builder, or came back from it,
@@ -189,7 +189,7 @@ func (s *Service) imageBuildingFor(ctx context.Context, run store.ReleaseStepRun
 }
 
 const (
-	imageLogWithheld = "qits-release: the output of this command is withheld: it was started with a secret and the runner of its node restarted since, so it can no longer be masked. The command itself runs on.\n"
+	imageLogWithheld = "qits-release: the output of this command is withheld: it was started with a secret and its step daemon restarted since, so it can no longer be masked. The command itself runs on.\n"
 	imageLogAway     = "qits-release: the output cannot be read from qits-system now.\n"
 	imageLogNone     = "qits-release: no output yet.\n"
 )
@@ -214,7 +214,7 @@ func (s *Service) imageLogStart(ctx context.Context, b store.ReleaseImageBuild) 
 	text = imageLogHeading(b.Name, b.Version, next.command)
 	p, err := s.imagePage(ctx, next)
 	switch {
-	case system.LogWithheld(err):
+	case errors.Is(err, target.ErrLogWithheld):
 		next.offset = imageWithheld
 		return text + imageLogWithheld, false, next, nil
 	case errors.Is(err, system.ErrNoLog), err == nil && p.Text == "":

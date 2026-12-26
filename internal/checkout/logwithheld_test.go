@@ -10,13 +10,14 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 )
 
-// errWithheld is qits-system's answer to the log of a command that took a
-// secret once its runner restarted.
-var errWithheld = system.Refusal("read the log of command x", 409, "EXEC_LOG_WITHHELD")
+// errWithheld is the target's answer to the log of a step that took a
+// secret once its step daemon restarted (daemontarget.Log).
+var errWithheld = fmt.Errorf("%w: the step daemon of c1: %s", target.ErrLogWithheld, daemonproto.Withheld)
 
 // allPages reads s's stored log from after to its end, page by page.
 func (f *fixture) allPages(id string, stepRun int64, after string) (string, int) {
@@ -116,7 +117,7 @@ func TestAWithheldLogOfARunningStep(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	p, err := f.s.StepLog(f.ctx, r.ID, s.ID, "")
-	if err != nil || p.Source.String() != "STORED" || !strings.HasPrefix(p.Text, checkout.UnreadLogPrefix) || !strings.Contains(p.Text, "EXEC_LOG_WITHHELD") {
+	if err != nil || p.Source.String() != "STORED" || !strings.HasPrefix(p.Text, checkout.UnreadLogPrefix) || !strings.Contains(p.Text, daemonproto.Withheld) {
 		t.Fatalf("%+v %v", p, err)
 	}
 }

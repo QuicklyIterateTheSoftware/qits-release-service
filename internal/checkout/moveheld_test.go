@@ -194,13 +194,14 @@ func TestARequestInMaintenanceMovesOnceInFiveMinutes(t *testing.T) {
 }
 
 // built is a request whose compile ran ten minutes on the workstation, and
-// whose next step needs a new container there. compile runs until the test
-// calls ends.
+// whose next step needs a new container there: it names another tag of the
+// tools image, which is another container's image. compile runs until the
+// test calls ends.
 func built(t *testing.T) (f *fixture, tgt *targettest.Fake, c *clock, h *heldNode, id string, ends func()) {
 	gate := filepath.Join(t.TempDir(), "go")
 	f, tgt, c, h = holdable(t, "build:\n"+
 		"  - name: compile\n    memory: 100\n    timeout: 3600\n    script: 'echo compile-ran; while [ ! -f "+gate+" ]; do sleep 0.05; done'\n"+
-		"  - name: report\n    image: "+dsl.ImagePrefix+"other:1\n    memory: 100\n    script: 'true'\n")
+		"  - name: report\n    image: "+dsl.ImagePrefix+"release-tools:other\n    memory: 100\n    script: 'true'\n")
 	ends = func() { _ = os.WriteFile(gate, nil, 0o600) }
 	t.Cleanup(ends)
 	r, _ := f.folded()

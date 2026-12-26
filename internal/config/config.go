@@ -82,9 +82,11 @@ type Config struct {
 	// memory floor (at a gate, an upstream wait, between its steps) before
 	// it ends (QITS_RELEASE_CONTAINER_IDLE_CAP, default 60m; qits-4250).
 	ContainerIdleCap time.Duration
-	// ToolsImage is the step image that carries this service's binary, for
-	// the checks that read a worktree (QITS_RELEASE_TOOLS_IMAGE, default
-	// DefaultToolsImage): under qits/build-images/, with a tag or a digest.
+	// ToolsImage is the step image that carries this service's binary: the
+	// image of every request container and preparer, whose first process is
+	// the step daemon (qits-5338), and of the checks that read a worktree
+	// (QITS_RELEASE_TOOLS_IMAGE, default DefaultToolsImage; never empty):
+	// under qits/build-images/, with a tag or a digest.
 	// Each request resolves it to a digest once (internal/imagepins), as
 	// qits-ci does with its step images, so a moving tag is safe.
 	ToolsImage string

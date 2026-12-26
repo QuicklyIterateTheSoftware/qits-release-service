@@ -968,13 +968,13 @@ func TestATargetNotReadyKeepsTheCommandWaiting(t *testing.T) {
 	}
 }
 
-// A step of another image gets a container of its own: the request's
-// container goes once nothing runs in it, and the next one is made.
-func TestAStepOfAnotherImageGetsAContainerOfItsOwn(t *testing.T) {
+// A step of another tag of the tools image gets a container of its own: the
+// request's container goes once nothing runs in it, and the next one is made.
+func TestAStepOfAnotherToolsImageGetsAContainerOfItsOwn(t *testing.T) {
 	f := newFixture(t)
 	tgt := f.usePipeline(2)
 	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(stepsWith("true"),
-		"  - name: build\n", "  - name: build\n    image: "+dsl.ImagePrefix+"other:1\n", 1))
+		"  - name: build\n", "  - name: build\n    image: "+dsl.ImagePrefix+"release-tools:other\n", 1))
 	r, _ := f.folded()
 	f.until("the request is ready", f.all(r.ID, checkout.Ready))
 	if b := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build"); b.State.String() != apigen.ReleaseStepStateSucceeded.String() {
@@ -986,6 +986,29 @@ func TestAStepOfAnotherImageGetsAContainerOfItsOwn(t *testing.T) {
 	}
 	if ends := f.containerEnds(r.ID); len(ends) == 0 || ends[0] != "a step of another image is next" {
 		t.Fatalf("ends: %q", ends)
+	}
+}
+
+// A step of any image but the tools image fails when it is planned
+// (qits-5338): a request's container runs its steps through the step daemon,
+// which only the tools image carries. No container of that image is asked
+// for, and the message names the image.
+func TestAStepOfAnotherImageFailsWhenPlanned(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(stepsWith("true"),
+		"  - name: build\n", "  - name: build\n    image: "+dsl.ImagePrefix+"other:1\n", 1))
+	r, _ := f.folded()
+	f.until("the build fails", f.stepIs(r.ID, "build", apigen.ReleaseStepStateFailed.String()))
+	b := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
+	if !strings.Contains(detail(b.Detail), "the step names the image "+dsl.ImagePrefix+"other:1") ||
+		!strings.Contains(detail(b.Detail), "tools image "+f.s.ToolsImage+" alone") || b.LeaseID != nil {
+		t.Fatalf("%+v: %s", b, detail(b.Detail))
+	}
+	for _, sp := range tgt.Specs() {
+		if !target.SameImage(sp.Image, f.s.ToolsImage) {
+			t.Fatalf("a container of %s was asked for", sp.Image)
+		}
 	}
 }
 
@@ -1295,8 +1318,9 @@ func TestSourceMissingDoesNotSyncOrRunCheckout(t *testing.T) {
 	}
 }
 
-// Concurrent container steps of one request that name different images do
-// not kill each other's STARTING container before either can run.
+// Concurrent container steps of one request that name different images (two
+// tags of the tools image) do not kill each other's STARTING container before
+// either can run.
 func TestConcurrentDifferentImagesDoNotThrashStartingContainer(t *testing.T) {
 	f := newFixture(t)
 	tgt := f.usePipeline(2)
@@ -1307,7 +1331,7 @@ func TestConcurrentDifferentImagesDoNotThrashStartingContainer(t *testing.T) {
 	f.s.AutomationSteps = func(kind string) ([]dsl.PlanStep, bool) {
 		img := dsl.DefaultImage
 		if kind == "alt-img" {
-			img = dsl.ImagePrefix + "alt:latest"
+			img = dsl.ImagePrefix + "release-tools:alt"
 		}
 		return []dsl.PlanStep{{
 			Phase: dsl.Automation, Name: "run " + kind, Owner: dsl.OwnerPlatform,

@@ -782,15 +782,16 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		return out, nil
 	}
 	if errors.Is(err, target.ErrNotReady) {
-		// The runner has not made the request's directory yet: this one
-		// waits, and is not counted as lost.
+		// Its container's step daemon is not connected, has not taken it
+		// yet, refused it, or cannot enter the request's directory in the
+		// preparer: this one waits, and is not counted as lost.
 		out.Detail, out.OnNode = clip(notReadyWait+err.Error()), true
 		if l.Place == apigen.ReleaseStepPlacePreparer.String() && volumeRefusal(out.Detail) {
 			p.refuse(c.ID, out)
 		}
 		return out, nil
 	}
-	if system.Lost(err) || system.Permanent(err) || ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return out, err
 	}
 	if err != nil {
