@@ -144,8 +144,11 @@ type Service struct {
 	// TargetNames are the targets' names by their ids, for the reads; without
 	// it they name a target by its id alone.
 	TargetNames func(ctx context.Context) map[string]string
-	known       knownNames
-	Events      *events.Publisher
+	// SharedBuilders names the targets whose image builds use the node's
+	// shared builder (qits-5447); "*" is every one, none by default.
+	SharedBuilders []string
+	known          knownNames
+	Events         *events.Publisher
 	// Credentials commissions the token of each checkout step and deletes
 	// it when the step's lease ends.
 	Credentials Credentials

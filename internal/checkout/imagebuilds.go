@@ -1,6 +1,7 @@
 package checkout
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -644,6 +645,7 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		TimeoutSeconds: timeout,
 		ImageBuild:     ib,
 		KeepTimestamps: b.KeepTimestamps,
+		Builds:         cmp.Or(b.RepoName, b.Repository),
 	}
 	if sb.DB != nil {
 		// The request's priority, as on its other leases (qits-3950).

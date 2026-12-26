@@ -205,7 +205,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	co := &checkout.Service{
 		DB: pool, Githost: gh,
 		Credentials: credentials, Log: log, Lifetime: ctx,
-		StartTimeout: cfg.StepStartTimeout, IdleCap: cfg.ContainerIdleCap, GitUnconfined: !cfg.ConfineGit,
+		StartTimeout: cfg.StepStartTimeout, IdleCap: cfg.ContainerIdleCap, GitUnconfined: !cfg.ConfineGit, SharedBuilders: cfg.SharedBuilders,
 	}
 	// The review threads (qits-3639): an unattended thread's ticket goes
 	// through qits-projects' work API with the service's own client.

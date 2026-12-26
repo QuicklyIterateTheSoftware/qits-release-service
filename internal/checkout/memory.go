@@ -230,6 +230,11 @@ func (s *Service) learn(ctx context.Context, r store.ReleaseRequest, run store.R
 // that did not run out records nothing, and so does a raise (p.Raise,
 // qits-4034) with none: its limit says nothing of what it needed.
 func recordPeak(ctx context.Context, q *store.Queries, p store.InsertStepMemoryParams, log string, oomKilled bool) error {
+	if strings.Contains(log, "\nQITS_IMAGE_SHARED_BUILD=1\n") {
+		// It built in the node's shared builder: its container used next to
+		// nothing, which is no figure for a build of its own (qits-5447).
+		return nil
+	}
 	peak, ok := PeakOf(log)
 	if !ok && (!oomKilled || p.Raise) {
 		return nil
