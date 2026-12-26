@@ -250,7 +250,7 @@ func TestBaselinesComeInOneCurlForAllPictures(t *testing.T) {
 	if n := curl.calls(); n != 1 {
 		t.Fatalf("curl ran %d times:\n%s", n, curl.read("calls"))
 	}
-	if !strings.Contains(curl.read("calls"), "--parallel") {
+	if !strings.Contains(curl.read("calls"), "--parallel") || !strings.Contains(curl.read("calls"), "--http1.1") {
 		t.Fatalf("calls %q", curl.read("calls"))
 	}
 	materialized(t, v, pics)

@@ -97,6 +97,10 @@ qits_baselines_missing() {
 # (--remove-on-error) and only makes curl's status non-zero: what is missing after it is what
 # counts. A blob that is not what its name says fails the step at once. curl 7.88 draws its
 # parallel progress meter despite -s, so --no-progress-meter keeps it out of the log.
+# --http1.1: over HTTP/2 curl puts every transfer on one connection, and through the platform's
+# gateway that fetched about 10 blobs a second, 2,589 in 7 to 8 minutes (measured 2026-12-26).
+# HTTP/1.1 keeps 16 connections, about 80 a second, and still looks the name up only when it opens
+# one (qits-5359).
 qits_baselines_fetch() {
   qits_bf_base=$1
   qits_bf_from=$2
@@ -104,7 +108,7 @@ qits_baselines_fetch() {
   while IFS= read -r hex; do
     printf 'url = "%s%s/%s"\noutput = "%s/blobs/%s"\n' "$qits_bf_base" "$blobs_path" "$hex" "$work" "$hex"
   done < "$work/missing" > "$work/list"
-  curl --parallel --parallel-max 16 -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 \
+  curl --parallel --parallel-max 16 --http1.1 -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 \
     --no-progress-meter --remove-on-error "$@" -K "$work/list" || true
   while IFS= read -r hex; do
     [ ! -f "$work/blobs/$hex" ] || printf '%s\n' "$hex"
