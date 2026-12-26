@@ -2822,6 +2822,19 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "getReleaseRequestContractChanges",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/changes/contracts",
+          "status": 404,
+          "file": "no-release-request-with-the-given-id/getReleaseRequestContractChanges.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -4110,6 +4123,19 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "getReleaseRequestContractChanges",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/changes/contracts",
+          "status": 200,
+          "file": "a-folded-release-request-on-a-released-version/getReleaseRequestContractChanges.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -4542,6 +4568,84 @@
           "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/test-report/changed-coverage",
           "status": 200,
           "file": "a-release-request-whose-test-report-has-no-coverage/getReleaseRequestChangedCoverage.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a release request that changes the contracts of its repository",
+      "slug": "a-release-request-that-changes-the-contracts-of-its-repository",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-2",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequestContractChanges",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/changes/contracts",
+          "status": 200,
+          "file": "a-release-request-that-changes-the-contracts-of-its-repository/getReleaseRequestContractChanges.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a release request that changes no contract of its repository",
+      "slug": "a-release-request-that-changes-no-contract-of-its-repository",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-2",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequestContractChanges",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/changes/contracts",
+          "status": 200,
+          "file": "a-release-request-that-changes-no-contract-of-its-repository/getReleaseRequestContractChanges.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a release request whose contract changes are compared in part",
+      "slug": "a-release-request-whose-contract-changes-are-compared-in-part",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-2",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequestContractChanges",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/changes/contracts",
+          "status": 200,
+          "file": "a-release-request-whose-contract-changes-are-compared-in-part/getReleaseRequestContractChanges.json",
           "frozen": {
             "ids": [],
             "instants": [],

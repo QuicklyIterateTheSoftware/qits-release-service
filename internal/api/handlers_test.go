@@ -111,6 +111,9 @@ func TestTheAPIs(t *testing.T) {
 	if code, body = sys.do("GET", base+"/ci-rr-1/changes/diff", ""); code != http.StatusBadRequest {
 		t.Fatalf("a diff without a path: %d %v", code, body)
 	}
+	if code, body = sys.do("GET", base+"/ci-rr-1/changes/contracts", ""); code != http.StatusOK || field(body, "state") != "NO_CONTRACTS" || field(body, "base") == nil {
+		t.Fatalf("contract changes: %d %v", code, body)
+	}
 	if code, body = sys.do("GET", base+"/ci-rr-1/changes/submodule?path=c/s", ""); code != http.StatusOK || field(body, "path") != "c/s" || field(body, "detail") == nil {
 		t.Fatalf("submodule: %d %v", code, body)
 	}

@@ -305,6 +305,20 @@ func (g *Githost) SetFile(repo, path, content string) {
 	g.files[repo][path] = content
 }
 
+// SetFileAt puts a text file into commit sha, where the file read finds it
+// before the one on main.
+func (g *Githost) SetFileAt(repo, sha, path, content string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.rev(repo, sha) != sha {
+		panic("no commit " + sha)
+	}
+	if g.committed[sha] == nil {
+		g.committed[sha] = map[string]string{}
+	}
+	g.committed[sha][path] = content
+}
+
 // Conflict makes a branch conflict with the sources before it, or not.
 func (g *Githost) Conflict(repo, branch string, on bool) {
 	g.mu.Lock()

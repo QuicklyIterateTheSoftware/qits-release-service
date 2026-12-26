@@ -1931,6 +1931,236 @@ func (e *ChangedCoverageLeftOutReason) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
+// ReleaseRequestContractChangesDto is the document's schema.
+type ReleaseRequestContractChangesDto struct {
+	State ContractChangesState `json:"state"`
+	// The commit of the request's current fold; null when nothing was folded yet.
+	MergedSha *string `json:"mergedSha"`
+	// The commit the fold is compared with, the one …/changes names; null when nothing was
+	// compared.
+	Base *string `json:"base"`
+	// The version of the release whose commit base is; null when it is no release's commit.
+	BaseTag *string `json:"baseTag"`
+	// The pacts the repository writes as consumer that the request adds, removes or changes, by
+	// path. A pact file whose interactions are the same as before is not in it.
+	Pacts []PactChangeDto `json:"pacts"`
+	// The provider states the repository's golden masters declare: what a consumer's pact can ask
+	// of it.
+	ProviderStates StateNameChangesDto `json:"providerStates"`
+	// What was not compared, or not named in full: at most 100 files, of leftOutTotal.
+	LeftOut      []ContractLeftOutDto `json:"leftOut"`
+	LeftOutTotal int32                `json:"leftOutTotal"`
+}
+
+// ContractChangesState: NOT_FOLDED: nothing has been folded yet. COMMIT_GONE: the githost no
+// longer holds the fold or its base. In these two nothing was compared. NO_CONTRACTS: the
+// repository's .config/qits/release.yml declares neither golden masters nor pacts, and the
+// request changes no contract file. NOTHING_CHANGED: it has contracts, and the request
+// changes no interaction and no provider state's name. CHANGED: pacts or providerStates name
+// what changed. INCOMPLETE: leftOut names what is missing; the rest holds what the other
+// files have, which may be nothing.
+type ContractChangesState struct{ isContractChangesState string }
+
+// The values of ContractChangesState. There are no others: the zero ContractChangesState is no value, and is not written.
+var (
+	ContractChangesStateNotFolded      = ContractChangesState{"NOT_FOLDED"}
+	ContractChangesStateCommitGone     = ContractChangesState{"COMMIT_GONE"}
+	ContractChangesStateNoContracts    = ContractChangesState{"NO_CONTRACTS"}
+	ContractChangesStateNothingChanged = ContractChangesState{"NOTHING_CHANGED"}
+	ContractChangesStateChanged        = ContractChangesState{"CHANGED"}
+	ContractChangesStateIncomplete     = ContractChangesState{"INCOMPLETE"}
+)
+
+// ParseContractChangesState is the ContractChangesState that s names, or an *apicall.EnumError.
+func ParseContractChangesState(s string) (ContractChangesState, error) {
+	switch s {
+	case "NOT_FOLDED":
+		return ContractChangesStateNotFolded, nil
+	case "COMMIT_GONE":
+		return ContractChangesStateCommitGone, nil
+	case "NO_CONTRACTS":
+		return ContractChangesStateNoContracts, nil
+	case "NOTHING_CHANGED":
+		return ContractChangesStateNothingChanged, nil
+	case "CHANGED":
+		return ContractChangesStateChanged, nil
+	case "INCOMPLETE":
+		return ContractChangesStateIncomplete, nil
+	}
+	return ContractChangesState{}, &apicall.EnumError{Enum: "ContractChangesState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ContractChangesState.
+func (e ContractChangesState) String() string { return e.isContractChangesState }
+
+// IsZero reports whether e is no value.
+func (e ContractChangesState) IsZero() bool { return e == ContractChangesState{} }
+
+// MarshalText refuses the zero ContractChangesState.
+func (e ContractChangesState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ContractChangesState"}
+	}
+	return []byte(e.isContractChangesState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ContractChangesState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseContractChangesState(string(text))
+	return err
+}
+
+// PactChangeDto is the document's schema.
+type PactChangeDto struct {
+	Change PactChangeKind `json:"change"`
+	// As the file names it, cut after 300 bytes.
+	Consumer string `json:"consumer"`
+	// As the file names it, cut after 300 bytes.
+	Provider string `json:"provider"`
+	// The file in the fold, or in the base for a removed pact. Several files may hold pacts of
+	// the same consumer and provider.
+	Path string `json:"path"`
+	// The interactions in the base; 0 for an added pact.
+	InteractionsBefore int32 `json:"interactionsBefore"`
+	// The interactions in the fold; 0 for a removed pact.
+	InteractionsAfter int32 `json:"interactionsAfter"`
+	// The interactions whose description and provider states' names the base does not have.
+	InteractionsAdded int32 `json:"interactionsAdded"`
+	// The interactions whose description and provider states' names the fold does not have.
+	// interactionsAfter is interactionsBefore plus interactionsAdded minus interactionsRemoved.
+	InteractionsRemoved int32 `json:"interactionsRemoved"`
+	// The interactions both sides have that say something else: the request, the response, their
+	// matching rules or a state's parameters. An interaction's comments do not count.
+	InteractionsChanged int32 `json:"interactionsChanged"`
+	// The provider states this pact relies on.
+	ProviderStates StateNameChangesDto `json:"providerStates"`
+}
+
+// PactChangeKind: A file that names another consumer or provider than before is a REMOVED and
+// an ADDED pact. A pact in a renamed file is the same pact.
+type PactChangeKind struct{ isPactChangeKind string }
+
+// The values of PactChangeKind. There are no others: the zero PactChangeKind is no value, and is not written.
+var (
+	PactChangeKindAdded   = PactChangeKind{"ADDED"}
+	PactChangeKindRemoved = PactChangeKind{"REMOVED"}
+	PactChangeKindChanged = PactChangeKind{"CHANGED"}
+)
+
+// ParsePactChangeKind is the PactChangeKind that s names, or an *apicall.EnumError.
+func ParsePactChangeKind(s string) (PactChangeKind, error) {
+	switch s {
+	case "ADDED":
+		return PactChangeKindAdded, nil
+	case "REMOVED":
+		return PactChangeKindRemoved, nil
+	case "CHANGED":
+		return PactChangeKindChanged, nil
+	}
+	return PactChangeKind{}, &apicall.EnumError{Enum: "PactChangeKind", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero PactChangeKind.
+func (e PactChangeKind) String() string { return e.isPactChangeKind }
+
+// IsZero reports whether e is no value.
+func (e PactChangeKind) IsZero() bool { return e == PactChangeKind{} }
+
+// MarshalText refuses the zero PactChangeKind.
+func (e PactChangeKind) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "PactChangeKind"}
+	}
+	return []byte(e.isPactChangeKind), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *PactChangeKind) UnmarshalText(text []byte) (err error) {
+	*e, err = ParsePactChangeKind(string(text))
+	return err
+}
+
+// StateNameChangesDto is the document's schema.
+type StateNameChangesDto struct {
+	// The names in the fold that the base does not have, in order, each cut after 300 bytes. One
+	// answer names at most 1000 states; where names are missing, leftOut says TOO_MANY_STATES for
+	// the file.
+	Added []string `json:"added"`
+	// The names in the base that the fold does not have, in the same way.
+	Removed []string `json:"removed"`
+	// How many were added, named or not.
+	AddedTotal int32 `json:"addedTotal"`
+	// How many were removed, named or not.
+	RemovedTotal int32 `json:"removedTotal"`
+}
+
+// ContractLeftOutDto is the document's schema.
+type ContractLeftOutDto struct {
+	// The file; null for CHANGES_CUT.
+	Path   *string               `json:"path"`
+	Reason ContractLeftOutReason `json:"reason"`
+}
+
+// ContractLeftOutReason: Of the file in the fold or in the base. TOO_LARGE: it is over 2 MiB.
+// NOT_JSON: it is no JSON. NOT_A_CONTRACT: it is JSON, but not a pact or not the index of
+// golden masters, or its path is none the githost reads. TOO_MANY_FILES: past the number of
+// pacts one read compares. TIME: the time of one read ran out. TOO_MANY_STATES: it was
+// compared, but not every state's name is in the answer. CHANGES_CUT: the githost did not
+// list every changed file, so other contracts may have changed.
+type ContractLeftOutReason struct{ isContractLeftOutReason string }
+
+// The values of ContractLeftOutReason. There are no others: the zero ContractLeftOutReason is no value, and is not written.
+var (
+	ContractLeftOutReasonTooLarge      = ContractLeftOutReason{"TOO_LARGE"}
+	ContractLeftOutReasonNotJSON       = ContractLeftOutReason{"NOT_JSON"}
+	ContractLeftOutReasonNotAContract  = ContractLeftOutReason{"NOT_A_CONTRACT"}
+	ContractLeftOutReasonTooManyFiles  = ContractLeftOutReason{"TOO_MANY_FILES"}
+	ContractLeftOutReasonTime          = ContractLeftOutReason{"TIME"}
+	ContractLeftOutReasonTooManyStates = ContractLeftOutReason{"TOO_MANY_STATES"}
+	ContractLeftOutReasonChangesCut    = ContractLeftOutReason{"CHANGES_CUT"}
+)
+
+// ParseContractLeftOutReason is the ContractLeftOutReason that s names, or an *apicall.EnumError.
+func ParseContractLeftOutReason(s string) (ContractLeftOutReason, error) {
+	switch s {
+	case "TOO_LARGE":
+		return ContractLeftOutReasonTooLarge, nil
+	case "NOT_JSON":
+		return ContractLeftOutReasonNotJSON, nil
+	case "NOT_A_CONTRACT":
+		return ContractLeftOutReasonNotAContract, nil
+	case "TOO_MANY_FILES":
+		return ContractLeftOutReasonTooManyFiles, nil
+	case "TIME":
+		return ContractLeftOutReasonTime, nil
+	case "TOO_MANY_STATES":
+		return ContractLeftOutReasonTooManyStates, nil
+	case "CHANGES_CUT":
+		return ContractLeftOutReasonChangesCut, nil
+	}
+	return ContractLeftOutReason{}, &apicall.EnumError{Enum: "ContractLeftOutReason", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ContractLeftOutReason.
+func (e ContractLeftOutReason) String() string { return e.isContractLeftOutReason }
+
+// IsZero reports whether e is no value.
+func (e ContractLeftOutReason) IsZero() bool { return e == ContractLeftOutReason{} }
+
+// MarshalText refuses the zero ContractLeftOutReason.
+func (e ContractLeftOutReason) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ContractLeftOutReason"}
+	}
+	return []byte(e.isContractLeftOutReason), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ContractLeftOutReason) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseContractLeftOutReason(string(text))
+	return err
+}
+
 // RepositoryParityDto is the document's schema.
 type RepositoryParityDto struct {
 	RepoID string `json:"repoId"`
@@ -5035,6 +5265,80 @@ func GetReleaseRequestChangeDiff503(body APIError) GetReleaseRequestChangeDiffAn
 	return GetReleaseRequestChangeDiffAnswer{apicall.JSON(503, body)}
 }
 
+// OpGetReleaseRequestContractChanges is the operation getReleaseRequestContractChanges.
+var OpGetReleaseRequestContractChanges = apicall.Operation{ID: "getReleaseRequestContractChanges", Pattern: "GET /release/api/repositories/{repoId}/release-requests/{requestId}/changes/contracts"}
+
+// GetReleaseRequestContractChangesCall is a call of getReleaseRequestContractChanges.
+type GetReleaseRequestContractChangesCall struct{ isGetReleaseRequestContractChangesCall apicall.Call }
+
+// Project is the query parameter project. The project whose repositories and requests the
+// names are of: its slug, name or id. Left out, a name of two projects is refused.
+func (c GetReleaseRequestContractChangesCall) Project() string {
+	return c.isGetReleaseRequestContractChangesCall.Text("query", "project")
+}
+
+// HasProject reports whether the call has the parameter project, be it empty.
+func (c GetReleaseRequestContractChangesCall) HasProject() bool {
+	return c.isGetReleaseRequestContractChangesCall.Given("query", "project")
+}
+
+// RepoID is the path parameter repoId. The repository: its name or id, or - for the
+// repository of the request.
+func (c GetReleaseRequestContractChangesCall) RepoID() string {
+	return c.isGetReleaseRequestContractChangesCall.Text("path", "repoId")
+}
+
+// RequestID is the path parameter requestId. The release request: its qualified id
+// (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the
+// repository's only open request.
+func (c GetReleaseRequestContractChangesCall) RequestID() string {
+	return c.isGetReleaseRequestContractChangesCall.Text("path", "requestId")
+}
+
+// GetReleaseRequestContractChangesAnswer is an answer of getReleaseRequestContractChanges. Only the functions below make one.
+type GetReleaseRequestContractChangesAnswer struct{ isGetReleaseRequestContractChangesAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetReleaseRequestContractChangesAnswer) With(name, value string) GetReleaseRequestContractChangesAnswer {
+	return GetReleaseRequestContractChangesAnswer{a.isGetReleaseRequestContractChangesAnswer.With(name, value)}
+}
+
+// GetReleaseRequestContractChanges200 answers 200. OK
+func GetReleaseRequestContractChanges200(body ReleaseRequestContractChangesDto) GetReleaseRequestContractChangesAnswer {
+	return GetReleaseRequestContractChangesAnswer{apicall.JSON(200, body)}
+}
+
+// GetReleaseRequestContractChanges400 answers 400. A malformed request
+func GetReleaseRequestContractChanges400(body APIError) GetReleaseRequestContractChangesAnswer {
+	return GetReleaseRequestContractChangesAnswer{apicall.JSON(400, body)}
+}
+
+// GetReleaseRequestContractChanges401 answers 401. Not Authorized
+func GetReleaseRequestContractChanges401() GetReleaseRequestContractChangesAnswer {
+	return GetReleaseRequestContractChangesAnswer{apicall.Empty(401)}
+}
+
+// GetReleaseRequestContractChanges403 answers 403. Not Allowed
+func GetReleaseRequestContractChanges403() GetReleaseRequestContractChangesAnswer {
+	return GetReleaseRequestContractChangesAnswer{apicall.Empty(403)}
+}
+
+// GetReleaseRequestContractChanges404 answers 404. NO_SUCH_RELEASE_REQUEST: no such request
+// in the repository
+func GetReleaseRequestContractChanges404(body APIError) GetReleaseRequestContractChangesAnswer {
+	return GetReleaseRequestContractChangesAnswer{apicall.JSON(404, body)}
+}
+
+// GetReleaseRequestContractChanges409 answers 409. The name names several
+func GetReleaseRequestContractChanges409(body APIError) GetReleaseRequestContractChangesAnswer {
+	return GetReleaseRequestContractChangesAnswer{apicall.JSON(409, body)}
+}
+
+// GetReleaseRequestContractChanges503 answers 503. A service this one needs is not there
+func GetReleaseRequestContractChanges503(body APIError) GetReleaseRequestContractChangesAnswer {
+	return GetReleaseRequestContractChangesAnswer{apicall.JSON(503, body)}
+}
+
 // OpGetReleaseRequestSubmoduleChanges is the operation getReleaseRequestSubmoduleChanges.
 var OpGetReleaseRequestSubmoduleChanges = apicall.Operation{ID: "getReleaseRequestSubmoduleChanges", Pattern: "GET /release/api/repositories/{repoId}/release-requests/{requestId}/changes/submodule"}
 
@@ -7462,6 +7766,9 @@ type ReleaseRequestControllerEndpoints interface {
 	// GetReleaseRequestChangeDiff answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/changes/diff.
 	// The patch of one file in this request's fold
 	GetReleaseRequestChangeDiff(ctx context.Context, call GetReleaseRequestChangeDiffCall) (GetReleaseRequestChangeDiffAnswer, error)
+	// GetReleaseRequestContractChanges answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/changes/contracts.
+	// The contracts this request's fold changed
+	GetReleaseRequestContractChanges(ctx context.Context, call GetReleaseRequestContractChangesCall) (GetReleaseRequestContractChangesAnswer, error)
 	// GetReleaseRequestSubmoduleChanges answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/changes/submodule.
 	// One submodule this request's fold moves, expanded into its own history
 	GetReleaseRequestSubmoduleChanges(ctx context.Context, call GetReleaseRequestSubmoduleChangesCall) (GetReleaseRequestSubmoduleChangesAnswer, error)
@@ -7613,6 +7920,10 @@ func RegisterReleaseRequestController(mux apicall.Mux, h ReleaseRequestControlle
 	mux.Handle(OpGetReleaseRequestChangeDiff.Pattern, gate(OpGetReleaseRequestChangeDiff, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetReleaseRequestChangeDiff(ctx, GetReleaseRequestChangeDiffCall{c})
 		return a.isGetReleaseRequestChangeDiffAnswer, err
+	}, options...)))
+	mux.Handle(OpGetReleaseRequestContractChanges.Pattern, gate(OpGetReleaseRequestContractChanges, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetReleaseRequestContractChanges(ctx, GetReleaseRequestContractChangesCall{c})
+		return a.isGetReleaseRequestContractChangesAnswer, err
 	}, options...)))
 	mux.Handle(OpGetReleaseRequestSubmoduleChanges.Pattern, gate(OpGetReleaseRequestSubmoduleChanges, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetReleaseRequestSubmoduleChanges(ctx, GetReleaseRequestSubmoduleChangesCall{c})

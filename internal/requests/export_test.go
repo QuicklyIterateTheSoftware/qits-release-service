@@ -80,3 +80,11 @@ func SetPatchTime(d time.Duration) time.Duration {
 	patchTime = d
 	return old
 }
+
+// SetContractTime sets how long one read of the contract changes reads files;
+// it answers the old.
+func SetContractTime(d time.Duration) time.Duration {
+	old := contractTime
+	contractTime = d
+	return old
+}

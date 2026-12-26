@@ -154,6 +154,11 @@ func (a API) GetReleaseRequestChangeDiff(ctx context.Context, call apigen.GetRel
 	return calls.Refusals[apigen.GetReleaseRequestChangeDiffAnswer]{400: apigen.GetReleaseRequestChangeDiff400, 404: apigen.GetReleaseRequestChangeDiff404, 409: apigen.GetReleaseRequestChangeDiff409, 503: apigen.GetReleaseRequestChangeDiff503}.In(ctx, a.Log)(a.getReleaseRequestChangeDiff(ctx, call))
 }
 
+// GetReleaseRequestContractChanges answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/changes/contracts.
+func (a API) GetReleaseRequestContractChanges(ctx context.Context, call apigen.GetReleaseRequestContractChangesCall) (apigen.GetReleaseRequestContractChangesAnswer, error) {
+	return calls.Refusals[apigen.GetReleaseRequestContractChangesAnswer]{400: apigen.GetReleaseRequestContractChanges400, 404: apigen.GetReleaseRequestContractChanges404, 409: apigen.GetReleaseRequestContractChanges409, 503: apigen.GetReleaseRequestContractChanges503}.In(ctx, a.Log)(a.getReleaseRequestContractChanges(ctx, call))
+}
+
 // GetReleaseRequestSubmoduleChanges answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/changes/submodule.
 func (a API) GetReleaseRequestSubmoduleChanges(ctx context.Context, call apigen.GetReleaseRequestSubmoduleChangesCall) (apigen.GetReleaseRequestSubmoduleChangesAnswer, error) {
 	return calls.Refusals[apigen.GetReleaseRequestSubmoduleChangesAnswer]{400: apigen.GetReleaseRequestSubmoduleChanges400, 404: apigen.GetReleaseRequestSubmoduleChanges404, 409: apigen.GetReleaseRequestSubmoduleChanges409, 503: apigen.GetReleaseRequestSubmoduleChanges503}.In(ctx, a.Log)(a.getReleaseRequestSubmoduleChanges(ctx, call))

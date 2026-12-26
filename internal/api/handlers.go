@@ -184,6 +184,14 @@ func (a API) getReleaseRequestChangeDiff(ctx context.Context, call apigen.GetRel
 	return apigen.GetReleaseRequestChangeDiff200(v), nil
 }
 
+func (a API) getReleaseRequestContractChanges(ctx context.Context, call apigen.GetReleaseRequestContractChangesCall) (none apigen.GetReleaseRequestContractChangesAnswer, _ error) {
+	v, err := a.Requests.ContractChanges(ctx, call.RepoID(), call.RequestID())
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetReleaseRequestContractChanges200(v), nil
+}
+
 func (a API) getReleaseRequestSubmoduleChanges(ctx context.Context, call apigen.GetReleaseRequestSubmoduleChangesCall) (none apigen.GetReleaseRequestSubmoduleChangesAnswer, _ error) {
 	v, err := a.Requests.SubmoduleOf(ctx, call.RepoID(), call.RequestID(), call.Path())
 	if err != nil {

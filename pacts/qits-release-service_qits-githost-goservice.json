@@ -1585,7 +1585,8 @@
         "body": {
           "content": {
             "binary": false,
-            "content": "archetype: java-service\n"
+            "content": "archetype: java-service\n",
+            "size": 24
           },
           "contentType": "application/json",
           "encoded": false
@@ -1610,6 +1611,14 @@
               "matchers": [
                 {
                   "match": "type"
+                }
+              ]
+            },
+            "$.size": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
                 }
               ]
             }

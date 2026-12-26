@@ -1,0 +1,40 @@
+{
+  "state": "INCOMPLETE",
+  "mergedSha": "0000000000000000000000000000000000000001",
+  "base": "0000000000000000000000000000000000000002",
+  "baseTag": "2026.1208.170000",
+  "pacts": [
+    {
+      "change": "CHANGED",
+      "consumer": "contract-suite-app",
+      "provider": "bookings-service",
+      "path": "pacts/contract-suite-app_bookings-service.json",
+      "interactionsBefore": 1,
+      "interactionsAfter": 2,
+      "interactionsAdded": 1,
+      "interactionsRemoved": 0,
+      "interactionsChanged": 0,
+      "providerStates": {
+        "added": [
+          "a free day"
+        ],
+        "removed": [],
+        "addedTotal": 1,
+        "removedTotal": 0
+      }
+    }
+  ],
+  "providerStates": {
+    "added": [],
+    "removed": [],
+    "addedTotal": 0,
+    "removedTotal": 0
+  },
+  "leftOut": [
+    {
+      "path": "pacts/contract-suite-app_mail-service.json",
+      "reason": "NOT_JSON"
+    }
+  ],
+  "leftOutTotal": 1
+}

@@ -1565,6 +1565,120 @@ components:
       type: string
       enum: [TOO_MANY_FILES, TIME, PATCH_TOO_LARGE, SUBMODULE, CHANGES_CUT]
       description: "TOO_MANY_FILES: past the number of files one read compares. TIME: the time of one read ran out. PATCH_TOO_LARGE: its patch is over the githost's limit of 1 MiB. SUBMODULE: it is in a submodule the request moves. CHANGES_CUT: the githost did not list every changed file, and this one was not among them."
+    ReleaseRequestContractChangesDto:
+      type: object
+      required: [state, mergedSha, base, baseTag, pacts, providerStates, leftOut, leftOutTotal]
+      properties:
+        state:
+          $ref: "#/components/schemas/ContractChangesState"
+        mergedSha:
+          type: [string, "null"]
+          description: "The commit of the request's current fold; null when nothing was folded yet."
+        base:
+          type: [string, "null"]
+          description: "The commit the fold is compared with, the one …/changes names; null when nothing was compared."
+        baseTag:
+          type: [string, "null"]
+          description: "The version of the release whose commit base is; null when it is no release's commit."
+        pacts:
+          type: array
+          description: "The pacts the repository writes as consumer that the request adds, removes or changes, by path. A pact file whose interactions are the same as before is not in it."
+          items:
+            $ref: "#/components/schemas/PactChangeDto"
+        providerStates:
+          description: "The provider states the repository's golden masters declare: what a consumer's pact can ask of it."
+          allOf:
+            - $ref: "#/components/schemas/StateNameChangesDto"
+        leftOut:
+          type: array
+          description: "What was not compared, or not named in full: at most 100 files, of leftOutTotal."
+          items:
+            $ref: "#/components/schemas/ContractLeftOutDto"
+        leftOutTotal:
+          type: integer
+          format: int32
+    ContractChangesState:
+      type: string
+      enum: [NOT_FOLDED, COMMIT_GONE, NO_CONTRACTS, NOTHING_CHANGED, CHANGED, INCOMPLETE]
+      description: "NOT_FOLDED: nothing has been folded yet. COMMIT_GONE: the githost no longer holds the fold or its base. In these two nothing was compared. NO_CONTRACTS: the repository's .config/qits/release.yml declares neither golden masters nor pacts, and the request changes no contract file. NOTHING_CHANGED: it has contracts, and the request changes no interaction and no provider state's name. CHANGED: pacts or providerStates name what changed. INCOMPLETE: leftOut names what is missing; the rest holds what the other files have, which may be nothing."
+    PactChangeDto:
+      type: object
+      required: [change, consumer, provider, path, interactionsBefore, interactionsAfter, interactionsAdded, interactionsRemoved, interactionsChanged, providerStates]
+      properties:
+        change:
+          $ref: "#/components/schemas/PactChangeKind"
+        consumer:
+          type: string
+          description: "As the file names it, cut after 300 bytes."
+        provider:
+          type: string
+          description: "As the file names it, cut after 300 bytes."
+        path:
+          type: string
+          description: "The file in the fold, or in the base for a removed pact. Several files may hold pacts of the same consumer and provider."
+        interactionsBefore:
+          type: integer
+          format: int32
+          description: "The interactions in the base; 0 for an added pact."
+        interactionsAfter:
+          type: integer
+          format: int32
+          description: "The interactions in the fold; 0 for a removed pact."
+        interactionsAdded:
+          type: integer
+          format: int32
+          description: "The interactions whose description and provider states' names the base does not have."
+        interactionsRemoved:
+          type: integer
+          format: int32
+          description: "The interactions whose description and provider states' names the fold does not have. interactionsAfter is interactionsBefore plus interactionsAdded minus interactionsRemoved."
+        interactionsChanged:
+          type: integer
+          format: int32
+          description: "The interactions both sides have that say something else: the request, the response, their matching rules or a state's parameters. An interaction's comments do not count."
+        providerStates:
+          description: "The provider states this pact relies on."
+          allOf:
+            - $ref: "#/components/schemas/StateNameChangesDto"
+    PactChangeKind:
+      type: string
+      enum: [ADDED, REMOVED, CHANGED]
+      description: "A file that names another consumer or provider than before is a REMOVED and an ADDED pact. A pact in a renamed file is the same pact."
+    StateNameChangesDto:
+      type: object
+      required: [added, removed, addedTotal, removedTotal]
+      properties:
+        added:
+          type: array
+          description: "The names in the fold that the base does not have, in order, each cut after 300 bytes. One answer names at most 1000 states; where names are missing, leftOut says TOO_MANY_STATES for the file."
+          items:
+            type: string
+        removed:
+          type: array
+          description: "The names in the base that the fold does not have, in the same way."
+          items:
+            type: string
+        addedTotal:
+          type: integer
+          format: int32
+          description: "How many were added, named or not."
+        removedTotal:
+          type: integer
+          format: int32
+          description: "How many were removed, named or not."
+    ContractLeftOutDto:
+      type: object
+      required: [path, reason]
+      properties:
+        path:
+          type: [string, "null"]
+          description: "The file; null for CHANGES_CUT."
+        reason:
+          $ref: "#/components/schemas/ContractLeftOutReason"
+    ContractLeftOutReason:
+      type: string
+      enum: [TOO_LARGE, NOT_JSON, NOT_A_CONTRACT, TOO_MANY_FILES, TIME, TOO_MANY_STATES, CHANGES_CUT]
+      description: "Of the file in the fold or in the base. TOO_LARGE: it is over 2 MiB. NOT_JSON: it is no JSON. NOT_A_CONTRACT: it is JSON, but not a pact or not the index of golden masters, or its path is none the githost reads. TOO_MANY_FILES: past the number of pacts one read compares. TIME: the time of one read ran out. TOO_MANY_STATES: it was compared, but not every state's name is in the answer. CHANGES_CUT: the githost did not list every changed file, so other contracts may have changed."
     RepositoryParityDto:
       type: object
       required: [repoId, repoName, version, sha, counterpart, counterpartAt, unmatched, ignored,
@@ -4834,6 +4948,73 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "409":
           description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/changes/contracts:
+    get:
+      summary: The contracts this request's fold changed
+      description: "What the request's current fold changes of the contracts its repository commits (qits-5227), against the same base …/changes names, read from git on both sides at each read. It needs no build and no test report, and only informs: no gate reads it. Compared are the pacts the repository writes as consumer, the files pacts/*.json, and the provider states of its golden masters' index, <contracts.golden-masters.from>/index.json by its .config/qits/release.yml. A pact it only verifies as provider is in its consumer's repository and is not in the answer, nor are golden masters whose content changed. A pact made in a build and not committed is not seen. state says how to read the answer. At most 100 pact files are compared, each of at most 2 MiB, for about 10 seconds; leftOut names what was not, with the reason. A githost that cannot be read is a 503, never an empty answer."
+      operationId: getReleaseRequestContractChanges
+      parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
+        - name: repoId
+          in: path
+          description: "The repository: its name or id, or - for the repository of the request."
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseRequestContractChangesDto"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "The name names several"
           content:
             application/json:
               schema:

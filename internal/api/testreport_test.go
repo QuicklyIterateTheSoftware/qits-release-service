@@ -212,7 +212,7 @@ func TestTheTestReportIsReadAsItsRequest(t *testing.T) {
 				path := "/release/api/repositories/" + request
 				want, _ := c.do("GET", path+"?project="+project, "")
 				seen[want] = true
-				for _, tail := range []string{"/test-report?", "/test-report/tests?", "/test-report/details?", "/test-report/changed-coverage?", fmt.Sprintf("/test-report/tests/0?stepRunId=%d&", run)} {
+				for _, tail := range []string{"/test-report?", "/test-report/tests?", "/test-report/details?", "/test-report/changed-coverage?", "/changes/contracts?", fmt.Sprintf("/test-report/tests/0?stepRunId=%d&", run)} {
 					if code, body := c.do("GET", path+tail+"project="+project, ""); code != want {
 						t.Errorf("%s, %s%sproject=%s: %d %v, the request itself %d", who, path, tail, project, code, body, want)
 					}

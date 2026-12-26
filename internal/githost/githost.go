@@ -117,6 +117,16 @@ var ErrNoSuchRev = errors.New("githost: no such commit")
 // a revision it does not take.
 var ErrRefused = errors.New("githost: refused")
 
+// ErrTooLarge means the githost answers no text for a file, because it is
+// over MaxTextBytes; ErrBinary, because it is no text.
+var (
+	ErrTooLarge = errors.New("too large")
+	ErrBinary   = errors.New("binary")
+)
+
+// MaxTextBytes is the largest file the githost's file read answers as text.
+const MaxTextBytes = 2 << 20
+
 // Client calls the githost. Every call carries the service's own bearer.
 type Client struct {
 	// BaseURL is the githost's origin, e.g. https://githost.qits.<domain>.
@@ -222,7 +232,8 @@ func (c *Client) Tree(ctx context.Context, repoID, rev string) ([]string, error)
 }
 
 // File reads one text file at rev; ErrNotFound when the repository, the
-// revision or the path is not there.
+// revision or the path is not there, ErrTooLarge or ErrBinary when it is no
+// text the githost answers, ErrRefused when it does not take the path.
 func (c *Client) File(ctx context.Context, repoID, rev, path string) (string, error) {
 	q := url.Values{"rev": {rev}, "path": {path}}
 	status, body, err := c.do(ctx, http.MethodGet, "/githost/api/repositories/"+url.PathEscape(repoID)+"/file?"+q.Encode(), nil)
@@ -231,18 +242,25 @@ func (c *Client) File(ctx context.Context, repoID, rev, path string) (string, er
 		return "", err
 	case status == http.StatusNotFound:
 		return "", ErrNotFound
+	case status == http.StatusBadRequest:
+		return "", fmt.Errorf("%w: %w", ErrRefused, answered(status, body))
 	case status != http.StatusOK:
 		return "", answered(status, body)
 	}
 	var file struct {
 		Binary  bool   `json:"binary"`
+		Size    int64  `json:"size"`
 		Content string `json:"content"`
 	}
 	if err := json.Unmarshal(body, &file); err != nil {
 		return "", fmt.Errorf("githost: a file answer that is no JSON: %w", err)
 	}
 	if file.Binary {
-		return "", fmt.Errorf("githost: %s at %s is binary", path, rev)
+		why := ErrBinary
+		if file.Size > MaxTextBytes {
+			why = ErrTooLarge
+		}
+		return "", fmt.Errorf("githost: %s at %s is %w", path, rev, why)
 	}
 	return file.Content, nil
 }

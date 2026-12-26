@@ -1052,7 +1052,7 @@ operation's own words.
 
 | Routes | Count | Feature |
 |---|---|---|
-| `…/repositories/{repoId}/release-requests` (create, list, get, sources, priority, move, withdraw, commits, changes, changes/diff, changes/submodule, changes/submodule/diff), `…/projects/{projectId}/release-requests…` | 14 | qits-3375, served |
+| `…/repositories/{repoId}/release-requests` (create, list, get, sources, priority, move, withdraw, commits, changes, changes/diff, changes/contracts, changes/submodule, changes/submodule/diff), `…/projects/{projectId}/release-requests…` | 15 | qits-3375, qits-5227, served |
 | `…/{requestId}/checkout`, `…/{requestId}/steps` (new; Java has no such reads) | 2 | qits-3376, served |
 | `…/{requestId}/approve`, `/decline`, `/approval-eligibility`, `/approvals`, `/pipeline/{phase}/rerun` (QA, a 409 while the request is SOURCE_MISSING or CONFLICTED, qits-5232; PUBLISH runs a failed publish phase again, or one that passed whose artifacts qits-artifacts lacks (qits-5285), DEPLOY has qits-deployments deploy the version of a failed deployment again, or waits for a deployment of it that stands already, and is a 409 after a later release or while the image is missing (qits-5295), both under the request's release lock, qits-3379), `/upstream-overrides` | 6 | qits-3377, served |
 | `…/{requestId}/steps/{stepRunId}/log` (new: one page of a step's log, redacted) | 1 | qits-3377, served |
@@ -1076,6 +1076,17 @@ Where the served APIs differ from Java:
 
 - **The changes by page** (qits-5227): `changes` answers one page of the githost's, 2000 files, and
   `offset` reads on. `total` counts all of them on every page.
+- **The contract changes** (new with qits-5227, `internal/requests/contractchanges.go`),
+  `GET …/{requestId}/changes/contracts`: the pacts the fold adds, removes and changes against the same
+  base, with their interactions counted, and the provider states that are new or gone, both those the
+  repository declares (`golden-masters.from` of its `release.yml`, `index.json`) and those its pacts rely
+  on. It is read from git on both sides at each read and stored nowhere; no gate reads it. The pacts are
+  the committed `pacts/*.json`, which the repository writes as consumer: one it verifies as provider is
+  in the consumer's repository, and one its build makes and does not commit is not seen. Interactions are
+  matched by description and provider states; their order and `comments` do not count, so a file changed
+  only there is no change. At most 100 pacts are compared, 4 files at a time, each of at most 2 MiB (the
+  githost's text limit), for 10 seconds, and at most 1000 states named; `leftOut` names the rest with the
+  reason. The files are the repository's own, so one that is no pact is left out, never an error.
 - **The fold's base.** `commits`, `changes` and the diffs read the fold against a base: main as the
   fold took it, that is main's commit on the fold. Where another source contains main the fold names
   none; an open request is then read against main's head now, and one that ended against the head the
@@ -1329,7 +1340,8 @@ from `internal/contracts`:
     person's approval, one with a review thread and one with that thread resolved (opened again),
     one carrying a dependency bump with a failed automation, a pipeline runner's build, a finalized release whose steps were kept from its fold (qits-4253), a merged
     request that still answers its commits and changes (qits-5176), a request on a released version
-    whose changes take two pages (qits-5227), a folded request with a branch
+    whose changes take two pages (qits-5227), three whose fold changes contracts, none or one that
+    cannot be read (qits-5227), a folded request with a branch
     merged into another one and an automation's commit as its fold (qits-5178), one in state
     SOURCE_MISSING, a branch of which left the githost before it folded again (qits-5217; its QA rerun is a 409, qits-5232), and an unknown request id (the 404 of every request
     read and of two writes). Only what another component decides, a build's verdict or an

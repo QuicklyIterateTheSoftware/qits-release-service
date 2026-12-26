@@ -84,6 +84,7 @@ var Routes = []Route{
 	op(apigen.OpListReleaseRequestCommits, callersAndCI...),
 	op(apigen.OpListReleaseRequestChanges, callers...),
 	op(apigen.OpGetReleaseRequestChangeDiff, callers...),
+	op(apigen.OpGetReleaseRequestContractChanges, callers...),
 	op(apigen.OpGetReleaseRequestSubmoduleChanges, callers...),
 	op(apigen.OpGetReleaseRequestSubmoduleChangeDiff, callers...),
 	// The standing checkout is new: the Java flow has no such reads.

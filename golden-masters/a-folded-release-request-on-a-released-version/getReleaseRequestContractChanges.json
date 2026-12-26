@@ -1,0 +1,15 @@
+{
+  "state": "NO_CONTRACTS",
+  "mergedSha": "0000000000000000000000000000000000000001",
+  "base": "0000000000000000000000000000000000000002",
+  "baseTag": "2026.1208.170000",
+  "pacts": [],
+  "providerStates": {
+    "added": [],
+    "removed": [],
+    "addedTotal": 0,
+    "removedTotal": 0
+  },
+  "leftOut": [],
+  "leftOutTotal": 0
+}

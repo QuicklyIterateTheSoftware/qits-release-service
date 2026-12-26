@@ -689,7 +689,7 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 		},
 		contracts.GoldenRow{
 			Trigger: open, State: "a repository with files on main", OperationID: "getRepositoryFile", Client: client,
-			Consumes: []string{"binary", "content"},
+			Consumes: []string{"binary", "content", "size"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				_, err := on(base).File(ctx, op.Params["repositoryId"], op.Params["rev"], op.Params["path"])
 				return err

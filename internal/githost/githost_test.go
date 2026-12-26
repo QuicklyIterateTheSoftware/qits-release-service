@@ -166,8 +166,16 @@ func TestFile(t *testing.T) {
 		t.Errorf("query = %v", q)
 	}
 	f.body = `{"binary":true,"content":""}`
-	if _, err := c.File(ctx, "r1", "main", "logo.png"); err == nil || !strings.Contains(err.Error(), "logo.png at main is binary") {
+	if _, err := c.File(ctx, "r1", "main", "logo.png"); !errors.Is(err, githost.ErrBinary) || !strings.Contains(err.Error(), "logo.png at main is binary") {
 		t.Errorf("binary: %v", err)
+	}
+	f.body = `{"binary":true,"size":2097153}`
+	if _, err := c.File(ctx, "r1", "main", "big.json"); !errors.Is(err, githost.ErrTooLarge) {
+		t.Errorf("too large: %v", err)
+	}
+	f.status, f.body = 400, `{"error":"bad-request"}`
+	if _, err := c.File(ctx, "r1", "main", "a//b"); !errors.Is(err, githost.ErrRefused) {
+		t.Errorf("400: %v", err)
 	}
 	f.status, f.body = 404, ""
 	if _, err := c.File(ctx, "r1", "main", "x"); !errors.Is(err, githost.ErrNotFound) {

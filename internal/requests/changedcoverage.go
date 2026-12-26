@@ -176,37 +176,46 @@ func (s *Service) uncoveredOf(ctx context.Context, r store.ReleaseRequest, sha, 
 }
 
 // patches reads the patch of each file, nil for one patchTime left no time
-// for. The first read that fails ends them all.
+// for.
 func (s *Service) patches(ctx context.Context, repoID, sha, base string, files []githost.FileChange) ([]*githost.FileDiff, error) {
-	limited, cancel := context.WithTimeout(ctx, patchTime)
-	defer cancel()
 	out := make([]*githost.FileDiff, len(files))
+	return out, within(ctx, patchTime, patchReaders, len(files), func(ctx context.Context, i int) error {
+		d, err := s.Githost.DiffFrom(ctx, repoID, sha, base, files[i].Path, text(files[i].OldPath))
+		if err == nil {
+			out[i] = &d
+		}
+		return err
+	})
+}
+
+// within calls read for each of the first n numbers, a few at a time, for at
+// most limit; the numbers it leaves no time for are no error. The first read
+// that fails ends them all.
+func within(ctx context.Context, limit time.Duration, readers, n int, read func(ctx context.Context, i int) error) error {
+	limited, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
 	var next atomic.Int64
 	var once sync.Once
 	var failure error
-	var readers sync.WaitGroup
-	for range min(patchReaders, len(files)) {
-		readers.Go(func() {
+	var running sync.WaitGroup
+	for range min(readers, n) {
+		running.Go(func() {
 			for limited.Err() == nil {
 				i := int(next.Add(1)) - 1
-				if i >= len(files) {
+				if i >= n {
 					return
 				}
-				d, err := s.Githost.DiffFrom(limited, repoID, sha, base, files[i].Path, text(files[i].OldPath))
-				switch {
-				case err == nil:
-					out[i] = &d
-				case limited.Err() == nil:
+				if err := read(limited, i); err != nil && limited.Err() == nil {
 					once.Do(func() { failure = err; cancel() })
 				}
 			}
 		})
 	}
-	readers.Wait()
+	running.Wait()
 	if failure == nil {
 		failure = ctx.Err()
 	}
-	return out, failure
+	return failure
 }
 
 // addedLines are the lines a unified diff adds or changes, in the new file's

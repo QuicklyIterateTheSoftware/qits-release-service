@@ -1,0 +1,80 @@
+{
+  "state": "CHANGED",
+  "mergedSha": "0000000000000000000000000000000000000001",
+  "base": "0000000000000000000000000000000000000002",
+  "baseTag": "2026.1208.170000",
+  "pacts": [
+    {
+      "change": "CHANGED",
+      "consumer": "contract-suite-app",
+      "provider": "bookings-service",
+      "path": "pacts/contract-suite-app_bookings-service.json",
+      "interactionsBefore": 3,
+      "interactionsAfter": 3,
+      "interactionsAdded": 1,
+      "interactionsRemoved": 1,
+      "interactionsChanged": 1,
+      "providerStates": {
+        "added": [
+          "a free day"
+        ],
+        "removed": [
+          "a free week"
+        ],
+        "addedTotal": 1,
+        "removedTotal": 1
+      }
+    },
+    {
+      "change": "ADDED",
+      "consumer": "contract-suite-app",
+      "provider": "calendar-service",
+      "path": "pacts/contract-suite-app_calendar-service.json",
+      "interactionsBefore": 0,
+      "interactionsAfter": 2,
+      "interactionsAdded": 2,
+      "interactionsRemoved": 0,
+      "interactionsChanged": 0,
+      "providerStates": {
+        "added": [
+          "a free day",
+          "two bookings"
+        ],
+        "removed": [],
+        "addedTotal": 2,
+        "removedTotal": 0
+      }
+    },
+    {
+      "change": "REMOVED",
+      "consumer": "contract-suite-app",
+      "provider": "mail-service",
+      "path": "pacts/contract-suite-app_mail-service.json",
+      "interactionsBefore": 1,
+      "interactionsAfter": 0,
+      "interactionsAdded": 0,
+      "interactionsRemoved": 1,
+      "interactionsChanged": 0,
+      "providerStates": {
+        "added": [],
+        "removed": [
+          "two bookings"
+        ],
+        "addedTotal": 0,
+        "removedTotal": 1
+      }
+    }
+  ],
+  "providerStates": {
+    "added": [
+      "a holiday"
+    ],
+    "removed": [
+      "a closed day"
+    ],
+    "addedTotal": 1,
+    "removedTotal": 1
+  },
+  "leftOut": [],
+  "leftOutTotal": 0
+}
