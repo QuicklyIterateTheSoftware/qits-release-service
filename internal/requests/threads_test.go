@@ -37,6 +37,22 @@ func commented(env *testkit.Env) []events.ThreadCommented {
 	return out
 }
 
+// A comment in a repository whose name is not known names it by its id, so the
+// event always names one (qits-4928).
+func TestACommentNamesItsRepositoryAlways(t *testing.T) {
+	env, s, gh := setup(t)
+	v := open(t, s, branch(gh, "ticket/qits-1")).Request
+	if _, err := env.Deps.DB.Exec(ctx, "update release_request set repo_name = null where id = $1", v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StartThread(ctx, repo, v.ID, "Why?", nil, wsAgent); err != nil {
+		t.Fatal(err)
+	}
+	if ev := commented(env); len(ev) != 1 || ev[0].RepoName != repo || ev[0].ReleaseRequestQualifiedID != "ci-rr-1" {
+		t.Fatalf("%+v", ev)
+	}
+}
+
 func resolvedEvents(env *testkit.Env) []events.ThreadResolved {
 	var out []events.ThreadResolved
 	for _, e := range env.Bus.Of(events.NameThreadResolved) {
@@ -120,7 +136,7 @@ func TestThreadsStartReplyEditAndRead(t *testing.T) {
 	}
 	first, second, third := ev[0], ev[1], ev[2]
 	if !first.First || first.Edited || first.Revision != 1 || first.Author != "tok-workspace-agent-1" || first.StartedBy != first.Author ||
-		first.ReleaseRequestQualifiedID != "ci-rr-1" || first.RequestID != v.ID || first.ProjectID != "p1" || first.RepoID != repo ||
+		first.ReleaseRequestQualifiedID != "ci-rr-1" || first.ProjectID != "p1" ||
 		first.RepoName != "qits-ci-service" || first.ThreadID != th.ID || first.Anchor != nil ||
 		!slices.Equal(first.Mentions, []string{"alice", "desk"}) || len(first.Recipients) != 0 || len(first.AnchorBranches) != 0 ||
 		first.Excerpt != th.Comments[0].Body {
@@ -138,7 +154,7 @@ func TestThreadsStartReplyEditAndRead(t *testing.T) {
 	}
 	// The JSON is the contract's.
 	raw, _ := json.Marshal(first)
-	for _, field := range []string{`"projectId"`, `"repoId"`, `"repoName"`, `"requestId"`, `"releaseRequestQualifiedId"`, `"threadId"`,
+	for _, field := range []string{`"projectId"`, `"projectSlug"`, `"repoName"`, `"releaseRequestQualifiedId"`, `"threadId"`,
 		`"commentId"`, `"revision"`, `"first"`, `"edited"`, `"author"`, `"startedBy"`, `"anchor":null`, `"excerpt"`, `"mentions"`,
 		`"recipients":[]`, `"anchorBranches":[]`} {
 		if !strings.Contains(string(raw), field) {

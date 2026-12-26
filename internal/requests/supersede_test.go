@@ -55,7 +55,7 @@ func TestOpenSupersedesRedPublishFailedRelease(t *testing.T) {
 	var obsoleteEvents []string
 	for _, ev := range env.Bus.Of(events.NameStateChanged) {
 		p := ev.Payload.(events.StateChanged)
-		if p.ReleaseRequestID == first.ID {
+		if p.ReleaseRequestQualifiedID == first.QualifiedID {
 			obsoleteEvents = append(obsoleteEvents, p.PreviousState+">"+p.State)
 		}
 	}

@@ -998,8 +998,8 @@ func (s *Service) carryOverFromSuperseded(ctx context.Context, q *store.Queries,
 		}
 		s.recordDelivery(ctx, q, successor, deliveryUpdate{
 			Branch: src.Branch, Step: step, FoldSha: foldSha, Version: version,
-			PreviousRequestID: &earlier.ID, PreviousQualifiedID: &earlier.QualifiedID,
-			AddedBy: src.AddedBy, At: at,
+			PreviousQualifiedID: &earlier.QualifiedID,
+			AddedBy:             src.AddedBy, At: at,
 		}, box)
 	}
 	return nil
@@ -1257,8 +1257,8 @@ func (s *Service) announceRelease(ctx context.Context, r store.ReleaseRequest, r
 	if err != nil {
 		priority = DefaultPriority
 	}
-	e := events.Release{ProjectID: project, Repository: r.RepoID, RepositoryName: r.RepoName, Branch: r.FoldBranch,
-		Version: rel.Version, CommitSha: text(rel.ReleaseSha), ReleaseRequestID: r.ID, OccurredAt: events.Instant(*rel.TaggedAt),
+	e := events.Release{ProjectID: project, RepositoryName: r.RepoName, Branch: r.FoldBranch,
+		Version: rel.Version, CommitSha: text(rel.ReleaseSha), OccurredAt: events.Instant(*rel.TaggedAt),
 		Priority: priority, ReleaseRequestQualifiedID: r.QualifiedID}
 	if r.DeployHold {
 		e.DeployHold = ptr(true)
@@ -1449,7 +1449,7 @@ func (s *Service) announceSoftware(ctx context.Context, r store.ReleaseRequest, 
 		if p.Outcome == publish.OutcomeUnchanged {
 			continue
 		}
-		e := events.SoftwareRelease{Repository: r.RepoID, ProjectID: project, RepoID: r.RepoID, RepoName: r.RepoName,
+		e := events.SoftwareRelease{ProjectID: project, RepoID: r.RepoID, RepoName: r.RepoName,
 			Version: rel.Version, PackageType: p.Type, PackageName: p.Name, Priority: priority, Section: "artifacts",
 			ReleaseRequestQualifiedID: r.QualifiedID}
 		if r.DeployHold {

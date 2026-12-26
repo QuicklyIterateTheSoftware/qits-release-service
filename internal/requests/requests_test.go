@@ -93,7 +93,7 @@ func TestOpenFoldsANewRequest(t *testing.T) {
 	}
 	first, second := states[0].Payload.(events.StateChanged), states[1].Payload.(events.StateChanged)
 	if first.State != requests.Pending || first.PreviousState != "" || first.ReleaseRequestQualifiedID != "ci-rr-1" ||
-		first.ProjectSlug != "qits" || second.ProjectSlug != "qits" ||
+		first.ProjectSlug != "qits" || text(first.RepoName) != "qits-ci-service" || text(second.RepoName) != "qits-ci-service" || second.ProjectSlug != "qits" ||
 		second.State != requests.Folded || second.PreviousState != requests.Pending || *second.MergedSha != *r.MergedSha ||
 		!slices.Equal(second.Branches, []string{"main", "ticket/qits-1"}) {
 		t.Fatalf("%+v %+v", first, second)

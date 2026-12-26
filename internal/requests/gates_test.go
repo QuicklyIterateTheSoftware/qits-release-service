@@ -119,6 +119,9 @@ func notices(env *testkit.Env, sha string) []string {
 	var out []string
 	for _, e := range env.Bus.Of(events.NameApprovalRequirementChanged) {
 		p := e.Payload.(events.ApprovalRequirementChanged)
+		if p.ReleaseRequestQualifiedID == "" {
+			out = append(out, "no request named: "+p.RequirementID)
+		}
 		if sha == "" || p.MergedSha == sha {
 			out = append(out, p.RequirementID+"="+p.State)
 		}

@@ -454,7 +454,7 @@ func (s *Service) announceComment(ctx context.Context, q *store.Queries, r store
 	}
 	mentions := refs.Mentions(cm.Body)
 	e := events.ThreadCommented{
-		ProjectID: r.ProjectID, ProjectSlug: text(r.ProjectSlug), RepoID: r.RepoID, RepoName: text(r.RepoName), RequestID: r.ID, ReleaseRequestQualifiedID: r.QualifiedID,
+		ProjectID: r.ProjectID, ProjectSlug: text(r.ProjectSlug), RepoName: nameOf(repositoryOf(r).Repository), ReleaseRequestQualifiedID: r.QualifiedID,
 		ThreadID: t.ID, CommentID: cm.ID, Revision: int(cm.Revision), First: first && cm.Revision == 1, Edited: cm.Revision > 1,
 		Author: cm.Author, StartedBy: t.StartedBy, Anchor: anchorOf(t), Excerpt: excerpt(cm.Body), Mentions: nonNil(mentions),
 		Recipients:     recipientsOf(cm.Author, t.StartedBy, earlier, mentions, known, branches),

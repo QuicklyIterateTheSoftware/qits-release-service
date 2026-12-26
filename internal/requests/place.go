@@ -472,7 +472,7 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 		}
 		s.recordDelivery(ctx, q, next, deliveryUpdate{
 			Branch: branch, Step: DeliveryMoved, FoldSha: next.MergedSha,
-			PreviousRequestID: ptr(r.ID), PreviousQualifiedID: ptr(r.QualifiedID), At: at,
+			PreviousQualifiedID: ptr(r.QualifiedID), At: at,
 		}, &box)
 		moved := events.SourceMoved{
 			ProjectID: r.ProjectID, ProjectSlug: text(r.ProjectSlug), RepoID: r.RepoID, RepoName: r.RepoName, Branch: branch,
@@ -855,8 +855,8 @@ func (s *Service) announceState(ctx context.Context, q *store.Queries, r store.R
 	}
 	at := r.UpdatedAt
 	e := events.StateChanged{
-		ReleaseRequestID: r.ID, ReleaseRequestQualifiedID: r.QualifiedID, ProjectID: r.ProjectID,
-		ProjectSlug: text(r.ProjectSlug), RepoID: r.RepoID, RepoName: r.RepoName, BackingBranch: r.FoldBranch, State: r.State,
+		ReleaseRequestQualifiedID: r.QualifiedID, ProjectID: r.ProjectID,
+		ProjectSlug: text(r.ProjectSlug), RepoName: r.RepoName, BackingBranch: r.FoldBranch, State: r.State,
 		PreviousState: previous, ChangedAt: events.Instant(at), MergedSha: r.MergedSha, Detail: r.Detail,
 		Branches: branchesOf(sources, r.MainBranch), Version: r.Version,
 	}
