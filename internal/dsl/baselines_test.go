@@ -278,6 +278,16 @@ func TestBaselinesTheMirrorMissesComeFromTheRegistry(t *testing.T) {
 	if n := curl.calls(); n != 2 {
 		t.Fatalf("curl ran %d times:\n%s", n, curl.read("calls"))
 	}
+	// The mirror downloads a miss before it answers, so its call waits 300 s for silence (qits-5360);
+	// the registry call keeps the built-in 30 s.
+	calls := strings.Split(strings.TrimSpace(curl.read("calls")), "\n")
+	// curl takes the last value, so the 300 must come after the built-in 30.
+	if i, j := strings.Index(calls[0], "--speed-time 30 "), strings.Index(calls[0], "--speed-time 300"); i < 0 || j < i {
+		t.Fatalf("node call %q", calls[0])
+	}
+	if strings.Contains(calls[1], "--speed-time 300") || !strings.Contains(calls[1], "--speed-time 30 ") {
+		t.Fatalf("registry call %q", calls[1])
+	}
 	for _, line := range strings.Split(strings.TrimSpace(curl.read("urls")), "\n") {
 		url, bearer, _ := strings.Cut(line, " ")
 		digest := url[strings.LastIndex(url, "/")+1:]

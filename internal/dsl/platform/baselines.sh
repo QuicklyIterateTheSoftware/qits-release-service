@@ -101,6 +101,8 @@ qits_baselines_missing() {
 # gateway that fetched about 10 blobs a second, 2,589 in 7 to 8 minutes (measured 2026-12-26).
 # HTTP/1.1 keeps 16 connections, about 80 a second, and still looks the name up only when it opens
 # one (qits-5359).
+# --speed-limit 1024 --speed-time 30 aborts a transfer that is silent for 30 s; "$@" comes after
+# it, and curl takes the last value of a repeated option, so a caller can pass its own --speed-time.
 qits_baselines_fetch() {
   qits_bf_base=$1
   qits_bf_from=$2
@@ -129,7 +131,9 @@ for wait in now ${QITS_BASELINES_DELAYS-1 2 4 8 15}; do
   [ -s "$work/missing" ] || break
   [ "$wait" = now ] || sleep "$wait"
   if [ -n "$node" ]; then
-    qits_baselines_fetch "$node" node
+    # The mirror is download-then-serve: on a miss the first byte comes only after the whole file
+    # reached it, which takes minutes through the gateway, so wait longer than 30 s (qits-5360).
+    qits_baselines_fetch "$node" node --speed-time 300
     qits_baselines_missing
     [ -s "$work/missing" ] || break
   fi
