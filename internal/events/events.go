@@ -19,10 +19,15 @@
 // two always name their repository, by its id where the name is not known.
 // The other three leave the name out then, and must: their consumers store it
 // as a real name. Only a request from before the githost named every
-// repository can lack one. The ids left still have a reader. projectId is one that no consumer's
-// code shows: qits-events finds a project's events by that key alone
-// (?attr=projectid=), for the web app's event lists and for the checkout
-// daemon, which reads a wrapper's newest release so.
+// repository can lack one.
+//
+// ReleaseRequestStateChanged, ReleaseRequestStalled, BranchDeliveryChanged
+// and ReleaseRequestThreadCommented name their project by projectSlug alone,
+// and by projectId only where the slug is not known (IDWithoutSlug): each
+// names it exactly one way. ReleaseRequestChanged, ReleaseRequestSourceMoved,
+// ReleaseRequestStepChanged and ReleaseRequestThreadResolved still send both:
+// qits-workspaces accepts a wait that names their projectId, and such a wait
+// would never fire without it.
 package events
 
 import (
@@ -251,7 +256,7 @@ type Changed struct {
 // records a finalized release under it.
 type StateChanged struct {
 	ReleaseRequestQualifiedID string   `json:"releaseRequestQualifiedId"`
-	ProjectID                 string   `json:"projectId"`
+	ProjectID                 string   `json:"projectId,omitempty"`
 	ProjectSlug               string   `json:"projectSlug,omitempty"`
 	RepoName                  *string  `json:"repoName,omitempty"`
 	BackingBranch             string   `json:"backingBranch"`
@@ -271,7 +276,7 @@ type StateChanged struct {
 // none, its newest release's.
 type Stalled struct {
 	ReleaseRequestQualifiedID string   `json:"releaseRequestQualifiedId"`
-	ProjectID                 string   `json:"projectId"`
+	ProjectID                 string   `json:"projectId,omitempty"`
 	ProjectSlug               string   `json:"projectSlug,omitempty"`
 	RepoID                    string   `json:"repoId"`
 	RepoName                  *string  `json:"repoName,omitempty"`
@@ -400,7 +405,7 @@ type ApprovalRequirementChanged struct {
 // covers the anchored lines. RepoName is the repository's id where the name
 // is not known.
 type ThreadCommented struct {
-	ProjectID                 string         `json:"projectId"`
+	ProjectID                 string         `json:"projectId,omitempty"`
 	ProjectSlug               string         `json:"projectSlug,omitempty"`
 	RepoName                  string         `json:"repoName"`
 	ReleaseRequestQualifiedID string         `json:"releaseRequestQualifiedId"`
@@ -465,7 +470,7 @@ type ThreadResolved struct {
 // Repository is the repository's name (its id where the name is not known).
 // ProjectSlug is not in Java's (qits-4876).
 type BranchDeliveryChanged struct {
-	ProjectID           string  `json:"projectId"`
+	ProjectID           string  `json:"projectId,omitempty"`
 	ProjectSlug         string  `json:"projectSlug,omitempty"`
 	Repository          string  `json:"repository"`
 	Branch              string  `json:"branch"`
@@ -480,6 +485,17 @@ type BranchDeliveryChanged struct {
 	Everywhere          *string `json:"everywhere,omitempty"`
 	ChangedAt           string  `json:"changedAt"`
 	AddedBy             *string `json:"addedBy,omitempty"`
+}
+
+// IDWithoutSlug is the projectId of an event that names its project by
+// projectSlug: "", which leaves it out, or the project's id where the slug is
+// not known, since the event would name no project at all then. Consumers read
+// projectId where projectSlug is missing.
+func IDWithoutSlug(id, slug string) string {
+	if slug != "" {
+		return ""
+	}
+	return id
 }
 
 // Raw is t as Instant writes it, in JSON: the document's Instant.

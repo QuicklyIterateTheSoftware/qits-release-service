@@ -9,7 +9,6 @@
   "detail": "Superseded by a smaller change.",
   "mergedSha": "0000000000000000000000000000000000000001",
   "previousState": "FOLDED",
-  "projectId": "00000000-0000-4000-8000-000000000001",
   "projectSlug": "contract",
   "releaseRequestQualifiedId": "csa-rr-1",
   "repoName": "contract-suite-app",

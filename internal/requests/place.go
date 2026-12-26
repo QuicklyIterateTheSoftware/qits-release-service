@@ -855,7 +855,7 @@ func (s *Service) announceState(ctx context.Context, q *store.Queries, r store.R
 	}
 	at := r.UpdatedAt
 	e := events.StateChanged{
-		ReleaseRequestQualifiedID: r.QualifiedID, ProjectID: r.ProjectID,
+		ReleaseRequestQualifiedID: r.QualifiedID, ProjectID: events.IDWithoutSlug(r.ProjectID, text(r.ProjectSlug)),
 		ProjectSlug: text(r.ProjectSlug), RepoName: r.RepoName, BackingBranch: r.FoldBranch, State: r.State,
 		PreviousState: previous, ChangedAt: events.Instant(at), MergedSha: r.MergedSha, Detail: r.Detail,
 		Branches: branchesOf(sources, r.MainBranch), Version: r.Version,

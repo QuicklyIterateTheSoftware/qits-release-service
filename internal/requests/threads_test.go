@@ -136,7 +136,7 @@ func TestThreadsStartReplyEditAndRead(t *testing.T) {
 	}
 	first, second, third := ev[0], ev[1], ev[2]
 	if !first.First || first.Edited || first.Revision != 1 || first.Author != "tok-workspace-agent-1" || first.StartedBy != first.Author ||
-		first.ReleaseRequestQualifiedID != "ci-rr-1" || first.ProjectID != "p1" ||
+		first.ReleaseRequestQualifiedID != "ci-rr-1" || first.ProjectSlug != "qits" ||
 		first.RepoName != "qits-ci-service" || first.ThreadID != th.ID || first.Anchor != nil ||
 		!slices.Equal(first.Mentions, []string{"alice", "desk"}) || len(first.Recipients) != 0 || len(first.AnchorBranches) != 0 ||
 		first.Excerpt != th.Comments[0].Body {
@@ -154,12 +154,15 @@ func TestThreadsStartReplyEditAndRead(t *testing.T) {
 	}
 	// The JSON is the contract's.
 	raw, _ := json.Marshal(first)
-	for _, field := range []string{`"projectId"`, `"projectSlug"`, `"repoName"`, `"releaseRequestQualifiedId"`, `"threadId"`,
+	for _, field := range []string{`"projectSlug":"qits"`, `"repoName"`, `"releaseRequestQualifiedId"`, `"threadId"`,
 		`"commentId"`, `"revision"`, `"first"`, `"edited"`, `"author"`, `"startedBy"`, `"anchor":null`, `"excerpt"`, `"mentions"`,
 		`"recipients":[]`, `"anchorBranches":[]`} {
 		if !strings.Contains(string(raw), field) {
 			t.Errorf("%s lacks %s", raw, field)
 		}
+	}
+	if strings.Contains(string(raw), "projectId") {
+		t.Errorf("%s has the project's id beside its slug", raw)
 	}
 
 	// The refusals: no body, no principal, another project's agent, no thread.
