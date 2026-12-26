@@ -1,22 +1,25 @@
 // Package daemontarget is target.Target with the step daemon (qits-5338):
-// it wraps the exec target (systemtarget) and runs a step through the
-// daemon of its container when that daemon is connected
-// (internal/daemonhost), else as an exec, as before. internal/checkout does
-// not tell the two apart.
+// the containers are the inner target's (systemtarget, on qits-system's
+// leases), and every step runs through the step daemon that is its
+// container's first process and has dialled this service's door
+// (internal/daemonhost). There is no other way to run a step: qits-system
+// runs no command in a release container.
 //
-//   - A request container of the tools image, and every standing
-//     preparer, starts the daemon as its first process: its spec carries
-//     QITS_RELEASE_STEP (the daemon, then the hold), the door's URL and a
-//     token of its own (kind release-daemon at qits-idp, no platform role).
-//     A request container's token is its owner ref's, minted once and
-//     reused, so the same spec is asked for again; the preparers share one
-//     (owner ref `preparer`), kept across restarts.
-//   - A step goes through a daemon on every target, when that daemon is
-//     connected to this process when the step is first run; a container of
-//     another image, or one whose daemon is not connected, runs it as an
-//     exec. A step that has a row of release_daemon_step stays the daemon's;
-//     one the exec target already holds stays an exec. Everything else, and
-//     every other call, is the inner target's.
+//   - Every request container, and every standing preparer, starts the
+//     daemon as its first process: its spec carries QITS_RELEASE_STEP (the
+//     daemon, exec'd, so the container lives as long as the daemon does),
+//     the door's URL and a token of its own (kind release-daemon at
+//     qits-idp, no platform role). A request container's token is its owner
+//     ref's, minted once and reused, so the same spec is asked for again;
+//     the preparers share one (owner ref `preparer`), kept across restarts.
+//     A preparer is not asked for until that token exists (target.ErrNotReady).
+//   - A request container is of the tools image, which carries the daemon:
+//     internal/checkout refuses a step of any other image when it plans it,
+//     and Start refuses one that reaches it all the same.
+//   - Run offers a step to its container's daemon; one whose daemon is not
+//     connected waits (target.ErrNotReady). State, Log and Cancel read the
+//     step's row of release_daemon_step; a step with none is
+//     target.ErrNotFound.
 //   - End deletes the container's token and rows; Sweep deletes those of
 //     containers that went without an End, and the release-daemon tokens at
 //     qits-idp that no row holds.
@@ -52,9 +55,12 @@ const Binary = "/usr/local/bin/qits-release-service"
 // process (qits-system-golib protocol.EnvReleaseStep).
 const StepEnv = "QITS_RELEASE_STEP"
 
-// StepCommand is what a container with the daemon runs first: the daemon,
-// and the hold when it ends, so the container stays for the exec path.
-const StepCommand = Binary + " " + daemonproto.Command + "; exec tail -f /dev/null"
+// StepCommand is what a container runs first: the daemon, exec'd, so the
+// container lives as long as the daemon does. The daemon ends, and the
+// container with it, when it is stopped (SIGTERM, as at the container's end)
+// or its environment names no door or token; a door that refuses its token
+// it keeps dialling (internal/stepdaemon).
+const StepCommand = "exec " + Binary + " " + daemonproto.Command
 
 // OfferWait is how long Run waits for the daemon to take a step.
 const OfferWait = 10 * time.Second
@@ -77,6 +83,12 @@ type preparerEnv interface {
 	SetPreparerEnv(env map[string]string)
 }
 
+// VolumeRefused is the words of a preparer step that could not enter its
+// request's directory, as Run answers it (target.ErrNotReady): the same
+// words qits-system's runner refused such a command with, so internal/checkout
+// holds the request's volume anew when the refusal lasts (qits-3956).
+const VolumeRefused = "the work volume of %s is not held on this target"
+
 // preparerSyncer is checkout's interface of a target that pins the
 // preparers' image (systemtarget.Target).
 type preparerSyncer interface {
@@ -84,15 +96,16 @@ type preparerSyncer interface {
 	PreparerPendingUpdate() bool
 }
 
-// Target is the exec target with the step daemon.
+// Target is a release target whose steps run through the step daemon.
 type Target struct {
-	Inner  target.Target
+	// Inner holds the containers (systemtarget).
+	Inner  target.Containers
 	Hub    *daemonhost.Hub
 	DB     store.DBTX
 	Tokens Tokens
 	Logger *slog.Logger
-	// ToolsImage is the tools image, by any tag or digest: a container of
-	// another image has no daemon binary.
+	// ToolsImage is the tools image, by any tag or digest: the one image
+	// that carries the daemon, so the one a request container may run.
 	ToolsImage string
 	// URL is the door's wss URL (wss://release.qits.<domain>/release/daemon).
 	URL string
@@ -138,29 +151,9 @@ func (t *Target) offerWait() time.Duration {
 
 func (t *Target) q() *store.Queries { return store.Open(t.DB) }
 
-// repository is an image's name without its tag or digest.
-func repository(image string) string {
-	image, _, _ = strings.Cut(image, "@")
-	if i := strings.LastIndex(image, ":"); i > strings.LastIndex(image, "/") {
-		image = image[:i]
-	}
-	return image
-}
-
-// hostless is an image's repository without a registry host.
-func hostless(image string) string {
-	r := repository(image)
-	if first, rest, ok := strings.Cut(r, "/"); ok && (strings.ContainsAny(first, ".:") || first == "localhost") {
-		return rest
-	}
-	return r
-}
-
 // tools says whether image is the tools image, whichever registry, tag or
 // digest names it.
-func (t *Target) tools(image string) bool {
-	return t.ToolsImage != "" && image != "" && hostless(image) == hostless(t.ToolsImage)
-}
+func (t *Target) tools(image string) bool { return target.SameImage(image, t.ToolsImage) }
 
 // daemonEnv is what a container with the daemon carries.
 func (t *Target) daemonEnv(token string) map[string]string {
@@ -194,13 +187,12 @@ func (t *Target) token(ctx context.Context, owner string) (store.ReleaseDaemonTo
 	return row, err
 }
 
-// Start asks for a request's container; of the tools image, one whose
-// first process is the daemon.
+// Start asks for a request's container, whose first process is the daemon.
+// A container of another image than the tools image has no daemon, and is
+// never asked for: internal/checkout fails such a step when it plans it.
 func (t *Target) Start(ctx context.Context, s target.Spec) (target.Container, error) {
 	if !t.tools(s.Image) {
-		c, err := t.Inner.Start(ctx, s)
-		t.remember(c, false)
-		return c, err
+		return target.Container{}, fmt.Errorf("the image %s is not the tools image %s, so a container of it has no step daemon to run its steps", s.Image, t.ToolsImage)
 	}
 	tok, err := t.token(ctx, s.OwnerRef)
 	if err != nil {
@@ -246,18 +238,23 @@ func (t *Target) isPreparer(id string) bool {
 	return t.preparers[id]
 }
 
-// prepare puts the daemon into the preparers' spec, once; a failure is
-// tried again at most every 30 s, and the preparers run without it
-// meanwhile.
-func (t *Target) prepare(ctx context.Context) {
+// prepare puts the daemon into the preparers' spec, once. A failure is
+// tried again at most every 30 s, and answers target.ErrNotReady
+// meanwhile: a preparer without the daemon could run no step, so none is
+// asked for until the token exists.
+func (t *Target) prepare(ctx context.Context) error {
 	setter, ok := t.Inner.(preparerEnv)
 	if !ok {
-		return
+		return nil
 	}
 	t.mu.Lock()
-	if t.prepared || !t.triedAt.IsZero() && t.now().Sub(t.triedAt) < 30*time.Second {
+	if t.prepared {
 		t.mu.Unlock()
-		return
+		return nil
+	}
+	if !t.triedAt.IsZero() && t.now().Sub(t.triedAt) < 30*time.Second {
+		t.mu.Unlock()
+		return fmt.Errorf("%w: the preparers' step daemon has no token yet; it is asked for again", target.ErrNotReady)
 	}
 	t.mu.Unlock()
 	tok, err := t.token(ctx, daemonhost.PreparerOwnerRef)
@@ -265,16 +262,19 @@ func (t *Target) prepare(ctx context.Context) {
 	defer t.mu.Unlock()
 	if err != nil {
 		t.triedAt = t.now()
-		t.log().Warn("the preparers' step daemon token could not be had; the preparers run without the daemon for now", "error", err)
-		return
+		t.log().Warn("the preparers' step daemon token could not be had; no preparer is asked for until it is", "error", err)
+		return fmt.Errorf("%w: the preparers' step daemon token could not be had: %v", target.ErrNotReady, err)
 	}
 	setter.SetPreparerEnv(t.daemonEnv(tok.Token))
 	t.prepared = true
+	return nil
 }
 
 // Preparer answers the standing preparer of targetID.
 func (t *Target) Preparer(ctx context.Context, targetID string) (target.Container, error) {
-	t.prepare(ctx)
+	if err := t.prepare(ctx); err != nil {
+		return target.Container{}, err
+	}
 	c, err := t.Inner.Preparer(ctx, targetID)
 	if err == nil {
 		t.remember(c, true)
@@ -284,7 +284,9 @@ func (t *Target) Preparer(ctx context.Context, targetID string) (target.Containe
 
 // Preparers answers every live standing preparer.
 func (t *Target) Preparers(ctx context.Context) ([]target.Container, error) {
-	t.prepare(ctx)
+	if err := t.prepare(ctx); err != nil {
+		return nil, err
+	}
 	list, err := t.Inner.Preparers(ctx)
 	for _, c := range list {
 		t.remember(c, true)
@@ -298,7 +300,9 @@ func (t *Target) SyncPreparer(ctx context.Context, busy bool) error {
 	if !ok {
 		return nil
 	}
-	t.prepare(ctx)
+	if err := t.prepare(ctx); err != nil {
+		return err
+	}
 	return s.SyncPreparer(ctx, busy)
 }
 
@@ -362,8 +366,9 @@ func (t *Target) step(ctx context.Context, containerID, id string) (store.Releas
 	return r, err == nil, err
 }
 
-// Run starts a step: through the container's daemon when it is the
-// daemon's, else as an exec.
+// Run starts a step through the container's daemon, or answers the one of
+// the same id. A container whose daemon is not connected waits for it
+// (target.ErrNotReady).
 func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (target.ExecState, error) {
 	r, found, err := t.step(ctx, containerID, e.ID)
 	if err != nil {
@@ -373,22 +378,47 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 		if r.State == daemonhost.Offered {
 			return t.offer(ctx, containerID, e)
 		}
+		if key, refused := t.volumeRefused(containerID, r); refused {
+			return target.ExecState{}, fmt.Errorf("%w: "+VolumeRefused+" (its step daemon %s)", target.ErrNotReady, key, text(r.Detail))
+		}
 		return stateOf(r), nil
 	}
 	if t.Hub == nil || !t.Hub.Connected(containerID) {
-		return t.Inner.Run(ctx, containerID, e)
-	}
-	// An exec of that id already ran or runs: it stays one.
-	switch _, err := t.Inner.State(ctx, containerID, e.ID); {
-	case err == nil:
-		return t.Inner.Run(ctx, containerID, e)
-	case !errors.Is(err, target.ErrNotFound):
-		return target.ExecState{}, err
+		return target.ExecState{}, notConnected(containerID, e.ID)
 	}
 	if _, err := t.q().OfferDaemonStep(ctx, store.OfferDaemonStepParams{LeaseID: containerID, Key: e.ID}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return target.ExecState{}, err
 	}
 	return t.offer(ctx, containerID, e)
+}
+
+func notConnected(containerID, id string) error {
+	return fmt.Errorf("%w: the step daemon of %s is not connected; %s waits for it", target.ErrNotReady, containerID, id)
+}
+
+func text(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// volumeRefused says whether r is a preparer step that never ran because
+// its request's directory is not in the preparer (the request's volume was
+// made while no preparer ran, qits-3956), and names that work key. The
+// daemon ran nothing (it ends such a step at once, 126, with that line), and
+// never runs the key again: the step waits as qits-system's runner made it
+// wait, and checkout holds the request's volume anew; its steps then run
+// under new ids.
+func (t *Target) volumeRefused(containerID string, r store.ReleaseDaemonStep) (string, bool) {
+	if r.State != daemonhost.Exited || r.ExitCode == nil || *r.ExitCode != 126 || !t.isPreparer(containerID) {
+		return "", false
+	}
+	dir, ok := strings.CutPrefix(text(r.Detail), daemonproto.CannotEnter+daemonproto.WorkRoot+"/")
+	if !ok || dir == "" || strings.ContainsAny(dir, "/ ") {
+		return "", false
+	}
+	return dir, true
 }
 
 // offer offers e to the container's daemon and answers what it did with
@@ -398,9 +428,12 @@ func (t *Target) offer(ctx context.Context, containerID string, e target.Exec) (
 	if t.isPreparer(containerID) {
 		run.WorkKey = e.WorkKey
 	}
+	if t.Hub == nil {
+		return target.ExecState{}, notConnected(containerID, e.ID)
+	}
 	o, answered, err := t.Hub.Offer(ctx, containerID, run, t.offerWait())
 	if errors.Is(err, daemonhost.ErrNotConnected) {
-		return target.ExecState{}, fmt.Errorf("%w: the step daemon of %s is not connected; %s waits for it", target.ErrNotReady, containerID, e.ID)
+		return target.ExecState{}, notConnected(containerID, e.ID)
 	}
 	if err != nil {
 		return target.ExecState{}, err
@@ -420,6 +453,9 @@ func (t *Target) offer(ctx context.Context, containerID string, e target.Exec) (
 	if !found {
 		return target.ExecState{}, fmt.Errorf("%w: the step daemon of %s took %s and its row is gone", target.ErrNotReady, containerID, e.ID)
 	}
+	if key, refused := t.volumeRefused(containerID, r); refused {
+		return target.ExecState{}, fmt.Errorf("%w: "+VolumeRefused+" (its step daemon %s)", target.ErrNotReady, key, text(r.Detail))
+	}
 	return stateOf(r), nil
 }
 
@@ -430,7 +466,11 @@ func (t *Target) State(ctx context.Context, containerID, execID string) (target.
 		return target.ExecState{}, err
 	}
 	if !found {
-		return t.Inner.State(ctx, containerID, execID)
+		return target.ExecState{}, target.ErrNotFound
+	}
+	if _, refused := t.volumeRefused(containerID, r); refused {
+		// It never ran: Run answers it refused.
+		return target.ExecState{}, target.ErrNotFound
 	}
 	switch r.State {
 	case daemonhost.Offered:
@@ -474,7 +514,7 @@ func (t *Target) Log(ctx context.Context, containerID, execID, after string) (ta
 		return target.LogPage{}, err
 	}
 	if !found {
-		return t.Inner.Log(ctx, containerID, execID, after)
+		return target.LogPage{}, fmt.Errorf("%w: the step daemon of %s holds no step %s", target.ErrNotFound, containerID, execID)
 	}
 	var offset int64
 	if after != "" {
@@ -487,6 +527,9 @@ func (t *Target) Log(ctx context.Context, containerID, execID, after string) (ta
 	if r.State == daemonhost.Offered {
 		return target.LogPage{}, fmt.Errorf("%w: the step daemon of %s has not started %s", target.ErrNotFound, containerID, execID)
 	}
+	if t.Hub == nil {
+		return target.LogPage{}, notConnected(containerID, execID)
+	}
 	p, err := t.Hub.ReadLog(ctx, containerID, execID, offset, daemonproto.PageBytes)
 	if err != nil {
 		return target.LogPage{}, fmt.Errorf("the log of %s in %s: %w", execID, containerID, err)
@@ -494,6 +537,10 @@ func (t *Target) Log(ctx context.Context, containerID, execID, after string) (ta
 	switch {
 	case p.Missing:
 		return target.LogPage{}, fmt.Errorf("%w: the step daemon of %s holds no log of %s", target.ErrNotFound, containerID, execID)
+	case p.Error == daemonproto.Withheld:
+		// Started with a secret its daemon, restarted since, no longer
+		// holds: the log cannot be redacted, for good.
+		return target.LogPage{}, fmt.Errorf("%w: the step daemon of %s: %s", target.ErrLogWithheld, containerID, p.Error)
 	case p.Error != "":
 		return target.LogPage{}, fmt.Errorf("the step daemon of %s cannot read the log of %s: %s", containerID, execID, p.Error)
 	}
@@ -507,14 +554,12 @@ func (t *Target) Log(ctx context.Context, containerID, execID, after string) (ta
 	return out, nil
 }
 
-// Cancel stops a step; one ended is no error.
+// Cancel stops a step; one ended, or one the daemon never had, is no
+// error.
 func (t *Target) Cancel(ctx context.Context, containerID, execID string) error {
 	_, found, err := t.step(ctx, containerID, execID)
-	if err != nil {
+	if err != nil || !found {
 		return err
-	}
-	if !found {
-		return t.Inner.Cancel(ctx, containerID, execID)
 	}
 	if _, err := t.q().CancelDaemonStep(ctx, store.CancelDaemonStepParams{LeaseID: containerID, Key: execID, CancelRequestedAt: ptr(t.now())}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err

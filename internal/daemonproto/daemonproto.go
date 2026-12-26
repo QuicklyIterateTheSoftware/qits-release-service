@@ -56,14 +56,29 @@ const DefaultState = "/tmp/qits-step-daemon"
 const Command = "step-daemon"
 
 // MaxRunning is how many steps a daemon runs at once; a Run beyond it is
-// refused Busy, as qits-system refused EXEC_BUSY (protocol.MaxRunningExecs).
+// refused Busy.
 const MaxRunning = 4
+
+// WorkRoot is the root of a release container's work directories: a
+// request's directory is WorkRoot/<work key>, in a preparer and in a
+// request's container alike.
+const WorkRoot = "/work"
+
+// CannotEnter starts the line, and the detail, of a step that could not
+// enter its working directory: the daemon ends it at once with 126, having
+// run nothing. CannotEnter + the directory is the whole detail.
+const CannotEnter = "qits: cannot enter "
+
+// Withheld is the Error of a LogPage the daemon cannot redact: the step was
+// started with a secret this daemon, restarted since, no longer holds. It is
+// for good.
+const Withheld = "withheld: started with a secret this daemon no longer holds"
 
 // PageBytes is the most a LogPage carries.
 const PageBytes = 256 * 1024
 
 // MinSecret is the shortest secret value, in characters, that a log page
-// redacts, as qits-system's runner (execs.MinSecret).
+// redacts.
 const MinSecret = 6
 
 // CancelGrace is how long a cancelled step has after TERM before KILL.

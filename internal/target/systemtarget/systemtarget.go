@@ -1,42 +1,27 @@
-// Package systemtarget is target.Target on qits-system's leases API
-// (qits-system-golib leases, qits-3601): the standing release preparer is
-// the RELEASE lease qits-system keeps per target from one spec (PUT
-// /release-preparer), a request's container is a RELEASE lease of 0 MB,
-// both resized in place for each command (qits-3950), and a command is an
-// exec in either.
+// Package systemtarget is the containers of a release target
+// (target.Containers) on qits-system's leases API (qits-system-golib
+// leases, qits-3601): the standing release preparer is the RELEASE lease
+// qits-system keeps per target from one spec (PUT /release-preparer), a
+// request's container is a RELEASE lease of 0 MB, both resized in place for
+// each step (qits-3950). The steps themselves are not qits-system's: each
+// container's first process is the step daemon, which runs them
+// (internal/target/daemontarget, qits-5338).
 //
 // What does not map one to one:
-//   - An exec's id is qits-system's. The caller's id rides as the start's
-//     key (execKey): running the same id again finds the command already
-//     started, also after a restart.
-//   - A command has no user of its own: it runs as its lease's user (the
-//     preparer's spec, a request lease's spec). Exec.User and
-//     Exec.MemoryMB are not sent; a preparer's memory is the sum of its
-//     commands', resized as they start and end (qits-3950). An older
-//     qits-system refuses that (LEASE_IS_PREPARER): target.ErrFixed, and
-//     its commands share the preparer's fixed limit.
-//   - FAILED (its shell died, its container was recreated, its lease
-//     stopped) is target.ExecLost.
-//   - EXEC_BUSY and EXEC_LIMIT are target.ErrBusy: the command waits.
-//   - EXEC_REFUSED is target.ErrNotReady: the command waits. The runner
-//     refuses a preparer command until it has made the request's
-//     directory, and every release command while its node mirror is not
-//     routed. A qits-system before qits-4386 answers a refusal 502
-//     EXEC_FAILED, which is any other error of Run: the command waits too.
-//   - A command qits-system marked FAILED that never reached its runner
-//     (a refused start: no start time) is no command: qits-system gives
-//     its key to the next start, and it is run again.
+//   - A container has no user per step: its steps run as its lease's user
+//     (the preparer's spec, a request lease's spec). A preparer's memory is
+//     the sum of its steps', resized as they start and end (qits-3950). An
+//     older qits-system refuses that (LEASE_IS_PREPARER): target.ErrFixed,
+//     and its steps share the preparer's fixed limit.
+//   - A request whose node is full (RELEASE_TARGET_UNAVAILABLE) is
+//     target.ErrTargetFull.
 package systemtarget
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -67,11 +52,6 @@ type Leases interface {
 	GetLease(ctx context.Context, id string) (leases.Lease, bool, error)
 	EndLease(ctx context.Context, id, reason string) (leases.Lease, bool, error)
 	ResizeLeaseMemory(ctx context.Context, leaseID string, memoryMB int) (leases.Lease, error)
-	StartExec(ctx context.Context, leaseID string, req leases.StartExec) (leases.Exec, error)
-	FindExecs(ctx context.Context, leaseID, key string) ([]leases.Exec, error)
-	GetExec(ctx context.Context, leaseID, execID string) (leases.Exec, bool, error)
-	CancelExec(ctx context.Context, leaseID, execID string) (leases.Exec, error)
-	ExecLogPage(ctx context.Context, leaseID, execID string, cursor int64) (leases.ExecLogPage, error)
 	GetReleasePreparer(ctx context.Context) (leases.ReleasePreparer, error)
 	PutReleasePreparer(ctx context.Context, spec leases.LeaseSpec) (leases.ReleasePreparer, error)
 	ListTargets(ctx context.Context) ([]leases.Target, error)
@@ -106,13 +86,11 @@ type Target struct {
 	// envOwed: SetPreparerEnv changed the spec after it was put; the
 	// change waits for the preparers' commands as a newer image does.
 	envOwed bool
-	// ids maps lease/caller exec id to qits-system's exec id.
-	ids map[string]string
 	// preparers are the preparer leases' ids.
 	preparers map[string]bool
 }
 
-var _ target.Target = (*Target)(nil)
+var _ target.Containers = (*Target)(nil)
 
 // New is a target on l whose preparers run spec.
 func New(l Leases, spec leases.LeaseSpec) *Target { return &Target{L: l, Spec: spec} }
@@ -528,173 +506,12 @@ func appliedMB(l leases.Lease) int {
 	return int(*l.MemoryLimitBytes / (1 << 20))
 }
 
-// execKey is the start key of the caller's id: the id itself when
-// qits-system takes it, else a digest of it.
-func execKey(id string) string {
-	if leases.CheckExecKey(id) == nil {
-		return id
-	}
-	sum := sha256.Sum256([]byte(id))
-	return "h-" + hex.EncodeToString(sum[:])
-}
-
-// Run starts a command, or answers the one of the same id.
-func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (target.ExecState, error) {
-	if x, found, err := t.find(ctx, containerID, e.ID); err != nil || found {
-		return stateOf(e.ID, x), err
-	}
-	// A command that carries a secret (its token) takes it as a file, never
-	// in its environment or on a command line (qits-3510).
-	req := leases.StartExec{Script: e.Script, Env: e.Env, Workdir: e.Workdir, Key: execKey(e.ID), SecretFiles: e.SecretFiles}
-	if t.isPreparer(containerID) {
-		req.WorkKey = e.WorkKey
-	}
-	x, err := t.L.StartExec(ctx, containerID, req)
-	if errors.Is(err, leases.ErrExecBusy) || errors.Is(err, leases.ErrExecLimit) {
-		return target.ExecState{}, fmt.Errorf("%w: %v", target.ErrBusy, err)
-	}
-	// A runner that cannot hand secrets as files (no releaseIsolation) is
-	// one the command waits for, as for one that has not made its
-	// directory: never run with the token in its environment.
-	if leases.HasCode(err, leases.CodeExecRefused) || leases.HasCode(err, leases.CodeReleaseIsolationUnsupported) {
-		return target.ExecState{}, fmt.Errorf("%w: %v", target.ErrNotReady, err)
-	}
-	if err != nil {
-		return target.ExecState{}, err
-	}
-	t.remember(containerID, e.ID, x.ID)
-	return stateOf(e.ID, x), nil
-}
-
-func (t *Target) remember(containerID, id, execID string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.ids == nil {
-		t.ids = map[string]string{}
-	}
-	t.ids[containerID+"/"+id] = execID
-}
-
-// find answers the command of the caller's id: remembered, else looked up
-// by its key. Never the lease's whole list: a preparer runs thousands of
-// commands, more than one answer holds (qits-3545).
-func (t *Target) find(ctx context.Context, containerID, id string) (leases.Exec, bool, error) {
-	t.mu.Lock()
-	execID, ok := t.ids[containerID+"/"+id]
-	t.mu.Unlock()
-	if ok {
-		x, found, err := t.L.GetExec(ctx, containerID, execID)
-		if err != nil || found && !neverStarted(x) {
-			return x, found && !neverStarted(x), err
-		}
-	}
-	list, err := t.L.FindExecs(ctx, containerID, execKey(id))
-	if err != nil {
-		return leases.Exec{}, false, err
-	}
-	for i := len(list) - 1; i >= 0; i-- {
-		if !neverStarted(list[i]) {
-			t.remember(containerID, id, list[i].ID)
-			return list[i], true, nil
-		}
-	}
-	return leases.Exec{}, false, nil
-}
-
-// neverStarted says whether x is a start its runner refused or never
-// answered: FAILED with no start time. It ran nothing.
-func neverStarted(x leases.Exec) bool { return x.State == leases.ExecFailed && x.StartedAt == nil }
-
-// stateOf maps a command onto an exec state, under the caller's id.
-func stateOf(id string, x leases.Exec) target.ExecState {
-	s := target.ExecState{ID: id, ExitCode: x.ExitCode, Detail: x.Detail, StartedAt: x.StartedAt, EndedAt: x.EndedAt}
-	s.OOMKilled = x.OOMKilled != nil && *x.OOMKilled
-	switch x.State {
-	case leases.ExecRunning:
-		s.State = target.ExecRunning
-	case leases.ExecExited:
-		s.State = target.ExecExited
-	case leases.ExecCancelled:
-		s.State = target.ExecCancelled
-	default:
-		s.State = target.ExecLost
-	}
-	return s
-}
-
-// State reads a command.
-func (t *Target) State(ctx context.Context, containerID, id string) (target.ExecState, error) {
-	x, found, err := t.find(ctx, containerID, id)
-	if err != nil {
-		return target.ExecState{}, notFound(err)
-	}
-	if !found {
-		return target.ExecState{}, target.ErrNotFound
-	}
-	return stateOf(id, x), nil
-}
-
 // notFound maps qits-system's 404 onto target.ErrNotFound.
 func notFound(err error) error {
 	if r, ok := leases.AsRefused(err); ok && r.Status == 404 {
 		return target.ErrNotFound
 	}
 	return err
-}
-
-// CodeExecLogGone is qits-system's 409 to the log read of a command it
-// knows ran whose runner holds no log for it (qits-3969): its container
-// was recreated, or the runner does not hold the lease now.
-const CodeExecLogGone = "EXEC_LOG_GONE"
-
-// logGone maps a log read's refusal that says the log is not there, a 404
-// or EXEC_LOG_GONE, onto target.ErrNotFound with qits-system's answer.
-func logGone(err error) error {
-	if r, ok := leases.AsRefused(err); ok && r.Status == 404 || leases.HasCode(err, CodeExecLogGone) {
-		return fmt.Errorf("%w: %v", target.ErrNotFound, err)
-	}
-	return err
-}
-
-// Log reads one page of a command's log; after is a byte offset.
-func (t *Target) Log(ctx context.Context, containerID, id, after string) (target.LogPage, error) {
-	var cursor int64
-	if after != "" {
-		n, err := strconv.ParseInt(after, 10, 64)
-		if err != nil || n < 0 {
-			return target.LogPage{}, fmt.Errorf("%w: %q is no byte offset", target.ErrBadCursor, after)
-		}
-		cursor = n
-	}
-	x, found, err := t.find(ctx, containerID, id)
-	if err != nil {
-		return target.LogPage{}, logGone(err)
-	}
-	if !found {
-		return target.LogPage{}, fmt.Errorf("%w: qits-system lists no command %s in lease %s", target.ErrNotFound, id, containerID)
-	}
-	p, err := t.L.ExecLogPage(ctx, containerID, x.ID, cursor)
-	if err != nil {
-		return target.LogPage{}, logGone(err)
-	}
-	out := target.LogPage{Text: p.Text}
-	if p.Truncated {
-		out.Next = strconv.FormatInt(p.Cursor, 10)
-	}
-	return out, nil
-}
-
-// Cancel stops a command; one gone is no error.
-func (t *Target) Cancel(ctx context.Context, containerID, id string) error {
-	x, found, err := t.find(ctx, containerID, id)
-	if err != nil {
-		return notFound(err)
-	}
-	if !found {
-		return target.ErrNotFound
-	}
-	_, err = t.L.CancelExec(ctx, containerID, x.ID)
-	return notFound(err)
 }
 
 // Codes of qits-system's resize refusals (qits-3950).
@@ -771,12 +588,5 @@ func (t *Target) Preparers(ctx context.Context) ([]target.Container, error) {
 // End ends a request's lease; one gone is no error.
 func (t *Target) End(ctx context.Context, containerID, reason string) error {
 	_, _, err := t.L.EndLease(ctx, containerID, leases.CutReason(strings.TrimSpace(reason)))
-	t.mu.Lock()
-	for k := range t.ids {
-		if strings.HasPrefix(k, containerID+"/") {
-			delete(t.ids, k)
-		}
-	}
-	t.mu.Unlock()
 	return err
 }

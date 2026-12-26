@@ -5,11 +5,8 @@ import (
 	"strings"
 )
 
-// Ported verbatim from qits-system-runner-godaemon's internal/leases/execs
-// (secretkeys.go), itself Java's system-runner-protocol SecretKeys, which
-// qits-system-golib's protocol
-// does not carry. It belongs in the golib beside the frames.
-
+// Which variables of a step's environment are secrets: their values are
+// redacted from its log, and with SecretFiles handed to it as files.
 var (
 	secretSegments = map[string]bool{"TOKEN": true, "SECRET": true, "PASSWORD": true, "PASSWD": true,
 		"CREDENTIAL": true, "CREDENTIALS": true, "APIKEY": true, "AUTHORIZATION": true}

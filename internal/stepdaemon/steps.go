@@ -39,7 +39,7 @@ const Redacted = "***"
 const LostDetail = "the step's process is gone with no exit code: the container or its step daemon restarted under it"
 
 // Withheld is the error of a log page the daemon cannot redact.
-const Withheld = "withheld: started with a secret this daemon no longer holds"
+const Withheld = daemonproto.Withheld
 
 // The files of a step's directory, <state>/<key>/.
 const (
@@ -267,7 +267,7 @@ func (d *Daemon) startLocked(s *step, r *daemonproto.Run, workdir string, secret
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if fi, err := os.Stat(workdir); err != nil || !fi.IsDir() {
-		d.failLocked(s, logf, "qits: cannot enter "+workdir)
+		d.failLocked(s, logf, daemonproto.CannotEnter+workdir)
 		return
 	}
 	oom0 := oomKills(d.MemoryEvents)

@@ -313,34 +313,78 @@ func (e *env) waitRow(lease, key, state string) store.ReleaseDaemonStep {
 	}
 }
 
-// The exec path stays for what the daemon cannot take: a container of
-// another image carries no daemon and no token, and its steps are execs; so
-// are the steps of a tools container whose daemon is not connected.
-func TestTheExecPathWithoutADaemon(t *testing.T) {
+// The daemon is the only way a step runs (qits-5338): a container of
+// another image is never asked for, a step in a container whose daemon is
+// not connected waits for it, and a step with no row of the daemon's is
+// none.
+func TestNoStepRunsWithoutTheDaemon(t *testing.T) {
 	e := setup(t)
-	other, err := e.dt.Start(t.Context(), target.Spec{OwnerRef: "b", WorkKey: "rel-b", Image: "registry.qits.example.test/qits/build-images/maven:latest",
-		Env: map[string]string{"REG": "r"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec := e.fake.Specs()[0]
-	if len(spec.Env) != 1 || spec.Env["REG"] != "r" || e.tokens.mints() != 0 {
-		t.Fatalf("%v %d", spec.Env, e.tokens.mints())
-	}
-	s, err := e.dt.Run(t.Context(), other.ID, target.Exec{ID: "step-1-1", Script: "true", Workdir: "/tmp"})
-	if err != nil || s.State != target.ExecRunning || len(e.fake.Ran()) != 1 || len(e.rows(other.ID)) != 0 {
-		t.Fatal(s, err, e.fake.Ran(), e.rows(other.ID))
+	_, err := e.dt.Start(t.Context(), target.Spec{OwnerRef: "b", WorkKey: "rel-b", Image: "registry.qits.example.test/qits/build-images/maven:latest"})
+	if err == nil || !strings.Contains(err.Error(), "not the tools image") || len(e.fake.Specs()) != 0 || e.tokens.mints() != 0 {
+		t.Fatal(err, e.fake.Specs(), e.tokens.mints())
 	}
 	c := e.start("a")
-	s, err = e.dt.Run(t.Context(), c.ID, target.Exec{ID: "step-1-1", Script: "true", Workdir: "/tmp"})
-	if err != nil || s.State != target.ExecRunning || len(e.fake.Ran()) != 2 || len(e.rows(c.ID)) != 0 {
-		t.Fatal(s, err, e.fake.Ran(), e.rows(c.ID))
+	_, err = e.dt.Run(t.Context(), c.ID, target.Exec{ID: "step-1-1", Script: "true", Workdir: "/tmp"})
+	if !errors.Is(err, target.ErrNotReady) || !strings.Contains(err.Error(), "the step daemon of "+c.ID+" is not connected; step-1-1 waits for it") {
+		t.Fatal(err)
+	}
+	if len(e.fake.Ran()) != 0 || len(e.rows(c.ID)) != 0 {
+		t.Fatal(e.fake.Ran(), e.rows(c.ID))
+	}
+	if _, err := e.dt.State(t.Context(), c.ID, "step-1-1"); !errors.Is(err, target.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := e.dt.Log(t.Context(), c.ID, "step-1-1", ""); !errors.Is(err, target.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := e.dt.Cancel(t.Context(), c.ID, "step-1-1"); err != nil {
+		t.Fatal(err)
+	}
+	// Without a hub at all, the same.
+	e.dt.Hub = nil
+	if _, err := e.dt.Run(t.Context(), c.ID, target.Exec{ID: "step-1-1", Script: "true"}); !errors.Is(err, target.ErrNotReady) {
+		t.Fatal(err)
+	}
+}
+
+// failing is an idp that mints nothing.
+type failing struct{ *tokens }
+
+func (failing) Commission(context.Context, string, string, map[string]string, []string, time.Duration) (idptokens.Issued, error) {
+	return idptokens.Issued{}, errors.New("qits-idp is down")
+}
+
+// No preparer is asked for without the daemon in its spec: while the
+// preparers' token cannot be had, the preparers wait (target.ErrNotReady),
+// and the spec is put once the token is there.
+func TestThePreparersWaitForTheirToken(t *testing.T) {
+	e := setup(t)
+	now := time.Now()
+	e.dt.Now = func() time.Time { return now }
+	e.dt.Tokens = failing{e.tokens}
+	if _, err := e.dt.Preparer(t.Context(), "target-1"); !errors.Is(err, target.ErrNotReady) || !strings.Contains(err.Error(), "qits-idp is down") {
+		t.Fatal(err)
+	}
+	if _, err := e.dt.Preparers(t.Context()); !errors.Is(err, target.ErrNotReady) {
+		t.Fatal(err)
+	}
+	if err := e.dt.SyncPreparer(t.Context(), false); err != nil && !errors.Is(err, target.ErrNotReady) {
+		t.Fatal(err)
+	}
+	if list, _ := e.fake.Preparers(t.Context()); len(list) != 0 || e.inner.env != nil {
+		t.Fatal(list, e.inner.env)
+	}
+	e.dt.Tokens = e.tokens
+	now = now.Add(31 * time.Second)
+	c, err := e.dt.Preparer(t.Context(), "target-1")
+	if err != nil || c.ID == "" || e.inner.env["QITS_RELEASE_STEP"] != daemontarget.StepCommand {
+		t.Fatal(c, err, e.inner.env)
 	}
 }
 
 // A container of the tools image, by any registry and digest, and the
-// preparers carry the daemon; one token per owner ref, reused; another
-// image carries nothing.
+// preparers carry the daemon, exec'd as their first process; one token per
+// owner ref, reused; another image is not started.
 func TestTheDaemonIsInTheSpec(t *testing.T) {
 	e := setup(t)
 	c := e.start("a")
@@ -350,15 +394,13 @@ func TestTheDaemonIsInTheSpec(t *testing.T) {
 	}
 	spec := e.fake.Specs()[0]
 	tok := e.token("a")
-	if spec.Env["REG"] != "r" || spec.Env["QITS_RELEASE_STEP"] != "/usr/local/bin/qits-release-service step-daemon; exec tail -f /dev/null" ||
+	if spec.Env["REG"] != "r" || spec.Env["QITS_RELEASE_STEP"] != "exec /usr/local/bin/qits-release-service step-daemon" ||
 		spec.Env[daemonproto.EnvURL] != e.url || spec.Env[daemonproto.EnvToken] != tok.Token || tok.LeaseID == nil || *tok.LeaseID != c.ID {
 		t.Fatalf("%v %+v", spec.Env, tok)
 	}
-	if _, err := e.dt.Start(t.Context(), target.Spec{OwnerRef: "b", WorkKey: "rel-b", Image: "registry.qits.example.test/qits/build-images/maven:latest"}); err != nil {
-		t.Fatal(err)
-	}
-	if other := e.fake.Specs()[1]; len(other.Env) != 0 || e.tokens.mints() != 1 {
-		t.Fatalf("another image: %v %d", other.Env, e.tokens.mints())
+	if _, err := e.dt.Start(t.Context(), target.Spec{OwnerRef: "b", WorkKey: "rel-b", Image: "registry.qits.example.test/qits/build-images/maven:latest"}); err == nil ||
+		len(e.fake.Specs()) != 1 || e.tokens.mints() != 1 {
+		t.Fatalf("another image: %v %d", err, e.tokens.mints())
 	}
 	for range 2 {
 		if _, err := e.dt.Preparer(t.Context(), "target-1"); err != nil {
@@ -381,6 +423,13 @@ func TestTheDaemonIsInTheSpec(t *testing.T) {
 // it is answered from its row and never offered again.
 func TestAStepRunsThroughTheDaemon(t *testing.T) {
 	e := setup(t)
+	var endsMu sync.Mutex
+	var ends []string
+	e.hub.OnEnded = func(lease, key string) {
+		endsMu.Lock()
+		defer endsMu.Unlock()
+		ends = append(ends, lease+"/"+key)
+	}
 	c := e.start("a")
 	d := e.connect(c, "a")
 	x := target.Exec{ID: "step-1-1", Script: "echo hi", Env: map[string]string{"A": "b"}, Workdir: "/work/rel-a", WorkKey: "rel-a", SecretFiles: true}
@@ -404,7 +453,7 @@ func TestAStepRunsThroughTheDaemon(t *testing.T) {
 	}
 	d.quiet()
 	if len(e.fake.Ran()) != 0 {
-		t.Fatal("the exec path ran it", e.fake.Ran())
+		t.Fatal("the inner target ran it", e.fake.Ran())
 	}
 
 	// The log, by byte offsets.
@@ -450,8 +499,16 @@ func TestAStepRunsThroughTheDaemon(t *testing.T) {
 	}
 	lc = read("0")
 	rl = d.next().(*daemonproto.ReadLog)
-	d.send(daemonproto.LogPage{Type: daemonproto.TypeLogPage, RequestID: rl.RequestID, Key: x.ID, Error: "withheld"})
-	if p := <-lc; p.err == nil || errors.Is(p.err, target.ErrNotFound) {
+	d.send(daemonproto.LogPage{Type: daemonproto.TypeLogPage, RequestID: rl.RequestID, Key: x.ID, Error: "the disk is gone"})
+	if p := <-lc; p.err == nil || errors.Is(p.err, target.ErrNotFound) || errors.Is(p.err, target.ErrLogWithheld) {
+		t.Fatal(p)
+	}
+	// A daemon that restarted withholds the log of a step started with a
+	// secret, for good: target.ErrLogWithheld (qits-4763).
+	lc = read("0")
+	rl = d.next().(*daemonproto.ReadLog)
+	d.send(daemonproto.LogPage{Type: daemonproto.TypeLogPage, RequestID: rl.RequestID, Key: x.ID, Error: daemonproto.Withheld})
+	if p := <-lc; !errors.Is(p.err, target.ErrLogWithheld) || errors.Is(p.err, target.ErrNotFound) {
 		t.Fatal(p)
 	}
 
@@ -466,6 +523,12 @@ func TestAStepRunsThroughTheDaemon(t *testing.T) {
 	if err != nil || s.State != target.ExecExited || s.ExitCode == nil || *s.ExitCode != 3 {
 		t.Fatal(s, err)
 	}
+	// The end wakes the checkout once (Hub.OnEnded).
+	endsMu.Lock()
+	if len(ends) != 1 || ends[0] != c.ID+"/"+x.ID {
+		t.Fatal(ends)
+	}
+	endsMu.Unlock()
 	if s, err := e.dt.Run(t.Context(), c.ID, x); err != nil || s.State != target.ExecExited {
 		t.Fatal(s, err)
 	}
@@ -600,21 +663,78 @@ func TestAHelloReconciles(t *testing.T) {
 	}
 }
 
-// An exec the inner target holds stays one, once a daemon connects too.
-func TestAnExecIsNeverOffered(t *testing.T) {
+// A preparer step whose request's directory is not in the preparer (its
+// volume was made while no preparer ran, qits-3956) ends at once, 126,
+// having run nothing: it is answered as the refusal qits-system's runner
+// gave, so the checkout holds the volume anew; State reads it as never
+// started. The same end in a request's container is a step's exit.
+func TestAPreparerStepRefusedForItsVolumeWaits(t *testing.T) {
 	e := setup(t)
-	c := e.start("a")
-	x := target.Exec{ID: "step-1-1", Script: "sleep 1", Workdir: "/tmp"}
-	if _, err := e.dt.Run(t.Context(), c.ID, x); err != nil {
+	if _, err := e.dt.Preparer(t.Context(), "target-1"); err != nil {
 		t.Fatal(err)
 	}
-	d := e.connect(c, "a")
-	if s, err := e.dt.Run(t.Context(), c.ID, x); err != nil || s.State != target.ExecRunning {
-		t.Fatal(s, err)
+	list, _ := e.dt.Preparers(t.Context())
+	p := list[0]
+	d, _, err := e.dial(e.token(daemonhost.PreparerOwnerRef).Token, daemonproto.Hello{LeaseID: p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, ok := d.next().(*daemonproto.Ack); !ok || !a.Hello {
+		t.Fatal(a)
+	}
+	e.registered(d, p.ID)
+	x := target.Exec{ID: "step-1-1", Script: "true", Workdir: "/work/rel-a", WorkKey: "rel-a"}
+	end := func(d *daemon, key, detail string) {
+		t.Helper()
+		now, code := time.Now(), 126
+		d.send(daemonproto.Started{Type: daemonproto.TypeStarted, Key: key, StartedAt: now})
+		d.ack(daemonproto.TypeStarted, key)
+		d.send(daemonproto.Exited{Type: daemonproto.TypeExited, Step: daemonproto.Step{Key: key, State: daemonproto.StateExited,
+			ExitCode: &code, Detail: detail, StartedAt: &now, EndedAt: &now}})
+		d.ack(daemonproto.TypeExited, key)
+	}
+	ch := e.runAsync(p.ID, x)
+	d.run()
+	end(d, x.ID, daemonproto.CannotEnter+"/work/rel-a")
+	got := <-ch
+	if got.err == nil {
+		// The offer was answered by Started before the end was stored.
+		e.waitRow(p.ID, x.ID, daemonhost.Exited)
+		got.s, got.err = e.dt.Run(t.Context(), p.ID, x)
+	}
+	want := "the work volume of rel-a is not held on this target"
+	if !errors.Is(got.err, target.ErrNotReady) || !strings.Contains(got.err.Error(), want) {
+		t.Fatal(got)
+	}
+	// Asked again: the same answer, and nothing is offered again.
+	if _, err := e.dt.Run(t.Context(), p.ID, x); !errors.Is(err, target.ErrNotReady) || !strings.Contains(err.Error(), want) {
+		t.Fatal(err)
 	}
 	d.quiet()
-	if len(e.fake.Ran()) != 1 || len(e.rows(c.ID)) != 0 {
-		t.Fatal(e.fake.Ran(), e.rows(c.ID))
+	if _, err := e.dt.State(t.Context(), p.ID, x.ID); !errors.Is(err, target.ErrNotFound) {
+		t.Fatal(err)
+	}
+	// Another 126 in the preparer is the step's own exit.
+	y := target.Exec{ID: "step-2-1", Script: "true", Workdir: "/work/rel-a", WorkKey: "rel-a"}
+	ch = e.runAsync(p.ID, y)
+	d.run()
+	end(d, y.ID, "")
+	<-ch
+	e.waitRow(p.ID, y.ID, daemonhost.Exited)
+	if s, err := e.dt.Run(t.Context(), p.ID, y); err != nil || s.State != target.ExecExited || *s.ExitCode != 126 {
+		t.Fatal(s, err)
+	}
+
+	// In a request's container it is the step's exit too.
+	c := e.start("a")
+	dc := e.connect(c, "a")
+	ch = e.runAsync(c.ID, x)
+	dc.run()
+	end(dc, x.ID, daemonproto.CannotEnter+"/work/rel-a")
+	<-ch
+	e.waitRow(c.ID, x.ID, daemonhost.Exited)
+	if s, err := e.dt.Run(t.Context(), c.ID, x); err != nil || s.State != target.ExecExited || *s.ExitCode != 126 {
+		t.Fatal(s, err)
 	}
 }
 

@@ -493,9 +493,9 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 var systemCalls = []leasepact.Call{
 	leasepact.HoldWorkVolume, leasepact.PurgeWorkVolume, leasepact.CreateLease, leasepact.ListLeases,
 	leasepact.GetLease, leasepact.EndLease, leasepact.LeaseLogPage,
-	// The pipeline runner (internal/target/systemtarget, qits-3601).
-	leasepact.StartLeaseExec, leasepact.ListLeaseExecs, leasepact.GetLeaseExec, leasepact.CancelLeaseExec,
-	leasepact.LeaseExecLogPage, leasepact.ResizeLeaseMemory, leasepact.PutReleasePreparer, leasepact.GetReleasePreparer,
+	// The pipeline's containers (internal/target/systemtarget, qits-3601);
+	// their steps run through the step daemon, not qits-system (qits-5338).
+	leasepact.ResizeLeaseMemory, leasepact.PutReleasePreparer, leasepact.GetReleasePreparer,
 	// The targets' names of the project-wide step reads (qits-3953).
 	leasepact.ListTargets,
 	// The room of each node, which a request waiting on a full node moves
@@ -509,7 +509,6 @@ var systemCalls = []leasepact.Call{
 func systemPact(t *testing.T) contracts.ConsumerPact {
 	pass := contracts.OnSchedule("checkout.Service.Pass")
 	const exited = leasepact.ExitedReleaseLease
-	const cmd = leasepact.ReleaseLeaseRunningACommand
 	p := leasepact.Pact(t, systemgoldenmasters.FS,
 		// A request's volume, held when it opens; held again is no error.
 		leasepact.Row{Trigger: pass, State: leasepact.TargetOfferingReleaseMemory, Call: leasepact.HoldWorkVolume, Variant: "new",
@@ -541,22 +540,10 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 			Reason: "superseded: a newer move of its worktree", Reads: []string{"id", "state"}},
 		leasepact.Row{Trigger: pass, State: exited, Call: leasepact.EndLease, Variant: "exited",
 			Reason: "the step exited; its verdict is read", Reads: []string{"id", "state"}},
-		// The pipeline runner: a step is a
-		// command in the preparer or in the request's lease. The caller's
-		// exec id rides as an environment variable's name: envKeys.
-		leasepact.Row{Trigger: pass, State: cmd, Call: leasepact.StartLeaseExec,
-			Reads: []string{"id", "state"}},
-		// A step's command, looked up by its key after a restart: never the
-		// lease's whole list, which a preparer outgrows (qits-3545).
-		leasepact.Row{Trigger: pass, State: leasepact.ReleaseLeaseRunningACommandAfterAnEndedOne, Call: leasepact.ListLeaseExecs,
-			Reads: []string{"$[*].id", "$[*].key", "$[*].state", "$[*].startedAt"}},
-		leasepact.Row{Trigger: pass, State: cmd, Call: leasepact.GetLeaseExec,
-			Reads: []string{"id", "state"}},
-		leasepact.Row{Trigger: pass, State: cmd, Call: leasepact.CancelLeaseExec,
-			Reads: []string{"id", "state"}},
-		leasepact.Row{Trigger: pass, State: cmd, Call: leasepact.LeaseExecLogPage,
-			Reads: []string{"execId", "text", "cursor", "truncated"}},
-		leasepact.Row{Trigger: pass, State: cmd, Call: leasepact.ResizeLeaseMemory,
+		// The pipeline's containers: the preparer and the request's lease,
+		// resized in place for each step (qits-3950). The steps themselves
+		// run through each container's step daemon (qits-5338).
+		leasepact.Row{Trigger: pass, State: leasepact.RunningReleaseLease, Call: leasepact.ResizeLeaseMemory,
 			Reads: []string{"id", "state", "releaseMemory"}},
 		leasepact.Row{Trigger: pass, State: leasepact.StandingReleasePreparer, Call: leasepact.PutReleasePreparer,
 			Reads: []string{"ownerApp", "leases[].id", "leases[].targetId", "leases[].state"}},
@@ -569,12 +556,10 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 			Reads: []string{"leases[].id", "leases[].targetId", "leases[].pinTargetName", "leases[].state", "leases[].releaseMemory", "leases[].startedAt"}},
 		leasepact.Row{Trigger: contracts.OnOperation("getReleasePreparers"), State: leasepact.DeclaredTarget, Call: leasepact.ListTargets,
 			Reads: []string{"$[*].id", "$[*].name"}},
-		// A request's own container mounts its git store read-only, and a
-		// command with a token takes it as files (qits-3510).
+		// A request's own container mounts its git store read-only
+		// (qits-3510).
 		leasepact.Row{Trigger: pass, State: leasepact.RunningReleaseLeaseWithReadOnlyGitStore, Call: leasepact.CreateLease,
 			Variant: "isolated", Reads: []string{"id", "ownerRef", "state"}},
-		leasepact.Row{Trigger: pass, State: leasepact.RunningReleaseLeaseWithReadOnlyGitStore, Call: leasepact.StartLeaseExec,
-			Variant: "isolated", Reads: []string{"id", "state"}},
 		// The project-wide step reads name each step's target (qits-3953).
 		leasepact.Row{Trigger: contracts.OnOperation("listProjectReleaseSteps"), State: leasepact.DeclaredTarget, Call: leasepact.ListTargets,
 			Reads: []string{"$[*].id", "$[*].name"}},

@@ -1,18 +1,21 @@
 // Package target is what qits-release needs of a release target to run a
 // fold's pipeline (ticket qits-3601): one standing preparer per target,
-// one container per request, commands run in either, and the memory of a
+// one container per request, steps run in either, and the memory of a
 // request's container resized in place.
 //
-// internal/target/systemtarget implements it on qits-system's leases API
-// (qits-system-golib); internal/target/targettest is a fake. Every call here
-// is assumed to be idempotent by the key the caller gives (an exec id, an
-// owner ref), so a pass that lost an answer asks again and finds what it
+// internal/target/systemtarget implements its containers (Containers) on
+// qits-system's leases API (qits-system-golib); internal/target/daemontarget
+// runs its steps (Steps) through the step daemon of each container
+// (qits-5338); internal/target/targettest is a fake of both. Every call
+// here is assumed to be idempotent by the key the caller gives (a step id,
+// an owner ref), so a pass that lost an answer asks again and finds what it
 // made.
 package target
 
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -29,7 +32,7 @@ const (
 	Ended = "ENDED"
 )
 
-// The states of an exec.
+// The states of a step (an Exec).
 const (
 	ExecRunning   = "RUNNING"
 	ExecExited    = "EXITED"
@@ -38,8 +41,14 @@ const (
 	ExecLost = "LOST"
 )
 
-// ErrNotFound: no such container or exec of this service.
-var ErrNotFound = errors.New("target: no such container or exec")
+// ErrNotFound: no such container or step of this service.
+var ErrNotFound = errors.New("target: no such container or step")
+
+// ErrLogWithheld: the step's log is held and not shown, for good: the step
+// was started with a secret and its step daemon restarted since, so the log
+// can no longer be redacted (qits-4763, qits-5338). Asking again never
+// helps, not after the step ended either.
+var ErrLogWithheld = errors.New("target: the step's log is withheld")
 
 // ErrBadCursor: a log page asked after a cursor that is not this log's kind
 // (a command's log pages by byte offset, qits-3990).
@@ -134,9 +143,9 @@ type Spec struct {
 	Requires []string
 }
 
-// Exec runs one command in a running container.
+// Exec is one step, a command run in a running container.
 type Exec struct {
-	// ID is the caller's: running an exec of the same id again answers the
+	// ID is the caller's: running a step of the same id again answers the
 	// one already started.
 	ID string
 	// Script is run as bash -c with Env added to the container's own
@@ -176,14 +185,13 @@ type ExecState struct {
 	EndedAt   *time.Time
 }
 
-// LogPage is one page of an exec's log.
+// LogPage is one page of a step's log.
 type LogPage struct {
 	Text string
 	// Next is where the next page starts; "" when there is no more now.
 	Next string
 }
 
-// Target is a release target as qits-release drives it.
 // Ranker is a Target that re-ranks a request's work (qits-3950).
 type Ranker interface {
 	// Rerank moves the live container containerID, and every live lease of
@@ -193,9 +201,12 @@ type Ranker interface {
 	Rerank(ctx context.Context, containerID string, priority int) (found bool, err error)
 }
 
-type Target interface {
+// Containers is the container part of a release target: the standing
+// preparers and a request's containers, their memory, their end.
+// internal/target/systemtarget implements it on qits-system's leases.
+type Containers interface {
 	// Preparer makes the standing preparer of a target live and answers
-	// it. It reaches every request's volume on that target (each exec sees
+	// it. It reaches every request's volume on that target (each step sees
 	// one, Exec.WorkKey) and is the only container a platform credential
 	// enters. Its memory is resized for its commands like a request
 	// container's (qits-3950).
@@ -208,15 +219,6 @@ type Target interface {
 	Start(ctx context.Context, s Spec) (Container, error)
 	// Get reads a container; ErrNotFound when there is none.
 	Get(ctx context.Context, id string) (Container, error)
-	// Run starts an exec in a running container.
-	Run(ctx context.Context, containerID string, e Exec) (ExecState, error)
-	// State reads an exec.
-	State(ctx context.Context, containerID, execID string) (ExecState, error)
-	// Log reads one page of an exec's log after after ("" from its start).
-	Log(ctx context.Context, containerID, execID, after string) (LogPage, error)
-	// Cancel stops an exec (its process group); one already done is no
-	// error.
-	Cancel(ctx context.Context, containerID, execID string) error
 	// Resize asks for mb of release memory for a container, a request's
 	// or a preparer, in place: the container keeps running. The answer
 	// says what is granted now; a grant that waits for memory comes later
@@ -225,4 +227,51 @@ type Target interface {
 	Resize(ctx context.Context, containerID string, mb int) (Container, error)
 	// End ends a request's container; one already gone is no error.
 	End(ctx context.Context, containerID, reason string) error
+}
+
+// Steps is the step part of a release target: the commands run in a
+// container, by the step daemon that is the container's first process
+// (internal/target/daemontarget, qits-5338).
+type Steps interface {
+	// Run starts a step in a running container.
+	Run(ctx context.Context, containerID string, e Exec) (ExecState, error)
+	// State reads a step.
+	State(ctx context.Context, containerID, execID string) (ExecState, error)
+	// Log reads one page of a step's log after after ("" from its start).
+	Log(ctx context.Context, containerID, execID, after string) (LogPage, error)
+	// Cancel stops a step (its process group); one already done is no
+	// error.
+	Cancel(ctx context.Context, containerID, execID string) error
+}
+
+// Target is a release target as qits-release drives it: its containers
+// and the steps run in them.
+type Target interface {
+	Containers
+	Steps
+}
+
+// SameImage says whether a and b name the same image repository, whichever
+// registry host, tag or digest names it: a step of the tools image pinned
+// by digest is still the tools image.
+func SameImage(a, b string) bool {
+	return a != "" && b != "" && hostless(a) == hostless(b)
+}
+
+// repository is an image's name without its tag or digest.
+func repository(image string) string {
+	image, _, _ = strings.Cut(image, "@")
+	if i := strings.LastIndex(image, ":"); i > strings.LastIndex(image, "/") {
+		image = image[:i]
+	}
+	return image
+}
+
+// hostless is an image's repository without a registry host.
+func hostless(image string) string {
+	r := repository(image)
+	if first, rest, ok := strings.Cut(r, "/"); ok && (strings.ContainsAny(first, ".:") || first == "localhost") {
+		return rest
+	}
+	return r
 }

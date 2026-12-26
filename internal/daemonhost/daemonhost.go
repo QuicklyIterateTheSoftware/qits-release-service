@@ -73,6 +73,11 @@ type Hub struct {
 	// Lifetime ends every connection when it ends (the service stops): a
 	// hijacked connection outlives the server's shutdown otherwise.
 	Lifetime context.Context
+	// OnEnded, when set, is called once a step's end is stored (an Exited
+	// frame, or a Hello that reports it ended): the checkout follows it at
+	// once, not at its next tick. Called on the connection's goroutine; it
+	// must not block.
+	OnEnded func(lease, key string)
 
 	mu    sync.Mutex
 	conns map[string]*conn
@@ -521,12 +526,16 @@ func (h *Hub) end(ctx context.Context, lease string, s daemonproto.Step) error {
 		p.EndedAt = &now
 	}
 	_, err := h.q().EndDaemonStep(ctx, p)
+	ended := err == nil
 	if errors.Is(err, pgx.ErrNoRows) {
 		// It ended already: the frame came again.
 		err = nil
 	}
 	if err == nil {
 		h.ForgetOffer(lease, s.Key)
+	}
+	if ended && h.OnEnded != nil {
+		h.OnEnded(lease, s.Key)
 	}
 	return err
 }

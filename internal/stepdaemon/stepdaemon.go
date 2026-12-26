@@ -3,10 +3,11 @@
 // steps it holds, runs the steps it is offered, each at most once for the
 // life of its container, and reports what they do.
 //
-// The container's first process (`sh -c "$QITS_RELEASE_STEP"`) starts it as
-// `qits-release-service step-daemon; exec tail -f /dev/null`: a daemon that
-// stops or never starts leaves the container held open for the old
-// `docker exec` path.
+// The container's first process (`sh -c "$QITS_RELEASE_STEP"`) execs it as
+// `exec qits-release-service step-daemon`, so the container lives as long as
+// the daemon does: it ends, and the container with it, only when it is
+// stopped (SIGTERM, as at the container's end) or its token is refused for
+// good.
 package stepdaemon
 
 import (
@@ -85,7 +86,7 @@ func New(url, token string) *Daemon {
 		State:        daemonproto.DefaultState,
 		ShmRoot:      "/dev/shm",
 		IsTmpfs:      IsTmpfs,
-		WorkRoot:     "/work",
+		WorkRoot:     daemonproto.WorkRoot,
 		MemoryEvents: "/sys/fs/cgroup/memory.events",
 		MaxRunning:   daemonproto.MaxRunning,
 		Grace:        daemonproto.CancelGrace,
