@@ -291,6 +291,13 @@ func TestProjectListNarrowed(t *testing.T) {
 	if code, got := c.do("GET", "/release/api/branch-deliveries?branch=ticket/qits-1&project="+url.QueryEscape("Qits Platform"), ""); code != http.StatusOK || got["branch"] != "ticket/qits-1" {
 		t.Errorf("the deliveries of a project by name: %d %v", code, got)
 	}
+	// The branches of a work item, in every project.
+	if code, got := c.do("GET", "/release/api/branch-deliveries/family?branch=ticket/qits-1", ""); code != http.StatusOK || got["branch"] != "ticket/qits-1" || got["deliveries"] == nil {
+		t.Errorf("the family of a branch: %d %v", code, got)
+	}
+	if code, got := c.do("GET", "/release/api/branch-deliveries/family", ""); code != http.StatusBadRequest || got["message"] != "branch is required." {
+		t.Errorf("the family of no branch: %d %v", code, got)
+	}
 }
 
 // A decision names its fold: a sha, which must be the one the request is on,

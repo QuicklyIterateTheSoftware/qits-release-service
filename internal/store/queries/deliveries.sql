@@ -30,6 +30,14 @@ from branch_delivery
 where branch = $1
 order by repo_name, repo_id;
 
+-- name: ListBranchDeliveriesOfFamily :many
+-- The branch and every <branch>-<suffix>, in every project.
+select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at
+from branch_delivery
+where branch = sqlc.arg(branch)::text
+   or (starts_with(branch, sqlc.arg(branch)::text || '-') and length(branch) > length(sqlc.arg(branch)::text) + 1)
+order by project_id, repo_name, repo_id, branch;
+
 -- name: ListBranchDeliveriesByProjectAndBranch :many
 select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at
 from branch_delivery

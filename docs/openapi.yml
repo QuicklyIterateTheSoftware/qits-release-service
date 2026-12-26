@@ -970,6 +970,40 @@ components:
         changedAt:
           $ref: "#/components/schemas/Instant"
           description: When the step was written
+    BranchFamily:
+      description: Where a branch and its suffixed branches stand, in every project.
+      type: object
+      required: [branch, deliveries]
+      properties:
+        branch:
+          type: string
+          description: The branch asked about
+        deliveries:
+          type: array
+          items:
+            $ref: "#/components/schemas/FamilyDelivery"
+          description: One row per repository and branch
+    FamilyDelivery:
+      type: object
+      description: The last delivery step one branch of the family reached in one repository.
+      required: [projectId, projectSlug, repoId, repository, branch, step, qualifiedId]
+      properties:
+        projectId:
+          type: string
+        projectSlug: {type: [string, "null"], description: "The project's slug; null when it is not known."}
+        repoId:
+          type: string
+        repository:
+          type: string
+          description: "The repository's name when the step was written; its id when it had none then."
+        branch:
+          type: string
+        step:
+          type: string
+          description: "PUSHED, JOINED, MOVED, FAILED, CONFLICTED, WITHDRAWN, RELEASED or LIVE"
+        qualifiedId:
+          type: [string, "null"]
+          description: The request carrying the branch; null on PUSHED
     CommitDto:
       type: object
       required: [hash, shortHash, author, email, date, message, files, parents, fold]
@@ -2778,6 +2812,43 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "503":
           description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Branch Deliveries Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/branch-deliveries/family:
+    get:
+      summary: "Where a work item's branches stand, in every repository of every project"
+      description: "The delivery ledger's rows of the branch and of every `<branch>-<suffix>`, in every project: `ticket/nodes-32` has `ticket/nodes-32-pact`, never `ticket/nodes-321`. A branch has a row from its first push on, also when nobody asked for its release, and keeps it when it is deleted. An unknown branch answers 200 with no deliveries."
+      operationId: getBranchFamily
+      parameters:
+        - name: branch
+          in: query
+          description: "The branch, which names a work item: ticket/<id> or epic/<id>."
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BranchFamily"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "400":
+          description: "A malformed request"
           content:
             application/json:
               schema:

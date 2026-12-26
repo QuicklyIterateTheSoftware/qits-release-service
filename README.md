@@ -1111,6 +1111,7 @@ operation's own words.
 | `…/{requestId}/steps/{stepRunId}/log` (new: one page of a step's log, redacted) | 1 | qits-3377, served |
 | `…/{requestId}/dependency-changes`, `…/automations/{kind}/runs`, `…/automations/waivers`, `GET …/{requestId}/automations` (new here: Java reads it from qits-maintenance) | 4 | qits-3378, served |
 | `…/{requestId}/deploy-hold`, `…/{requestId}/artifacts` `…/branch-deliveries` | 3 | qits-3379, served |
+| `GET /release/api/branch-deliveries/family` (new: the ledger's rows of a work item's branch and of every `<branch>-<suffix>`, in every project; qits-projects finds by it what is left of an item to release. So a push that cannot be recorded now is offered again) | 1 | qits-5428, served |
 | `GET /release/api/shadow/requests`, `GET /release/api/shadow/summary` (new: the shadow run's comparison) | 2 | qits-3380, served |
 | `…/{requestId}/threads` (list, start), `…/threads/{threadId}/comments` (reply), `…/comments/{commentId}` (edit), `…/threads/{threadId}/resolved` (new: review threads, no Java equivalent; approve's roles) | 5 | qits-3639, served |
 | `GET …/projects/{projectId}/steps`, `…/projects/{projectId}/steps/{stepRunId}`, `POST …/{requestId}/steps/{stepRunId}/cancel`, `…/rerun` (new: the project's steps in execution order, a step's cancel and rerun) | 4 | qits-3953, served |

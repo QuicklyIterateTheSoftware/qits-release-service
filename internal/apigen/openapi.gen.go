@@ -1403,6 +1403,29 @@ type BranchDelivery struct {
 	ChangedAt Instant `json:"changedAt"`
 }
 
+// BranchFamily: Where a branch and its suffixed branches stand, in every project.
+type BranchFamily struct {
+	// The branch asked about
+	Branch string `json:"branch"`
+	// One row per repository and branch
+	Deliveries []FamilyDelivery `json:"deliveries"`
+}
+
+// FamilyDelivery: The last delivery step one branch of the family reached in one repository.
+type FamilyDelivery struct {
+	ProjectID string `json:"projectId"`
+	// The project's slug; null when it is not known.
+	ProjectSlug *string `json:"projectSlug"`
+	RepoID      string  `json:"repoId"`
+	// The repository's name when the step was written; its id when it had none then.
+	Repository string `json:"repository"`
+	Branch     string `json:"branch"`
+	// PUSHED, JOINED, MOVED, FAILED, CONFLICTED, WITHDRAWN, RELEASED or LIVE
+	Step string `json:"step"`
+	// The request carrying the branch; null on PUSHED
+	QualifiedID *string `json:"qualifiedId"`
+}
+
 // CommitDto is the document's schema.
 type CommitDto struct {
 	Hash      string   `json:"hash"`
@@ -3173,6 +3196,45 @@ func GetBranchDeliveries409(body APIError) GetBranchDeliveriesAnswer {
 // GetBranchDeliveries503 answers 503. A service this one needs is not there
 func GetBranchDeliveries503(body APIError) GetBranchDeliveriesAnswer {
 	return GetBranchDeliveriesAnswer{apicall.JSON(503, body)}
+}
+
+// OpGetBranchFamily is the operation getBranchFamily.
+var OpGetBranchFamily = apicall.Operation{ID: "getBranchFamily", Pattern: "GET /release/api/branch-deliveries/family"}
+
+// GetBranchFamilyCall is a call of getBranchFamily.
+type GetBranchFamilyCall struct{ isGetBranchFamilyCall apicall.Call }
+
+// Branch is the query parameter branch. The branch, which names a work item: ticket/<id> or
+// epic/<id>.
+func (c GetBranchFamilyCall) Branch() string { return c.isGetBranchFamilyCall.Text("query", "branch") }
+
+// HasBranch reports whether the call has the parameter branch, be it empty.
+func (c GetBranchFamilyCall) HasBranch() bool {
+	return c.isGetBranchFamilyCall.Given("query", "branch")
+}
+
+// GetBranchFamilyAnswer is an answer of getBranchFamily. Only the functions below make one.
+type GetBranchFamilyAnswer struct{ isGetBranchFamilyAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetBranchFamilyAnswer) With(name, value string) GetBranchFamilyAnswer {
+	return GetBranchFamilyAnswer{a.isGetBranchFamilyAnswer.With(name, value)}
+}
+
+// GetBranchFamily200 answers 200. OK
+func GetBranchFamily200(body BranchFamily) GetBranchFamilyAnswer {
+	return GetBranchFamilyAnswer{apicall.JSON(200, body)}
+}
+
+// GetBranchFamily401 answers 401. Not Authorized
+func GetBranchFamily401() GetBranchFamilyAnswer { return GetBranchFamilyAnswer{apicall.Empty(401)} }
+
+// GetBranchFamily403 answers 403. Not Allowed
+func GetBranchFamily403() GetBranchFamilyAnswer { return GetBranchFamilyAnswer{apicall.Empty(403)} }
+
+// GetBranchFamily400 answers 400. A malformed request
+func GetBranchFamily400(body APIError) GetBranchFamilyAnswer {
+	return GetBranchFamilyAnswer{apicall.JSON(400, body)}
 }
 
 // OpGetReleasePreparers is the operation getReleasePreparers.
@@ -7652,6 +7714,9 @@ type BranchDeliveriesControllerEndpoints interface {
 	// GetBranchDeliveries answers GET /release/api/branch-deliveries.
 	// Where a branch stands on its way to production, in each repository
 	GetBranchDeliveries(ctx context.Context, call GetBranchDeliveriesCall) (GetBranchDeliveriesAnswer, error)
+	// GetBranchFamily answers GET /release/api/branch-deliveries/family.
+	// Where a work item's branches stand, in every repository of every project
+	GetBranchFamily(ctx context.Context, call GetBranchFamilyCall) (GetBranchFamilyAnswer, error)
 }
 
 // RegisterBranchDeliveriesController registers them on mux, each behind gate. fail is the body of a 500.
@@ -7660,6 +7725,10 @@ func RegisterBranchDeliveriesController(mux apicall.Mux, h BranchDeliveriesContr
 	mux.Handle(OpGetBranchDeliveries.Pattern, gate(OpGetBranchDeliveries, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetBranchDeliveries(ctx, GetBranchDeliveriesCall{c})
 		return a.isGetBranchDeliveriesAnswer, err
+	}, options...)))
+	mux.Handle(OpGetBranchFamily.Pattern, gate(OpGetBranchFamily, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetBranchFamily(ctx, GetBranchFamilyCall{c})
+		return a.isGetBranchFamilyAnswer, err
 	}, options...)))
 }
 

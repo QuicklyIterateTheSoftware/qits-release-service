@@ -129,6 +129,49 @@ func (q *Queries) ListBranchDeliveriesByProjectAndBranch(ctx context.Context, ar
 	return items, nil
 }
 
+const listBranchDeliveriesOfFamily = `-- name: ListBranchDeliveriesOfFamily :many
+select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at
+from branch_delivery
+where branch = $1::text
+   or (starts_with(branch, $1::text || '-') and length(branch) > length($1::text) + 1)
+order by project_id, repo_name, repo_id, branch
+`
+
+// The branch and every <branch>-<suffix>, in every project.
+func (q *Queries) ListBranchDeliveriesOfFamily(ctx context.Context, branch string) ([]BranchDelivery, error) {
+	rows, err := q.db.Query(ctx, listBranchDeliveriesOfFamily, branch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BranchDelivery
+	for rows.Next() {
+		var i BranchDelivery
+		if err := rows.Scan(
+			&i.ProjectID,
+			&i.ProjectSlug,
+			&i.RepoID,
+			&i.RepoName,
+			&i.Branch,
+			&i.Step,
+			&i.RequestID,
+			&i.QualifiedID,
+			&i.FoldSha,
+			&i.FoldAttempt,
+			&i.RunID,
+			&i.Version,
+			&i.ChangedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBranchDeliveriesOfRequest = `-- name: ListBranchDeliveriesOfRequest :many
 select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at
 from branch_delivery

@@ -776,3 +776,11 @@ func (a API) getBranchDeliveries(ctx context.Context, call apigen.GetBranchDeliv
 	}
 	return apigen.GetBranchDeliveries200(v), nil
 }
+
+func (a API) getBranchFamily(ctx context.Context, call apigen.GetBranchFamilyCall) (none apigen.GetBranchFamilyAnswer, _ error) {
+	v, err := a.Requests.BranchFamily(ctx, call.Branch())
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetBranchFamily200(v), nil
+}

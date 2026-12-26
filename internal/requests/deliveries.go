@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -311,33 +313,45 @@ func (s *Service) recordDeliveryGateFailure(ctx context.Context, r store.Release
 // recordBranchPushed writes a ledger-only PUSHED row when a tracked branch is
 // pushed to a repository with no active delivery row (or a WITHDRAWN row).
 // Never announces BranchDeliveryChanged (matching Java BranchDeliveries.pushed).
-func (s *Service) recordBranchPushed(ctx context.Context, repoID, branch string) {
+//
+// It fails when a service or the database could not be read, so that the push
+// is offered again: qits-projects closes a ticket when the ledger names no
+// branch of it that is left (qits-5428). A repository that is gone, or of no
+// known project, has no row.
+func (s *Service) recordBranchPushed(ctx context.Context, repoID, branch string) error {
 	if s.Githost == nil || releaseBranch(branch) || strings.HasPrefix(branch, "maintenance/") {
-		return
+		return nil
 	}
 	q := s.queries()
 	prev, err := q.GetBranchDelivery(ctx, store.GetBranchDeliveryParams{RepoID: repoID, Branch: branch})
 	if err == nil && prev.Step != DeliveryWithdrawn {
-		return
+		return nil
 	}
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return
+		return err
 	}
 	repo, err := s.Githost.Repository(ctx, repoID)
+	if errors.Is(err, githost.ErrNotFound) {
+		return nil
+	}
 	if err != nil {
-		return
+		return fmt.Errorf("the pushed branch %s of %s is not recorded: %w", branch, repoID, err)
 	}
 	mainBranch := text(repo.MainBranch)
 	if mainBranch == "" {
 		mainBranch = "main"
 	}
 	if !trackedBranch(branch, mainBranch) {
-		return
+		return nil
 	}
 	of, err := s.projectOf(ctx, repo)
+	var refused *Problem
+	if err != nil && (!errors.As(err, &refused) || refused.Status == http.StatusServiceUnavailable) {
+		return fmt.Errorf("the pushed branch %s of %s is not recorded: %w", branch, nameOf(repo), err)
+	}
 	if err != nil {
 		s.log().Warn("a pushed branch is not recorded: its project is not known", "repository", nameOf(repo), "branch", branch, "error", err)
-		return
+		return nil
 	}
 	repoName := text(repo.Name)
 	if repoName == "" {
@@ -347,7 +361,7 @@ func (s *Service) recordBranchPushed(ctx context.Context, repoID, branch string)
 	if repo.ProjectSlug != "" {
 		slug = ptr(repo.ProjectSlug)
 	}
-	_ = q.UpsertBranchDelivery(ctx, store.UpsertBranchDeliveryParams{
+	return q.UpsertBranchDelivery(ctx, store.UpsertBranchDeliveryParams{
 		ProjectID:   of.ProjectID,
 		ProjectSlug: slug,
 		RepoID:      repo.ID,
@@ -417,4 +431,25 @@ func (s *Service) BranchDeliveries(ctx context.Context, branch, repository, proj
 		Everywhere: everywhere,
 		Deliveries: out,
 	}, nil
+}
+
+// BranchFamily reads where branch and every <branch>-<suffix> stand, in each
+// repository of every project (GET /release/api/branch-deliveries/family).
+// qits-projects finds a work item's branches in other projects by it
+// (qits-5428).
+func (s *Service) BranchFamily(ctx context.Context, branch string) (apigen.BranchFamily, error) {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return apigen.BranchFamily{}, refuse(http.StatusBadRequest, "branch is required.")
+	}
+	rows, err := s.queries().ListBranchDeliveriesOfFamily(ctx, branch)
+	if err != nil {
+		return apigen.BranchFamily{}, err
+	}
+	out := apigen.BranchFamily{Branch: branch, Deliveries: make([]apigen.FamilyDelivery, 0, len(rows))}
+	for _, row := range rows {
+		out.Deliveries = append(out.Deliveries, apigen.FamilyDelivery{ProjectID: row.ProjectID, ProjectSlug: row.ProjectSlug,
+			RepoID: row.RepoID, Repository: row.RepoName, Branch: row.Branch, Step: row.Step, QualifiedID: row.QualifiedID})
+	}
+	return out, nil
 }

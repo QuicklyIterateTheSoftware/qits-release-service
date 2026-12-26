@@ -159,6 +159,8 @@ var Routes = []Route{
 	// BranchDeliveriesController: where a branch stands in each repository.
 	// A branch's steps run to RELEASED and LIVE, which the release brings.
 	op(apigen.OpGetBranchDeliveries, callers...),
+	// A work item's branches in every project (new with qits-5428).
+	op(apigen.OpGetBranchFamily, callers...),
 	// The release preparers (qits-4253), of every project: the step reads' roles.
 	op(apigen.OpGetReleasePreparers, callers...),
 	// The signing key (qits-4180).

@@ -1009,6 +1009,25 @@
           }
         },
         {
+          "operationId": "getBranchFamily",
+          "method": "GET",
+          "path": "/release/api/branch-deliveries/family",
+          "query": {
+            "branch": "{branch}"
+          },
+          "status": 200,
+          "file": "a-folded-release-request-with-two-branches/getBranchFamily.json",
+          "frozen": {
+            "ids": [
+              "$.deliveries[*].projectId",
+              "$.deliveries[*].repoId"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "listRepositoryReleaseRequests",
           "method": "GET",
           "path": "/release/api/repositories/{repoId}/release-requests",

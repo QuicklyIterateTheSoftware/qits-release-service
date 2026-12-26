@@ -68,7 +68,6 @@ func (s *Service) BranchMoved(ctx context.Context, repoID, branch string) error 
 	if releaseBranch(branch) {
 		return nil
 	}
-	s.recordBranchPushed(ctx, repoID, branch)
 	owed, err := s.queries().OweFoldsOfBranch(ctx, store.OweFoldsOfBranchParams{RepoID: repoID, Branch: branch, States: FoldStates})
 	if err != nil {
 		return err
@@ -76,7 +75,8 @@ func (s *Service) BranchMoved(ctx context.Context, repoID, branch string) error 
 	if len(owed) > 0 {
 		s.Kick()
 	}
-	return nil
+	// Last: a push that cannot be recorded now still owes its folds.
+	return s.recordBranchPushed(ctx, repoID, branch)
 }
 
 // BranchDeleted takes a deleted branch off every open request. A request
