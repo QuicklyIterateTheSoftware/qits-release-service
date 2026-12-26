@@ -245,9 +245,10 @@ func TestTheDroppedIDsStayOut(t *testing.T) {
 	}
 	// What stays, though it is a technical id.
 	for name, kept := range map[string][]string{
-		NameStateChanged: {"projectId"}, NameRelease: {"projectId"}, NameSoftwareRelease: {"projectId", "repoId"},
-		NameThreadCommented: {"projectId"}, NameBranchDeliveryChanged: {"projectId"}, NameStalled: {"projectId", "repoId"},
+		NameRelease: {"projectId"}, NameSoftwareRelease: {"projectId", "repoId"}, NameStalled: {"repoId"},
 		NameApprovalRequirementChanged: {"projectId", "repoId"},
+		NameSourceMoved:                {"projectId", "repoId", "fromRequestId", "toRequestId"},
+		NameThreadResolved:             {"projectId", "repoId", "requestId"},
 		NameChanged:                    {"projectId", "repoId", "releaseRequestId"},
 		NameStepChanged:                {"projectId", "repoId", "releaseRequestId", "targetId"},
 	} {
@@ -259,6 +260,19 @@ func TestTheDroppedIDsStayOut(t *testing.T) {
 				t.Errorf("%s has %s no more", name, id)
 			}
 		}
+	}
+}
+
+// The four events that name their project by its slug alone leave an empty
+// projectId out; it is there for a project without a known slug (qits-4928).
+func TestTheProjectIDStandsInForTheSlug(t *testing.T) {
+	for _, name := range []string{NameStateChanged, NameStalled, NameThreadCommented, NameBranchDeliveryChanged} {
+		if raw, err := json.Marshal(payloads[name]); err != nil || strings.Contains(string(raw), "projectId") {
+			t.Errorf("%s: %s %v", name, raw, err)
+		}
+	}
+	if with, without := IDWithoutSlug("p1", "qits"), IDWithoutSlug("p1", ""); with != "" || without != "p1" {
+		t.Errorf("with a slug %q, without %q", with, without)
 	}
 }
 

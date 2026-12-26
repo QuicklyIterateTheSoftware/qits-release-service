@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -34,6 +35,43 @@ func TestTheEventsOfARequestWithoutARepositoryName(t *testing.T) {
 	}
 	if e := moved[0].Payload.(events.BranchDeliveryChanged); e.Repository != repo || e.QualifiedID != "ci-rr-1" {
 		t.Errorf("%+v", e)
+	}
+}
+
+// An event names its project by the slug alone, and by the id where the request
+// knows no slug, so that it always names one (qits-4928).
+func TestAnEventNamesItsProjectOneWay(t *testing.T) {
+	for _, tc := range []struct{ slug, id any }{{"qits", nil}, {nil, "p1"}} {
+		env, s, gh := stallSetup(t)
+		v := open(t, s, branch(gh, "ticket/qits-1")).Request
+		if _, err := env.Deps.DB.Exec(ctx, "update release_request set project_slug = $2 where id = $1", v.ID, tc.slug); err != nil {
+			t.Fatal(err)
+		}
+		standIn(t, env, v.ID, requests.Ready, 3*time.Hour)
+		env.Bus.Reset()
+		if err := s.StallPass(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.StartThread(ctx, repo, v.ID, "Why?", nil, alice); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Withdraw(ctx, repo, v.ID, "", system); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{events.NameStalled, events.NameThreadCommented, events.NameStateChanged, events.NameBranchDeliveryChanged} {
+			got := env.Bus.Of(name)
+			if len(got) == 0 {
+				t.Fatalf("no %s in %v", name, env.Bus.Names())
+			}
+			for _, ev := range got {
+				raw, _ := json.Marshal(ev.Payload)
+				var e map[string]any
+				_ = json.Unmarshal(raw, &e)
+				if e["projectSlug"] != tc.slug || e["projectId"] != tc.id {
+					t.Errorf("%s of a request with the slug %v: %s", name, tc.slug, raw)
+				}
+			}
+		}
 	}
 }
 
@@ -95,7 +133,7 @@ func TestBranchDeliveriesLifecycleAndEverywhere(t *testing.T) {
 	raw, _ := json.Marshal(evs[0].Payload)
 	_ = json.Unmarshal(raw, &payload)
 	if payload["step"] != requests.DeliveryJoined || payload["addedBy"] != "agent-1" || payload["everywhere"] != requests.DeliveryPushed ||
-		payload["projectSlug"] != "qits" || payload["projectId"] == "qits" || payload["qualifiedId"] != asked.Request.QualifiedID ||
+		payload["projectSlug"] != "qits" || payload["projectId"] != nil || payload["qualifiedId"] != asked.Request.QualifiedID ||
 		payload["repository"] != "qits-alpha-service" {
 		t.Fatalf("unexpected JOINED payload: %s", raw)
 	}

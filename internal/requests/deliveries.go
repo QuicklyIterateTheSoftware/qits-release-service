@@ -171,7 +171,7 @@ func (s *Service) recordDelivery(ctx context.Context, q *store.Queries, r store.
 		return
 	}
 	ev := events.BranchDeliveryChanged{
-		ProjectID:           r.ProjectID,
+		ProjectID:           events.IDWithoutSlug(r.ProjectID, text(r.ProjectSlug)),
 		ProjectSlug:         text(r.ProjectSlug),
 		Repository:          repoName,
 		Branch:              u.Branch,

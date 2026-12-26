@@ -67,7 +67,7 @@ func (s *Service) announceStalled(ctx context.Context, r store.ReleaseRequest) e
 		at = *r.StalledAt
 	}
 	e := events.Stalled{
-		ReleaseRequestQualifiedID: r.QualifiedID, ProjectID: r.ProjectID,
+		ReleaseRequestQualifiedID: r.QualifiedID, ProjectID: events.IDWithoutSlug(r.ProjectID, text(r.ProjectSlug)),
 		ProjectSlug: text(r.ProjectSlug),
 		RepoID:      r.RepoID, RepoName: r.RepoName, BackingBranch: r.FoldBranch,
 		Branches: branchesOf(sources, r.MainBranch), State: r.State, MergedSha: r.MergedSha,
