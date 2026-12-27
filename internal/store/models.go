@@ -125,17 +125,19 @@ type ReleaseBuildVerdict struct {
 }
 
 type ReleaseContainer struct {
-	ID             int64
-	RequestID      string
-	OwnerRef       string
-	ContainerID    *string
-	Image          string
-	FoldGeneration int64
-	State          string
-	Detail         *string
-	IdleSince      *time.Time
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	ID                int64
+	RequestID         string
+	OwnerRef          string
+	ContainerID       *string
+	Image             string
+	FoldGeneration    int64
+	State             string
+	Detail            *string
+	IdleSince         *time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	DaemonConnectedAt *time.Time
+	DaemonGivenUpAt   *time.Time
 }
 
 type ReleaseDaemonStep struct {

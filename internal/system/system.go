@@ -125,6 +125,9 @@ type Lease struct {
 	LogErr error
 	// EndedAt is when a command ended, as its target says; nil when unknown.
 	EndedAt *time.Time
+	// DaemonAway is since when the step daemon that runs a RUNNING command is
+	// away, once that lasts too long (qits-5338); nil while it is there.
+	DaemonAway *time.Time
 }
 
 // LogPage is one page of a step's log: whole lines, each led by docker's

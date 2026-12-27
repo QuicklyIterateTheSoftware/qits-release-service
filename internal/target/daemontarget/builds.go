@@ -80,8 +80,16 @@ func (t *Target) runBuild(ctx context.Context, b target.SharedBuilder, container
 		return target.ExecState{}, notConnected(containerID, e.ID)
 	}
 	q := t.q()
-	r, err := q.BeginDaemonBuild(ctx, store.BeginDaemonBuildParams{LeaseID: containerID, Key: e.ID, BegunAt: t.now()})
-	if errors.Is(err, pgx.ErrNoRows) {
+	var r store.ReleaseDaemonStep
+	began := true
+	err := t.offering(ctx, containerID, e.ID, func(q *store.Queries) (err error) {
+		r, err = q.BeginDaemonBuild(ctx, store.BeginDaemonBuildParams{LeaseID: containerID, Key: e.ID, BegunAt: t.now()})
+		if began = !errors.Is(err, pgx.ErrNoRows); !began {
+			return nil
+		}
+		return err
+	})
+	if err == nil && !began {
 		r, found, err := t.step(ctx, containerID, e.ID)
 		switch {
 		case err != nil:

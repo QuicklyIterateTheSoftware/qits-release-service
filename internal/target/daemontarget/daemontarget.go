@@ -392,22 +392,15 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 	}
 	b, asks := t.Inner.(target.SharedBuilder)
 	asks = asks && e.Env[target.EnvSharedBuild] != ""
-	if found {
-		if r.State == daemonhost.Offered {
-			if asks {
-				return t.runBuild(ctx, b, containerID, e)
-			}
-			if err := t.mayStart(ctx, containerID, e.ID); err != nil {
-				return target.ExecState{}, err
-			}
-			return t.offer(ctx, containerID, e, "")
-		}
+	if found && r.State != daemonhost.Offered {
 		return t.settled(r), nil
 	}
 	// An exec of that id, which the version before started (or starts beside
 	// this one during a deploy), stays one. None is started here.
-	if s, err := t.Inner.State(ctx, containerID, e.ID); err == nil || !errors.Is(err, target.ErrNotFound) {
-		return s, err
+	if !found {
+		if s, err := t.Inner.State(ctx, containerID, e.ID); err == nil || !errors.Is(err, target.ErrNotFound) {
+			return s, err
+		}
 	}
 	if t.Hub == nil || !t.Hub.Connected(containerID) {
 		return target.ExecState{}, notConnected(containerID, e.ID)
@@ -415,7 +408,13 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 	if asks {
 		return t.runBuild(ctx, b, containerID, e)
 	}
-	if _, err := t.q().OfferDaemonStep(ctx, store.OfferDaemonStepParams{LeaseID: containerID, Key: e.ID}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err := t.offering(ctx, containerID, e.ID, func(q *store.Queries) error {
+		_, err := q.OfferDaemonStep(ctx, store.OfferDaemonStepParams{LeaseID: containerID, Key: e.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil // it is stored already
+		}
+		return err
+	}); err != nil {
 		return target.ExecState{}, err
 	}
 	// Looked at once the row is stored: a replica that puts a new spec writes
@@ -428,7 +427,7 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 }
 
 func notConnected(containerID, key string) error {
-	return fmt.Errorf("%w: the step daemon of %s is not connected; %s waits for it", target.ErrNotReady, containerID, key)
+	return &target.DaemonAwayError{ContainerID: containerID, Key: key}
 }
 
 // offer offers e to the container's daemon, with the shared builder's address

@@ -167,7 +167,7 @@ func (q *Queries) EnsureVolumes(ctx context.Context, states []string) ([]Release
 }
 
 const getContainerByRef = `-- name: GetContainerByRef :one
-select id, request_id, owner_ref, container_id, image, fold_generation, state, detail, idle_since, created_at, updated_at from release_container where owner_ref = $1
+select id, request_id, owner_ref, container_id, image, fold_generation, state, detail, idle_since, created_at, updated_at, daemon_connected_at, daemon_given_up_at from release_container where owner_ref = $1
 `
 
 func (q *Queries) GetContainerByRef(ctx context.Context, ownerRef string) (ReleaseContainer, error) {
@@ -185,6 +185,8 @@ func (q *Queries) GetContainerByRef(ctx context.Context, ownerRef string) (Relea
 		&i.IdleSince,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DaemonConnectedAt,
+		&i.DaemonGivenUpAt,
 	)
 	return i, err
 }
@@ -427,7 +429,7 @@ func (q *Queries) GetWorktreeByName(ctx context.Context, arg GetWorktreeByNamePa
 const insertContainer = `-- name: InsertContainer :one
 insert into release_container (request_id, owner_ref, image, fold_generation, state, created_at, updated_at)
 values ($1, $2, $3, $4, 'LIVE', $5, $5)
-returning id, request_id, owner_ref, container_id, image, fold_generation, state, detail, idle_since, created_at, updated_at
+returning id, request_id, owner_ref, container_id, image, fold_generation, state, detail, idle_since, created_at, updated_at, daemon_connected_at, daemon_given_up_at
 `
 
 type InsertContainerParams struct {
@@ -459,6 +461,8 @@ func (q *Queries) InsertContainer(ctx context.Context, arg InsertContainerParams
 		&i.IdleSince,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DaemonConnectedAt,
+		&i.DaemonGivenUpAt,
 	)
 	return i, err
 }
@@ -997,7 +1001,7 @@ func (q *Queries) ListAutomationStepRuns(ctx context.Context, arg ListAutomation
 }
 
 const listContainersOfRequest = `-- name: ListContainersOfRequest :many
-select id, request_id, owner_ref, container_id, image, fold_generation, state, detail, idle_since, created_at, updated_at from release_container where request_id = $1 order by id desc limit 100
+select id, request_id, owner_ref, container_id, image, fold_generation, state, detail, idle_since, created_at, updated_at, daemon_connected_at, daemon_given_up_at from release_container where request_id = $1 order by id desc limit 100
 `
 
 func (q *Queries) ListContainersOfRequest(ctx context.Context, requestID string) ([]ReleaseContainer, error) {
@@ -1021,6 +1025,8 @@ func (q *Queries) ListContainersOfRequest(ctx context.Context, requestID string)
 			&i.IdleSince,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DaemonConnectedAt,
+			&i.DaemonGivenUpAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1253,7 +1259,7 @@ func (q *Queries) ListJobsOfRequest(ctx context.Context, requestID string) ([]Re
 }
 
 const listLiveContainers = `-- name: ListLiveContainers :many
-select id, request_id, owner_ref, container_id, image, fold_generation, state, detail, idle_since, created_at, updated_at from release_container where state = 'LIVE' order by id limit 500
+select id, request_id, owner_ref, container_id, image, fold_generation, state, detail, idle_since, created_at, updated_at, daemon_connected_at, daemon_given_up_at from release_container where state = 'LIVE' order by id limit 500
 `
 
 func (q *Queries) ListLiveContainers(ctx context.Context) ([]ReleaseContainer, error) {
@@ -1277,6 +1283,8 @@ func (q *Queries) ListLiveContainers(ctx context.Context) ([]ReleaseContainer, e
 			&i.IdleSince,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DaemonConnectedAt,
+			&i.DaemonGivenUpAt,
 		); err != nil {
 			return nil, err
 		}
@@ -2135,7 +2143,7 @@ func (q *Queries) ListWorktrees(ctx context.Context, requestID string) ([]Releas
 }
 
 const liveContainer = `-- name: LiveContainer :one
-select id, request_id, owner_ref, container_id, image, fold_generation, state, detail, idle_since, created_at, updated_at from release_container where request_id = $1 and state = 'LIVE'
+select id, request_id, owner_ref, container_id, image, fold_generation, state, detail, idle_since, created_at, updated_at, daemon_connected_at, daemon_given_up_at from release_container where request_id = $1 and state = 'LIVE'
 `
 
 // The request's live container.
@@ -2154,6 +2162,8 @@ func (q *Queries) LiveContainer(ctx context.Context, requestID string) (ReleaseC
 		&i.IdleSince,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DaemonConnectedAt,
+		&i.DaemonGivenUpAt,
 	)
 	return i, err
 }

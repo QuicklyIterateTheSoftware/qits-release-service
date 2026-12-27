@@ -92,6 +92,10 @@ type Hub struct {
 	waiters map[string][]chan Outcome
 	pages   map[string]chan daemonproto.LogPage
 	seq     atomic.Int64
+	// seen is when each lease's last connection ended, refusals why the door
+	// refused each owner's daemon last (offering.go).
+	seen     map[string]time.Time
+	refusals map[string]string
 }
 
 type conn struct {
@@ -371,6 +375,7 @@ func (h *Hub) serve(ctx context.Context, ws *websocket.Conn, row store.ReleaseDa
 		return
 	}
 	lease, code, why := h.bind(ctx, row, hello)
+	h.admitted(row.OwnerRef, why)
 	if why != "" {
 		h.log().Info("a step daemon was refused", "owner_ref", row.OwnerRef, "hello_lease", hello.LeaseID, "reason", why)
 		refuse(ws, code, why)
@@ -410,6 +415,7 @@ func (h *Hub) serve(ctx context.Context, ws *websocket.Conn, row store.ReleaseDa
 	if h.OnConnected != nil {
 		h.OnConnected()
 	}
+	defer h.left(lease)
 	for {
 		f, err := h.read(ctx, ws)
 		if errors.Is(err, daemonproto.ErrUnknown) {
@@ -506,6 +512,12 @@ func (h *Hub) reconcile(ctx context.Context, c *conn, hello *daemonproto.Hello, 
 					return err
 				}
 			case kept && !preparer:
+				if ok, err := h.offerable(ctx, c.lease, r.Key); err != nil {
+					return err
+				} else if !ok {
+					h.ForgetOffer(c.lease, r.Key)
+					continue
+				}
 				if err := c.send(ctx, run); err != nil {
 					return err
 				}

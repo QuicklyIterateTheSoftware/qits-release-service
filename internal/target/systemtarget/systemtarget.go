@@ -29,6 +29,7 @@
 package systemtarget
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -72,6 +73,7 @@ type Leases interface {
 	ResizeLeaseMemory(ctx context.Context, leaseID string, memoryMB int) (leases.Lease, error)
 	StartExec(ctx context.Context, leaseID string, req leases.StartExec) (leases.Exec, error)
 	FindExecs(ctx context.Context, leaseID, key string) ([]leases.Exec, error)
+	ListExecs(ctx context.Context, leaseID string) ([]leases.Exec, error)
 	GetExec(ctx context.Context, leaseID, execID string) (leases.Exec, bool, error)
 	CancelExec(ctx context.Context, leaseID, execID string) (leases.Exec, error)
 	ExecLogPage(ctx context.Context, leaseID, execID string, cursor int64) (leases.ExecLogPage, error)
@@ -701,6 +703,43 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 	}
 	t.remember(containerID, e.ID, x.ID)
 	return stateOf(e.ID, x), nil
+}
+
+// RunningExec is the id of a command that still runs in a request's container;
+// "" when none does. It reads the whole list, which is short there: never ask it
+// of a preparer.
+func (t *Target) RunningExec(ctx context.Context, containerID string) (string, error) {
+	list, err := t.L.ListExecs(ctx, containerID)
+	if err != nil {
+		return "", err
+	}
+	for _, x := range list {
+		switch x.State {
+		case leases.ExecExited, leases.ExecFailed, leases.ExecCancelled:
+		default:
+			return cmp.Or(x.Key, x.ID), nil
+		}
+	}
+	return "", nil
+}
+
+// Online answers the targets whose runner is connected, and since when; zero
+// when qits-system does not say.
+func (t *Target) Online(ctx context.Context) (map[string]time.Time, error) {
+	list, err := t.L.ListTargets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	up := map[string]time.Time{}
+	for _, on := range list {
+		if on.Connected {
+			up[on.ID] = time.Time{}
+			if on.ConnectedSince != nil {
+				up[on.ID] = *on.ConnectedSince
+			}
+		}
+	}
+	return up, nil
 }
 
 // BeginImageBuild asks for the shared builder of the node containerID is on.

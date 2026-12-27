@@ -316,7 +316,7 @@ func (s *Service) Pass(ctx context.Context) error {
 	}
 	phases = append(phases, s.volumesAnew, s.volumesMove, s.sweep, s.verdicts, s.revoke, s.pruneImageLogs, s.keepReports)
 	if s.pipe != nil {
-		phases = append(phases, s.pipe.barriers, s.pipe.syncPreparer, s.pipe.watchExchange)
+		phases = append(phases, s.pipe.barriers, s.pipe.daemonWaits, s.pipe.syncPreparer, s.pipe.watchExchange)
 	}
 	var failed []error
 	for _, phase := range phases {

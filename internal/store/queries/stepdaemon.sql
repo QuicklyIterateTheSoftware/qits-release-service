@@ -176,3 +176,23 @@ select exists (
     where s.state in ('OFFERED', 'RUNNING') and s.created_at > clock_timestamp() - interval '30 seconds'
       and not exists (select 1 from release_daemon_token t where t.lease_id = s.lease_id)
 );
+
+-- name: ContainerGivenUp :one
+-- Whether the container is being ended for its step daemon. The row stays locked
+-- until the transaction ends: LockLiveContainer waits for it, and it for that.
+-- Offers do not wait for one another.
+select (daemon_given_up_at is not null)::boolean from release_container where container_id = $1 for share;
+
+-- name: LockLiveContainer :one
+select * from release_container where container_id = $1 and state = 'LIVE' for update;
+
+-- name: GiveUpContainer :exec
+update release_container set daemon_given_up_at = @given_up_at::timestamptz, updated_at = @given_up_at where id = @id;
+
+-- name: SetContainerDaemonConnected :exec
+update release_container set daemon_connected_at = @connected_at::timestamptz where id = @id and daemon_connected_at is null;
+
+-- name: ListOpenDaemonSteps :many
+-- The steps of a lease with no stored end: each may run, or may have been taken
+-- by its daemon.
+select * from release_daemon_step where lease_id = $1 and ended_at is null order by created_at, key;

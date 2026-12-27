@@ -139,6 +139,15 @@ func (f *fake) StartExec(_ context.Context, id string, req leases.StartExec) (le
 	return x, nil
 }
 
+func (f *fake) ListExecs(_ context.Context, id string) ([]leases.Exec, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.fail("ListExecs"); err != nil {
+		return nil, err
+	}
+	return slices.Clone(f.execs[id]), nil
+}
+
 func (f *fake) FindExecs(_ context.Context, id, key string) ([]leases.Exec, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1120,5 +1129,34 @@ func TestTheSharedBuilderIsAskedFor(t *testing.T) {
 		if err := s.EndImageBuild(t.Context(), "l1", "b1"); !is(err, c.end) {
 			t.Errorf("end %d %s: %v", c.status, c.code, err)
 		}
+	}
+}
+
+// A command with no end counts as running, whatever its state is called; the
+// nodes are those whose runner is connected (qits-5338).
+func TestWhatRunsAndWhoIsOnline(t *testing.T) {
+	ctx := t.Context()
+	f := newFake()
+	tg := New(f, leases.LeaseSpec{Image: "tools"})
+	at := time.Now()
+	f.targets = []leases.Target{{ID: "t-1", Connected: true, ConnectedSince: &at}, {ID: "t-2"}, {ID: "t-3", Connected: true}}
+	up, err := tg.Online(ctx)
+	if err != nil || len(up) != 2 || !up["t-1"].Equal(at) || !up["t-3"].IsZero() {
+		t.Fatal(up, err)
+	}
+	f.execs["l"] = []leases.Exec{{ID: "x1", Key: "step-1-1", State: leases.ExecExited}}
+	if ref, err := tg.RunningExec(ctx, "l"); err != nil || ref != "" {
+		t.Fatal(ref, err)
+	}
+	f.execs["l"] = append(f.execs["l"], leases.Exec{ID: "x2", Key: "step-2-1", State: "ANOTHER"})
+	if ref, err := tg.RunningExec(ctx, "l"); err != nil || ref != "step-2-1" {
+		t.Fatal(ref, err)
+	}
+	f.err["ListExecs"], f.err["ListTargets"] = errors.New("down"), errors.New("down")
+	if _, err := tg.RunningExec(ctx, "l"); err == nil {
+		t.Fatal("no error")
+	}
+	if _, err := tg.Online(ctx); err == nil {
+		t.Fatal("no error")
 	}
 }

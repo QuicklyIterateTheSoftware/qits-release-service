@@ -480,9 +480,10 @@ qits-system's API):
 
 - The preparer is the RELEASE lease qits-system keeps on each target from one spec (`PUT
   /release-preparer`: the tools image); a request's container is a RELEASE lease of 0 MB. Both are
-  resized in place (`PUT /leases/{id}/memory`); a step is a command in either (`POST
-  /leases/{id}/execs`), found again after a restart by an environment variable named after the
-  step's attempt.
+  resized in place (`PUT /leases/{id}/memory`); a step is offered to the step daemon of either,
+  under its attempt's key, which the daemon runs at most once (also after a restart of either
+  side). A request's container runs the tools image alone: a step that names another image fails
+  when it is planned, unless it is an image build or runs in the preparer.
   - The root of the volume is the variable `QITS_RELEASE_ROOT`, which the driver sets on every
     step. No script names a root. It is `/workspace` in a RELEASE lease and in the request's
     container, and `<root>/<work key>` in the preparer (qits-system-runner-daemon: `/work`). A
@@ -530,8 +531,8 @@ qits-system's API):
     - when its fold is gone: a new fold (at once when a step of the new fold asks for a container,
       after 2 minutes idle when the new fold waits at a gate), or the request is `CONFLICTED` or
       `SOURCE_MISSING`, for 2 minutes;
-    - for a step that names an `image:` of its own. It gets a container of its own, which costs a
-      container start;
+    - for a step whose `image:` names another tag of the tools image, the only image a step in a
+      request's container may name. It gets a container of its own, which costs a container start;
     - when the request ends, before its volume goes, or its target ends it or is lost;
     - when it idled for the idle cap, `QITS_RELEASE_CONTAINER_IDLE_CAP` (default 60 minutes).
     Everywhere else it idles at the memory floor (128 MB) and the request's next step runs in it:

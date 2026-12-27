@@ -206,6 +206,20 @@ func (q *Queries) ClaimDaemonBuildEnd(ctx context.Context, arg ClaimDaemonBuildE
 	return i, err
 }
 
+const containerGivenUp = `-- name: ContainerGivenUp :one
+select (daemon_given_up_at is not null)::boolean from release_container where container_id = $1 for share
+`
+
+// Whether the container is being ended for its step daemon. The row stays locked
+// until the transaction ends: LockLiveContainer waits for it, and it for that.
+// Offers do not wait for one another.
+func (q *Queries) ContainerGivenUp(ctx context.Context, containerID *string) (bool, error) {
+	row := q.db.QueryRow(ctx, containerGivenUp, containerID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const deleteDaemonSteps = `-- name: DeleteDaemonSteps :exec
 delete from release_daemon_step
 where lease_id = $1
@@ -422,6 +436,20 @@ func (q *Queries) GetPreparerSpec(ctx context.Context) (ReleasePreparerSpec, err
 	return i, err
 }
 
+const giveUpContainer = `-- name: GiveUpContainer :exec
+update release_container set daemon_given_up_at = $1::timestamptz, updated_at = $1 where id = $2
+`
+
+type GiveUpContainerParams struct {
+	GivenUpAt time.Time
+	ID        int64
+}
+
+func (q *Queries) GiveUpContainer(ctx context.Context, arg GiveUpContainerParams) error {
+	_, err := q.db.Exec(ctx, giveUpContainer, arg.GivenUpAt, arg.ID)
+	return err
+}
+
 const insertDaemonToken = `-- name: InsertDaemonToken :one
 insert into release_daemon_token (owner_ref, token_id, subject, token)
 values ($1, $2, $3, $4)
@@ -584,6 +612,49 @@ func (q *Queries) ListDaemonTokensOfLease(ctx context.Context, leaseID *string) 
 	return items, nil
 }
 
+const listOpenDaemonSteps = `-- name: ListOpenDaemonSteps :many
+select lease_id, key, state, exit_code, oom_killed, detail, started_at, ended_at, cancel_requested_at, created_at, build_seq, build_begun_at, build_offered, build_ended_at, build_end_tries, build_end_after from release_daemon_step where lease_id = $1 and ended_at is null order by created_at, key
+`
+
+// The steps of a lease with no stored end: each may run, or may have been taken
+// by its daemon.
+func (q *Queries) ListOpenDaemonSteps(ctx context.Context, leaseID string) ([]ReleaseDaemonStep, error) {
+	rows, err := q.db.Query(ctx, listOpenDaemonSteps, leaseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseDaemonStep
+	for rows.Next() {
+		var i ReleaseDaemonStep
+		if err := rows.Scan(
+			&i.LeaseID,
+			&i.Key,
+			&i.State,
+			&i.ExitCode,
+			&i.OomKilled,
+			&i.Detail,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.CancelRequestedAt,
+			&i.CreatedAt,
+			&i.BuildSeq,
+			&i.BuildBegunAt,
+			&i.BuildOffered,
+			&i.BuildEndedAt,
+			&i.BuildEndTries,
+			&i.BuildEndAfter,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOwedDaemonBuilds = `-- name: ListOwedDaemonBuilds :many
 select lease_id, key, state, exit_code, oom_killed, detail, started_at, ended_at, cancel_requested_at, created_at, build_seq, build_begun_at, build_offered, build_ended_at, build_end_tries, build_end_after from release_daemon_step
 where build_begun_at is not null and build_ended_at is null
@@ -635,6 +706,31 @@ func (q *Queries) ListOwedDaemonBuilds(ctx context.Context, arg ListOwedDaemonBu
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockLiveContainer = `-- name: LockLiveContainer :one
+select id, request_id, owner_ref, container_id, image, fold_generation, state, detail, idle_since, created_at, updated_at, daemon_connected_at, daemon_given_up_at from release_container where container_id = $1 and state = 'LIVE' for update
+`
+
+func (q *Queries) LockLiveContainer(ctx context.Context, containerID *string) (ReleaseContainer, error) {
+	row := q.db.QueryRow(ctx, lockLiveContainer, containerID)
+	var i ReleaseContainer
+	err := row.Scan(
+		&i.ID,
+		&i.RequestID,
+		&i.OwnerRef,
+		&i.ContainerID,
+		&i.Image,
+		&i.FoldGeneration,
+		&i.State,
+		&i.Detail,
+		&i.IdleSince,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DaemonConnectedAt,
+		&i.DaemonGivenUpAt,
+	)
+	return i, err
 }
 
 const loseDaemonBuildSteps = `-- name: LoseDaemonBuildSteps :exec
@@ -707,6 +803,20 @@ func (q *Queries) PreparerCommandJustStarted(ctx context.Context) (bool, error) 
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const setContainerDaemonConnected = `-- name: SetContainerDaemonConnected :exec
+update release_container set daemon_connected_at = $1::timestamptz where id = $2 and daemon_connected_at is null
+`
+
+type SetContainerDaemonConnectedParams struct {
+	ConnectedAt time.Time
+	ID          int64
+}
+
+func (q *Queries) SetContainerDaemonConnected(ctx context.Context, arg SetContainerDaemonConnectedParams) error {
+	_, err := q.db.Exec(ctx, setContainerDaemonConnected, arg.ConnectedAt, arg.ID)
+	return err
 }
 
 const setDaemonTokenLease = `-- name: SetDaemonTokenLease :exec
