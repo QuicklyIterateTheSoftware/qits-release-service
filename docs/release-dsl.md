@@ -46,7 +46,7 @@ defaults:                      # optional
   image: qits/build-images/ci-slot:latest
   user: build
   timeout: 1800                # seconds
-memory-probe: true             # an archetype only, optional: the memory probe (qits-4007)
+memory-probe: false            # an archetype only, optional: the memory probe (qits-4007)
 checkout:     [ <step>, … ]    # an archetype only
 dependencies: [ <step>, … ]
 build:        [ <step>, … ]
@@ -354,8 +354,9 @@ answer 401 to a step with no token.
   up), it asks 80% of that limit, rounded up to 64 MB. A probe that exits 0 is a sample like any
   other, so the step then holds the probe figure; one that runs out of memory runs once more at
   the declared figure, charged to no attempt, and no probe runs while it is among the last 10.
-  An archetype turns it on with `memory-probe: true`: `go-service` and `go-library` do, every
-  other archetype is off. A repository says otherwise in `release.yml` with
+  An archetype turns it on with `memory-probe: true`; none does. The Go archetypes are off
+  (qits-5462): a Go step's peak does not track its limit, so a peak near the limit means it
+  nearly ran out, and it gets its margin. A repository says otherwise in `release.yml` with
   `memory: { probe: true }` or `memory: { probe: false }`; `memory:` takes no other key.
 - Images build in BuildKit, outside the lease. A step that only runs `buildctl` leases 1000 MB.
   Until qits-3379 decides how such a step gets a builder without a credential in the step, it is
