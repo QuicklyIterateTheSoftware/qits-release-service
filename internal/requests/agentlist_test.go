@@ -149,6 +149,16 @@ func TestListOfAnAgentInAllProjects(t *testing.T) {
 	if len(slugs) != 2+requests.RecentFinalizedLimit || slugs[here] != "qits" || slugs[there] != "names" {
 		t.Fatalf("no state: %v", slugs)
 	}
+	// The list of one project has only that project's.
+	for _, project := range []string{"p2", "names"} {
+		if got, err := s.ListProject(ctx, project, requests.ProjectList{State: "all", Agent: agent}); err != nil || !slices.Equal(ids(got), []string{there}) {
+			t.Fatalf("the list of %s: %v %v", project, ids(got), err)
+		}
+	}
+	// An open request stands first, however long ago it changed.
+	if _, err := env.Deps.DB.Exec(ctx, `update release_request set updated_at = '2026-11-01T00:00:00Z' where id in ($1, $2)`, here, there); err != nil {
+		t.Fatal(err)
+	}
 	all := list(agent, "all", 0)
 	if open, ended := checkAnswer(t, all); open != 2 || ended != requests.ProjectEndedLimit {
 		t.Fatalf("without a limit: %d open, %d ended", open, ended)
@@ -158,6 +168,9 @@ func TestListOfAnAgentInAllProjects(t *testing.T) {
 	}
 	if got := list(agent, "all", 3); !slices.Equal(ids(got), ids(all[:3])) {
 		t.Fatalf("limit: %v", ids(got))
+	}
+	if got := list(agent, "all", 1); !slices.Equal(ids(got), ids(all[:1])) {
+		t.Fatalf("a limit below the open ones: %v", ids(got))
 	}
 	if got := list("builder", "all", 0); !slices.Equal(ids(got), []string{here}) {
 		t.Fatalf("a long-running agent of another project: %v", ids(got))
