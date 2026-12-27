@@ -1,0 +1,12 @@
+{
+  "changedAt": "2026-01-01T00:00:00Z",
+  "generation": 1,
+  "phase": "build",
+  "projectSlug": "contract",
+  "releaseRequestQualifiedId": "csa-rr-3",
+  "repoName": "contract-suite-app",
+  "sha": "0000000000000000000000000000000000000001",
+  "state": "FAILED",
+  "worktreeId": 33,
+  "worktreeKind": "FOLD"
+}

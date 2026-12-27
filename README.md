@@ -174,13 +174,22 @@ and fields, with the new ids. The review threads add `ReleaseRequestThreadCommen
 `SigningKeyCreated` and `SigningKeyExported`, new too (see "The signing key").
 
 Each event declares how long qits-events keeps it (qits-5391, the table in `internal/events`):
-`ReleaseRequestStateChanged` and `SoftwareRelease` for good; `ReleaseRequestStepChanged`
-and `ReleaseRequestAutomationChanged` 10 days; every other one 30 days.
+`ReleaseRequestStateChanged` and `SoftwareRelease` for good; `ReleaseRequestStepChanged`,
+`ReleaseRequestPhaseEnded` and `ReleaseRequestAutomationChanged` 10 days; every other one 30 days.
 
 **What is an event (qits-5566):** something happened that another part or a person acts on. Progress,
 measurements and settings are none: they are read from the service that has them. So the request's
 volume and worktrees are not told (`ReleaseRequestCheckoutChanged` is gone; `GET …/checkout` reads
 them), and an automation is told when it ended, not while it waits or runs.
+
+`ReleaseRequestPhaseEnded` (qits-5566) is the end of a build or a publish: one event per worktree,
+`generation` and `phase` (`build`, `publish`), once the phase's last step ended, with `state`
+`SUCCEEDED` or `FAILED`. A retried step ends nothing; a build that failed ends with its report step,
+which runs after the failure; a phase that was superseded, or never began because an earlier one
+failed, is not told; a rerun makes a new generation with its own end. Nothing stores that it was
+sent: its id and its content come from the stored steps, so a second sending (a restart, the other
+replica) is the same event, which qits-events keeps once. A pass looks once a minute for ends of the
+last 15 minutes this process did not send; a service that is away for longer leaves those out.
 
 `ReleaseRequestStalled` is new too (qits-4035): it goes out once when a request has stood in one
 state on one fold past that state's threshold, so the delivery desk can be told. PENDING and FOLDED
@@ -199,7 +208,7 @@ An event names a thing by its readable id, beside its technical one where that i
 
 | Beside | Field | In |
 |---|---|---|
-| `projectId` | `projectSlug` | `ReleaseRequestChanged`, `…SourceMoved`, `…StepChanged`, `…ThreadResolved`; alone in `BranchDeliveryChanged`, `…Stalled`, `…StateChanged`, `…ThreadCommented` (below) |
+| `projectId` | `projectSlug` | `ReleaseRequestChanged`, `…SourceMoved`, `…StepChanged`, `…ThreadResolved`; alone in `BranchDeliveryChanged`, `…PhaseEnded`, `…Stalled`, `…StateChanged`, `…ThreadCommented` (below) |
 | `releaseRequestId`, `requestId` | `releaseRequestQualifiedId` (`qualifiedId` in `BranchDeliveryChanged`) | every event about a request |
 | `repoId` | `repoName` (`repository` in `BranchDeliveryChanged`, `repositoryName` in `SCMRelease`) | every event that names its repository |
 | `targetId` | `targetName` | `ReleaseRequestStepChanged` |
@@ -227,7 +236,7 @@ Every repository has a name in the githost, so only a request from before that c
 repository's id for a name. `ReleaseRequestStateChanged`, `SCMRelease` and `SoftwareRelease` leave the
 name out: qits-maintenance and qits-artifacts would store the id as a name.
 
-A project's slug is missing only when the githost knew none as the request opened. The four events
+A project's slug is missing only when the githost knew none as the request opened. The five events
 without `projectId` then send it, with the project's id, so that an event always names its project; their
 readers take `projectId` where `projectSlug` is missing. qits-events finds a project's events by either
 (`?attr=projectid=`, qits-5439); the web app's event lists and `qits checkout-daemon` ask that way.

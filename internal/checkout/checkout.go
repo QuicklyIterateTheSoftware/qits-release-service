@@ -147,6 +147,7 @@ type Service struct {
 	// shared builder (qits-5447); "*" is every one, none by default.
 	SharedBuilders []string
 	known          knownNames
+	ends           toldEnds
 	Events         *events.Publisher
 	// Credentials commissions the token of each checkout step and deletes
 	// it when the step's lease ends.
@@ -314,7 +315,7 @@ func (s *Service) Pass(ctx context.Context) error {
 	if s.pipe != nil {
 		phases = append(phases, s.pipe.tryPendingImages)
 	}
-	phases = append(phases, s.volumesAnew, s.volumesMove, s.sweep, s.verdicts, s.revoke, s.pruneImageLogs, s.keepReports)
+	phases = append(phases, s.volumesAnew, s.volumesMove, s.sweep, s.verdicts, s.phaseEndsOwed, s.revoke, s.pruneImageLogs, s.keepReports)
 	if s.pipe != nil {
 		phases = append(phases, s.pipe.barriers, s.pipe.daemonWaits, s.pipe.syncPreparer, s.pipe.watchExchange)
 	}

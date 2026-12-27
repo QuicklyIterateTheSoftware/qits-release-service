@@ -345,6 +345,9 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, fold str
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
+	if w.State == Ready && kept > 0 {
+		s.phasesEnded(w, w.Generation)
+	}
 	if w.State == Ready || w.State == Failed {
 		if s.OnWorktreeSettled != nil {
 			s.OnWorktreeSettled()
