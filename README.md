@@ -1108,12 +1108,19 @@ the two apart.
   lease's present one is refused, since its Hello does not know what started since, and frames
   that a replaced connection still brings are left: they come again on the newer one.
   A Hello is acked, then reconciled with `release_daemon_step`: a step it lacks that ran
-  is LOST, one offered and not taken is offered again (or, after a restart of this service and in a
-  preparer always, its row is deleted and the checkout offers it again under the same key), a cancel asked meanwhile is sent.
+  is LOST, one offered and not taken loses its row and the checkout, which the connection wakes, offers it
+  again under the same key, a cancel asked meanwhile is sent. That holds for what was stored before the
+  connection was accepted, by the clock of the database; a later row may be about a newer connection and stays.
   Started, Exited and Refused are stored idempotently and acked. Forget is never sent.
 - **A step.** Every step starts through its container's daemon. One with no exec of its id is offered (row OFFERED) and Run waits 10 s: Started is RUNNING, Refused Busy
   `target.ErrBusy`, another refusal or no answer `target.ErrNotReady` (the step waits and is offered
-  again). A step with a row stays the daemon's: its state, log pages (by the daemon's `next`
+  again). Each offer has an id in the row (V0072) and is sent once, on the connection that was there before
+  the row was stored. The row goes only when the daemon certainly has not the step. A Refused does not say
+  so: it comes again until it is acked, and may be about an older offer. So the daemon is asked for the
+  step's log on the same connection, after the Refused: it answers `missing` for a step it has not, and
+  then the row goes, if no newer offer was stored (the row of an image build stays and is marked,
+  `unheld_at`). Any daemon version answers that. Without an answer the row stays until the next Hello, and
+  holds its container ("The wait for a step daemon"). A step with a row stays the daemon's: its state, log pages (by the daemon's `next`
   offset) and cancel go down the connection; a RUNNING step whose daemon is away and whose
   container ended is LOST. A container whose daemon is not connected answers `target.ErrNotReady`: the
   step waits, and a daemon that connects wakes the checkout at once (`Hub.OnConnected`). A step whose
@@ -1183,10 +1190,12 @@ A step waits while the daemon of its container is away, and says so with the tim
   without a look. A node that is switched off ends nothing.
 - **A container in which a step may run is left**: one with a `release_daemon_step` without an end
   (`OFFERED` counts, as its daemon may have taken it), or with an exec that qits-system runs or cannot
-  tell. One warning in the log names the step, its kind, since when and what ends it, and the step's
-  detail says the same: its time limit, or `qits release-request cancel-step`. A publish step takes no
-  cancel. A step whose end was asked for a minute ago no longer keeps the container: only the end of
-  the container carries that out while the daemon is away.
+  tell. One warning in the log names the request, the step with its kind and id, since when, and what ends
+  it, with the whole command; the step's detail says the same: its time limit, `qits release-request
+  cancel-step`, or for a publish step, which takes no cancel, `qits release-request withdraw` (only a person
+  may once the version is tagged). A step whose end was asked for a minute ago no longer keeps the
+  container: only the end of the container carries that out while the daemon is away. No step there holds
+  what a push needs: each that does runs in the preparer (`credentialStep`), so a container that is ended never leaves a push half done.
 - **The decision and the offers exclude one another** in the database (`internal/daemonhost/offering.go`):
   every offer holds the container's row while it is stored, and the decision locks that row, then looks
   for offers. An offer that comes second finds the container ending and waits for the new one.
