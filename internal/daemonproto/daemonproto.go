@@ -93,6 +93,7 @@ const (
 	TypeExited    = "exited"
 	TypeRefused   = "refused"
 	TypeLogPage   = "logPage"
+	TypeUsage     = "usage"
 	// qits-release → daemon
 	TypeAck     = "ack"
 	TypeRun     = "run"
@@ -122,6 +123,57 @@ type Step struct {
 	EndedAt   *time.Time `json:"endedAt,omitempty"`
 	// LogBytes is the size of its log now.
 	LogBytes int64 `json:"logBytes"`
+	// Usage is what its container and its node did while it ran; nil while it
+	// runs, and where that could not be read.
+	Usage *StepUsage `json:"usage,omitempty"`
+}
+
+// SampleEvery is how often the daemon reads the usage counters.
+const SampleEvery = 5 * time.Second
+
+// Counters are the running totals of a container or a node. They only grow
+// (but for MemoryBytes, which is what is in use now), so the difference of
+// two samples is what happened between them, whatever was lost in between.
+type Counters struct {
+	CPUMs int64 `json:"cpuMs"`
+	// ReadBytes and WriteBytes are nil where the disk cannot be measured.
+	ReadBytes   *int64 `json:"readBytes,omitempty"`
+	WriteBytes  *int64 `json:"writeBytes,omitempty"`
+	MemoryBytes int64  `json:"memoryBytes"`
+	// The time in which some process waited for the resource (Linux's
+	// pressure counters).
+	WaitCPUMs    int64 `json:"waitCpuMs"`
+	WaitDiskMs   int64 `json:"waitDiskMs"`
+	WaitMemoryMs int64 `json:"waitMemoryMs"`
+}
+
+// UsageSample is one reading of the container (Own) and its whole node.
+type UsageSample struct {
+	At time.Time `json:"at"`
+	// Cores and MemoryBytes are the node's; MemoryBytes is 0 where it is not known.
+	Cores       int      `json:"cores"`
+	MemoryBytes int64    `json:"memoryBytes"`
+	Own         Counters `json:"own"`
+	Node        Counters `json:"node"`
+	// DiskEstimated: the disk use of the container is summed over its
+	// processes, as its filesystem (ZFS) is outside the kernel's counters.
+	DiskEstimated bool `json:"diskEstimated,omitempty"`
+}
+
+// StepUsage is the first and the last reading of a step.
+type StepUsage struct {
+	Start UsageSample `json:"start"`
+	End   UsageSample `json:"end"`
+	// Shared: another step ran in the container at some time beside it, so
+	// the numbers are of both.
+	Shared bool `json:"shared,omitempty"`
+}
+
+// Usage brings samples, oldest first. Nobody acknowledges it: the counters
+// are totals, so a lost one costs detail only.
+type Usage struct {
+	Type    string        `json:"type"`
+	Samples []UsageSample `json:"samples"`
 }
 
 // Hello is the daemon's first frame on every connection.
@@ -265,6 +317,8 @@ func Decode(b []byte) (any, error) {
 		v = &Refused{}
 	case TypeLogPage:
 		v = &LogPage{}
+	case TypeUsage:
+		v = &Usage{}
 	case TypeAck:
 		v = &Ack{}
 	case TypeRun:

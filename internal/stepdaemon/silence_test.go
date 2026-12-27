@@ -134,6 +134,7 @@ func inMemory(t *testing.T) (*Daemon, *memory) {
 	tr := &http.Transport{DialContext: m.dial}
 	d := testDaemon(t, "ws://door"+daemonproto.Path)
 	def := New("", "")
+	def.Meter = nil
 	d.Heartbeat, d.Silence, d.WriteTimeout = def.Heartbeat, def.Silence, def.WriteTimeout
 	d.BackoffBase, d.BackoffCap = def.BackoffBase, def.BackoffCap
 	d.Client = &http.Client{Transport: tr}

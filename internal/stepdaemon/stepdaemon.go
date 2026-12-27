@@ -58,9 +58,12 @@ type Daemon struct {
 	WorkRoot string
 	// MemoryEvents is the cgroup's memory.events.
 	MemoryEvents string
-	MaxRunning   int
-	Grace        time.Duration
-	Heartbeat    time.Duration
+	// Meter reads the usage counters each SampleEvery; nil measures nothing.
+	Meter       *Meter
+	SampleEvery time.Duration
+	MaxRunning  int
+	Grace       time.Duration
+	Heartbeat   time.Duration
 	// Silence is the package's Silence, WriteTimeout one frame's limit.
 	Silence      time.Duration
 	WriteTimeout time.Duration
@@ -74,7 +77,8 @@ type Daemon struct {
 	sticky []sticky
 	seq    int
 	link   *link
-	wg     sync.WaitGroup // the waiters of steps
+	unsent []daemonproto.UsageSample // the samples taken with no connection
+	wg     sync.WaitGroup            // the waiters of steps
 }
 
 // sticky is a frame re-sent after every reconnect until acknowledged.
@@ -93,6 +97,8 @@ func New(url, token string) *Daemon {
 		IsTmpfs:      IsTmpfs,
 		WorkRoot:     "/work",
 		MemoryEvents: "/sys/fs/cgroup/memory.events",
+		Meter:        NewMeter(),
+		SampleEvery:  daemonproto.SampleEvery,
 		MaxRunning:   daemonproto.MaxRunning,
 		Grace:        daemonproto.CancelGrace,
 		Heartbeat:    daemonproto.HeartbeatEvery,
@@ -118,6 +124,7 @@ func (d *Daemon) Serve(ctx context.Context) error {
 	if err := d.Recover(); err != nil {
 		return err
 	}
+	go d.measure(ctx)
 	fails := 0
 	for ctx.Err() == nil {
 		connected, err := d.session(ctx)
@@ -194,6 +201,10 @@ func (d *Daemon) attach(l *link) {
 		Version: d.Version, Spec: d.Spec, Steps: d.heldLocked()})
 	for _, s := range d.sticky {
 		l.send(s.frame)
+	}
+	if len(d.unsent) > 0 {
+		l.send(daemonproto.Usage{Type: daemonproto.TypeUsage, Samples: d.unsent})
+		d.unsent = nil
 	}
 	d.link = l
 }

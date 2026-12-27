@@ -617,6 +617,91 @@ components:
         cut:
           type: boolean
           description: "A STORED log had lines left out (qits-3944, qits-4008), each place marked by a line of its own; false for a LEASE page."
+    ReleaseRequestUsageDto:
+      type: object
+      required: [totals, containers, steps]
+      properties:
+        totals:
+          $ref: "#/components/schemas/ReleaseUsageTotalsDto"
+        containers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseUsageContainerDto"
+        steps:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseUsageStepDto"
+    ReleaseUsageTotalsDto:
+      description: "Over all containers of the request, from their first point to their last."
+      type: object
+      required: [seconds, cpuSeconds, readBytes, writtenBytes, peakMemoryBytes]
+      properties:
+        seconds: {type: number, format: double}
+        cpuSeconds: {type: number, format: double}
+        readBytes: {type: [integer, "null"], format: int64}
+        writtenBytes: {type: [integer, "null"], format: int64}
+        peakMemoryBytes: {type: integer, format: int64}
+    ReleaseUsageContainerDto:
+      description: "One container of the request. others are the qualified ids of the other release requests that ran on its node meanwhile."
+      type: object
+      required: [leaseId, targetName, cores, nodeMemoryBytes, diskEstimated, others, points]
+      properties:
+        leaseId: {type: string}
+        targetName: {type: [string, "null"]}
+        cores: {type: integer, format: int32}
+        nodeMemoryBytes: {type: [integer, "null"], format: int64}
+        diskEstimated: {type: boolean}
+        others:
+          type: array
+          items: {type: string}
+        points:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseUsagePointDto"
+    ReleaseUsagePointDto:
+      description: "cores, nodeCores and the wait shares (0 to 1) are averages over the seconds before at. readBytes and writtenBytes are totals since the first point, and so are the node's. The memory is what was in use."
+      type: object
+      required: [at, seconds, cores, nodeCores, readBytes, writtenBytes, nodeReadBytes, nodeWrittenBytes,
+        memoryBytes, nodeMemoryBytes, waitCpu, waitDisk, waitMemory]
+      properties:
+        at: {type: string, format: date-time}
+        seconds: {type: number, format: double}
+        cores: {type: number, format: double}
+        nodeCores: {type: number, format: double}
+        readBytes: {type: [integer, "null"], format: int64}
+        writtenBytes: {type: [integer, "null"], format: int64}
+        nodeReadBytes: {type: [integer, "null"], format: int64}
+        nodeWrittenBytes: {type: [integer, "null"], format: int64}
+        memoryBytes: {type: integer, format: int64}
+        nodeMemoryBytes: {type: [integer, "null"], format: int64}
+        waitCpu: {type: number, format: double}
+        waitDisk: {type: number, format: double}
+        waitMemory: {type: number, format: double}
+    ReleaseUsageStepDto:
+      description: "What one step used. otherCores is what other work on the node used meanwhile. shared: another step ran beside it in the container, so the numbers are of both. shortage says what the node was short of, null for nothing."
+      type: object
+      required: [stepRunId, phase, step, worktree, state, attempt, startedAt, finishedAt, seconds, cores,
+        otherCores, readBytes, writtenBytes, waitCpu, waitDisk, waitMemory, shared, shortage]
+      properties:
+        stepRunId: {type: integer, format: int64}
+        phase: {type: string}
+        step: {type: string}
+        worktree: {type: string}
+        state:
+          $ref: "#/components/schemas/ReleaseStepState"
+        attempt: {type: integer, format: int32}
+        startedAt: {type: string, format: date-time}
+        finishedAt: {type: string, format: date-time}
+        seconds: {type: number, format: double}
+        cores: {type: number, format: double}
+        otherCores: {type: number, format: double}
+        readBytes: {type: [integer, "null"], format: int64}
+        writtenBytes: {type: [integer, "null"], format: int64}
+        waitCpu: {type: number, format: double}
+        waitDisk: {type: number, format: double}
+        waitMemory: {type: number, format: double}
+        shared: {type: boolean}
+        shortage: {type: [string, "null"]}
     ReleaseStepRunsDto:
       type: object
       required: [steps]
@@ -5525,6 +5610,92 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ReleaseStepRunsDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/usage:
+    get:
+      summary: "What the request used of CPU, disk and memory over time, beside its node"
+      description: "Measured every 5 seconds in each container of the request (qits-5539), and thinned out to at most 200 points per container. A point has the averages since the point before it, and the bytes read and written since the container started. node numbers are of the whole machine, the request included. An image build in the node's shared builder runs outside the container: it counts for the node only. A value that cannot be measured is null: on a ZFS node the node's disk and memory, and there the request's own disk use is an estimate (diskEstimated)."
+      operationId: getReleaseRequestUsage
+      x-qits-action:
+        version: 1
+        command: release-request usage
+        summary: "Show what a release request used of CPU, disk and memory, step by step, beside the rest of its node."
+        notes:
+          - "One row per step that ran in the request's container: the average cores it used, the cores other work on the node used meanwhile, the bytes it wrote, and the share of its time it waited for CPU, disk and memory (0 to 1)."
+          - "shared is true for a step that ran beside another one in the container: its numbers are of both. shortage says that the node was short of something while the step ran."
+          - "Image builds run in the node's shared builder and are not measured."
+          - "-o json adds the points over time, the totals, and the other requests that ran on the node."
+        examples:
+          - "qits release-request usage --project qits --request qits-ci-service-rr-12"
+          - "qits release-request usage --project qits --request qits-ci-service-rr-12 -o json"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list", default: "-"}
+          requestId: {option: "--request", completes: "release-request list"}
+        output:
+          rows: steps
+          columns: [stepRunId, phase, step, seconds, cores, otherCores, writtenBytes, waitCpu, waitDisk, waitMemory, shared, shortage]
+      parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
+        - name: repoId
+          in: path
+          description: "The repository: its name or id, or - for the repository of the request."
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseRequestUsageDto"
         "401":
           description: Not Authorized
         "403":

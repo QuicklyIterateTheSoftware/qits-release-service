@@ -1,0 +1,75 @@
+{
+  "totals": {
+    "seconds": 60,
+    "cpuSeconds": 60,
+    "readBytes": 0,
+    "writtenBytes": 60000000,
+    "peakMemoryBytes": 1060000000
+  },
+  "containers": [
+    {
+      "leaseId": "rl-usage-1",
+      "targetName": "lab",
+      "cores": 12,
+      "nodeMemoryBytes": 32000000000,
+      "diskEstimated": false,
+      "others": [
+        "csa-rr-0"
+      ],
+      "points": [
+        {
+          "at": "2026-01-01T00:00:00Z",
+          "seconds": 30,
+          "cores": 1,
+          "nodeCores": 12,
+          "readBytes": 0,
+          "writtenBytes": 30000000,
+          "nodeReadBytes": 0,
+          "nodeWrittenBytes": 90000000,
+          "memoryBytes": 1030000000,
+          "nodeMemoryBytes": 20000000000,
+          "waitCpu": 0.5,
+          "waitDisk": 0,
+          "waitMemory": 0
+        },
+        {
+          "at": "2026-01-01T00:00:00Z",
+          "seconds": 30,
+          "cores": 1,
+          "nodeCores": 12,
+          "readBytes": 0,
+          "writtenBytes": 60000000,
+          "nodeReadBytes": 0,
+          "nodeWrittenBytes": 180000000,
+          "memoryBytes": 1060000000,
+          "nodeMemoryBytes": 20000000000,
+          "waitCpu": 0.5,
+          "waitDisk": 0,
+          "waitMemory": 0
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "stepRunId": 104,
+      "phase": "build",
+      "step": "npm test",
+      "worktree": "rel/csa-rr-1/fold",
+      "state": "FAILED",
+      "attempt": 1,
+      "startedAt": "2026-01-01T00:00:00Z",
+      "finishedAt": "2026-01-01T00:00:00Z",
+      "seconds": 60,
+      "cores": 1,
+      "otherCores": 11,
+      "readBytes": 0,
+      "writtenBytes": 60000000,
+      "waitCpu": 0.5,
+      "waitDisk": 0,
+      "waitMemory": 0,
+      "shared": false,
+      "shortage": "the node was short of CPU: the step waited for it 50% of the time, and other work used 11 of 12 cores"
+    }
+  ]
+}
