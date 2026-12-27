@@ -16,6 +16,7 @@ import (
 
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
+	"qits.wohlben.eu/qits-release-service/internal/testkit/memtmp"
 )
 
 // TestMain runs the stage when the publish step under test starts it.
@@ -33,7 +34,10 @@ func TestMain(m *testing.M) {
 		return StageMain(func(k string) string { return vars[k] }, stdout, stderr), nil
 	}
 	realStage = execStage
-	os.Exit(pgtest.Run(m))
+	remove := memtmp.Use()
+	code := pgtest.Run(m)
+	remove()
+	os.Exit(code)
 }
 
 // realStage runs the stage as the step does: a process of its own.
