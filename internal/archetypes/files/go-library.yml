@@ -40,6 +40,7 @@ build:
 
       status=0
       @count-go-tests@
+      @merge-go-cover@
       for dir in $modules; do
         if [ "$dir" = . ]; then
           tag=root
@@ -57,7 +58,8 @@ build:
         counter=$!
         (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" \
           --jsonfile "$reports/go-$tag.json" -- \
-          -timeout 25m -coverprofile="$reports/$cover" ./...) || status=1
+          -timeout 25m -coverpkg=./... -coverprofile="$reports/$cover" ./...) || status=1
+        merge_go_cover "$reports/$cover"
         kill "$counter" 2>/dev/null || :
         wait "$counter" 2>/dev/null || :
       done

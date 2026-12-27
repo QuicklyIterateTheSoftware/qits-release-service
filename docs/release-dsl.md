@@ -771,6 +771,7 @@ interaction without an operationId. A `release.yml` that cannot be read fails th
   reads the CLI's paths: JUnit XML (`target/surefire-reports/TEST-*.xml`, failsafe,
   `.qits-reports/vitest-*.xml`, `.qits-reports/go-*.xml`), the events beside a Go module's JUnit file
   (`.qits-reports/go-<tag>.json`, below), coverage (`.qits-reports/go-cover*.out`,
+  which counts a line as covered when any package's test runs it, qits-5474;
   istanbul `coverage-final.json`), contracts (`pacts/*.json`, `.qits-reports/pact-verification/*.json`,
   `golden-masters/index.json`; only with test results, as in the CLI) and
   `.qits-reports/uncovered-operations.tsv`. As in the CLI, a kind with no inputs is "not reported",
