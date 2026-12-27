@@ -3182,6 +3182,55 @@ paths:
             - qits:desk-admin
             - qits:system
             - qits:agent
+  /release/api/release-requests:
+    get:
+      summary: "The release requests an agent takes part in, of all projects"
+      description: "The list of one project with agent (listProjectReleaseRequests), over all projects (qits-5418): the same requests in the same order, each with its project in projectSlug. It needs agent: the requests of all projects are never answered whole. Without limit it answers every open request but at most the 200 newest ended ones (FINALIZED, OBSOLETE, WITHDRAWN); limit reads further. Every role that may read one project's list may read this one."
+      operationId: listReleaseRequests
+      parameters:
+        - name: agent
+          in: query
+          description: "Required: only the requests this agent takes part in: it opened or joined them, or added a branch. The agent's id at qits-workspaces, or the name of a long-running agent, of any project. An agent that takes part in none, or that nobody knows, has an empty list."
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: "At most this many requests, the first of the list's order. Left out: every open one and the 200 newest ended ones."
+          schema:
+            type: integer
+            minimum: 1
+            format: int32
+        - name: state
+          in: query
+          description: "Only this state (QUEUED, PENDING, FOLDED, CONFLICTED, SOURCE_MISSING, REJECTED, READY, FAILED, RELEASED, FINALIZED, OBSOLETE, WITHDRAWN), or all for every request. Left out: the open ones and the last 10 FINALIZED."
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response12"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "400":
+          description: "No agent, or a malformed state or limit"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Project Release Requests Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
   /release/api/projects/{projectId}/last-releases:
     get:
       summary: "Each repository's last release request"

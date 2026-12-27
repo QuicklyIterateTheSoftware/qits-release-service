@@ -1135,6 +1135,7 @@ operation's own words.
 | `GET …/{requestId}/reports` (new: the fold's pact parity report, with what it adds to and closes of the newest release's), `GET …/projects/{projectId}/parity` (new: each repository's parity at its newest release, its own operations only, each with its actions); stored from the parity check's log in `release_request_report`, never a gate. `POST …/projects/{projectId}/parity/tickets` and `…/parity/ignores` (new: the parity view's actions, see "Parity actions") | 4 | qits-3721, served |
 | `GET …/{requestId}/test-report`, `…/test-report/tests`, `…/test-report/tests/{position}`, `…/test-report/details`, `…/test-report/changed-coverage` (new: the full test report of the newest build, see "The full report") | 5 | qits-5225, qits-5227, served |
 | `GET …/projects/{projectId}/flaky-tests` (new: the project's flaky tests, each with how often it failed, its newest failure and its ticket) | 1 | qits-4741, served |
+| `GET /release/api/release-requests?agent=` (new: the release requests an agent takes part in, of all projects, each with its `projectSlug`; 400 without `agent`, and at most the 200 newest ended ones without `limit`) | 1 | qits-5418, served |
 | `/release/api/signing-keys/android` (get, generate), `…/keystore` (import), `…/export` (new: the Android signing key, see "The signing key") | 4 | qits-4180, served |
 | `GET /release/q/health/ready`, `…/live`, `…/started`, `GET /release/q/openapi` | | |
 
@@ -1404,7 +1405,7 @@ from `internal/contracts`:
   - `internal/contracts/states_test.go`: the states qits-landing-app and the qits CLI name, for the
     reads they make (`getReleaseRequest`, `getProjectReleaseRequest` with its placement in the two
     release memory states (qits-3961) and while an automation runs (qits-5146), `getReleaseRequestStepLog`, `listShadowPairs`,
-    `getShadowSummary`, `listProjectReleaseRequests`, `listProjectLastReleases`), written straight into the tables at fixed
+    `getShadowSummary`, `listProjectReleaseRequests`, `listReleaseRequests`, `listProjectLastReleases`), written straight into the tables at fixed
     ids and instants (the Java request, its repository and project and the target at the ids the
     consumers' stand-ins used). Each state's own repository reads `listShadowPairs?repoId=`; the
     whole run's read, with no `repoId`, has states of its own ("a shadow run with …"), since a

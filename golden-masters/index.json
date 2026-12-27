@@ -719,6 +719,47 @@
       ]
     },
     {
+      "name": "release requests of two projects an agent takes part in",
+      "slug": "release-requests-of-two-projects-an-agent-takes-part-in",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-000000000015"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/release-requests",
+          "query": {
+            "state": "all",
+            "agent": "{agentId}"
+          },
+          "status": 200,
+          "file": "release-requests-of-two-projects-an-agent-takes-part-in/listReleaseRequests.json",
+          "frozen": {
+            "ids": [
+              "$.requests[*].id",
+              "$.requests[*].repoId"
+            ],
+            "instants": [
+              "$.requests[*].createdAt",
+              "$.requests[*].updatedAt",
+              "$.requests[*].buildVerdict.updatedAt",
+              "$.requests[*].approvedAt",
+              "$.requests[*].approvalRequirements[*].satisfiedBy.at",
+              "$.requests[*].mergedToMainAt",
+              "$.requests[*].release.taggedAt",
+              "$.requests[*].release.mergedAt",
+              "$.requests[*].release.createdAt",
+              "$.requests[*].release.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a released request whose deploy is held for a ticket",
       "slug": "a-released-request-whose-deploy-is-held-for-a-ticket",
       "params": {

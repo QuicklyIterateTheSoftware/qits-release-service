@@ -3526,6 +3526,71 @@ func ListProjectReleaseRequests503(body APIError) ListProjectReleaseRequestsAnsw
 	return ListProjectReleaseRequestsAnswer{apicall.JSON(503, body)}
 }
 
+// OpListReleaseRequests is the operation listReleaseRequests.
+var OpListReleaseRequests = apicall.Operation{ID: "listReleaseRequests", Pattern: "GET /release/api/release-requests"}
+
+// ListReleaseRequestsCall is a call of listReleaseRequests.
+type ListReleaseRequestsCall struct{ isListReleaseRequestsCall apicall.Call }
+
+// Agent is the query parameter agent. Required: only the requests this agent takes part in:
+// it opened or joined them, or added a branch. The agent's id at qits-workspaces, or the name
+// of a long-running agent, of any project. An agent that takes part in none, or that nobody
+// knows, has an empty list.
+func (c ListReleaseRequestsCall) Agent() string {
+	return c.isListReleaseRequestsCall.Text("query", "agent")
+}
+
+// HasAgent reports whether the call has the parameter agent, be it empty.
+func (c ListReleaseRequestsCall) HasAgent() bool {
+	return c.isListReleaseRequestsCall.Given("query", "agent")
+}
+
+// Limit is the query parameter limit. At most this many requests, the first of the list's
+// order. Left out: every open one and the 200 newest ended ones.
+func (c ListReleaseRequestsCall) Limit() (*int32, error) {
+	return apicall.Optional(c.isListReleaseRequestsCall, "query", "limit", apicall.Int32)
+}
+
+// State is the query parameter state. Only this state (QUEUED, PENDING, FOLDED, CONFLICTED,
+// SOURCE_MISSING, REJECTED, READY, FAILED, RELEASED, FINALIZED, OBSOLETE, WITHDRAWN), or all
+// for every request. Left out: the open ones and the last 10 FINALIZED.
+func (c ListReleaseRequestsCall) State() string {
+	return c.isListReleaseRequestsCall.Text("query", "state")
+}
+
+// HasState reports whether the call has the parameter state, be it empty.
+func (c ListReleaseRequestsCall) HasState() bool {
+	return c.isListReleaseRequestsCall.Given("query", "state")
+}
+
+// ListReleaseRequestsAnswer is an answer of listReleaseRequests. Only the functions below make one.
+type ListReleaseRequestsAnswer struct{ isListReleaseRequestsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListReleaseRequestsAnswer) With(name, value string) ListReleaseRequestsAnswer {
+	return ListReleaseRequestsAnswer{a.isListReleaseRequestsAnswer.With(name, value)}
+}
+
+// ListReleaseRequests200 answers 200. OK
+func ListReleaseRequests200(body Response12) ListReleaseRequestsAnswer {
+	return ListReleaseRequestsAnswer{apicall.JSON(200, body)}
+}
+
+// ListReleaseRequests401 answers 401. Not Authorized
+func ListReleaseRequests401() ListReleaseRequestsAnswer {
+	return ListReleaseRequestsAnswer{apicall.Empty(401)}
+}
+
+// ListReleaseRequests403 answers 403. Not Allowed
+func ListReleaseRequests403() ListReleaseRequestsAnswer {
+	return ListReleaseRequestsAnswer{apicall.Empty(403)}
+}
+
+// ListReleaseRequests400 answers 400. No agent, or a malformed state or limit
+func ListReleaseRequests400(body APIError) ListReleaseRequestsAnswer {
+	return ListReleaseRequestsAnswer{apicall.JSON(400, body)}
+}
+
 // OpListProjectLastReleases is the operation listProjectLastReleases.
 var OpListProjectLastReleases = apicall.Operation{ID: "listProjectLastReleases", Pattern: "GET /release/api/projects/{projectId}/last-releases"}
 
@@ -7759,6 +7824,9 @@ type ProjectReleaseRequestsControllerEndpoints interface {
 	// ListProjectReleaseRequests answers GET /release/api/projects/{projectId}/release-requests.
 	// The project's release requests, across all of its repositories
 	ListProjectReleaseRequests(ctx context.Context, call ListProjectReleaseRequestsCall) (ListProjectReleaseRequestsAnswer, error)
+	// ListReleaseRequests answers GET /release/api/release-requests.
+	// The release requests an agent takes part in, of all projects
+	ListReleaseRequests(ctx context.Context, call ListReleaseRequestsCall) (ListReleaseRequestsAnswer, error)
 	// ListProjectLastReleases answers GET /release/api/projects/{projectId}/last-releases.
 	// Each repository's last release request
 	ListProjectLastReleases(ctx context.Context, call ListProjectLastReleasesCall) (ListProjectLastReleasesAnswer, error)
@@ -7793,6 +7861,10 @@ func RegisterProjectReleaseRequestsController(mux apicall.Mux, h ProjectReleaseR
 	mux.Handle(OpListProjectReleaseRequests.Pattern, gate(OpListProjectReleaseRequests, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListProjectReleaseRequests(ctx, ListProjectReleaseRequestsCall{c})
 		return a.isListProjectReleaseRequestsAnswer, err
+	}, options...)))
+	mux.Handle(OpListReleaseRequests.Pattern, gate(OpListReleaseRequests, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListReleaseRequests(ctx, ListReleaseRequestsCall{c})
+		return a.isListReleaseRequestsAnswer, err
 	}, options...)))
 	mux.Handle(OpListProjectLastReleases.Pattern, gate(OpListProjectLastReleases, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListProjectLastReleases(ctx, ListProjectLastReleasesCall{c})
