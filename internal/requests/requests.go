@@ -133,6 +133,9 @@ type Service struct {
 	queueOnce     sync.Once
 	fallbackQueue *queue.Reader
 	Githost       Githost
+	// keptContracts holds, by repository and fold, whether the fold leaves
+	// its contracts unchanged (contractsKept).
+	keptContracts sync.Map
 	Events        *events.Publisher
 	Log           *slog.Logger
 	// Lifetime is the process's lifetime; once it ends, a cancelled pass is
