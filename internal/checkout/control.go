@@ -160,9 +160,6 @@ func (s *Service) passLock(ctx context.Context) (func(), error) {
 	}
 }
 
-// ErrNotRerunnableStep refuses to run a step's pipeline again.
-var ErrNotRerunnableStep = errors.New("the step's pipeline cannot run again now")
-
 // StepRun reads one step run of a request.
 func (s *Service) StepRun(ctx context.Context, requestID string, stepRunID int64) (store.ReleaseStepRun, store.ReleaseWorktree, error) {
 	q := s.queries()
@@ -175,23 +172,4 @@ func (s *Service) StepRun(ctx context.Context, requestID string, stepRunID int64
 	}
 	w, err := q.GetWorktree(ctx, run.WorktreeID)
 	return run, w, err
-}
-
-// RerunSource runs a source worktree's pipeline again at the same commit:
-// it moves once more, and every dependency step whose key files did not
-// change is skipped. Its pipeline must have ended (READY or FAILED).
-func (s *Service) RerunSource(ctx context.Context, w store.ReleaseWorktree) error {
-	if w.Kind != apigen.ReleaseWorktreeKindSource.String() {
-		return fmt.Errorf("%w: %s is no source worktree", ErrNotRerunnableStep, w.Name)
-	}
-	if w.State != Ready && w.State != Failed {
-		return fmt.Errorf("%w: its pipeline is %s", ErrNotRerunnableStep, w.State)
-	}
-	moved, err := s.queries().MoveWorktree(ctx, store.MoveWorktreeParams{ID: w.ID, WantedSha: w.WantedSha, UpdatedAt: s.now()})
-	if err != nil {
-		return err
-	}
-	s.worktreeChanged(ctx, moved)
-	s.Kick()
-	return nil
 }

@@ -69,6 +69,8 @@ const (
 	shortSlug    = "csa"
 	qualifiedID  = "csa-rr-1"
 	sourceBranch = "ticket/qits-12"
+	// sourcePath is where a version before qits-5504 put that branch's worktree.
+	sourcePath = "/workspace/src/ticket-qits-12-1fda04bd"
 
 	// The fold of this service's request and its sources' heads.
 	foldSHA   = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
@@ -356,7 +358,7 @@ func (s *states) worktrees(foldState string, foldDetail *string) {
 		foldWorktree, requestID, apigen.ReleaseWorktreeKindFold.String(), "rel/"+qualifiedID+"/fold", dsl.FoldWorktree, foldSHA, foldState, foldDetail, at)
 	s.exec(`insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state,
 		updated_at) values ($1, $2, $3, $4, $5, $4, $6, 1, 1, $6, $7, $8)`,
-		sourceWorktree, requestID, apigen.ReleaseWorktreeKindSource.String(), sourceBranch, dsl.SourceWorktree(sourceBranch), sourceSHA, checkout.Ready, at)
+		sourceWorktree, requestID, apigen.ReleaseWorktreeKindSource.String(), sourceBranch, sourcePath, sourceSHA, checkout.Ready, at)
 }
 
 // step is one run of a step of the fold's worktree.

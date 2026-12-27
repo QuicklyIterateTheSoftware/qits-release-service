@@ -40,7 +40,7 @@ func (f *fixture) stateOf(id, kind, step string) string {
 
 // The acceptance criterion of qits-3376: the request is checked out once.
 // A push that changes no dependency fetches only the new objects into the
-// store, moves the worktrees and skips the dependency step; a push that
+// store, moves the fold's worktree and skips the dependency step; a push that
 // adds a dependency downloads only that one, into the cache the earlier
 // run filled. Every step runs for real against a real git server, on a
 // 0-MB lease, and the token reaches no file of the volume.
@@ -56,11 +56,11 @@ func TestASecondPushClonesNothingAndDownloadsOnlyWhatChanged(t *testing.T) {
 	if v.Volume == nil || v.Volume.State.String() != apigen.ReleaseVolumeStateHeld.String() || v.Volume.WorkKey != "rel-qx-rr-1" {
 		t.Fatalf("volume: %+v", v.Volume)
 	}
-	if len(v.Worktrees) != 2 {
+	if len(v.Worktrees) != 1 {
 		t.Fatalf("worktrees: %+v", v.Worktrees)
 	}
 	stores := 0
-	for _, kind := range []string{apigen.ReleaseWorktreeKindFold.String(), apigen.ReleaseWorktreeKindSource.String()} {
+	for _, kind := range []string{apigen.ReleaseWorktreeKindFold.String()} {
 		log := f.logOf(r.ID, kind, "checkout")
 		if strings.Contains(log, "making the request's object store") {
 			stores++
@@ -88,7 +88,7 @@ func TestASecondPushClonesNothingAndDownloadsOnlyWhatChanged(t *testing.T) {
 	f.until("the second checkout is ready", func() bool {
 		return f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()).Generation == 2 && f.all(r.ID, checkout.Ready)()
 	})
-	for _, kind := range []string{apigen.ReleaseWorktreeKindFold.String(), apigen.ReleaseWorktreeKindSource.String()} {
+	for _, kind := range []string{apigen.ReleaseWorktreeKindFold.String()} {
 		log := f.logOf(r.ID, kind, "checkout")
 		if strings.Contains(log, "making the request's object store") || !strings.Contains(log, "fetching only what the object store lacks") {
 			t.Fatalf("the second %s checkout:\n%s", kind, log)
@@ -119,7 +119,7 @@ func TestASecondPushClonesNothingAndDownloadsOnlyWhatChanged(t *testing.T) {
 		strings.Contains(log, "downloading a") || strings.Contains(log, "downloading b") {
 		t.Fatalf("the third fetch:\n%s", log)
 	}
-	if !strings.Contains(log+f.logOf(r.ID, apigen.ReleaseWorktreeKindSource.String(), "fetch"), "downloading c") {
+	if !strings.Contains(log, "downloading c") {
 		t.Fatalf("nothing downloaded c:\n%s", log)
 	}
 	noToken(t, f.sys.volume)

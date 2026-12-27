@@ -63,6 +63,7 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 	f.repo.Commit("ticket/qits-1", "a.go", "package a\n")
 	r := f.open(requests.Pending, "ticket/qits-1")
 	f.fold(r, requests.Folded, nil)
+	f.automate(r.ID, "openapi-doc", "")
 	f.until("both worktrees are ready", f.all(r.ID, checkout.Ready))
 
 	if len(f.sys.leaseList()) != 0 {
@@ -114,7 +115,7 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 			t.Fatalf("a request container's spec: %+v", spec)
 		}
 	}
-	// Only the fold builds; the source branch's worktree is prepared alone.
+	// Only the fold builds; the automation's worktree is prepared alone.
 	if tokens == 0 || fetched != 2 || inContainer == 0 {
 		t.Fatalf("%d commands had a token, %d fetched, %d ran in the container", tokens, fetched, inContainer)
 	}
@@ -125,7 +126,7 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 	}
 
 	// The read API names the pipeline, its jobs and their steps: the
-	// fold's one pipeline (qits-4251), the source's move and the fold's
+	// fold's one pipeline (qits-4251), the automation's move and the fold's
 	// each adding their jobs to it.
 	p := f.pipelines(r.ID)
 	if len(p) != 1 || f.request(r.ID).MergedSha == nil || p[0].FoldSha != *f.request(r.ID).MergedSha {
@@ -133,7 +134,7 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 	}
 	kinds := []string{}
 	for _, pl := range p[0].Attempts() {
-		// Each names its worktree (qits-4009): a source's or the fold's,
+		// Each names its worktree (qits-4009): an automation's or the fold's,
 		// called by its name.
 		if pl.WorktreeName == "" || pl.WorktreeLabel != pl.WorktreeName {
 			t.Fatalf("the worktree of %+v", pl)
@@ -162,7 +163,7 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 			t.Fatalf("jobs: %v", places)
 		}
 	}
-	if slices.Sort(kinds); strings.Join(kinds, ",") != apigen.ReleaseWorktreeKindFold.String()+","+apigen.ReleaseWorktreeKindSource.String() {
+	if slices.Sort(kinds); strings.Join(kinds, ",") != apigen.ReleaseWorktreeKindAutomation.String()+","+apigen.ReleaseWorktreeKindFold.String() {
 		t.Fatalf("worktree kinds: %v", kinds)
 	}
 	for i, j := range p[0].Jobs {

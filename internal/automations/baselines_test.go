@@ -502,3 +502,73 @@ func TestTheReferenceOfAFreezeNobodyWritesIsRemoved(t *testing.T) {
 		t.Fatalf("%d %s %s", code, f.stdout.String(), f.stderr.String())
 	}
 }
+
+// changedOnlyRun is seededRun as a run told to leave out unchanged files
+// leaves it: no screenshot, and of the freezes the manifest alone, which names
+// pages.
+func changedOnlyRun(t *testing.T, fb *fakeBaselineServer, pages ...string) *fixture {
+	t.Helper()
+	f, blobs := seededRun(t, 30, true)
+	fb.blobs = blobs
+	fb.blobs[shaHex([]byte("gone"))] = []byte("gone")
+	for _, dir := range []string{"src/app/__screenshots__", "src/testing/browser/freezes"} {
+		if err := os.RemoveAll(filepath.Join(f.wt, dir)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var names []string
+	for _, p := range pages {
+		names = append(names, `{"file":"`+p+`"}`)
+	}
+	f.write(f.wt, "src/testing/browser/freezes/manifest.json", `{"freezes":[`+strings.Join(names, ",")+`]}`)
+	for k, v := range (Rules{Kind: "screenshot-baselines", ChangedOnly: true}).Env() {
+		if k == EnvChangedOnly {
+			f.env[k] = v
+		}
+	}
+	return f
+}
+
+// A file the run left out as unchanged keeps its reference; the reference of a
+// page the manifest no longer names goes (qits-5506).
+func TestAnUnwrittenUnchangedBaselineKeepsItsReference(t *testing.T) {
+	const manifest, gone = ".baselines/src/testing/browser/freezes/manifest.json.ref", ".baselines/src/testing/browser/freezes/gone.html.ref"
+	fb := newFakeBaselineServer(t)
+	f := changedOnlyRun(t, fb, "page.html", "gone.html")
+	if code := f.publish(); code != 0 {
+		t.Fatalf("%d %s", code, f.stderr.String())
+	}
+	f.pushed("screenshot-baselines", manifest)
+	if fb.uploads != 1 {
+		t.Fatalf("%d uploads, want the manifest's alone", fb.uploads)
+	}
+
+	f = changedOnlyRun(t, fb, "page.html")
+	if code := f.publish(); code != 0 {
+		t.Fatalf("%d %s", code, f.stderr.String())
+	}
+	f.pushed("screenshot-baselines", gone, manifest)
+}
+
+// A page the manifest names must be in the worktree or have a reference.
+func TestAPageWithNeitherFileNorReferenceIsRefused(t *testing.T) {
+	f := changedOnlyRun(t, newFakeBaselineServer(t), "page.html", "new.html")
+	if code := f.publish(); code == 0 || !strings.Contains(f.stderr.String(), "names new.html, which has neither a file nor a reference") {
+		t.Fatalf("%d %s", code, f.stderr.String())
+	}
+	f = changedOnlyRun(t, newFakeBaselineServer(t))
+	f.write(f.wt, "src/testing/browser/freezes/manifest.json", "no json")
+	if code := f.publish(); code == 0 || !strings.Contains(f.stderr.String(), "is no freeze manifest") {
+		t.Fatalf("%d %s", code, f.stderr.String())
+	}
+}
+
+// What the store lacks cannot come from a run that left it out.
+func TestAStoreThatLacksWhatTheRunLeftOutFailsTheStep(t *testing.T) {
+	fb := newFakeBaselineServer(t)
+	f := changedOnlyRun(t, fb, "page.html", "gone.html")
+	fb.blobs = map[string][]byte{}
+	if code := f.publish(); code != 1 || !strings.Contains(f.stderr.String(), "regenerate --kind screenshot-baselines") || fb.uploads != 0 {
+		t.Fatalf("%d %s", code, f.stderr.String())
+	}
+}

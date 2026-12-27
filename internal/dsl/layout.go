@@ -16,7 +16,6 @@ import (
 //
 //	/workspace/git              the one object store, a bare repository
 //	/workspace/fold             the fold's worktree; the build runs here, then the release (qits-4251)
-//	/workspace/src/<branch>     one worktree per source branch
 //	/workspace/auto/<kind>      one worktree per automation
 //	/workspace/rel/<version>    the release's name for the fold's worktree lent to it, a link; a worktree of its own where the fold's could not be lent
 //	/workspace/cache/m2         Maven's local repository (m2/repository) and wrapper (m2/wrapper)
@@ -26,9 +25,11 @@ import (
 //	/workspace/cache/go/build   Go's build cache, likewise
 //	/workspace/state            kept for the steps (qits-release keeps the dependency keys in its database)
 const (
-	VolumeRoot     = "/workspace"
-	GitDir         = VolumeRoot + "/git"
-	FoldWorktree   = VolumeRoot + "/fold"
+	VolumeRoot   = "/workspace"
+	GitDir       = VolumeRoot + "/git"
+	FoldWorktree = VolumeRoot + "/fold"
+	// SourcesDir held one worktree per source branch before qits-5504; a
+	// request from then may still have them.
 	SourcesDir     = VolumeRoot + "/src"
 	AutomationsDir = VolumeRoot + "/auto"
 	// ReleasesDir holds one name per release (ReleaseWorktree), and the
@@ -59,13 +60,6 @@ func AtRoot(root, path string) string {
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
-// SourceWorktree is the worktree of a source branch. The branch name is
-// made safe for a path and a hash keeps two names apart that come out the
-// same (ticket/a-b and ticket-a/b).
-func SourceWorktree(branch string) string {
-	return SourcesDir + "/" + safeName(branch)
-}
-
 // ReleaseWorktree is the worktree of a release, named by its version
 // (digits and dots only: the stamp's rule), which the publish steps hold
 // to the version they are told. A release runs in its fold's worktree
@@ -80,7 +74,8 @@ func ReleaseCommitWorktree(version string) string {
 	return ReleasesDir + "/" + version + "-commit"
 }
 
-// AutomationWorktree is the worktree of an automation kind.
+// AutomationWorktree is the worktree of an automation kind. The name is made
+// safe for a path, and a hash keeps two names apart that come out the same.
 func AutomationWorktree(kind string) string {
 	return AutomationsDir + "/" + safeName(kind)
 }

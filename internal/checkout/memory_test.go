@@ -582,7 +582,7 @@ func TestConcurrentPendingStepsDoNotShrinkEachOthersResize(t *testing.T) {
 	lag := newLaggingResizeTarget(f.broken.Target)
 	f.broken.Target = lag
 
-	// Give the two source branches different dependency step sizes (320 MB vs
+	// Give two automations, each at a commit of its own, different dependency step sizes (320 MB vs
 	// 960 MB) so both become LEASED on the same request container at the same
 	// time, directly reproducing the 2026-12-18 resize livelock.
 	f.repo.Commit("ticket/qits-a", ".config/qits/release-steps.yml",
@@ -596,6 +596,8 @@ func TestConcurrentPendingStepsDoNotShrinkEachOthersResize(t *testing.T) {
 		".config/qits/release-steps.yml": "dependencies:\n  - name: deps\n    key: [deps.txt]\n    memory: 640\n    script: 'true'\n" +
 			"build:\n  - name: build\n    memory: 1536\n    script: 'true'\n",
 	})
+	f.automate(r.ID, "auto-a", f.repo.Head("ticket/qits-a"))
+	f.automate(r.ID, "auto-b", f.repo.Head("ticket/qits-b"))
 
 	// Drive passes; between passes, settle only containers whose generation
 	// stayed stable across a full pass (matching a real runner catching up
@@ -657,20 +659,19 @@ func TestCommandsWaitingInOneContainerDoNotResizeItInTurn(t *testing.T) {
 	tgt.Queue = true
 	r := f.open(requests.Pending, "ticket/qits-1")
 	f.fold(r, requests.Folded, nil)
+	f.automate(r.ID, "openapi", f.repo.Head("ticket/qits-1"))
 	waits := func(what string) func() bool {
 		return func() bool {
-			for _, w := range f.view(r.ID).Worktrees {
-				if w.Kind.String() == apigen.ReleaseWorktreeKindSource.String() {
-					for _, kind := range []string{apigen.ReleaseWorktreeKindFold.String(), apigen.ReleaseWorktreeKindSource.String()} {
-						s := f.step(r.ID, kind, "fetch")
-						if s.State.String() != apigen.ReleaseStepStateLeased.String() || !strings.Contains(detail(s.Detail), what) {
-							return false
-						}
-					}
-					return true
+			if len(f.view(r.ID).Worktrees) != 2 {
+				return false
+			}
+			for _, kind := range []string{apigen.ReleaseWorktreeKindFold.String(), apigen.ReleaseWorktreeKindAutomation.String()} {
+				s := f.step(r.ID, kind, "fetch")
+				if s.State.String() != apigen.ReleaseStepStateLeased.String() || !strings.Contains(detail(s.Detail), what) {
+					return false
 				}
 			}
-			return false
+			return true
 		}
 	}
 	f.until("both dependency steps wait for the container", waits("waits for a target"))

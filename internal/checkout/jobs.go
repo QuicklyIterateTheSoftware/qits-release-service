@@ -149,8 +149,7 @@ func (p places) of(run store.ReleaseStepRun) string {
 //   - a fold's or an automation's move: its commit, always the fold commit;
 //   - a release commit's or a release's move: the fold of the release the
 //     worktree names (its version), else of the release whose commit it
-//     runs at;
-//   - a source's move: the request's fold when the move is planned.
+//     runs at.
 //
 // What names no fold falls back to the request's fold, else the move's own
 // commit.
