@@ -458,13 +458,40 @@ func (s *Service) compose(ctx context.Context, r store.ReleaseRequest, sha strin
 		return dsl.Plan{}, "", err
 	}
 	plan = dsl.WithSubmodules(plan, subs)
+	provided, err := s.appImageProvided(ctx, r.RepoID, sha, release)
+	if err != nil {
+		return dsl.Plan{}, "", err
+	}
 	h := sha256.New()
+	if provided {
+		// A Dockerfile that comes or goes changes the plan as the release
+		// files do.
+		plan = dsl.WithAppImage(plan)
+		h.Write([]byte("the platform makes the image\x00"))
+	}
 	h.Write(release)
 	if overrides != nil {
 		h.Write([]byte{0})
 		h.Write(overrides)
 	}
 	return plan, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// appImageProvided says whether the platform makes the image of the app
+// whose release.yml at sha is release (qits-5522): it declares one, and the
+// repository has no Dockerfile. A release.yml it cannot read is no app's:
+// whoever reads it next says what is wrong.
+func (s *Service) appImageProvided(ctx context.Context, repoID, sha string, release []byte) (bool, error) {
+	if ok, err := dsl.AppImageProvided(release); err != nil || !ok {
+		return false, nil
+	}
+	for _, p := range dsl.AppDockerfiles {
+		content, err := s.file(ctx, repoID, sha, p)
+		if err != nil || content != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // file reads a file at a commit; nil when it is not there.
