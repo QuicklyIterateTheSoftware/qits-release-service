@@ -1045,7 +1045,9 @@ frames) and runs the steps it is offered. The container's first process runs `$Q
 which qits-release sets to `exec /usr/local/bin/qits-release-service step-daemon`: the container
 lives as long as the daemon does. The daemon ends, and the container with it, when it is stopped
 (SIGTERM, as at the container's end), or at once when its environment names no door or token
-(exit 2). It keeps dialling a door that refuses its token (401/403) rather than exiting.
+(exit 2). It keeps dialling a door that refuses its token (401/403) rather than
+exiting; its steps wait, and a request's container is made anew after ten minutes ("The wait for a
+step daemon").
 
 - **Environment.** `QITS_RELEASE_DAEMON_URL` (the door's wss URL) and `QITS_RELEASE_DAEMON_TOKEN`
   (the lease's bearer) are required: without either it exits 2. `QITS_RELEASE_DAEMON_STATE` is its
@@ -1066,7 +1068,12 @@ lives as long as the daemon does. The daemon ends, and the container with it, wh
   pool and the proxy of the environment. It reconnects for as long as it runs, also on 401/403,
   after 500 ms·2^min(n,6), at most 30 s, from 500 ms again after a connection that held. Every
   connection opens with Hello (every step it holds), then the sticky frames (Started, Exited,
-  Refused) not yet acked, then a heartbeat every 20 s.
+  Refused) not yet acked, then a heartbeat and a WebSocket ping every 20 s.
+- **A dead connection** (qits-5505). A connection can stop to carry data without being closed, and a
+  write into it still succeeds. One that brought neither a frame nor a pong for 60 s is given up
+  without a close handshake, and so is one that did not take a frame within 10 s. The daemon then
+  connects again, within 90 s in all. Frames wait in a queue that one goroutine writes, so a blocked
+  write holds up no step. The log says "the connection brought nothing" or "a write failed".
 - **Steps.** A key runs at most once for the life of the container: a held key, also a forgotten
   one, answers its state. Beyond 4 running steps a Run is refused Busy and not remembered. A step
   is `bash -c` (`sh -c` without bash) in a session of its own, stdin `/dev/null`, its output to
@@ -1099,7 +1106,10 @@ target `internal/checkout` drives: its containers are `systemtarget`'s (qits-sys
   naming another lease is closed, 1008); the preparers share one token (owner ref `preparer`, kept
   across restarts), and a preparer's daemon must name a live standing preparer in its Hello
   (`QITS_LEASE_ID`). A newer connection of a lease replaces the older; one silent for 60 s is
-  dropped. A Hello is acked, then reconciled with `release_daemon_step`: a step it lacks that ran
+  dropped. The connections of a lease are reconciled one after the other; one accepted before the
+  lease's present one is refused, since its Hello does not know what started since, and frames
+  that a replaced connection still brings are left: they come again on the newer one.
+  A Hello is acked, then reconciled with `release_daemon_step`: a step it lacks that ran
   is LOST, one offered and not taken is offered again (or, after a restart of this service and in a
   preparer always, its row is deleted and the checkout offers it again under the same key), a cancel
   asked meanwhile is sent. Started, Exited and Refused are stored idempotently and acked. Forget is
@@ -1167,6 +1177,30 @@ target `internal/checkout` drives: its containers are `systemtarget`'s (qits-sys
   - Each node waits for itself. A daemon that connects starts a pass at once. There is no
     time after which a command starts in the old container; after 5 minutes the log names the node
     once per put (`watchExchange`, `internal/checkout/preparerwait.go`).
+
+### The wait for a step daemon
+
+A step waits while the daemon of its container is away, and says so with the time
+(`internal/checkout/daemonwait.go`).
+
+- **A request's container** that ran for ten minutes with its daemon away, while a step waited for it, is
+  ended and made anew. After two new ones in a row whose daemon never connected, the steps that wait
+  fail (`LEASE_NOT_STARTED`), with the door's refusal when it knows of one. The count is read from
+  `release_container` (`daemon_connected_at`, `daemon_given_up_at`), so a restart does not forget it.
+- **What counts.** Only time in which the node was connected to qits-system and this process looked. The
+  ten minutes start anew when the service starts, when the node comes back, and after three minutes
+  without a look. A node that is switched off ends nothing.
+- **A container in which a step may run is left**: one with a `release_daemon_step` without an end
+  (`OFFERED` counts, as its daemon may have taken it). One warning in the log names the step, its kind,
+  since when and what ends it, and the step's detail says the same: its time limit, or `qits
+  release-request cancel-step`. A publish step takes no cancel. A step whose end was asked for a minute ago no longer keeps the container: only the end of
+  the container carries that out while the daemon is away.
+- **The decision and the offers exclude one another** in the database (`internal/daemonhost/offering.go`):
+  every offer holds the container's row while it is stored, and the decision locks that row, then looks
+  for offers. An offer that comes second finds the container ending and waits for the new one.
+- **A preparer is left**, and fails nothing: it is qits-system's, one for each node, and every request on
+  the node uses it. Its steps wait and say so, and one warning names them. A person can end its lease
+  (`qits targets leases end`), and qits-system makes a new one.
 
 ## Routes
 

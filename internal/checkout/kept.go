@@ -140,14 +140,26 @@ func notPrepared(run store.ReleaseStepRun) bool {
 // worktree depends on, and what it changes: only files its plan edits, none
 // of them a pin of a dependency.
 func (s *Service) onlyVersions(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (what string, ok bool) {
-	sha := text(rel.ReleaseSha)
-	if sha == rel.FoldSha {
+	if text(rel.ReleaseSha) == rel.FoldSha {
 		return "the release is tagged on the fold itself", true
 	}
-	no := func(why string) (string, bool) {
+	paths, why := s.releaseChanges(ctx, r, rel)
+	if why != "" {
 		s.log().Info("a release prepares its worktree again", "request", r.QualifiedID, "version", rel.Version, "why", why)
 		return "", false
 	}
+	return "the release commit changes only the version in " + strings.Join(paths, ", "), true
+}
+
+// releaseChanges are the files rel's commit changes since its fold, none when
+// it is the fold. why is not "" when one is not a version its plan stamps, or
+// when that is not known.
+func (s *Service) releaseChanges(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (paths []string, why string) {
+	sha := text(rel.ReleaseSha)
+	if sha == rel.FoldSha {
+		return nil, ""
+	}
+	no := func(why string) ([]string, string) { return nil, why }
 	changes, err := s.Githost.Changes(ctx, r.RepoID, sha, rel.FoldSha)
 	if err != nil {
 		return no("the release commit's changes could not be read: " + err.Error())
@@ -156,7 +168,6 @@ func (s *Service) onlyVersions(ctx context.Context, r store.ReleaseRequest, rel 
 	if err := json.Unmarshal(rel.Plan, &p); err != nil || changes.Truncated {
 		return no("the release commit's changes are not all known")
 	}
-	var paths []string
 	for _, f := range changes.Files {
 		planned := slices.ContainsFunc(p.Edits, func(e release.Edit) bool { return e.Path == f.Path })
 		switch {
@@ -171,7 +182,7 @@ func (s *Service) onlyVersions(ctx context.Context, r store.ReleaseRequest, rel 
 		}
 		paths = append(paths, f.Path)
 	}
-	return "the release commit changes only the version in " + strings.Join(paths, ", "), true
+	return paths, ""
 }
 
 // pinFiles name what a repository depends on, by exact version.

@@ -885,3 +885,20 @@ func TestTheSharedBuilderIsAskedFor(t *testing.T) {
 		}
 	}
 }
+
+// The nodes that are online are those whose runner is connected (qits-5338).
+func TestWhoIsOnline(t *testing.T) {
+	ctx := t.Context()
+	f := newFake()
+	tg := New(f, leases.LeaseSpec{Image: "tools"})
+	at := time.Now()
+	f.targets = []leases.Target{{ID: "t-1", Connected: true, ConnectedSince: &at}, {ID: "t-2"}, {ID: "t-3", Connected: true}}
+	up, err := tg.Online(ctx)
+	if err != nil || len(up) != 2 || !up["t-1"].Equal(at) || !up["t-3"].IsZero() {
+		t.Fatal(up, err)
+	}
+	f.err["ListTargets"] = errors.New("down")
+	if _, err := tg.Online(ctx); err == nil {
+		t.Fatal("no error")
+	}
+}

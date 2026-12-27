@@ -648,6 +648,25 @@ func appliedMB(l leases.Lease) int {
 	return int(*l.MemoryLimitBytes / (1 << 20))
 }
 
+// Online answers the targets whose runner is connected, and since when; zero
+// when qits-system does not say.
+func (t *Target) Online(ctx context.Context) (map[string]time.Time, error) {
+	list, err := t.L.ListTargets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	up := map[string]time.Time{}
+	for _, on := range list {
+		if on.Connected {
+			up[on.ID] = time.Time{}
+			if on.ConnectedSince != nil {
+				up[on.ID] = *on.ConnectedSince
+			}
+		}
+	}
+	return up, nil
+}
+
 // BeginImageBuild asks for the shared builder of the node containerID is on.
 func (t *Target) BeginImageBuild(ctx context.Context, containerID, buildID, image string) (address, why string, err error) {
 	b, err := t.L.BeginImageBuild(ctx, containerID, buildID, image)

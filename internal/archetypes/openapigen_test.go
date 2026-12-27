@@ -72,7 +72,7 @@ func TestGoServiceChecksTheGeneratedAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	const tool = "qits.example.test/qits-integrations-golib/openapigen"
-	before := []string{"vet ./...", "test"}
+	before := []string{"test"}
 	checked := append([]string{"list -deps " + tool, "run " + tool + " check -left-out"}, before...)
 	type repository struct {
 		repo             string

@@ -92,10 +92,21 @@ type Hub struct {
 	waiters map[string][]chan Outcome
 	pages   map[string]chan daemonproto.LogPage
 	seq     atomic.Int64
+	// seen is when each lease's last connection ended, refusals why the door
+	// refused each owner's daemon last (offering.go).
+	seen     map[string]time.Time
+	refusals map[string]string
+	// binding is held by the connection that binds a lease: one at a time.
+	binding map[string]chan struct{}
+	// newest is the order of the newest connection bound per lease.
+	newest map[string]int64
+	order  atomic.Int64
 }
 
 type conn struct {
-	ws    *websocket.Conn
+	ws *websocket.Conn
+	// order is the connection's place among those accepted.
+	order int64
 	lease string
 	peer  Peer
 	wmu   sync.Mutex
@@ -293,6 +304,8 @@ func (h *Hub) Drop(lease string) {
 	h.mu.Lock()
 	c := h.conns[lease]
 	delete(h.conns, lease)
+	delete(h.newest, lease)
+	delete(h.binding, lease)
 	for k := range h.offered {
 		if len(k) > len(lease) && k[:len(lease)+1] == lease+"/" {
 			delete(h.offered, k)
@@ -303,6 +316,37 @@ func (h *Hub) Drop(lease string) {
 		go c.ws.Close(websocket.StatusNormalClosure, "the container ended")
 	}
 }
+
+// bindLease waits until no other connection binds lease, and says whether one
+// accepted after order was bound already. A daemon dials again only once it
+// gave the connection before up, so an older Hello is out of date: what the
+// daemon started since is not in it, and would be taken for lost (qits-5505).
+func (h *Hub) bindLease(ctx context.Context, lease string, order int64) (release func(), stale bool, err error) {
+	h.mu.Lock()
+	if h.binding == nil {
+		h.binding, h.newest = map[string]chan struct{}{}, map[string]int64{}
+	}
+	turn := h.binding[lease]
+	if turn == nil {
+		turn = make(chan struct{}, 1)
+		h.binding[lease] = turn
+	}
+	h.mu.Unlock()
+	select {
+	case turn <- struct{}{}:
+	case <-ctx.Done():
+		return nil, false, ctx.Err()
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if stale = h.newest[lease] > order; !stale {
+		h.newest[lease] = order
+	}
+	return func() { <-turn }, stale, nil
+}
+
+// current says whether c is its lease's connection.
+func (h *Hub) current(c *conn) bool { return h.conn(c.lease) == c }
 
 // ServeHTTP is the door: the guard in front of it has checked the bearer.
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -326,6 +370,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the door cannot check the token now", http.StatusServiceUnavailable)
 		return
 	}
+	order := h.order.Add(1)
 	ws, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
@@ -337,7 +382,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		stop := context.AfterFunc(h.Lifetime, cancel)
 		defer stop()
 	}
-	h.serve(ctx, ws, row)
+	h.serve(ctx, ws, row, order)
 }
 
 // refuse closes a connection with a reason the daemon logs.
@@ -358,7 +403,7 @@ func (h *Hub) read(ctx context.Context, ws *websocket.Conn) (any, error) {
 	return daemonproto.Decode(b)
 }
 
-func (h *Hub) serve(ctx context.Context, ws *websocket.Conn, row store.ReleaseDaemonToken) {
+func (h *Hub) serve(ctx context.Context, ws *websocket.Conn, row store.ReleaseDaemonToken, order int64) {
 	at := h.now()
 	first, err := h.read(ctx, ws)
 	if err != nil {
@@ -371,12 +416,13 @@ func (h *Hub) serve(ctx context.Context, ws *websocket.Conn, row store.ReleaseDa
 		return
 	}
 	lease, code, why := h.bind(ctx, row, hello)
+	h.admitted(row.OwnerRef, why)
 	if why != "" {
 		h.log().Info("a step daemon was refused", "owner_ref", row.OwnerRef, "hello_lease", hello.LeaseID, "reason", why)
 		refuse(ws, code, why)
 		return
 	}
-	c := &conn{ws: ws, lease: lease, peer: Peer{Spec: hello.Spec, At: at}}
+	c := &conn{ws: ws, order: order, lease: lease, peer: Peer{Spec: hello.Spec, At: at}}
 	preparer := row.OwnerRef == PreparerOwnerRef
 	defer func() {
 		h.mu.Lock()
@@ -389,27 +435,14 @@ func (h *Hub) serve(ctx context.Context, ws *websocket.Conn, row store.ReleaseDa
 	if err := c.send(ctx, daemonproto.Ack{Type: daemonproto.TypeAck, Hello: true}); err != nil {
 		return
 	}
-	// Reconciled first, registered after: an offer made meanwhile waits for
-	// the connection rather than being sent twice by the reconciliation.
-	if err := h.reconcile(ctx, c, hello, preparer); err != nil {
-		h.log().Warn("a step daemon's hello could not be reconciled; it reconnects", "lease", lease, "error", err)
-		refuse(ws, websocket.StatusTryAgainLater, "the hello could not be stored")
+	if !h.register(ctx, c, hello, preparer) {
 		return
-	}
-	h.mu.Lock()
-	if h.conns == nil {
-		h.conns = map[string]*conn{}
-	}
-	older := h.conns[lease]
-	h.conns[lease] = c
-	h.mu.Unlock()
-	if older != nil {
-		go older.ws.Close(websocket.StatusPolicyViolation, "a newer connection of this lease")
 	}
 	h.log().Info("a step daemon connected", "lease", lease, "version", hello.Version, "steps", len(hello.Steps))
 	if h.OnConnected != nil {
 		h.OnConnected()
 	}
+	defer h.left(lease)
 	for {
 		f, err := h.read(ctx, ws)
 		if errors.Is(err, daemonproto.ErrUnknown) {
@@ -422,10 +455,62 @@ func (h *Hub) serve(ctx context.Context, ws *websocket.Conn, row store.ReleaseDa
 			}
 			return
 		}
+		if !h.current(c) {
+			// A newer connection took over. What this one still brings was
+			// not acknowledged, so it comes again there.
+			return
+		}
 		if err := h.handle(ctx, c, f); err != nil {
 			h.log().Warn("a step daemon's frame could not be stored; it is sent again on the next connection", "lease", lease, "error", err)
 		}
 	}
+}
+
+// register reconciles the lease with c's Hello and makes c its connection;
+// false when it refused c.
+func (h *Hub) register(ctx context.Context, c *conn, hello *daemonproto.Hello, preparer bool) bool {
+	stale, err := h.takeOver(ctx, c, hello, preparer)
+	switch {
+	case err != nil:
+		h.log().Warn("a step daemon's hello could not be reconciled; it reconnects", "lease", c.lease, "error", err)
+		refuse(c.ws, websocket.StatusTryAgainLater, "the hello could not be stored")
+	case stale:
+		h.log().Info("a step daemon's connection came late: it has a newer one", "lease", c.lease)
+		refuse(c.ws, websocket.StatusPolicyViolation, newerConnection)
+	}
+	return err == nil && !stale
+}
+
+// newerConnection is why a connection is closed that another one replaced.
+const newerConnection = "a newer connection of this lease"
+
+func (h *Hub) takeOver(ctx context.Context, c *conn, hello *daemonproto.Hello, preparer bool) (stale bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, h.readTimeout())
+	defer cancel()
+	release, stale, err := h.bindLease(ctx, c.lease, c.order)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	if stale {
+		return true, nil
+	}
+	// Reconciled first, registered after: an offer made meanwhile waits for
+	// the connection rather than being sent twice by the reconciliation.
+	if err := h.reconcile(ctx, c, hello, preparer); err != nil {
+		return false, err
+	}
+	h.mu.Lock()
+	if h.conns == nil {
+		h.conns = map[string]*conn{}
+	}
+	older := h.conns[c.lease]
+	h.conns[c.lease] = c
+	h.mu.Unlock()
+	if older != nil {
+		go older.ws.Close(websocket.StatusPolicyViolation, newerConnection)
+	}
+	return false, nil
 }
 
 // bind is the lease the connection speaks for, or why it is refused.
@@ -506,6 +591,12 @@ func (h *Hub) reconcile(ctx context.Context, c *conn, hello *daemonproto.Hello, 
 					return err
 				}
 			case kept && !preparer:
+				if ok, err := h.offerable(ctx, c.lease, r.Key); err != nil {
+					return err
+				} else if !ok {
+					h.ForgetOffer(c.lease, r.Key)
+					continue
+				}
 				if err := c.send(ctx, run); err != nil {
 					return err
 				}
