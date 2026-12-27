@@ -109,7 +109,7 @@ jobs and steps"); in a RELEASE lease it is `/workspace`. The layout, under that 
 | `/workspace/auto/<kind>-<hash>` | one worktree per automation |
 | `/workspace/rel/<version>` | the release's name for the fold's worktree lent to it, a link; a worktree of its own where the fold's could not be lent |
 | `/workspace/cache/m2` | Maven: `repository/` and the wrapper's distributions |
-| `/workspace/cache/pnpm`, `/workspace/cache/npm` | the pnpm store and the npm cache |
+| `/workspace/cache/pnpm`, `/workspace/cache/npm` | the pnpm store and the npm cache. pnpm hard-links the store's files into each worktree of the request, so only the first install writes them (qits-5494); `npm ci` writes them all each time |
 | `/workspace/cache/go/mod`, `/workspace/cache/go/build` | Go's module and build caches, where the node has no shared one: with `QITS_NODE_GO_CACHE` set by the runner, both are in its directory of the day, shared by all requests on the node (qits-5474) |
 | `/workspace/cache/gradle` | Gradle's user home (`GRADLE_USER_HOME`): its dependency cache (qits-4186) |
 | `/workspace/state` | kept for the steps; qits-release keeps the dependency keys in its database, the steps their marks (`deps/`) |
