@@ -25,7 +25,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
 )
 
 // Path is the daemon's door on qits-release (wss://release.qits.<domain>/release/daemon).
@@ -84,6 +86,49 @@ const HeartbeatEvery = 20 * time.Second
 // key. internal/checkout reads the words (volumeRefused).
 const VolumeNotHeld = "the work volume of %s is not held on this target"
 
+// What the node's runner says of the node mirror (qits-5518): two files in
+// MirrorDir, which it mounts read-only into a release container and replaces
+// whole. An older runner mounts none.
+const (
+	MirrorDir = "/run/qits-node-mirror"
+	// FileReleaseWaits is a ReleaseWaits; missing or empty when nothing waits.
+	FileReleaseWaits = "release-waits"
+	// FileMirrorStopped is the time (RFC 3339 with nanoseconds, UTC) right
+	// before the mirror was last stopped; missing when it never was.
+	FileMirrorStopped = "mirror-stopped"
+)
+
+// ReleaseWaits is why no step may start on the node, and until when at most:
+// a runner that dies holds up no step for good.
+type ReleaseWaits struct {
+	Reason string    `json:"reason"`
+	Until  time.Time `json:"until"`
+}
+
+// EnvSharedBuildHost is target.EnvSharedBuildHost: a Run with it is an image
+// build the runner let in on the node's shared builder.
+const EnvSharedBuildHost = "QITS_IMAGE_BUILD_BUILDKIT_HOST"
+
+// maxReason is the most characters of the runner's reason in a refusal.
+const maxReason = 300
+
+// MirrorWaits is why a Run is refused while the runner waits to replace the
+// node mirror: the runner's reason, short and on one line. It never reads as
+// VolumeNotHeld, for which internal/checkout would hold the volume anew.
+func MirrorWaits(reason string) string {
+	reason = strings.Join(strings.FieldsFunc(reason, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
+	_, volume, _ := strings.Cut(VolumeNotHeld, "%s")
+	if reason == "" || strings.Contains(reason, volume) {
+		return "the node mirror is about to be replaced; a release step waits for that"
+	}
+	if r := []rune(reason); len(r) > maxReason {
+		return string(r[:maxReason-1]) + "…"
+	}
+	return reason
+}
+
 // Frame types.
 const (
 	// daemon → qits-release
@@ -108,7 +153,8 @@ const (
 	StateExited    = "EXITED"
 	StateCancelled = "CANCELLED"
 	// StateLost: the step's process is gone with no exit code (the
-	// container restarted under it).
+	// container restarted under it), or it failed after the node mirror was
+	// stopped under it (qits-5518).
 	StateLost = "LOST"
 )
 
@@ -209,7 +255,8 @@ type Exited struct {
 
 // Refused: the daemon did not start Key under this Run; Busy says it runs
 // MaxRunning steps now and takes Key when offered again. A refusal that is not
-// Busy may be offered again under the same key too. Sticky.
+// Busy may be offered again under the same key too: the step waits, for its
+// work folder (VolumeNotHeld) or for the node mirror (MirrorWaits). Sticky.
 type Refused struct {
 	Type   string `json:"type"`
 	Key    string `json:"key"`
@@ -252,7 +299,8 @@ type Ack struct {
 // variables taken out) and wins. Workdir is its working directory; "" is
 // WorkKey's directory under the container's root (/work/<key>) when WorkKey
 // is set, else /tmp. A Run whose WorkKey folder is missing is refused
-// (VolumeNotHeld). SecretFiles: each secret variable of Env (by
+// (VolumeNotHeld), and so is one that arrives while the node mirror is to be
+// replaced (MirrorWaits), but for a build with EnvSharedBuildHost. SecretFiles: each secret variable of Env (by
 // IsSecret) is written to a tmpfs file and named by <KEY>_FILE instead.
 type Run struct {
 	Type        string            `json:"type"`

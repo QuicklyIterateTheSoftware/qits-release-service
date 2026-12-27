@@ -1,7 +1,8 @@
 // Package stepdaemon is the step daemon of a release container (qits-5338):
 // the client side of daemonproto's wire. It dials qits-release, says which
 // steps it holds, runs the steps it is offered, each at most once for the
-// life of its container, and reports what they do.
+// life of its container, and reports what they do. It starts none while the
+// node's runner waits to replace the node mirror (mirror.go).
 //
 // The container's first process (`sh -c "$QITS_RELEASE_STEP"`) execs it as
 // `exec qits-release-service step-daemon`, so the container lives as long as
@@ -56,6 +57,9 @@ type Daemon struct {
 	IsTmpfs func(path string) (ok bool, fs string)
 	// WorkRoot is the root of WorkKey directories (/work).
 	WorkRoot string
+	// MirrorDir is where the node's runner says what the node mirror does
+	// (daemonproto.MirrorDir).
+	MirrorDir string
 	// MemoryEvents is the cgroup's memory.events.
 	MemoryEvents string
 	// Meter reads the usage counters each SampleEvery; nil measures nothing.
@@ -79,6 +83,9 @@ type Daemon struct {
 	link   *link
 	unsent []daemonproto.UsageSample // the samples taken with no connection
 	wg     sync.WaitGroup            // the waiters of steps
+	// mirrorSaid and mirrorless: what was logged of MirrorDir already.
+	mirrorSaid map[string]bool
+	mirrorless bool
 }
 
 // sticky is a frame re-sent after every reconnect until acknowledged.
@@ -96,6 +103,7 @@ func New(url, token string) *Daemon {
 		ShmRoot:      "/dev/shm",
 		IsTmpfs:      IsTmpfs,
 		WorkRoot:     "/work",
+		MirrorDir:    daemonproto.MirrorDir,
 		MemoryEvents: "/sys/fs/cgroup/memory.events",
 		Meter:        NewMeter(),
 		SampleEvery:  daemonproto.SampleEvery,

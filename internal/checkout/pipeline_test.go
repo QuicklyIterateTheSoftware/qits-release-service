@@ -638,6 +638,35 @@ func TestALostContainerRunsItsStepAgain(t *testing.T) {
 	}
 }
 
+// A command that is lost while its container runs on, as the step daemon says
+// of one the node mirror was stopped under (qits-5518), runs again there and
+// rejects nothing.
+func TestACommandLostInALiveContainerRunsAgain(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	f.broken.mu.Lock()
+	f.broken.lost = map[int]string{77: "the node mirror was replaced while it ran"}
+	f.broken.mu.Unlock()
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("if [ ! -f /workspace/lost-once ]; then touch /workspace/lost-once; exit 77; fi"))
+	r, _ := f.folded()
+	saw := false
+	f.until("the request is ready", func() bool {
+		if !f.all(r.ID, checkout.Ready)() {
+			for _, s := range f.steps(r.ID) {
+				if s.State.String() == apigen.ReleaseStepStateFailed.String() {
+					t.Fatalf("a step failed: %+v: %s", s, detail(s.Detail))
+				}
+				saw = saw || strings.Contains(detail(s.Detail), "the node mirror was replaced while it ran); it runs again")
+			}
+			return false
+		}
+		return true
+	})
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "fetch"); s.Attempt != 2 || tgt.Starts() != 1 || !saw {
+		t.Fatalf("%+v, %d containers, said why: %v", s, tgt.Starts(), saw)
+	}
+}
+
 // The preparer runs at most its bound of commands at once, for every
 // request on the target.
 func TestThePreparerRunsABoundedNumberOfCommands(t *testing.T) {

@@ -207,6 +207,7 @@ func testDaemon(t *testing.T, url string) *Daemon {
 	d.Meter = nil // the tests read every frame that comes
 	d.State = filepath.Join(t.TempDir(), "state")
 	d.WorkRoot = t.TempDir()
+	d.MirrorDir = t.TempDir()
 	shm, err := os.MkdirTemp("/dev/shm", "stepdaemon-test-")
 	if err != nil {
 		t.Fatal(err)

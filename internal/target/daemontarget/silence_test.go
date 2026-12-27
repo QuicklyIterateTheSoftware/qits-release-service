@@ -160,6 +160,7 @@ func (e *env) serveDaemon(c target.Container, p *proxy, set ...func(*stepdaemon.
 	d.LeaseID = c.ID
 	d.State = filepath.Join(t.TempDir(), "state")
 	d.WorkRoot = t.TempDir()
+	d.MirrorDir = e.mirror
 	d.Environ = stepdaemon.Scrub(os.Environ())
 	d.MemoryEvents = filepath.Join(t.TempDir(), "memory.events")
 	d.Grace = time.Second

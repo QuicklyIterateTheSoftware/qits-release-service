@@ -22,6 +22,7 @@ func TestTheStepDaemonRunsAStep(t *testing.T) {
 	d.LeaseID = c.ID
 	d.State = filepath.Join(t.TempDir(), "state")
 	d.WorkRoot = t.TempDir()
+	d.MirrorDir = e.mirror
 	shm, err := os.MkdirTemp("/dev/shm", "daemontarget-test-")
 	if err != nil {
 		t.Fatal(err)

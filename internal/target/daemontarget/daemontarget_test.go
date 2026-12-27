@@ -113,6 +113,8 @@ type env struct {
 	hub    *daemonhost.Hub
 	dt     *daemontarget.Target
 	url    string
+	// mirror is where a real step daemon reads what the node mirror does.
+	mirror string
 	// asked says whether the daemon holds a step of which it is asked for one
 	// byte of the log (daemonhost settleRefused), and whether it answers; nil:
 	// it holds none. Set before the daemon dials.
@@ -135,7 +137,7 @@ func setup(t *testing.T) *env {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	tk := &tokens{t: t, idp: idp, live: map[string]idptokens.Live{}, minted: map[string]string{}}
-	e := &env{t: t, pool: pool, idp: idp, tokens: tk, fake: f, inner: in, hub: hub,
+	e := &env{t: t, pool: pool, idp: idp, tokens: tk, fake: f, inner: in, hub: hub, mirror: t.TempDir(),
 		url: "ws" + strings.TrimPrefix(srv.URL, "http") + daemonproto.Path}
 	e.dt = &daemontarget.Target{Inner: in, Hub: hub, DB: pool, Tokens: tk, Logger: log,
 		ToolsImage: "qits/build-images/release-tools:latest", URL: e.url, OfferWait: 2 * time.Second}
