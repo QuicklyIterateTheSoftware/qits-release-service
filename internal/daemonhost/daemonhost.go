@@ -34,6 +34,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/target"
+	"qits.wohlben.eu/qits-release-service/internal/usage"
 )
 
 // PreparerOwnerRef is the owner ref of the one token every standing
@@ -100,6 +101,8 @@ type conn struct {
 	lease string
 	peer  Peer
 	wmu   sync.Mutex
+	// samples wait to be stored; only the goroutine that reads ws has them.
+	samples []daemonproto.UsageSample
 }
 
 // Peer is what a connected daemon said of its container.
@@ -420,6 +423,10 @@ func (h *Hub) serve(ctx context.Context, ws *websocket.Conn, row store.ReleaseDa
 		}
 		h.mu.Unlock()
 		_ = ws.CloseNow()
+		// The request's context has ended with the connection.
+		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		h.storeUsage(uctx, c)
 	}()
 	if err := c.send(ctx, daemonproto.Ack{Type: daemonproto.TypeAck, Hello: true}); err != nil {
 		return
@@ -631,6 +638,9 @@ func (h *Hub) end(ctx context.Context, lease string, s daemonproto.Step) error {
 		now := h.now()
 		p.EndedAt = &now
 	}
+	if err := usage.StoreStep(ctx, h.q(), s); err != nil {
+		h.log().Warn("the usage of a step was not stored", "lease", lease, "key", s.Key, "error", err)
+	}
 	_, err := h.q().EndDaemonStep(ctx, p)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// It ended already: the frame came again.
@@ -640,6 +650,16 @@ func (h *Hub) end(ctx context.Context, lease string, s daemonproto.Step) error {
 		h.ForgetOffer(lease, s.Key)
 	}
 	return err
+}
+
+// storeUsage writes the samples c holds. Lost ones cost detail only, as the
+// counters in them are totals.
+func (h *Hub) storeUsage(ctx context.Context, c *conn) {
+	samples := c.samples
+	c.samples = nil
+	if err := usage.Store(ctx, h.q(), c.lease, samples); err != nil {
+		h.log().Warn("the usage of a container was not stored", "lease", c.lease, "error", err)
+	}
 }
 
 func (h *Hub) handle(ctx context.Context, c *conn, f any) error {
@@ -675,6 +695,11 @@ func (h *Hub) handle(ctx context.Context, c *conn, f any) error {
 		h.ForgetOffer(c.lease, f.Key)
 		h.notify(c.lease, f.Key, Outcome{Refused: f})
 		return c.send(ctx, daemonproto.Ack{Type: daemonproto.TypeAck, Of: daemonproto.TypeRefused, Keys: []string{f.Key}})
+	case *daemonproto.Usage:
+		c.samples = append(c.samples, f.Samples...)
+		if len(c.samples) >= usage.Batch {
+			h.storeUsage(ctx, c)
+		}
 	case *daemonproto.LogPage:
 		h.mu.Lock()
 		ch := h.pages[f.RequestID]

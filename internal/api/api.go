@@ -90,6 +90,7 @@ var Routes = []Route{
 	// The standing checkout is new: the Java flow has no such reads.
 	op(apigen.OpGetReleaseRequestCheckout, callers...),
 	op(apigen.OpGetReleaseRequestSteps, callers...),
+	op(apigen.OpGetReleaseRequestUsage, callers...),
 	op(apigen.OpGetReleaseRequestPipelines, callers...),
 	// Every fold of the request with its release and build attempts (new
 	// with qits-3929): the request's own read shows the current fold only.

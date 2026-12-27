@@ -235,6 +235,19 @@ func (a API) getReleaseRequestSteps(ctx context.Context, call apigen.GetReleaseR
 	return apigen.GetReleaseRequestSteps200(apigen.ReleaseStepRunsDto{Steps: v}), nil
 }
 
+// getReleaseRequestUsage answers what the request used over time.
+func (a API) getReleaseRequestUsage(ctx context.Context, call apigen.GetReleaseRequestUsageCall) (none apigen.GetReleaseRequestUsageAnswer, _ error) {
+	r, err := a.Requests.Get(ctx, call.RepoID(), call.RequestID())
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Checkout.Usage(ctx, r.ID)
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetReleaseRequestUsage200(v), nil
+}
+
 // getReleaseRequestPipelines answers the request's pipelines, newest first, each
 // with its jobs and their steps.
 func (a API) getReleaseRequestPipelines(ctx context.Context, call apigen.GetReleaseRequestPipelinesCall) (none apigen.GetReleaseRequestPipelinesAnswer, _ error) {

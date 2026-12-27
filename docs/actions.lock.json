@@ -984,6 +984,30 @@
         }
       ]
     },
+    "release-request usage": {
+      "args": [
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "release-request waive-automations": {
       "args": [
         {
