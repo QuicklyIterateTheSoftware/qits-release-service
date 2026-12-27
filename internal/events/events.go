@@ -323,13 +323,13 @@ type SourceMoved struct {
 }
 
 // StepChanged is ReleaseRequestStepChanged: a step run of the request's
-// standing checkout changed state. LEASED, STARTING and ENDING are not told
-// (qits-5566), but for a step that ran and waits for its lease again.
+// standing checkout FAILED, or its `build and test` SUCCEEDED. No other state
+// and no other step's success is told (qits-5566): PhaseEnded tells the end of
+// a build or a publish, and GET /release/api/live every change.
 type StepChanged struct {
 	ReleaseRequestID string `json:"releaseRequestId"`
 	// The request's project, repository and qualified id, and the step's
-	// target and memory, so a project's views follow its steps live
-	// (qits-3953). TargetName is absent while the target's name is unknown.
+	// target and memory (qits-3953). TargetName is absent while the target's name is unknown.
 	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId,omitempty"`
 	ProjectID                 string  `json:"projectId,omitempty"`
 	ProjectSlug               string  `json:"projectSlug,omitempty"`
@@ -377,9 +377,8 @@ type PhaseEnded struct {
 }
 
 // AutomationChanged is ReleaseRequestAutomationChanged: an automation kind
-// of a request's fold ended (FRESH, COMMITTED, FAILED), or is owed a run
-// after it waited or was superseded (REQUESTED); no other state is told
-// (qits-5566). Thin: ids, the kind, the fold and the state; the rows are read
+// of a request's fold ended: FRESH, COMMITTED or FAILED. No other state is
+// told (qits-5566). Thin: ids, the kind, the fold and the state; the rows are read
 // through the APIs.
 type AutomationChanged struct {
 	ReleaseRequestID          string  `json:"releaseRequestId"`

@@ -167,8 +167,8 @@ func (s *Service) settled() {
 
 // Ended says whether an automation in state ended its run: with nothing to
 // change, with a commit the next fold takes in, or with a failure. Only an
-// end is an event (qits-5566); what a kind does before it is read from the
-// request's automations.
+// end is an event (qits-5566); what a kind does before it is on the
+// live API (internal/feed) and in the request's automations.
 func Ended(state string) bool { return state == Fresh || state == Committed || state == Failed }
 
 // changed publishes a's row as it now stands, its detail redacted.
@@ -297,13 +297,6 @@ func (s *Service) resume(ctx context.Context) error {
 	}
 	if len(rows) > 0 {
 		s.written()
-	}
-	for _, a := range rows {
-		// An open page read the row as superseded, and nothing else tells
-		// that it runs after all.
-		if a.State == Requested {
-			s.changed(ctx, a)
-		}
 	}
 	return nil
 }

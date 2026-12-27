@@ -1504,8 +1504,8 @@ func (s *Service) finish(ctx context.Context, run store.ReleaseStepRun, state, d
 	return nil
 }
 
-// saveStep stores a step run and announces it, if its state is an event
-// (stepIsTold).
+// saveStep stores a step run and tells it: the live API always, qits-events if
+// it is an event (stepIsTold).
 func (s *Service) saveStep(ctx context.Context, run store.ReleaseStepRun) error {
 	run.UpdatedAt, run.Detail = s.now(), safe(run.Detail)
 	if !waitsForLease(run) {

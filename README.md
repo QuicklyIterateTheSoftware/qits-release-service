@@ -180,7 +180,8 @@ Each event declares how long qits-events keeps it (qits-5391, the table in `inte
 **What is an event (qits-5566):** something happened that another part or a person acts on. Progress,
 measurements and settings are none: they are read from the service that has them. So the request's
 volume and worktrees are not told (`ReleaseRequestCheckoutChanged` is gone; `GET …/checkout` reads
-them), and an automation is told when it ended, not while it waits or runs.
+them), an automation is told when it ended, not while it waits or runs, and a step when it failed, or as
+`build and test` when it succeeded. Everything between is on "The live API".
 
 `allowedEvents` in `internal/checkout` holds every name and state that may go out; a test fails on a
 new one.
@@ -438,16 +439,15 @@ failed so far, the first 20 failed names, and how many are expected. Null while 
   does not.
 - It is information only: no verdict, gate or wait reads it.
 
-A step's changes go out as `ReleaseRequestStepChanged`, under the same prefix: `QUEUED`, `RUNNING` and
-every end (`SUCCEEDED`, `FAILED`, `SKIPPED`, `SUPERSEDED`, `OWED`). `LEASED`, `STARTING` and `ENDING`
-are not told (qits-5566), nor what such a step waits for: `GET …/steps` reads them. One case is: a step
-that ran and waits for its lease again, or an open page would show it running all that time. An automation that
-ended (qits-3378, qits-5566: `FRESH`, `COMMITTED` or `FAILED`) goes out as
-`ReleaseRequestAutomationChanged`: the request, the automation's id, its kind, its fold, its state,
-its redacted detail and its commit. One state before the end is told, `REQUESTED` of a kind that
-waited or was superseded and is owed a run now: nothing else tells an open request page that it no
-longer waits. No event tells a kind that does not apply, is owed a run at once, runs, waits, is
-superseded, or carries over from the fold before; the request's automations are read for that. The events pact holds no name: qits-events' golden masters
+A step goes out as `ReleaseRequestStepChanged`, under the same prefix, in two cases (qits-5566): any step
+that `FAILED`, a cancelled one too, and `build and test` when it `SUCCEEDED`. The success of another step is
+told by the end of its phase (`ReleaseRequestPhaseEnded`, for `build` and `publish`). `QUEUED`, `LEASED`,
+`STARTING`, `RUNNING`, `ENDING`, `SKIPPED`, `SUPERSEDED` and `OWED` are no events: "The live API" tells
+every change, and `GET …/steps` reads them. An automation that ended (qits-3378: `FRESH`, `COMMITTED` or
+`FAILED`) goes out as `ReleaseRequestAutomationChanged`: the request, the automation's id, its kind, its
+fold, its state, its redacted detail and its commit. No event tells a kind that does not apply, is owed a
+run, runs, waits, is superseded, or carries over from the fold before; the live API and the request's
+automations do. The events pact holds no name: qits-events' golden masters
 replay the library's own pact event, and a publish is the same call for every name. `GET …/{requestId}/checkout` and `GET …/{requestId}/steps` read them, with the request reads'
 roles.
 
@@ -916,9 +916,9 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   start, memory growth, image builds, gates). Two waits are left out: the approval wait, and the
   time a step's lease waits in the queue for its turn, a target or room (a growth behind earlier
   asks too) while no other step of the request holds a lease. The step pass stores each such wait (`release_queue_wait`).
-- **Live views.** `ReleaseRequestStepChanged` names the request's project, repository and qualified
-  id, the step's target (by id and name) and memory, so a project's views read again on it (qits-events, no polling),
-  and the pipeline of its fold and the job it runs in (`pipelineId`, `jobId`, qits-4251).
+- **Live views** follow "The live API" (qits-5566). `ReleaseRequestStepChanged` tells ends alone; it
+  names the request's project, repository and qualified id, the step's target (by id and name) and
+  memory, and the pipeline of its fold and the job it runs in (`pipelineId`, `jobId`, qits-4251).
 
 ## The release DSL
 

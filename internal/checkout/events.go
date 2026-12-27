@@ -8,6 +8,7 @@ import (
 
 	eventstream "qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -23,31 +24,36 @@ func (s *Service) stepChanged(ctx context.Context, run store.ReleaseStepRun) {
 	if !stepIsTold(run) {
 		return
 	}
+	_ = s.Events.Publish(ctx, events.NameStepChanged, run.UpdatedAt, s.stepEvent(ctx, run))
+}
+
+// stepEvent is the event of run as it stands.
+func (s *Service) stepEvent(ctx context.Context, run store.ReleaseStepRun) events.StepChanged {
 	k := s.requestKeys(ctx, run.RequestID)
-	_ = s.Events.Publish(ctx, events.NameStepChanged, run.UpdatedAt, events.StepChanged{
+	return events.StepChanged{
 		ReleaseRequestID: run.RequestID, ReleaseRequestQualifiedID: k.QualifiedID, ProjectID: k.ProjectID,
 		ProjectSlug: k.ProjectSlug, RepoID: k.RepoID, RepoName: k.RepoName,
 		TargetID: run.TargetID, TargetName: s.knownTarget(run.TargetID), MemoryMB: run.MemoryMb, StepRunID: run.ID, PipelineID: s.pipelineOfJob(ctx, run.JobID), JobID: run.JobID,
 		WorktreeID: run.WorktreeID, Generation: run.Generation,
 		Phase: run.Phase, Step: run.Step, Sha: run.Sha, State: run.State, Attempt: run.Attempt, LeaseID: run.LeaseID,
 		ExitCode: run.ExitCode, OOMKilled: run.OomKilled, Detail: run.Detail, ChangedAt: events.Instant(run.UpdatedAt),
-	})
+	}
 }
 
-// stepIsTold says whether run, as just stored, is an event. LEASED, STARTING
-// and ENDING are not (qits-5566): RUNNING or the end follows them, mostly
-// within a second, and until then the read APIs show them. A step that ran
-// and waits for its lease again is told: the last event said it runs, and
-// nothing else would take that back while it waits. again clears StartedAt,
-// so only such a step is LEASED or STARTING with one.
+// stepIsTold says whether run, as just stored, is an event (qits-5566): it
+// failed (a cancelled step did too), or `build and test` succeeded, which
+// people and agents wait for by its name. The success of any other step is in
+// its phase's end (ReleaseRequestPhaseEnded). What a step does or waits for
+// before its end, and that it was skipped, superseded or is owed, is on the
+// live API (internal/feed), which every change reaches.
 func stepIsTold(run store.ReleaseStepRun) bool {
 	switch run.State {
-	case apigen.ReleaseStepStateLeased.String(), apigen.ReleaseStepStateStarting.String():
-		return run.StartedAt != nil
-	case apigen.ReleaseStepStateEnding.String():
-		return false
+	case apigen.ReleaseStepStateFailed.String():
+		return true
+	case apigen.ReleaseStepStateSucceeded.String():
+		return run.Step == dsl.BuildAndTestStep
 	}
-	return true
+	return false
 }
 
 // KickingBus passes every event on to Bus and, after a request's state or

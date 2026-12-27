@@ -8,6 +8,7 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/queue"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -33,8 +34,9 @@ var allowedEvents = map[string][]string{
 	events.NameSigningKeyExported:         nil,
 	// Each state of a request is one: its release waits on them.
 	events.NameStateChanged: nil,
-	// LEASED and STARTING only of a step that ran and waits again.
-	events.NameStepChanged:       {"QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "SKIPPED", "SUPERSEDED", "OWED"},
+	// SUCCEEDED of `build and test` alone, FAILED of every step. The end of any
+	// other step is told by its phase's.
+	events.NameStepChanged:       {dsl.BuildAndTestStep + " SUCCEEDED", "FAILED"},
 	events.NamePhaseEnded:        {"build", "publish"},
 	events.NameAutomationChanged: {automations.Fresh, automations.Committed, automations.Failed},
 }
@@ -67,12 +69,14 @@ func TestWhatMayGoOnQitsEvents(t *testing.T) {
 	var steps []string
 	ran := time.Now()
 	for _, state := range slices.Concat(queue.LiveStates, queue.EndedStates) {
-		if checkout.StepIsTold(store.ReleaseStepRun{State: state}) {
-			steps = append(steps, state)
-		}
-		again := state == "LEASED" || state == "STARTING"
-		if told := checkout.StepIsTold(store.ReleaseStepRun{State: state, StartedAt: &ran}); told != (again || slices.Contains(steps, state)) {
-			t.Errorf("a step that ran and is %s: sent %v", state, told)
+		for _, started := range []*time.Time{nil, &ran} {
+			any := checkout.StepIsTold(store.ReleaseStepRun{Step: "build image", State: state, StartedAt: started})
+			if any {
+				steps = append(steps, state)
+			}
+			if checkout.StepIsTold(store.ReleaseStepRun{Step: dsl.BuildAndTestStep, State: state, StartedAt: started}) && !any {
+				steps = append(steps, dsl.BuildAndTestStep+" "+state)
+			}
 		}
 	}
 	compare(events.NameStepChanged, steps)

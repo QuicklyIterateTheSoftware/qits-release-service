@@ -13,7 +13,6 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
-	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -289,25 +288,16 @@ func TestAFoldsPipelineThroughApprovalLossAndANewFold(t *testing.T) {
 			jobs[j.ID] = p.ID
 		}
 	}
-	f.bus.mu.Lock()
-	defer f.bus.mu.Unlock()
 	kinds := map[int64]bool{}
-	for _, e := range f.bus.events {
-		if !strings.HasSuffix(e.Name, events.NameStepChanged) {
-			continue
-		}
-		raw, _ := json.Marshal(e.Payload)
-		var p events.StepChanged
-		if err := json.Unmarshal(raw, &p); err != nil {
-			t.Fatal(err)
-		}
+	for _, step := range f.steps(r.ID) {
+		p := checkout.StepEvent(f.s, f.ctx, f.run(step))
 		if p.JobID == nil || p.PipelineID == nil || jobs[*p.JobID] != *p.PipelineID {
-			t.Fatalf("event %s names no pipeline and job of %v", raw, jobs)
+			t.Fatalf("the event %+v names no pipeline and job of %v", p, jobs)
 		}
 		kinds[p.WorktreeID] = true
 	}
 	if !kinds[left.ID] || !kinds[f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()).ID] {
-		t.Fatalf("events of the worktrees %v alone", kinds)
+		t.Fatalf("steps of the worktrees %v alone", kinds)
 	}
 }
 

@@ -81,6 +81,7 @@ func TestAStepsEventNamesItsProject(t *testing.T) {
 	f := newFixture(t)
 	f.s.TargetNames = func(context.Context) map[string]string { return map[string]string{"target-1": "workstation"} }
 	r, _ := f.building()
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 1, false)
 	jobs := map[int64]int64{}
 	for _, p := range f.pipelines(r.ID) {
 		for _, j := range p.Jobs {

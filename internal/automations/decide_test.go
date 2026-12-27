@@ -748,31 +748,31 @@ func TestOnlyAnEndedAutomationIsPublished(t *testing.T) {
 	}
 }
 
-// The one state in between that is told: a kind that waited, or was
-// superseded with its request's fold, is owed a run now. No other event of
-// the request follows, and the open request page would say "waiting" or
-// "superseded" for as long as the run takes.
-func TestAKindOwedARunAfterItsWaitIsPublished(t *testing.T) {
+// A kind that waited, or was superseded with its request's fold, and is owed a
+// run now is told on the live API alone: owed is no end.
+func TestAKindOwedARunAfterItsWaitIsNoEvent(t *testing.T) {
 	w := newWorld(t)
 	bus := &captured{}
 	w.s.Events = &events.Publisher{Bus: bus}
 	w.fold(sha1Fold, map[string]string{"tapes/prepare.sh": ""})
+	live := 0
+	w.s.OnChange = func() { live++ }
 	a := w.row(sha1Fold, "cli-tapes")
 	a.State = Waiting
 	if err := w.s.update(ctx, a, Requested, "the source automations are fresh", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if len(bus.Events) != 1 || bus.Events[0].Payload.(events.AutomationChanged).State != Requested {
-		t.Fatalf("%+v", bus.Events)
+	if len(bus.Events) != 0 || live != 1 {
+		t.Fatalf("live %d, %+v", live, bus.Events)
 	}
-	if err := w.s.update(ctx, w.row(sha1Fold, "estate-pins"), Superseded, "its request is PENDING", nil, nil, nil); err != nil || len(bus.Events) != 1 {
-		t.Fatalf("%v %+v", err, bus.Events)
+	if err := w.s.update(ctx, w.row(sha1Fold, "estate-pins"), Superseded, "its request is PENDING", nil, nil, nil); err != nil {
+		t.Fatal(err)
 	}
 	if err := w.s.resume(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(bus.Events) != 2 || bus.Events[1].Payload.(events.AutomationChanged).State != Requested {
-		t.Fatalf("%+v", bus.Events)
+	if a := w.row(sha1Fold, "estate-pins"); a.State != Requested || len(bus.Events) != 0 || live != 3 {
+		t.Fatalf("%+v, live %d, %+v", a, live, bus.Events)
 	}
 }
 

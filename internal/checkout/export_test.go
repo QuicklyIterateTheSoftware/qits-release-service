@@ -7,6 +7,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
 
+	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/testcount"
@@ -160,6 +161,11 @@ func SaveTests(s *Service, ctx context.Context, run store.ReleaseStepRun, t test
 // SaveStep stores run as every change of a step is stored, and announces it.
 func SaveStep(s *Service, ctx context.Context, run store.ReleaseStepRun) error {
 	return s.saveStep(ctx, run)
+}
+
+// StepEvent is stepEvent, for the tests.
+func StepEvent(s *Service, ctx context.Context, run store.ReleaseStepRun) events.StepChanged {
+	return s.stepEvent(ctx, run)
 }
 
 // StepIsTold is stepIsTold, for the tests.

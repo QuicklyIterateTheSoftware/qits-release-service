@@ -78,6 +78,11 @@ var PactProviderArchetypes = []string{"java-service", "go-service"}
 // DeployedPactsStep is the name of that step.
 const DeployedPactsStep = "fetch deployed pacts"
 
+// BuildAndTestStep is the archetypes' step that builds a repository and runs
+// its tests. Its success is an event of its own (ReleaseRequestStepChanged,
+// qits-5566): people and agents wait for it by this name.
+const BuildAndTestStep = "build and test"
+
 // CoverageArchetypes are the archetypes whose build ends with the
 // golden-master coverage check (qits-1940). android-library (qits-4185)
 // has no docs/openapi.yml of its own, so its check says it does not apply,

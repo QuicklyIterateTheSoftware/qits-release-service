@@ -4546,7 +4546,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/test-report:
     get:
       summary: "The request's test report, without its tests"
-      description: "The newest full report a build of the request stored (qits-5225), and the numbers to compare it with. report is null while no build stored one. The report stays until a newer one replaces it: outdated says that it was made from another commit than the request's current one. An ended request's tests and details are pruned after 14 days, or earlier when the store is full; prunedAt then says when, and the numbers stay. After a build the report is there when its step submit reports has ended, which ReleaseRequestStepChanged tells."
+      description: "The newest full report a build of the request stored (qits-5225), and the numbers to compare it with. report is null while no build stored one. The report stays until a newer one replaces it: outdated says that it was made from another commit than the request's current one. An ended request's tests and details are pruned after 14 days, or earlier when the store is full; prunedAt then says when, and the numbers stay. After a build the report is there when the build phase has ended, which ReleaseRequestPhaseEnded tells."
       operationId: getReleaseRequestTestReport
       parameters:
         - name: project
