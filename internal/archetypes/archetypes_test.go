@@ -680,17 +680,16 @@ func TestOciWithMavenArtifactAddsPublishOciJarsStep(t *testing.T) {
 	}
 }
 
-// qits-4007: the memory probe is on for the Go archetypes and off for every
-// other one (owner decision: Java as it was); a repository's release.yml
-// says otherwise with memory: {probe:}.
-func TestTheMemoryProbeIsOnForTheGoArchetypesOnly(t *testing.T) {
+// qits-5462: no archetype turns the memory probe (qits-4007) on; a
+// repository's release.yml says otherwise with memory: {probe:}.
+func TestTheMemoryProbeIsOffForEveryArchetype(t *testing.T) {
 	for _, name := range Names() {
 		plan, err := Plan([]byte("archetype: "+name+"\n"), nil, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := name == "go-service" || name == "go-library"; plan.MemoryProbe != want {
-			t.Errorf("%s: memory probe %v, want %v", name, plan.MemoryProbe, want)
+		if plan.MemoryProbe {
+			t.Errorf("%s: memory probe on, want off", name)
 		}
 	}
 	for _, c := range []struct {

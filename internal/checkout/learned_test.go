@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/archetypes"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -194,6 +195,33 @@ func limitBound() []store.ListStepMemoryRow {
 // ran out of memory.
 func probeAt(peak, limit int32, oom bool) store.ListStepMemoryRow {
 	return store.ListStepMemoryRow{PeakMb: peak, LimitMb: limit, OomKilled: oom, Probe: true}
+}
+
+// qits-5462: a Go step's peak does not track its limit, so one that nearly
+// filled it nearly ran out: the go-service plan does not probe, and the step
+// gets its margin.
+func TestAGoStepNearItsLimitGetsItsMargin(t *testing.T) {
+	plan, err := archetypes.Plan([]byte("archetype: go-service\n"), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := func(peak, limit int32) store.ListStepMemoryRow {
+		return store.ListStepMemoryRow{PeakMb: peak, LimitMb: limit}
+	}
+	for _, c := range []struct {
+		repository string
+		history    []store.ListStepMemoryRow
+		want       int
+	}{
+		{"qits-projects-goservice", []store.ListStepMemoryRow{
+			row(1980, 1984), row(1965, 1984), row(1878, 1984), row(1964, 1984)}, 2496},
+		{"qits-bootstrap-gocli", []store.ListStepMemoryRow{row(883, 960)}, 1152},
+		{"qits-workspace-godaemon", []store.ListStepMemoryRow{row(1116, 1216)}, 1408},
+	} {
+		if got, probing := checkout.LearnedWith(6000, c.history, plan.MemoryProbe); got != c.want || probing {
+			t.Errorf("%s: %d MB (probe %v), want %d MB, no probe", c.repository, got, probing, c.want)
+		}
+	}
 }
 
 // qits-4007: without the memory probe a step learns what it learned
