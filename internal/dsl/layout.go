@@ -150,15 +150,24 @@ const nodeGoCache = "if [ -n \"${" + NodeGoCacheEnv + ":-}\" ]; then\n" +
 const GoTmpEnv = "QITS_GO_TMP"
 
 // goTmp lets go build in memory: it writes every result and every test program
-// there first and deletes it right after. Only go's own files go there
-// (GOTMPDIR), not what the tests make. The directory is named by the step's
-// shell, so what a killed step left is found, and no longer takes memory, once
-// that process is gone; a step that ends removes its own.
+// there first and deletes it right after. The go command reads the directory
+// from its own settings file (GOENV), so the tests do not get it: t.TempDir
+// follows a GOTMPDIR in the environment, and what the tests make belongs on
+// the disk (qits-5514). The directory is named by the step's shell, so what a
+// killed step left is found, and no longer takes memory, once that process is
+// gone; a step that ends removes its own.
 const goTmp = "if [ -n \"${" + GoTmpEnv + ":-}\" ] && [ -w \"$" + GoTmpEnv + "\" ]; then\n" +
 	"  for qits_go_left in \"$" + GoTmpEnv + "\"/step.*; do\n" +
 	"    [ ! -d \"$qits_go_left\" ] || kill -0 \"${qits_go_left##*.}\" 2>/dev/null || rm -rf -- \"$qits_go_left\"\n" +
 	"  done\n" +
-	"  if mkdir -p -- \"$" + GoTmpEnv + "/step.$$\"; then export GOTMPDIR=\"$" + GoTmpEnv + "/step.$$\"; fi\n" +
+	"  qits_go_tmp=\"$" + GoTmpEnv + "/step.$$\"\n" +
+	"  if mkdir -p -- \"$qits_go_tmp\"; then\n" +
+	"    {\n" +
+	"      cat -- \"${GOENV:-${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/go/env}\" 2>/dev/null || true\n" +
+	"      printf '\\nGOTMPDIR=%s\\n' \"$qits_go_tmp\"\n" +
+	"    } > \"$qits_go_tmp/env\"\n" +
+	"    export GOENV=\"$qits_go_tmp/env\"\n" +
+	"  fi\n" +
 	"fi\n"
 
 // GoModulePrefixEnv is the prefix of the platform's own Go modules, for a step

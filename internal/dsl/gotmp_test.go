@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// go builds in the container's directory in memory, where there is one: a
+// The go command, and not its tests, builds in the container's directory in memory, where there is one: a
 // step removes its own when it ends, and what a killed one left.
 func TestGoBuildsInMemoryAndLeavesNothingThere(t *testing.T) {
 	dir := t.TempDir()
@@ -19,17 +19,29 @@ func TestGoBuildsInMemoryAndLeavesNothingThere(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The settings the image or a person made for go stay.
+	home := t.TempDir()
+	if err := os.MkdirAll(home+"/.config/go", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(home+"/.config/go/env", []byte("GONOSUMDB=kept.test"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	run := func(where string) string {
 		t.Helper()
-		cmd := exec.Command("sh", "-c", "set -eu\n"+stepTmpPrologue+goTmp+`echo "${GOTMPDIR:-none}"; [ -z "${GOTMPDIR:-}" ] || : > "$GOTMPDIR/x"`)
-		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), GoTmpEnv + "=" + where}
+		cmd := exec.Command("sh", "-c", "set -eu\n"+stepTmpPrologue+goTmp+`d=$(go env GOTMPDIR); echo "${d:-none} ${GOTMPDIR:-disk} $(go env GONOSUMDB)"; [ -z "$d" ] || : > "$d/x"`)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, GoTmpEnv + "=" + where}
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v: %s", err, out)
 		}
 		return strings.TrimSpace(string(out))
 	}
-	got := run(dir)
+	// The tests' own environment has no GOTMPDIR: t.TempDir would follow it.
+	got, rest, _ := strings.Cut(run(dir), " ")
+	if rest != "disk kept.test" {
+		t.Errorf("the tests get %q, want no GOTMPDIR and the kept setting", rest)
+	}
 	if !strings.HasPrefix(got, dir+"/step.") {
 		t.Fatalf("go builds in %q", got)
 	}
@@ -40,7 +52,7 @@ func TestGoBuildsInMemoryAndLeavesNothingThere(t *testing.T) {
 		t.Errorf("what a killed step left stays: %v", err)
 	}
 	for _, where := range []string{"", dir + "/absent"} {
-		if got := run(where); got != "none" {
+		if got := run(where); got != "none disk kept.test" {
 			t.Errorf("without one (%q): %q", where, got)
 		}
 	}
