@@ -390,7 +390,10 @@ failed so far, the first 20 failed names, and how many are expected. Null while 
   does not.
 - It is information only: no verdict, gate or wait reads it.
 
-A step's changes go out as `ReleaseRequestStepChanged`, under the same prefix. An automation that
+A step's changes go out as `ReleaseRequestStepChanged`, under the same prefix: `QUEUED`, `RUNNING` and
+every end (`SUCCEEDED`, `FAILED`, `SKIPPED`, `SUPERSEDED`, `OWED`). `LEASED`, `STARTING` and `ENDING`
+are not told (qits-5566), nor what such a step waits for: `GET …/steps` reads them. One case is: a step
+that ran and waits for its lease again, or an open page would show it running all that time. An automation that
 ended (qits-3378, qits-5566: `FRESH`, `COMMITTED` or `FAILED`) goes out as
 `ReleaseRequestAutomationChanged`: the request, the automation's id, its kind, its fold, its state,
 its redacted detail and its commit. One state before the end is told, `REQUESTED` of a kind that

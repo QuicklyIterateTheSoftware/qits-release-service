@@ -1493,7 +1493,8 @@ func (s *Service) finish(ctx context.Context, run store.ReleaseStepRun, state, d
 	return s.saveStep(ctx, run)
 }
 
-// saveStep stores a step run and announces it.
+// saveStep stores a step run and announces it, if its state is an event
+// (stepIsTold).
 func (s *Service) saveStep(ctx context.Context, run store.ReleaseStepRun) error {
 	run.UpdatedAt, run.Detail = s.now(), safe(run.Detail)
 	if !waitsForLease(run) {

@@ -311,7 +311,8 @@ type SourceMoved struct {
 }
 
 // StepChanged is ReleaseRequestStepChanged: a step run of the request's
-// standing checkout changed state.
+// standing checkout changed state. LEASED, STARTING and ENDING are not told
+// (qits-5566), but for a step that ran and waits for its lease again.
 type StepChanged struct {
 	ReleaseRequestID string `json:"releaseRequestId"`
 	// The request's project, repository and qualified id, and the step's
