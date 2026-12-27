@@ -73,6 +73,9 @@ type Hub struct {
 	// Lifetime ends every connection when it ends (the service stops): a
 	// hijacked connection outlives the server's shutdown otherwise.
 	Lifetime context.Context
+	// OnPreparer, when set, is called once a preparer's daemon is connected:
+	// commands may wait for it (qits-5451). It must not block.
+	OnPreparer func()
 
 	mu    sync.Mutex
 	conns map[string]*conn
@@ -88,7 +91,16 @@ type Hub struct {
 type conn struct {
 	ws    *websocket.Conn
 	lease string
+	peer  Peer
 	wmu   sync.Mutex
+}
+
+// Peer is what a connected daemon said of its container.
+type Peer struct {
+	// Spec is Hello.Spec, "" when the daemon named none.
+	Spec string
+	// At is when it connected.
+	At time.Time
 }
 
 // Outcome is the daemon's answer to an offered Run: one of the frames.
@@ -128,6 +140,15 @@ func (h *Hub) Connected(lease string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.conns[lease] != nil
+}
+
+// Peer is the connected daemon of lease; false when there is none.
+func (h *Hub) Peer(lease string) (Peer, bool) {
+	c := h.conn(lease)
+	if c == nil {
+		return Peer{}, false
+	}
+	return c.peer, true
 }
 
 func (h *Hub) conn(lease string) *conn {
@@ -332,6 +353,7 @@ func (h *Hub) read(ctx context.Context, ws *websocket.Conn) (any, error) {
 }
 
 func (h *Hub) serve(ctx context.Context, ws *websocket.Conn, row store.ReleaseDaemonToken) {
+	at := h.now()
 	first, err := h.read(ctx, ws)
 	if err != nil {
 		refuse(ws, websocket.StatusPolicyViolation, "no hello")
@@ -348,7 +370,8 @@ func (h *Hub) serve(ctx context.Context, ws *websocket.Conn, row store.ReleaseDa
 		refuse(ws, code, why)
 		return
 	}
-	c := &conn{ws: ws, lease: lease}
+	c := &conn{ws: ws, lease: lease, peer: Peer{Spec: hello.Spec, At: at}}
+	preparer := row.OwnerRef == PreparerOwnerRef
 	defer func() {
 		h.mu.Lock()
 		if h.conns[lease] == c {
@@ -362,7 +385,7 @@ func (h *Hub) serve(ctx context.Context, ws *websocket.Conn, row store.ReleaseDa
 	}
 	// Reconciled first, registered after: an offer made meanwhile waits for
 	// the connection rather than being sent twice by the reconciliation.
-	if err := h.reconcile(ctx, c, hello); err != nil {
+	if err := h.reconcile(ctx, c, hello, preparer); err != nil {
 		h.log().Warn("a step daemon's hello could not be reconciled; it reconnects", "lease", lease, "error", err)
 		refuse(ws, websocket.StatusTryAgainLater, "the hello could not be stored")
 		return
@@ -378,6 +401,9 @@ func (h *Hub) serve(ctx context.Context, ws *websocket.Conn, row store.ReleaseDa
 		go older.ws.Close(websocket.StatusPolicyViolation, "a newer connection of this lease")
 	}
 	h.log().Info("a step daemon connected", "lease", lease, "version", hello.Version, "steps", len(hello.Steps))
+	if preparer && h.OnPreparer != nil {
+		h.OnPreparer()
+	}
 	for {
 		f, err := h.read(ctx, ws)
 		if errors.Is(err, daemonproto.ErrUnknown) {
@@ -425,8 +451,10 @@ func (h *Hub) bind(ctx context.Context, row store.ReleaseDaemonToken, hello *dae
 	return *row.LeaseID, 0, ""
 }
 
-// reconcile makes the lease's rows what the daemon holds.
-func (h *Hub) reconcile(ctx context.Context, c *conn, hello *daemonproto.Hello) error {
+// reconcile makes the lease's rows what the daemon holds. A preparer's daemon
+// is sent no step again from here: its container may be the one that is being
+// exchanged, which only Target.Run looks at (qits-5451).
+func (h *Hub) reconcile(ctx context.Context, c *conn, hello *daemonproto.Hello, preparer bool) error {
 	q := h.q()
 	rows, err := q.ListDaemonSteps(ctx, c.lease)
 	if err != nil {
@@ -471,15 +499,19 @@ func (h *Hub) reconcile(ctx context.Context, c *conn, hello *daemonproto.Hello) 
 					Detail: ptr("cancelled before the step daemon took it"), EndedAt: &now}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 					return err
 				}
-			case kept:
+			case kept && !preparer:
 				if err := c.send(ctx, run); err != nil {
 					return err
 				}
 			default:
-				// This process lost the offer: the checkout offers it again
-				// under the same key.
+				// This process lost the offer, or it is a preparer's: the
+				// checkout offers it again under the same key.
 				if err := q.DeleteOfferedDaemonStep(ctx, store.DeleteOfferedDaemonStepParams{LeaseID: c.lease, Key: r.Key}); err != nil {
 					return err
+				}
+				if kept {
+					h.ForgetOffer(c.lease, r.Key)
+					h.notify(c.lease, r.Key, Outcome{Refused: &daemonproto.Refused{Key: r.Key, Reason: "it reconnected; the step is offered again"}})
 				}
 			}
 		case Running:

@@ -42,6 +42,8 @@ type Daemon struct {
 	URL, Token        string
 	LeaseID, TargetID string
 	Version           string
+	// Spec is the mark of the preparer spec its container was made from.
+	Spec string
 	// State is the state directory (daemonproto.DefaultState).
 	State string
 	// Environ is the environment a step starts from: the daemon's own,
@@ -178,7 +180,7 @@ func (d *Daemon) attach(ctx context.Context, c *websocket.Conn) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	hello := daemonproto.Hello{Type: daemonproto.TypeHello, LeaseID: d.LeaseID, TargetID: d.TargetID,
-		Version: d.Version, Steps: d.heldLocked()}
+		Version: d.Version, Spec: d.Spec, Steps: d.heldLocked()}
 	if err := write(ctx, c, hello); err != nil {
 		return err
 	}
