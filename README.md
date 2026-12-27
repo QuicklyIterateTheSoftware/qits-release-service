@@ -182,6 +182,9 @@ measurements and settings are none: they are read from the service that has them
 volume and worktrees are not told (`ReleaseRequestCheckoutChanged` is gone; `GET …/checkout` reads
 them), and an automation is told when it ended, not while it waits or runs.
 
+`allowedEvents` in `internal/checkout` holds every name and state that may go out; a test fails on a
+new one.
+
 `ReleaseRequestPhaseEnded` (qits-5566) is the end of a build or a publish: one event per worktree,
 `generation` and `phase` (`build`, `publish`), once the phase's last step ended, with `state`
 `SUCCEEDED` or `FAILED`. A retried step ends nothing; a build that failed ends with its report step,

@@ -161,3 +161,9 @@ func SaveTests(s *Service, ctx context.Context, run store.ReleaseStepRun, t test
 func SaveStep(s *Service, ctx context.Context, run store.ReleaseStepRun) error {
 	return s.saveStep(ctx, run)
 }
+
+// StepIsTold is stepIsTold, for the tests.
+func StepIsTold(run store.ReleaseStepRun) bool { return stepIsTold(run) }
+
+// ToldPhases are toldPhases, for the tests.
+var ToldPhases = toldPhases
