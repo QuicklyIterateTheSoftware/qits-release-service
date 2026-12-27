@@ -38,6 +38,7 @@ type Githost struct {
 	merges    []githost.Merge              // the merges asked, in order
 	bearers   []string                     // the bearer of each call
 	overrides map[string]override          // read → its fixed answer
+	keptRefs  map[string]bool              // repo + a branch's kept ref
 	deleted   []string                     // the branches deleted, repo/branch
 	tags      map[string]map[string]string // repo → tag → commit
 	committed map[string]map[string]string // commit → the files a commit API call wrote
@@ -71,6 +72,7 @@ const (
 	ReadBranch        = "branch"
 	ReadTree          = "tree"
 	ReadTags          = "tags"
+	ReadContains      = "contains"
 	// The writes Answer can fix too.
 	WriteDelete = "delete"
 	WriteCommit = "commit"
@@ -98,6 +100,7 @@ func NewGithost(t testing.TB) *Githost {
 	mux.HandleFunc("POST /githost/api/repositories/{id}/tags", g.tag)
 	mux.HandleFunc("GET /githost/api/repositories/{id}/tags", g.tagList)
 	mux.HandleFunc("GET /githost/api/repositories/{id}/tree", g.tree)
+	mux.HandleFunc("GET /githost/api/repositories/{id}/contains", g.contains)
 	mux.HandleFunc("GET /githost/api/repositories/{id}/commits", g.log)
 	mux.HandleFunc("GET /githost/api/repositories/{id}/commits/{sha}/changes", g.changes)
 	mux.HandleFunc("GET /githost/api/repositories/{id}/commits/{sha}/diff", g.diff)
@@ -275,6 +278,34 @@ func (g *Githost) Delete(repo, branch string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	delete(g.branches[repo], branch)
+}
+
+// GiveUp removes a branch and keeps its last commit, which it returns.
+func (g *Githost) GiveUp(repo, branch string) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	sha := g.branches[repo][branch]
+	delete(g.branches[repo], branch)
+	if g.keptRefs == nil {
+		g.keptRefs = map[string]bool{}
+	}
+	g.keptRefs[repo+" refs/qits/given-up/"+branch+"/"+sha] = true
+	return sha
+}
+
+// contains knows the kept refs only: each holds the commit its name ends on.
+func (g *Githost) contains(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.fixed(w, ReadContains) {
+		return
+	}
+	commit, in := r.URL.Query().Get("commit"), r.URL.Query().Get("in")
+	if !g.keptRefs[r.PathValue("id")+" "+in] || !strings.HasSuffix(in, "/"+commit) {
+		answer(w, http.StatusNotFound, map[string]string{"error": "no-such-commit", "detail": in})
+		return
+	}
+	answer(w, http.StatusOK, map[string]any{"repoId": r.PathValue("id"), "commit": commit, "in": commit, "contains": true})
 }
 
 // Head is where a branch stands; "" when it is not there.

@@ -117,6 +117,9 @@ type Githost interface {
 	DiffFrom(ctx context.Context, repoID, commit, base, path, oldPath string) (githost.FileDiff, error)
 	Submodule(ctx context.Context, repoID, commit, base, path string) (githost.Submodule, error)
 	SubmoduleDiff(ctx context.Context, repoID, commit, base, path, file string) (githost.FileDiff, error)
+	// KeepsGivenUp tells whether commit is kept as the last one of the branch,
+	// which was given up.
+	KeepsGivenUp(ctx context.Context, repoID, branch, commit string) (bool, error)
 	// DeleteBranch deletes an ended request's refs.
 	DeleteBranch(ctx context.Context, repoID, name, projectID, repoName string) error
 }

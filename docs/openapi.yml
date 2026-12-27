@@ -931,7 +931,7 @@ components:
       type: object
       description: The last delivery step one branch reached in one repository.
       required: [projectSlug, repoId, repository, step, requestId, qualifiedId, foldSha, runId,
-        version, changedAt]
+        version, changedAt, givenUpCommit]
       properties:
         projectSlug: {type: [string, "null"], description: "The project's slug; null when it is not known."}
         repoId:
@@ -970,6 +970,11 @@ components:
         changedAt:
           $ref: "#/components/schemas/Instant"
           description: When the step was written
+        givenUpCommit:
+          type:
+            - string
+            - "null"
+          description: "The branch was given up after this step: qits-githost deleted it and keeps this commit, its last. The step stays what it was. Null for every other branch, also for one that was pushed again"
     BranchFamily:
       description: Where a branch and its suffixed branches stand, in every project.
       type: object
@@ -2763,7 +2768,7 @@ paths:
   /release/api/branch-deliveries:
     get:
       summary: "Where a branch stands on its way to production, in each repository"
-      description: "The branch's delivery ledger rows: per repository the last step it reached (PUSHED, JOINED, MOVED, FAILED, CONFLICTED, WITHDRAWN, RELEASED, LIVE), the request carrying it and the fold, run and version of that step. `everywhere` is the least advanced step over the repositories the branch still ships to, leaving out the agent configuration and withdrawn rows. Without `project` both cover every project; `repository` narrows the rows only, never `everywhere`. An unknown branch answers 200 with no deliveries and `everywhere` null."
+      description: "The branch's delivery ledger rows: per repository the last step it reached (PUSHED, JOINED, MOVED, FAILED, CONFLICTED, WITHDRAWN, RELEASED, LIVE), the request carrying it and the fold, run and version of that step. `givenUpCommit` says that the branch was given up; it changes neither the step nor `everywhere`. `everywhere` is the least advanced step over the repositories the branch still ships to, leaving out the agent configuration and withdrawn rows. Without `project` both cover every project; `repository` narrows the rows only, never `everywhere`. An unknown branch answers 200 with no deliveries and `everywhere` null."
       operationId: getBranchDeliveries
       parameters:
         - name: branch

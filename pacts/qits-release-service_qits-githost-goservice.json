@@ -68,7 +68,8 @@
       "contents": {
         "content": {
           "branch": "maintenance/contract",
-          "repoId": "00000000-0000-4000-8000-000000000002"
+          "repoId": "00000000-0000-4000-8000-000000000002",
+          "sha": "0000000000000000000000000000000000000001"
         },
         "contentType": "application/json",
         "encoded": false
@@ -92,6 +93,14 @@
                 "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
               }
             ]
+          },
+          "$.sha": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
           }
         }
       },
@@ -111,6 +120,121 @@
         }
       ],
       "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-githost-goservice",
+            "operationId": "containsCommit"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "event": "SCMDeleteBranch",
+            "kind": "event"
+          }
+        }
+      },
+      "description": "SCMDeleteBranch: containsCommit",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a repository whose main contains a commit",
+          "params": {
+            "commit": "0000000000000000000000000000000000000001",
+            "in": "main",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "repoName": "contract-service",
+            "repositoryId": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/githost/api/repositories/${repositoryId}/contains",
+            "type": "ProviderState"
+          },
+          "query": {
+            "commit": {
+              "expression": "${commit}",
+              "type": "ProviderState"
+            },
+            "in": {
+              "expression": "${in}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "query": {
+            "commit": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "in": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/githost/api/repositories/00000000-0000-4000-8000-000000000002/contains",
+        "query": {
+          "commit": [
+            "0000000000000000000000000000000000000001"
+          ],
+          "in": [
+            "main"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "content": {
+            "contains": true
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
     },
     {
       "comments": {

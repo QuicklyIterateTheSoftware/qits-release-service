@@ -11,7 +11,7 @@ import (
 )
 
 const getBranchDelivery = `-- name: GetBranchDelivery :one
-select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at
+select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at, given_up_commit
 from branch_delivery
 where repo_id = $1 and branch = $2
 `
@@ -38,12 +38,13 @@ func (q *Queries) GetBranchDelivery(ctx context.Context, arg GetBranchDeliveryPa
 		&i.RunID,
 		&i.Version,
 		&i.ChangedAt,
+		&i.GivenUpCommit,
 	)
 	return i, err
 }
 
 const listBranchDeliveriesByBranch = `-- name: ListBranchDeliveriesByBranch :many
-select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at
+select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at, given_up_commit
 from branch_delivery
 where branch = $1
 order by repo_name, repo_id
@@ -72,6 +73,7 @@ func (q *Queries) ListBranchDeliveriesByBranch(ctx context.Context, branch strin
 			&i.RunID,
 			&i.Version,
 			&i.ChangedAt,
+			&i.GivenUpCommit,
 		); err != nil {
 			return nil, err
 		}
@@ -84,7 +86,7 @@ func (q *Queries) ListBranchDeliveriesByBranch(ctx context.Context, branch strin
 }
 
 const listBranchDeliveriesByProjectAndBranch = `-- name: ListBranchDeliveriesByProjectAndBranch :many
-select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at
+select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at, given_up_commit
 from branch_delivery
 where branch = $1 and (project_id = $2 or project_slug = $2)
 order by repo_name, repo_id
@@ -118,6 +120,7 @@ func (q *Queries) ListBranchDeliveriesByProjectAndBranch(ctx context.Context, ar
 			&i.RunID,
 			&i.Version,
 			&i.ChangedAt,
+			&i.GivenUpCommit,
 		); err != nil {
 			return nil, err
 		}
@@ -130,7 +133,7 @@ func (q *Queries) ListBranchDeliveriesByProjectAndBranch(ctx context.Context, ar
 }
 
 const listBranchDeliveriesOfFamily = `-- name: ListBranchDeliveriesOfFamily :many
-select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at
+select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at, given_up_commit
 from branch_delivery
 where branch = $1::text
    or (starts_with(branch, $1::text || '-') and length(branch) > length($1::text) + 1)
@@ -161,6 +164,7 @@ func (q *Queries) ListBranchDeliveriesOfFamily(ctx context.Context, branch strin
 			&i.RunID,
 			&i.Version,
 			&i.ChangedAt,
+			&i.GivenUpCommit,
 		); err != nil {
 			return nil, err
 		}
@@ -173,7 +177,7 @@ func (q *Queries) ListBranchDeliveriesOfFamily(ctx context.Context, branch strin
 }
 
 const listBranchDeliveriesOfRequest = `-- name: ListBranchDeliveriesOfRequest :many
-select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at
+select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at, given_up_commit
 from branch_delivery
 where request_id = $1
 order by branch
@@ -202,6 +206,7 @@ func (q *Queries) ListBranchDeliveriesOfRequest(ctx context.Context, requestID *
 			&i.RunID,
 			&i.Version,
 			&i.ChangedAt,
+			&i.GivenUpCommit,
 		); err != nil {
 			return nil, err
 		}
@@ -211,6 +216,23 @@ func (q *Queries) ListBranchDeliveriesOfRequest(ctx context.Context, requestID *
 		return nil, err
 	}
 	return items, nil
+}
+
+const setBranchGivenUp = `-- name: SetBranchGivenUp :exec
+update branch_delivery set given_up_commit = $1
+where repo_id = $2 and branch = $3 and given_up_commit is distinct from $1
+`
+
+type SetBranchGivenUpParams struct {
+	GivenUpCommit *string
+	RepoID        string
+	Branch        string
+}
+
+// given_up_commit null: the branch is there again.
+func (q *Queries) SetBranchGivenUp(ctx context.Context, arg SetBranchGivenUpParams) error {
+	_, err := q.db.Exec(ctx, setBranchGivenUp, arg.GivenUpCommit, arg.RepoID, arg.Branch)
+	return err
 }
 
 const upsertBranchDelivery = `-- name: UpsertBranchDelivery :exec

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -323,6 +324,9 @@ func (s *Service) recordBranchPushed(ctx context.Context, repoID, branch string)
 		return nil
 	}
 	q := s.queries()
+	if err := q.SetBranchGivenUp(ctx, store.SetBranchGivenUpParams{RepoID: repoID, Branch: branch}); err != nil {
+		return err
+	}
 	prev, err := q.GetBranchDelivery(ctx, store.GetBranchDeliveryParams{RepoID: repoID, Branch: branch})
 	if err == nil && prev.Step != DeliveryWithdrawn {
 		return nil
@@ -370,6 +374,52 @@ func (s *Service) recordBranchPushed(ctx context.Context, repoID, branch string)
 		Step:        DeliveryPushed,
 		ChangedAt:   now(),
 	})
+}
+
+// recordBranchGivenUp notes on the branch's delivery that it was given up, when
+// the githost keeps commit, the one the deleted branch stood at (qits-5458).
+// The event does not tell such a deletion from another. The step stays, as
+// others decide by it: qits-projects closes a ticket, and a wait ends, by it.
+//
+// It fails when the githost or the database could not be read, so that the
+// deletion is offered again.
+func (s *Service) recordBranchGivenUp(ctx context.Context, repoID, branch, commit string) error {
+	if s.Githost == nil || commit == "" {
+		return nil
+	}
+	q := s.queries()
+	row, err := q.GetBranchDelivery(ctx, store.GetBranchDeliveryParams{RepoID: repoID, Branch: branch})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// A release deletes the branch it carried. Its commit may be kept from
+	// before: the branch was given up once, taken back and then released.
+	if row.RequestID != nil && row.Step != DeliveryPushed && row.Step != DeliveryWithdrawn {
+		sources, err := q.ListSources(ctx, *row.RequestID)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(sources, func(src store.ReleaseRequestSource) bool {
+			return src.Branch == branch && text(src.HeadSha) == commit
+		}) {
+			return nil
+		}
+	}
+	kept, err := s.Githost.KeepsGivenUp(ctx, repoID, branch, commit)
+	if errors.Is(err, githost.ErrRefused) {
+		s.log().Warn("a deleted branch is not looked up at the githost", "repo", repoID, "branch", branch, "error", err)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("whether the deleted branch %s of %s was given up is not known: %w", branch, repoID, err)
+	}
+	if !kept {
+		return nil
+	}
+	return q.SetBranchGivenUp(ctx, store.SetBranchGivenUpParams{RepoID: repoID, Branch: branch, GivenUpCommit: &commit})
 }
 
 func foldAttemptKey(conflict []byte, detail *string) *string {
@@ -424,6 +474,8 @@ func (s *Service) BranchDeliveries(ctx context.Context, branch, repository, proj
 			RunID:       row.RunID,
 			Version:     row.Version,
 			ChangedAt:   events.Raw(row.ChangedAt),
+			// The step stays, so this says it beside the step.
+			GivenUpCommit: row.GivenUpCommit,
 		})
 	}
 	return BranchDeliveriesView{

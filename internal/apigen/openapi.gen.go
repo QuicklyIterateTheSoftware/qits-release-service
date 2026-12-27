@@ -1401,6 +1401,10 @@ type BranchDelivery struct {
 	Version *string `json:"version"`
 	// When the step was written
 	ChangedAt Instant `json:"changedAt"`
+	// The branch was given up after this step: qits-githost deleted it and keeps this commit, its
+	// last. The step stays what it was. Null for every other branch, also for one that was pushed
+	// again
+	GivenUpCommit *string `json:"givenUpCommit"`
 }
 
 // BranchFamily: Where a branch and its suffixed branches stand, in every project.

@@ -25,6 +25,8 @@ const ListenerID = "release-branch-moves"
 type branchEvent struct {
 	RepoID string `json:"repoId"`
 	Branch string `json:"branch"`
+	// SHA is what a deleted branch stood at.
+	SHA string `json:"sha"`
 }
 
 // Listener hears every branch move and deletion in the githost. A move of
@@ -50,7 +52,11 @@ func (s *Service) Listener() eventstream.Listener {
 			case NamePublishCommit:
 				return s.BranchMoved(ctx, e.RepoID, e.Branch)
 			case NameDeleteBranch:
-				return s.BranchDeleted(ctx, e.RepoID, e.Branch)
+				if err := s.BranchDeleted(ctx, e.RepoID, e.Branch); err != nil {
+					return err
+				}
+				// Last: what cannot be looked up now holds no request back.
+				return s.recordBranchGivenUp(ctx, e.RepoID, e.Branch, e.SHA)
 			}
 			return nil
 		},

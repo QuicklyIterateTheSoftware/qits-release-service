@@ -42,7 +42,7 @@ func listenerService(t *testing.T) func() *requests.Service {
 type noWork struct{}
 
 func (noWork) CreateTicket(context.Context, projects.Ticket) (string, error) { return "", nil }
-func (noWork) Comment(context.Context, string, string) error               { return nil }
+func (noWork) Comment(context.Context, string, string) error                 { return nil }
 
 // handleWith hands the payload to the listener of the service, under the
 // event's name, as the eventstream would.
@@ -53,7 +53,8 @@ func handleWith(service func() *requests.Service, listener func(*requests.Servic
 }
 
 // githostEventsPact is what the release-branch-moves listener reads of the
-// githost's SCMPublishCommit and SCMDeleteBranch (repoId, branch), and the
+// githost's SCMPublishCommit and SCMDeleteBranch (repoId, branch,
+// and the sha a deleted branch stood at), and the
 // release-repository-renames listener of its RepositoryRenamed
 // (repositoryId), from the payloads the githost recorded.
 func githostEventsPact(t *testing.T, service func() *requests.Service) contracts.ConsumerPact {
@@ -71,7 +72,7 @@ func githostEventsPact(t *testing.T, service func() *requests.Service) contracts
 		gm.EventPact(t, "qits-release-service", contracts.GoldenEvent{
 			Event: requests.NameDeleteBranch, State: "a repository with a side branch", OperationID: "deleteBranch",
 			Listener: requests.ListenerID,
-			Consumes: []string{"repoId", "branch"},
+			Consumes: []string{"repoId", "branch", "sha"},
 			Handle:   handleWith(service, moves, requests.NameDeleteBranch),
 		}),
 		// A rename: the stored names follow the githost's.
