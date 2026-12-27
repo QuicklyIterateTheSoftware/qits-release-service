@@ -509,6 +509,15 @@ roles.
     most 300 files are read, 6 at a time, for 10 seconds; a file left out is named with the reason. A
     githost that does not answer is a 503. A Java build has no measured line (`NO_COVERAGE`), as JaCoCo's
     file is not read.
+- **Why a step failed** (qits-4026, `internal/failures`). A failed step's detail, and `failures` beside
+  it, name the failed tests and compiler errors read from its log.
+  - **The checks before go-service's tests** (qits-5543): `build and test` runs every check and test
+    though one is red. The detail names a red `sqlc diff`, `sqlc vet` or `openapigen check` with its own
+    message, beside failed tests too; such a step does not run again for flaky tests. What tells that a
+    check was red is the script's own sentence, or `go run`'s exit status. A new check in that script
+    needs its reader in `internal/failures/checks.go`.
+  - **A log that names no failure** is quoted with its last 20 lines. Where those are of passed tests,
+    the detail says so and quotes the last lines without them.
 - **Flaky tests** (qits-4741, `internal/checkout/flaky.go`). A build step in which only tests failed
   runs again on the same commit, in the same container. When it passes, the request goes on, and the
   step's detail names the tests that failed. When a test fails a second time, the request is
