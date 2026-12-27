@@ -900,7 +900,7 @@ repository of that kind needs no `release-steps.yml` for them:
   `build daemon` (6000 MB, 2400 s), so a red suite costs no native compile.
   `publish/publish jars` packages the declared maven artifacts.
   A Go daemon (qits-4659) has a root `go.mod`: `dependencies/go modules` fetches its modules, and
-  `build and test` runs `go vet` and the tests of every module, with go-service's report and
+  `build and test` runs the tests of every module with all of `go vet` (`-vet=all`), with go-service's report and
   coverage files. `TestOwnPacts` runs with them, so a stale pact fails the step. The root decides:
   with a `pom.xml` and a `go.mod` both suites run, one after the other in the same 2400 s; with
   neither, `build and test` fails. `docker/Dockerfile` still has a `binary` stage with the one
