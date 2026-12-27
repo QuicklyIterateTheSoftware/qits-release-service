@@ -35,6 +35,8 @@ const (
 	// unreadPatience is how long a command counts whose state its target does
 	// not answer.
 	unreadPatience = 5 * time.Minute
+	// exchangeEvery is how often an exchange that is not done is looked at.
+	exchangeEvery = time.Minute
 )
 
 // updateWait is the preparers' update that waits: since when, whether that was
@@ -75,6 +77,9 @@ func (p *pipeline) syncPreparer(ctx context.Context) error {
 		return nil
 	}
 	failed := func(err error) error {
+		if errors.Is(err, target.ErrUpdateWaits) {
+			return nil // for half a minute at most; the next pass asks again
+		}
 		p.s.log().Warn("standing release preparer image could not be synced; a later pass tries again", "error", err)
 		return nil
 	}
@@ -256,4 +261,86 @@ func (p *pipeline) counts(ctx context.Context, containerID string, c preparerCom
 		return e.EndedAt != nil && now.Sub(*e.EndedAt) < resultPatience
 	}
 	return false
+}
+
+// exchangeTarget is a target that knows which preparers run the spec put last
+// (daemontarget.Target).
+type exchangeTarget interface {
+	// PreparerSpecPut names the put of the accepted spec, and its time; ""
+	// when there is none. It asks the store only.
+	PreparerSpecPut(ctx context.Context) (put string, at time.Time, err error)
+	// PreparersOnSpec asks qits-system for the live preparers.
+	PreparersOnSpec(ctx context.Context) ([]target.PreparerOnSpec, error)
+}
+
+// exchange is what watchExchange saw of one put: the nodes that run its spec,
+// and those it named. Only the pass touches it.
+type exchange struct {
+	started, asked time.Time
+	put            string
+	seen, warned   map[string]bool
+	done           bool
+}
+
+// watchExchange logs once each node whose preparer still does not run the spec
+// put updateWarnAfter ago (qits-5451): its commands wait, with no time limit,
+// and nobody may be waiting to say so. It only looks, once per exchangeEvery
+// and until every node was seen on that spec.
+func (p *pipeline) watchExchange(ctx context.Context) error {
+	t, ok := p.t.(exchangeTarget)
+	if !ok {
+		return nil
+	}
+	x, now := &p.exchange, p.s.now()
+	if x.started.IsZero() {
+		x.started = now
+	}
+	if !x.asked.IsZero() && now.Sub(x.asked) < exchangeEvery {
+		return nil
+	}
+	x.asked = now
+	unread := func(err error) error {
+		p.s.log().Warn("whether the preparers run their newest spec could not be read; it is read again", "error", err)
+		return nil
+	}
+	put, at, err := t.PreparerSpecPut(ctx)
+	if err != nil {
+		return unread(err)
+	}
+	if put != x.put {
+		x.put, x.seen, x.warned, x.done = put, map[string]bool{}, map[string]bool{}, false
+	}
+	if put == "" || x.done {
+		return nil
+	}
+	preps, err := t.PreparersOnSpec(ctx)
+	if err != nil {
+		return unread(err)
+	}
+	since := at
+	if x.started.After(at) {
+		// The daemons connect to this process only since it runs.
+		since = x.started
+	}
+	x.done = len(preps) > 0
+	for _, on := range preps {
+		if on.On {
+			x.seen[on.TargetID] = true
+		}
+		if x.seen[on.TargetID] {
+			continue
+		}
+		x.done = false
+		if !on.Running || x.warned[on.TargetID] || now.Sub(since) < updateWarnAfter {
+			continue
+		}
+		x.warned[on.TargetID] = true
+		node := on.TargetID
+		if name := p.s.knownTarget(&node); name != "" {
+			node = name
+		}
+		p.s.log().Warn("a node's preparer is not replaced with the newer image yet, or its step daemon does not connect; its preparer commands may wait for it",
+			"node", node, "since", since)
+	}
+	return nil
 }

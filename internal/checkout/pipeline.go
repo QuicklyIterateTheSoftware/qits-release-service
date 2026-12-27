@@ -77,6 +77,7 @@ type pipeline struct {
 	synced   bool
 	starting int
 	wait     updateWait
+	exchange exchange
 	// prepping is the command each request runs in a preparer: one at a
 	// time per request, as the runner runs them. The commands a preparer
 	// runs are counted from it (preparing).
@@ -625,7 +626,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		if c.Detail != "" {
 			out.Detail = c.Detail
 		}
-		if c.State == target.Queued {
+		if c.State == target.Queued && c.Detail != target.ReplacingDetail {
 			p.markAsk(c.TargetID, c.ID, true)
 		}
 		return out, nil
@@ -773,6 +774,11 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	if errors.Is(err, target.ErrBusy) {
 		// The target runs as many commands as it may: this one waits.
 		out.Detail = "the target runs as many commands as it may; this one waits for its turn"
+		return out, nil
+	}
+	if errors.Is(err, target.ErrReplacing) {
+		// Its container began to be exchanged since it was asked for above.
+		out.Detail = target.ReplacingDetail
 		return out, nil
 	}
 	if errors.Is(err, target.ErrNotReady) {
@@ -1296,6 +1302,25 @@ func (p *pipeline) resize(ctx context.Context, c target.Container, mb int) (targ
 	return p.t.Resize(ctx, c.ID, mb)
 }
 
+// preparerID is the preparer that runs on targetID. While it is exchanged
+// Preparer names none, and what ran in it is still read there.
+func (p *pipeline) preparerID(ctx context.Context, targetID string) (string, error) {
+	c, err := p.t.Preparer(ctx, targetID)
+	if err != nil || c.ID != "" {
+		return c.ID, err
+	}
+	cs, err := p.t.Preparers(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, c := range cs {
+		if c.TargetID == targetID {
+			return c.ID, nil
+		}
+	}
+	return "", nil
+}
+
 // where finds the container a started command runs in: from memory, else
 // through the store after a restart. "" when there is none.
 func (p *pipeline) where(ctx context.Context, ref string) (string, error) {
@@ -1343,8 +1368,7 @@ func (p *pipeline) where(ctx context.Context, ref string) (string, error) {
 		if on == "" {
 			return "", nil
 		}
-		c, err := p.t.Preparer(ctx, on)
-		return c.ID, err
+		return p.preparerID(ctx, on)
 	}
 	row, err := q.LiveContainer(ctx, run.RequestID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && row.ContainerID == nil {

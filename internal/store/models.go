@@ -266,6 +266,15 @@ type ReleasePipeline struct {
 	FoldSha    string
 }
 
+type ReleasePreparerSpec struct {
+	ID         int16
+	Mark       string
+	SpecHash   *string
+	PutAt      time.Time
+	PriorHash  *string
+	PriorPutAt *time.Time
+}
+
 type ReleaseQueueWait struct {
 	ID        int64
 	RequestID string

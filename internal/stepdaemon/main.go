@@ -22,7 +22,7 @@ import (
 const EnvTokenFD = "QITS_RELEASE_DAEMON_TOKEN_FD"
 
 // own is the environment of the daemon itself, none of which a step gets.
-var own = []string{daemonproto.EnvURL, daemonproto.EnvToken, daemonproto.EnvState, EnvTokenFD}
+var own = []string{daemonproto.EnvURL, daemonproto.EnvToken, daemonproto.EnvState, daemonproto.EnvPreparerSpec, EnvTokenFD}
 
 // prSetDumpable is prctl's PR_SET_DUMPABLE.
 const prSetDumpable = 4
@@ -48,7 +48,7 @@ func Main(ctx context.Context, getenv func(string) string) int {
 	d := New(url, token)
 	d.Log = log
 	d.LeaseID, d.TargetID = getenv(daemonproto.EnvLeaseID), getenv(daemonproto.EnvTargetID)
-	d.Version = version()
+	d.Version, d.Spec = version(), getenv(daemonproto.EnvPreparerSpec)
 	if st := getenv(daemonproto.EnvState); st != "" {
 		d.State = st
 	}
@@ -90,7 +90,7 @@ func credentials(getenv func(string) string, log *slog.Logger) (url, token strin
 
 // Reexec executes /proc/self/exe again with the same arguments and the
 // environment without the door and the token; the door and the token go
-// through an inherited pipe EnvTokenFD names; EnvState stays, as no secret.
+// through an inherited pipe EnvTokenFD names; the others stay, as no secrets.
 // It returns only on failure.
 func Reexec(url, token string) error {
 	payload := Encode(url, token)

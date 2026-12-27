@@ -621,8 +621,30 @@ func TestLogPageNext(t *testing.T) {
 	}
 }
 
+// The mark of the container's spec is in every Hello (qits-5451); left out
+// when there is none, as from an older daemon.
+func TestTheHelloNamesTheSpec(t *testing.T) {
+	for _, spec := range []string{"mark-1", ""} {
+		dr := newDoor(t)
+		d := testDaemon(t, dr.url())
+		d.Spec = spec
+		serve(t, d)
+		p, h := dr.accept(t)
+		if h.Spec != spec {
+			t.Fatalf("the hello names %q, not %q", h.Spec, spec)
+		}
+		p.close()
+		if _, h = dr.accept(t); h.Spec != spec {
+			t.Fatalf("the second hello names %q", h.Spec)
+		}
+		if b, err := dp.Encode(*h); err != nil || strings.Contains(string(b), `"spec"`) != (spec != "") {
+			t.Fatal(string(b), err)
+		}
+	}
+}
+
 func TestScrubAndCredentials(t *testing.T) {
-	env := []string{"PATH=/bin", dp.EnvToken + "=t", dp.EnvURL + "=u", dp.EnvState + "=s", EnvTokenFD + "=3", dp.EnvLeaseID + "=l", "X=" + dp.EnvToken}
+	env := []string{"PATH=/bin", dp.EnvToken + "=t", dp.EnvURL + "=u", dp.EnvState + "=s", dp.EnvPreparerSpec + "=m", EnvTokenFD + "=3", dp.EnvLeaseID + "=l", "X=" + dp.EnvToken}
 	if got := strings.Join(Scrub(env), " "); got != "PATH=/bin "+dp.EnvLeaseID+"=l X="+dp.EnvToken {
 		t.Fatalf("scrub = %q", got)
 	}

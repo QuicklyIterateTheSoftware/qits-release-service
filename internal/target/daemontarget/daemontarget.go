@@ -17,6 +17,8 @@
 //     exec. A step that has a row of release_daemon_step stays the daemon's;
 //     one the exec target already holds stays an exec. Everything else, and
 //     every other call, is the inner target's.
+//   - A preparer's command starts only in a container of the spec put last
+//     (qits-5451, spec.go).
 //   - End deletes the container's token and rows; Sweep deletes those of
 //     containers that went without an End, and the release-daemon tokens at
 //     qits-idp that no row holds.
@@ -103,6 +105,11 @@ type Target struct {
 	mu        sync.Mutex
 	targetOf  map[string]string
 	preparers map[string]bool
+	// specHash is the hash of the preparers' spec qits-system held when it
+	// was last asked; recorded: the inner target writes its puts to spec.go's
+	// record.
+	specHash string
+	recorded bool
 	// prepared: the preparers' spec carries the daemon; triedAt is the
 	// last try that failed, so the idp is not asked on every pass.
 	prepared bool
@@ -236,7 +243,7 @@ func (t *Target) remember(c target.Container, preparer bool) {
 		t.targetOf[c.ID] = c.TargetID
 	}
 	if preparer {
-		t.preparers[c.ID] = true
+		t.preparers[c.ID], t.specHash = true, c.SpecHash
 	}
 }
 
@@ -250,6 +257,7 @@ func (t *Target) isPreparer(id string) bool {
 // tried again at most every 30 s, and the preparers run without it
 // meanwhile.
 func (t *Target) prepare(ctx context.Context) {
+	t.keepRecord()
 	setter, ok := t.Inner.(preparerEnv)
 	if !ok {
 		return
@@ -272,14 +280,27 @@ func (t *Target) prepare(ctx context.Context) {
 	t.prepared = true
 }
 
-// Preparer answers the standing preparer of targetID.
+// Preparer answers the standing preparer of targetID: QUEUED, with
+// target.ReplacingDetail, while its container is still the one of the spec
+// before (qits-5451).
 func (t *Target) Preparer(ctx context.Context, targetID string) (target.Container, error) {
 	t.prepare(ctx)
 	c, err := t.Inner.Preparer(ctx, targetID)
-	if err == nil {
-		t.remember(c, true)
+	if err != nil {
+		return c, err
 	}
-	return c, err
+	t.remember(c, true)
+	if c.State != target.Running {
+		return c, nil
+	}
+	held, err := t.held(ctx, c.ID, c.SpecHash)
+	if err != nil {
+		return target.Container{}, err
+	}
+	if held {
+		return target.Container{TargetID: targetID, State: target.Queued, Root: c.Root, Detail: target.ReplacingDetail}, nil
+	}
+	return c, nil
 }
 
 // Preparers answers every live standing preparer.
@@ -371,6 +392,9 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 	}
 	if found {
 		if r.State == daemonhost.Offered {
+			if err := t.mayStart(ctx, containerID, e.ID); err != nil {
+				return target.ExecState{}, err
+			}
 			return t.offer(ctx, containerID, e)
 		}
 		return stateOf(r), nil
@@ -386,6 +410,12 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 		return target.ExecState{}, err
 	}
 	if _, err := t.q().OfferDaemonStep(ctx, store.OfferDaemonStepParams{LeaseID: containerID, Key: e.ID}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return target.ExecState{}, err
+	}
+	// Looked at once the row is stored: a replica that puts a new spec writes
+	// its mark first and looks for such rows then (Write), so one of the two
+	// sees the other.
+	if err := t.mayStart(ctx, containerID, e.ID); err != nil {
 		return target.ExecState{}, err
 	}
 	return t.offer(ctx, containerID, e)

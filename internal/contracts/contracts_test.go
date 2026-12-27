@@ -559,9 +559,9 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 		leasepact.Row{Trigger: pass, State: cmd, Call: leasepact.ResizeLeaseMemory,
 			Reads: []string{"id", "state", "releaseMemory"}},
 		leasepact.Row{Trigger: pass, State: leasepact.StandingReleasePreparer, Call: leasepact.PutReleasePreparer,
-			Reads: []string{"ownerApp", "leases[].id", "leases[].targetId", "leases[].state"}},
+			Reads: []string{"ownerApp", "specHash", "leases[].id", "leases[].targetId", "leases[].state"}},
 		leasepact.Row{Trigger: pass, State: leasepact.StandingReleasePreparer, Call: leasepact.GetReleasePreparer,
-			Reads: []string{"ownerApp", "leases[].id", "leases[].targetId", "leases[].pinTargetName", "leases[].state"}},
+			Reads: []string{"ownerApp", "specHash", "leases[].id", "leases[].targetId", "leases[].pinTargetName", "leases[].state"}},
 		// The preparers' read answers each one's lease: its memory and start,
 		// never its spec (qits-4253). Its limit and what it waits for are read
 		// too, but null in the recorded lease, which the Go kit cannot bind.

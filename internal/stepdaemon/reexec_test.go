@@ -24,7 +24,7 @@ func TestReexecHidesTheToken(t *testing.T) {
 		return
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestReexecHidesTheToken$", "-test.count=1")
-	cmd.Env = append(os.Environ(), reexecChild+"=1", dp.EnvToken+"="+testToken, dp.EnvURL+"=ws://door"+dp.Path, dp.EnvState+"=/state/kept")
+	cmd.Env = append(os.Environ(), reexecChild+"=1", dp.EnvToken+"="+testToken, dp.EnvURL+"=ws://door"+dp.Path, dp.EnvState+"=/state/kept", dp.EnvPreparerSpec+"=mark-1")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
@@ -39,7 +39,7 @@ func TestReexecHidesTheToken(t *testing.T) {
 		t.Fatalf("the child said %q: %v", out.String(), err)
 	}
 	if got["token"] != true || got["url"] != "ws://door"+dp.Path || got["environHasToken"] != false ||
-		got["environHasURL"] != false || got["environHasFD"] != false || got["reexecuted"] != true || got["state"] != "/state/kept" {
+		got["environHasURL"] != false || got["environHasFD"] != false || got["reexecuted"] != true || got["state"] != "/state/kept" || got["spec"] != "mark-1" {
 		t.Fatalf("the child = %v", got)
 	}
 }
@@ -56,6 +56,7 @@ func reexecHelper() {
 		"environHasURL":   bytes.Contains(environ, []byte(dp.EnvURL)),
 		"environHasFD":    os.Getenv(EnvTokenFD) != "",
 		"state":           os.Getenv(dp.EnvState),
+		"spec":            os.Getenv(dp.EnvPreparerSpec),
 	}
 	b, _ := json.Marshal(res)
 	fmt.Println(string(b))

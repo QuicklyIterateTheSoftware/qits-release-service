@@ -1323,7 +1323,8 @@
                 "targetId": "00000000-0000-4000-8000-000000000001"
               }
             ],
-            "ownerApp": "qits-release"
+            "ownerApp": "qits-release",
+            "specHash": "b9463cf5ccb8a6091e840c442444a130c359e7120a04bbdc756559b5cb88b270"
           },
           "contentType": "application/json",
           "encoded": false
@@ -1380,6 +1381,14 @@
               ]
             },
             "$.ownerApp": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.specHash": {
               "combine": "AND",
               "matchers": [
                 {
@@ -2705,7 +2714,8 @@
                 "targetId": "00000000-0000-4000-8000-000000000001"
               }
             ],
-            "ownerApp": "qits-release"
+            "ownerApp": "qits-release",
+            "specHash": "b9463cf5ccb8a6091e840c442444a130c359e7120a04bbdc756559b5cb88b270"
           },
           "contentType": "application/json",
           "encoded": false
@@ -2754,6 +2764,14 @@
               ]
             },
             "$.ownerApp": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.specHash": {
               "combine": "AND",
               "matchers": [
                 {

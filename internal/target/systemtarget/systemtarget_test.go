@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-system-golib/leases"
@@ -697,10 +698,65 @@ func TestANewProcessReplacesNoPreparerThatIsBusy(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if f.puts != 2 || f.preparer.Spec.Image != c.image || !maps.Equal(f.preparer.Spec.Env, c.env) || tg.PreparerPendingUpdate() {
+			if f.puts != 2 || f.preparer.Spec.Image != c.image || !maps.Equal(unmarked(f.preparer.Spec.Env), c.env) || tg.PreparerPendingUpdate() {
 				t.Fatalf("puts %d, spec %+v", f.puts, f.preparer.Spec)
 			}
 		})
+	}
+}
+
+// unmarked is env without the spec's mark, which it must hold.
+func unmarked(env map[string]string) map[string]string {
+	out := maps.Clone(env)
+	if out[daemonproto.EnvPreparerSpec] == "" {
+		return nil
+	}
+	delete(out, daemonproto.EnvPreparerSpec)
+	return out
+}
+
+// qits-5451: each put marks its spec. The same spec has the same mark in every
+// process; another image, variable or user another one. The mark is no part of
+// what this process compares, and never of its own spec.
+func TestThePreparersSpecIsMarked(t *testing.T) {
+	ctx := t.Context()
+	mark := func(spec leases.LeaseSpec) string {
+		t.Helper()
+		f := newFake()
+		tg := New(f, spec)
+		for range 2 {
+			if err := tg.SyncPreparer(ctx, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m := f.preparer.Spec.Env[daemonproto.EnvPreparerSpec]
+		if len(m) != 64 || f.puts != 1 || tg.PreparerPendingUpdate() {
+			t.Fatalf("%q, %d puts", m, f.puts)
+		}
+		if _, own := tg.Spec.Env[daemonproto.EnvPreparerSpec]; own || !maps.Equal(spec.Env, tg.Spec.Env) {
+			t.Fatalf("the own env is %v", tg.Spec.Env)
+		}
+		// qits-system lost it: the other put marks it the same.
+		f.preparer = nil
+		if _, err := tg.Preparer(ctx, "t-1"); err != nil || f.preparer.Spec.Env[daemonproto.EnvPreparerSpec] != m {
+			t.Fatal(err, f.preparer)
+		}
+		// A new process that finds it owes nothing for the mark.
+		next := New(f, spec)
+		if err := next.SyncPreparer(ctx, true); err != nil || next.PreparerPendingUpdate() {
+			t.Fatal("owed", err)
+		}
+		return m
+	}
+	env := map[string]string{"A": "1", "B": "2"}
+	one := mark(leases.LeaseSpec{Image: "img", Env: env})
+	if mark(leases.LeaseSpec{Image: "img", Env: map[string]string{"B": "2", "A": "1"}}) != one {
+		t.Fatal("the same spec has another mark")
+	}
+	for _, other := range []leases.LeaseSpec{{Image: "img2", Env: env}, {Image: "img", Env: map[string]string{"A": "1", "B": "3"}}, {Image: "img", Env: env, User: "1"}, {Image: "img"}} {
+		if mark(other) == one {
+			t.Fatalf("%s has the same mark", other)
+		}
 	}
 }
 

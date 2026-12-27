@@ -40,6 +40,9 @@ const (
 	EnvToken = "QITS_RELEASE_DAEMON_TOKEN"
 	// EnvState is the daemon's state directory (DefaultState when unset).
 	EnvState = "QITS_RELEASE_DAEMON_STATE"
+	// EnvPreparerSpec is the mark of the spec a preparer's container was made
+	// from (Hello.Spec, qits-5451).
+	EnvPreparerSpec = "QITS_RELEASE_PREPARER_SPEC"
 	// EnvLeaseID and EnvTargetID are set by qits-system's runner in every
 	// RELEASE lease's container (a request's and the preparer).
 	EnvLeaseID  = "QITS_LEASE_ID"
@@ -122,7 +125,10 @@ type Hello struct {
 	LeaseID  string `json:"leaseId,omitempty"`
 	TargetID string `json:"targetId,omitempty"`
 	Version  string `json:"version,omitempty"`
-	Steps    []Step `json:"steps"`
+	// Spec is EnvPreparerSpec: "" in a request's container, and from a daemon
+	// older than qits-5451.
+	Spec  string `json:"spec,omitempty"`
+	Steps []Step `json:"steps"`
 }
 
 // Heartbeat keeps the connection's idle timers apart.

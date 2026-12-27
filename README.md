@@ -1036,6 +1036,8 @@ is missing leaves the container held open, and the old exec path still serves it
   module version or its revision, and `dev` from the Dockerfile without the argument. The daemon
   in a release container is the binary of the release-tools image, so it says the qits-release
   version that image pins, which may be older than the running service.
+- **Spec.** A preparer's Hello names the `spec` its container was made from: the mark in
+  `QITS_RELEASE_PREPARER_SPEC`, which reaches no step (qits-5451, "The door and the exec path").
 - **Connection.** `Authorization: Bearer`, a 5 s handshake, frames up to 16 MiB, the system trust
   pool and the proxy of the environment. It reconnects for as long as it runs, also on 401/403,
   after 500 ms·2^min(n,6), at most 30 s, from 500 ms again after a connection that held. Every
@@ -1074,8 +1076,8 @@ the two apart.
   across restarts), and a preparer's daemon must name a live standing preparer in its Hello
   (`QITS_LEASE_ID`). A newer connection of a lease replaces the older; one silent for 60 s is
   dropped. A Hello is acked, then reconciled with `release_daemon_step`: a step it lacks that ran
-  is LOST, one offered and not taken is offered again (or, after a restart of this service, its row
-  is deleted and the checkout offers it again under the same key), a cancel asked meanwhile is sent.
+  is LOST, one offered and not taken is offered again (or, after a restart of this service and in a
+  preparer always, its row is deleted and the checkout offers it again under the same key), a cancel asked meanwhile is sent.
   Started, Exited and Refused are stored idempotently and acked. Forget is never sent.
 - **A step.** On every target, with its container's daemon connected, a step with no exec of its
   id is offered (row OFFERED) and Run waits 10 s: Started is RUNNING, Refused Busy
@@ -1096,6 +1098,24 @@ the two apart.
   like a newer image). It waits only for commands that run by the target's own answer, never past
   their time limit, and after 5 minutes the log names the one it waits for (qits-5444,
   `internal/checkout/preparerwait.go`). The door's URL is `wss://release.qits.<QITS_DOMAIN>/release/daemon`.
+- **The exchange of the preparers** (qits-5451, `internal/target/daemontarget/spec.go`). qits-system
+  takes a new preparer spec at once and keeps the lease; each node's runner exchanges the container
+  later. A command that starts in between is cut off with the old container. So:
+  - Each put adds a mark to the spec's env, `QITS_RELEASE_PREPARER_SPEC`, a hash of the whole spec. The
+    same spec has the same mark and replaces nothing.
+  - `release_preparer_spec` (one row) holds the mark, written right before the put, and qits-system's
+    hash of the spec, stored once it accepted it. A row without a hash is owed: any process puts its
+    own spec again as soon as nothing runs in the preparers. No row, no put.
+  - Between the row and the put the service looks once more for a command that another replica just
+    started (a step of a preparer's daemon, OFFERED or RUNNING, not older than 30 s). With one, the
+    put waits for a later pass.
+  - A preparer whose connected daemon names another mark is `QUEUED`, "the preparer is being replaced
+    with the newer image". Its steps and image pushes wait and say so. `Run` looks again once the
+    step's row is stored. A daemon older than the mark names none: it counts once it connected after
+    the put. Without a connected daemon a command goes the exec path, as before.
+  - Each node waits for itself. A preparer's daemon that connects starts a pass at once. There is no
+    time after which a command starts in the old container; after 5 minutes the log names the node
+    once per put (`watchExchange`, `internal/checkout/preparerwait.go`).
 - **The exec path** stays, for now, for every step the daemon cannot take (above): an older
   release-tools binary without the `step-daemon` subcommand takes it for no command, tries to start
   the service, stops on its missing settings, and the hold keeps the container, whose steps then run
