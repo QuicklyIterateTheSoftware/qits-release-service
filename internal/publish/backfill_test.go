@@ -202,7 +202,7 @@ func publishContractRelease(t *testing.T, hook func(http.ResponseWriter, *http.R
 	if err := Bind(&m, func(p string) ([]byte, error) { return os.ReadFile(filepath.Join(wt, p)) }, nil); err != nil {
 		t.Fatal(err)
 	}
-	m.CommitSha = strings.Repeat("b", 40)
+	m.CommitSha = commitAll(t, vol, map[string]string{"routes/index.json": "{}"})
 	raw, _ := json.Marshal(m)
 	env := map[string]string{EnvManifest: string(raw), "QITS_WORKTREE": wt, "QITS_DOMAIN": domain, "QITS_TOKEN": "step-token"}
 	getenv := func(k string) string { return env[k] }
@@ -223,7 +223,7 @@ func publishContractRelease(t *testing.T, hook func(http.ResponseWriter, *http.R
 	if err != nil {
 		t.Fatal(err)
 	}
-	checked, err := Check(root, m, t.TempDir())
+	checked, err := Check(root, m, nil, t.TempDir())
 	root.Close()
 	if err != nil {
 		t.Fatal(err)

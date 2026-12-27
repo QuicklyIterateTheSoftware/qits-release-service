@@ -353,7 +353,9 @@ func artifactsPact(t *testing.T) contracts.ConsumerPact {
 	rows = append(rows, changelogsRows()...)
 	rows = append(rows, imagePinsRows()...)
 	rows = append(rows, holdingsRows()...)
-	return gm.Pact(t, "qits-release-service", nil, rows...)
+	p := gm.Pact(t, "qits-release-service", nil, rows...)
+	p.Rows = append(p.Rows, storedDocsRow())
+	return p
 }
 
 // artifactsBaselineRows are the automation publish step's calls to

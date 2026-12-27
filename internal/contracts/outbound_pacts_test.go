@@ -2,6 +2,8 @@ package contracts_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pact-foundation/pact-go/v2/consumer"
+	"github.com/pact-foundation/pact-go/v2/matchers"
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
 	maintenancegoldenmasters "qits.wohlben.eu/qits-maintenance-golden-masters"
 	"qits.wohlben.eu/qits-release-service/internal/changelogs"
@@ -171,6 +175,42 @@ func publishRows(t *testing.T, gm *contracts.GoldenMasters) []contracts.GoldenRo
 				}
 				return err
 			}},
+	}
+}
+
+// storedDocsRow is a docs publish that names files ci-baselines holds instead
+// of sending them (qits-5507). It is written by hand, as qits-artifacts has
+// released no recording of it yet: build it from that recording, as a
+// GoldenRow, once it is there. The page is the one the provider's state holds.
+func storedDocsRow() contracts.Row {
+	const (
+		repository, project = "contract-docs-repository", "qits"
+		site, version, file = "@routes/contract-baselines-app", "2100.1.0", "pages/index.html"
+		content             = "<!doctype html><title>contract page</title>\n"
+	)
+	sum := sha256.Sum256([]byte(content))
+	digest, size := hex.EncodeToString(sum[:]), int64(len(content))
+	return contracts.Row{
+		Trigger: contracts.Trigger{Kind: "command", Key: "command", Value: publish.PublishCommand},
+		State:   "ci-baselines holds the listed blobs", OperationID: "putDocs", Variant: "(stored files)",
+		Params: map[string]any{"site": site, "version": version, "pageSha256": digest},
+		Client: "internal/publish.registry.once",
+		Exchange: func(i *consumer.V4UnconfiguredInteraction) *consumer.V4InteractionWithResponse {
+			return i.WithRequestPathMatcher("PUT", matchers.FromProviderState("/artifacts/docs/docs/${site}/-/${version}", "/artifacts/docs/docs/"+site+"/-/"+version),
+				func(b *consumer.V4RequestBuilder) {
+					b.Header("Content-Type", matchers.S("application/json"))
+					b.Header("X-Artifacts-Meta-git.repository.name", matchers.S(repository))
+					b.Header("X-Artifacts-Meta-qits.project.slug", matchers.S(project))
+					b.JSONBody(map[string]any{"files": []any{map[string]any{"path": file, "sha256": digest, "size": size}}})
+				}).WillRespondWith(http.StatusCreated)
+		},
+		Call: func(_ context.Context, base string) error {
+			outcome, err := publish.PactPublishStoredDocs(base, repository, project, site, version, file, digest, size)
+			if err == nil && outcome != publish.OutcomePublished {
+				err = fmt.Errorf("outcome %s", outcome)
+			}
+			return err
+		},
 	}
 }
 

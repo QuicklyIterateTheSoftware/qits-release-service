@@ -752,7 +752,7 @@ const StepTmpEnv = "QITS_STEP_TMP"
 const stepTmpPrologue = "find /tmp -maxdepth 1 -type d -name 'qits-step.*' -mmin +1440 -exec rm -rf -- {} + 2>/dev/null || true\n" +
 	"qits_step_tmp=$(mktemp -d /tmp/qits-step.XXXXXX)\n" +
 	"export " + StepTmpEnv + "=\"$qits_step_tmp\"\n" +
-	"trap 'rm -rf -- \"$" + StepTmpEnv + "\" ${GOTMPDIR:+\"$GOTMPDIR\"}' EXIT\n"
+	"trap 'rm -rf -- \"$" + StepTmpEnv + "\" ${qits_go_tmp:+\"$qits_go_tmp\"}' EXIT\n"
 
 // MavenSettings is where the prologue writes the global Maven settings.
 const MavenSettings = "$" + StepTmpEnv + "/maven-settings.xml"

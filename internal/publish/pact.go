@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"encoding/json"
 	"io"
 	"strings"
 	"time"
@@ -62,6 +63,19 @@ func PactPublishDocs(base, repo, project, site, version string, tgz []byte) (str
 	p, err := pactRegistry(base).publishDocs(Artifact{ID: pactID, Type: TypeDocs, Name: site},
 		Manifest{Version: version, Repository: repo, ProjectSlug: project},
 		map[string][]byte{pactID + ".tgz": tgz}, "", io.Discard)
+	return p.Outcome, err
+}
+
+// PactPublishStoredDocs publishes the docs site at version from one file that
+// ci-baselines holds, and answers the outcome.
+func PactPublishStoredDocs(base, repo, project, site, version, path, sha256 string, size int64) (string, error) {
+	list, err := json.Marshal(docsFiles{Files: []docsFile{{Path: path, Sha256: sha256, Size: size}}})
+	if err != nil {
+		return "", err
+	}
+	p, err := pactRegistry(base).publishDocs(Artifact{ID: pactID, Type: TypeDocs, Name: site},
+		Manifest{Version: version, Repository: repo, ProjectSlug: project},
+		map[string][]byte{pactID + refsFile: list}, "", io.Discard)
 	return p.Outcome, err
 }
 

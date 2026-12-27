@@ -2114,6 +2114,82 @@
         "references": {
           "qits-call": {
             "app": "qits-artifacts-goservice",
+            "operationId": "putDocs"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "command": "publish-artifacts",
+            "kind": "command"
+          }
+        }
+      },
+      "description": "publish-artifacts: putDocs (stored files)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "ci-baselines holds the listed blobs",
+          "params": {
+            "pageSha256": "24a36f1cec4363d101e84b59bb09fc8b42d48f67e90a3be46339dad73edad986",
+            "site": "@routes/contract-baselines-app",
+            "version": "2100.1.0"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "files": [
+              {
+                "path": "pages/index.html",
+                "sha256": "24a36f1cec4363d101e84b59bb09fc8b42d48f67e90a3be46339dad73edad986",
+                "size": 44
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "path": {
+            "expression": "/artifacts/docs/docs/${site}/-/${version}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "X-Artifacts-Meta-git.repository.name": [
+            "contract-docs-repository"
+          ],
+          "X-Artifacts-Meta-qits.project.slug": [
+            "qits"
+          ]
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/artifacts/docs/docs/@routes/contract-baselines-app/-/2100.1.0"
+      },
+      "response": {
+        "status": 201
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-artifacts-goservice",
             "operationId": "putGoModuleMod"
           },
           "qits-trigger": {
