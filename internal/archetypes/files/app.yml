@@ -12,7 +12,7 @@ dependencies:
     # A pnpm or npm install of a large workspace passes the fixed 1000 MB limit
     # (exit 137 on 2026-12-09); the step asks for memory instead.
     memory: 3000
-    key: ["package-lock.json"]
+    key: ["package-lock.json", "pnpm-lock.yaml"]
     script: |
       qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
       npm_hosted_origin="https://registry.qits.$qits_domain"
@@ -34,10 +34,33 @@ dependencies:
 
       # No lifecycle scripts (owner ruling 2026-12-09): no dependency's install script runs.
       # esbuild, lmdb and @parcel/watcher load their prebuilt platform packages without one.
-      env npm_config_registry="$npm_lock_registry" \
-          "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
-          npm_config_replace_registry_host="$npm_replace_host" \
-          npm ci --ignore-scripts --no-audit --no-fund
+      #
+      # A pnpm-lock.yaml and no package-lock.json is a pnpm repository (qits-5494). The request's
+      # worktrees share one pnpm store and hard-link its files, so only the first install writes them.
+      # node_modules goes first, as npm ci does: pnpm trusts one it made, even with files missing.
+      if [ -f pnpm-lock.yaml ] && [ ! -f package-lock.json ]; then
+        rm -rf ./node_modules
+        _attempt=1
+        while :; do
+          _status=0
+          env CI=true npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/artifacts/npm/npmjs/}" \
+              "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
+              pnpm install --frozen-lockfile --ignore-scripts > "$QITS_STEP_TMP/pnpm-install.log" 2>&1 || _status=$?
+          cat "$QITS_STEP_TMP/pnpm-install.log"
+          [ "$_status" != 0 ] || break
+          if [ "$_attempt" -ge 3 ] || ! grep -q ERR_PNPM_EAGAIN "$QITS_STEP_TMP/pnpm-install.log"; then
+            exit "$_status"
+          fi
+          echo "pnpm install hit ERR_PNPM_EAGAIN (attempt $_attempt of 3, ZFS block cloning, qits-618) - retrying in 10s" >&2
+          sleep 10
+          _attempt=$((_attempt + 1))
+        done
+      else
+        env npm_config_registry="$npm_lock_registry" \
+            "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
+            npm_config_replace_registry_host="$npm_replace_host" \
+            npm ci --ignore-scripts --no-audit --no-fund
+      fi
 
       install_coverage_provider() {
         _vitest=$(node -p "require('./node_modules/vitest/package.json').version" 2>/dev/null) \
@@ -144,6 +167,10 @@ publish:
           fi ;;
         *) npm_replace_host=always ;;
       esac
+      # pnpm replaces no host, so its registry is always the npm repository itself (qits-5494).
+      if [ -f pnpm-lock.yaml ] && [ ! -f package-lock.json ]; then
+        npm_lock_registry="${QITS_NPM_PROXY_URL:-https://registry.qits.$qits_domain/artifacts/npm/npmjs/}"
+      fi
 
       buildctl build --frontend dockerfile.v0 \
         --local context=. --local dockerfile=docker \
