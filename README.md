@@ -67,10 +67,11 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   in the log of a step a person cancels, raises the figure as any other.
 - **One BuildKit per node, where it is switched on** (qits-5447, `QITS_RELEASE_SHARED_BUILDERS`). An
   image build is still a command of its request's container, but it builds in the node's BuildKit, so
-  a base image is unpacked once for the node. qits-system-runner-godaemon gives the address and
-  deletes what neither a pin, an open request nor an image's latest build needs. When the builder goes
-  away, the command waits for it up to a minute and builds again; without it, it uses the request's
-  own. Such a build teaches no memory figure.
+  a base image is unpacked once for the node. qits-release asks for the address before it gives the
+  step to the container's step daemon ("The door and the exec path"); for an exec the runner puts it
+  in. qits-system-runner-godaemon deletes what neither a pin, an open request nor an image's latest
+  build needs. When the builder goes away, the command waits for it up to a minute and builds again;
+  without it, it uses the request's own. Such a build teaches no memory figure.
 - **The fold is made in the githost**, through its merge API.
 - **Shadow run by toggle.** While a toggle in qits-toggles is off, the service mirrors every Java
   request and stops before the tag: no tag, no `SCMRelease`, no publish, no deploy, and its events
@@ -1099,8 +1100,25 @@ the two apart.
   again). A step with a row stays the daemon's: its state, log pages (by the daemon's `next`
   offset) and cancel go down the connection; a RUNNING step whose daemon is away and whose
   container ended is LOST. Everything else is an exec of qits-system, as before: a container of
-  another image than the tools image (it has no binary), one whose daemon is not connected, and a
-  step whose exec already ran or runs.
+  another image than the tools image (it has no binary), one whose daemon is not connected, a
+  step whose exec already ran or runs, and a build the node's shared builder cannot be asked for.
+- **A build on the node's shared builder** (`internal/target/daemontarget/builds.go`). A step with
+  `QITS_IMAGE_BUILD_SHARED`, its image, asks qits-system for the builder first (`PUT
+  /system/api/leases/{id}/image-builds/{buildId}`) and is offered with the address in
+  `QITS_IMAGE_BUILD_BUILDKIT_HOST`.
+  - Without an address it builds with its request's own builder, and the log says why, once.
+    `IMAGE_BUILD_REFUSED` waits as `EXEC_REFUSED` does; any other failure is asked again, as a failed
+    start of an exec is. Where the runner or qits-system does not know the call, the step is an exec
+    and the runner puts the address in.
+  - The step's row (`V0071`) says that a build was asked for before the ask is sent, and that its end
+    was said (`DELETE` on the same path). The end is owed once the step is over or cancelled, or,
+    with its daemon connected, was offered and not offered again for 5 minutes. It is said at once
+    when a read or a cancel tells, else every 10 seconds; one that fails is tried again after 15
+    seconds, then after twice as long each time, up to 10 minutes.
+  - The build's id is the step's key; a step offered again after its build ended asks under
+    `<key>.<n>`, as an ended id gets no builder.
+  - A container that ended has its builds ended before its rows go. A row whose end fails goes after
+    five tries: the runner then ends the build by itself.
 - **Tokens.** End of a request container deletes its token at qits-idp and its rows; a sweep every
   10 minutes does it for containers that went without an End, and deletes `release-daemon`
   tokens at qits-idp that no row holds (older than 10 minutes). The raw token is stored, as

@@ -14,11 +14,12 @@
 //   - A step goes through a daemon on every target, when that daemon is
 //     connected to this process when the step is first run; a container of
 //     another image, or one whose daemon is not connected, runs it as an
-//     exec. So does a build that asks for the node's shared builder
-//     (target.EnvSharedBuild), as only the runner can give it one. A step that
-//     has a row of release_daemon_step stays the daemon's;
-//     one the exec target already holds stays an exec. Everything else, and
-//     every other call, is the inner target's.
+//     exec. A build that asks for the node's shared builder
+//     (target.EnvSharedBuild) gets its address first (builds.go), and is an
+//     exec where the target cannot be asked for it. A step that has a row of
+//     release_daemon_step stays the daemon's; one the exec target already
+//     holds stays an exec. Everything else, and every other call, is the
+//     inner target's.
 //   - A preparer's command starts only in a container of the spec put last
 //     (qits-5451, spec.go).
 //   - End deletes the container's token and rows; Sweep deletes those of
@@ -116,6 +117,10 @@ type Target struct {
 	// last try that failed, so the idp is not asked on every pass.
 	prepared bool
 	triedAt  time.Time
+	// kick wakes RunBuildEnds; said is why a build got no address, by lease
+	// and step, once logged.
+	kick chan struct{}
+	said map[string]map[string]string
 }
 
 var (
@@ -394,14 +399,17 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 	}
 	if found {
 		if r.State == daemonhost.Offered {
+			if e.Env[target.EnvSharedBuild] != "" {
+				return t.runBuild(ctx, containerID, e)
+			}
 			if err := t.mayStart(ctx, containerID, e.ID); err != nil {
 				return target.ExecState{}, err
 			}
-			return t.offer(ctx, containerID, e)
+			return t.offer(ctx, containerID, e, "")
 		}
-		return stateOf(r), nil
+		return t.settled(r), nil
 	}
-	if t.Hub == nil || !t.Hub.Connected(containerID) || e.Env[target.EnvSharedBuild] != "" {
+	if t.Hub == nil || !t.Hub.Connected(containerID) {
 		return t.Inner.Run(ctx, containerID, e)
 	}
 	// An exec of that id already ran or runs: it stays one.
@@ -410,6 +418,9 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 		return t.Inner.Run(ctx, containerID, e)
 	case !errors.Is(err, target.ErrNotFound):
 		return target.ExecState{}, err
+	}
+	if e.Env[target.EnvSharedBuild] != "" {
+		return t.runBuild(ctx, containerID, e)
 	}
 	if _, err := t.q().OfferDaemonStep(ctx, store.OfferDaemonStepParams{LeaseID: containerID, Key: e.ID}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return target.ExecState{}, err
@@ -420,19 +431,23 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 	if err := t.mayStart(ctx, containerID, e.ID); err != nil {
 		return target.ExecState{}, err
 	}
-	return t.offer(ctx, containerID, e)
+	return t.offer(ctx, containerID, e, "")
 }
 
-// offer offers e to the container's daemon and answers what it did with
-// it within OfferWait.
-func (t *Target) offer(ctx context.Context, containerID string, e target.Exec) (target.ExecState, error) {
-	run := daemonproto.Run{Type: daemonproto.TypeRun, Key: e.ID, Script: e.Script, Env: e.Env, Workdir: e.Workdir, SecretFiles: e.SecretFiles}
+func notConnected(containerID, key string) error {
+	return fmt.Errorf("%w: the step daemon of %s is not connected; %s waits for it", target.ErrNotReady, containerID, key)
+}
+
+// offer offers e to the container's daemon, with the shared builder's address
+// when there is one, and answers what it did with it within OfferWait.
+func (t *Target) offer(ctx context.Context, containerID string, e target.Exec, builder string) (target.ExecState, error) {
+	run := daemonproto.Run{Type: daemonproto.TypeRun, Key: e.ID, Script: e.Script, Env: buildEnv(e.Env, builder), Workdir: e.Workdir, SecretFiles: e.SecretFiles}
 	if t.isPreparer(containerID) {
 		run.WorkKey = e.WorkKey
 	}
 	o, answered, err := t.Hub.Offer(ctx, containerID, run, t.offerWait())
 	if errors.Is(err, daemonhost.ErrNotConnected) {
-		return target.ExecState{}, fmt.Errorf("%w: the step daemon of %s is not connected; %s waits for it", target.ErrNotReady, containerID, e.ID)
+		return target.ExecState{}, notConnected(containerID, e.ID)
 	}
 	if err != nil {
 		return target.ExecState{}, err
@@ -452,7 +467,7 @@ func (t *Target) offer(ctx context.Context, containerID string, e target.Exec) (
 	if !found {
 		return target.ExecState{}, fmt.Errorf("%w: the step daemon of %s took %s and its row is gone", target.ErrNotReady, containerID, e.ID)
 	}
-	return stateOf(r), nil
+	return t.settled(r), nil
 }
 
 // State reads a step.
@@ -487,14 +502,14 @@ func (t *Target) State(ctx context.Context, containerID, execID string) (target.
 			if err != nil {
 				return target.ExecState{}, err
 			}
-			return stateOf(r), nil
+			return t.settled(r), nil
 		}
 		if err != nil {
 			return target.ExecState{}, err
 		}
 		r = ended
 	}
-	return stateOf(r), nil
+	return t.settled(r), nil
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -541,7 +556,7 @@ func (t *Target) Log(ctx context.Context, containerID, execID, after string) (ta
 
 // Cancel stops a step; one ended is no error.
 func (t *Target) Cancel(ctx context.Context, containerID, execID string) error {
-	_, found, err := t.step(ctx, containerID, execID)
+	r, found, err := t.step(ctx, containerID, execID)
 	if err != nil {
 		return err
 	}
@@ -556,10 +571,14 @@ func (t *Target) Cancel(ctx context.Context, containerID, execID string) error {
 		// Not connected: the Cancel is sent on the daemon's Hello.
 		_ = t.Hub.Cancel(ctx, containerID, execID)
 	}
+	if openBuild(r) {
+		t.wake()
+	}
 	return nil
 }
 
-// End ends a request's container, then its daemon's token and rows.
+// End ends a request's container, then its image builds, its daemon's token
+// and rows.
 func (t *Target) End(ctx context.Context, containerID, reason string) error {
 	if err := t.Inner.End(ctx, containerID, reason); err != nil && !errors.Is(err, target.ErrNotFound) {
 		return err
@@ -568,7 +587,8 @@ func (t *Target) End(ctx context.Context, containerID, reason string) error {
 }
 
 // forget deletes the daemon token of the container's lease, at idp and
-// here, and its rows. A token idp did not delete stays for the sweep.
+// here, ends its image builds and deletes its rows. A token idp did not
+// delete stays for the sweep.
 func (t *Target) forget(ctx context.Context, lease string) error {
 	q := t.q()
 	rows, err := q.ListDaemonTokensOfLease(ctx, &lease)
@@ -587,11 +607,8 @@ func (t *Target) forget(ctx context.Context, lease string) error {
 			return err
 		}
 	}
-	if err := q.DeleteDaemonSteps(ctx, lease); err != nil {
+	if err := t.forgetSteps(ctx, lease); err != nil {
 		return err
-	}
-	if t.Hub != nil {
-		t.Hub.Drop(lease)
 	}
 	t.mu.Lock()
 	delete(t.targetOf, lease)
@@ -645,7 +662,8 @@ func (t *Target) Sweep(ctx context.Context) error {
 			}
 		}
 	}
-	// The rows of a preparer that went.
+	// The rows of a preparer that went, and those kept for a build whose end
+	// failed.
 	leases, err := q.ListDaemonStepLeases(ctx)
 	if err != nil {
 		return err
@@ -660,11 +678,8 @@ func (t *Target) Sweep(ctx context.Context) error {
 			continue
 		}
 		if gone {
-			if err := q.DeleteDaemonSteps(ctx, lease); err != nil {
+			if err := t.forgetSteps(ctx, lease); err != nil {
 				return err
-			}
-			if t.Hub != nil {
-				t.Hub.Drop(lease)
 			}
 		}
 	}

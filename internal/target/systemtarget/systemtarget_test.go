@@ -19,6 +19,8 @@ import (
 
 // fake is qits-system's leases API, as far as the target calls it.
 type fake struct {
+	asked     []string // the shared builder's calls
+	buildErr  error
 	mu        sync.Mutex
 	n         int
 	leases    map[string]*leases.Lease
@@ -1065,5 +1067,58 @@ func TestThePreparersEnvIsPutOnce(t *testing.T) {
 	}
 	if err := tg.SyncPreparer(ctx, false); err != nil || f.puts != 2 {
 		t.Fatal(err, f.puts)
+	}
+}
+
+func (f *fake) BeginImageBuild(_ context.Context, leaseID, buildID, image string) (leases.SharedImageBuild, error) {
+	f.asked = append(f.asked, "begin "+leaseID+" "+buildID+" "+image)
+	return leases.SharedImageBuild{Address: "tcp://shared:1", Detail: "d"}, f.buildErr
+}
+
+func (f *fake) EndImageBuild(_ context.Context, leaseID, buildID string) error {
+	f.asked = append(f.asked, "end "+leaseID+" "+buildID)
+	return f.buildErr
+}
+
+// qits-5338: the shared builder's refusal waits as EXEC_REFUSED does; a runner
+// or a qits-system without the calls is told apart from a lease that is gone,
+// and any other failure stays what it is.
+func TestTheSharedBuilderIsAskedFor(t *testing.T) {
+	f := &fake{}
+	var s target.SharedBuilder = New(f, leases.LeaseSpec{})
+	if a, why, err := s.BeginImageBuild(t.Context(), "l1", "b1", "x"); a != "tcp://shared:1" || why != "d" || err != nil {
+		t.Fatal(a, why, err)
+	}
+	if err := s.EndImageBuild(t.Context(), "l1", "b1"); err != nil || !slices.Equal(f.asked, []string{"begin l1 b1 x", "end l1 b1"}) {
+		t.Fatal(err, f.asked)
+	}
+	raw := errors.New("raw")
+	for _, c := range []struct {
+		status     int
+		code       string
+		begin, end error
+	}{
+		{409, leases.CodeImageBuildRefused, target.ErrNotReady, raw},
+		{409, leases.CodeSharedBuilderUnsupported, target.ErrNoSharedBuilder, target.ErrNoSharedBuilder},
+		{404, "", target.ErrNoSharedBuilder, target.ErrNoSharedBuilder},
+		{405, "", target.ErrNoSharedBuilder, target.ErrNoSharedBuilder},
+		{404, leases.CodeNoSuchLease, raw, target.ErrNotFound},
+		{409, "TARGET_UNAVAILABLE", raw, raw},
+		{504, "", raw, raw},
+		{0, "", raw, raw},
+	} {
+		f.buildErr = &leases.Refused{Op: "x", Status: c.status, Code: c.code}
+		is := func(err, want error) bool {
+			if want == raw {
+				return err == f.buildErr
+			}
+			return errors.Is(err, want)
+		}
+		if _, _, err := s.BeginImageBuild(t.Context(), "l1", "b1", "x"); !is(err, c.begin) {
+			t.Errorf("begin %d %s: %v", c.status, c.code, err)
+		}
+		if err := s.EndImageBuild(t.Context(), "l1", "b1"); !is(err, c.end) {
+			t.Errorf("end %d %s: %v", c.status, c.code, err)
+		}
 	}
 }

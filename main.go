@@ -293,6 +293,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		ToolsImage: cfg.ToolsImage, URL: "wss://release.qits." + cfg.Domain + daemonproto.Path}
 	co.UsePipeline(stepTarget, cfg.PreparerExecs)
 	go stepTarget.RunSweep(ctx, 10*time.Minute)
+	go stepTarget.RunBuildEnds(ctx, 10*time.Second)
 	// qits-3545: the release commit is made by a step in the
 	// request's object store and pushed from there.
 	rr.Committer = co
