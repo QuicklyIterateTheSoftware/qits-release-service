@@ -719,6 +719,47 @@
       ]
     },
     {
+      "name": "release requests of two projects an agent takes part in",
+      "slug": "release-requests-of-two-projects-an-agent-takes-part-in",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-000000000015"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/release-requests",
+          "query": {
+            "state": "all",
+            "agent": "{agentId}"
+          },
+          "status": 200,
+          "file": "release-requests-of-two-projects-an-agent-takes-part-in/listReleaseRequests.json",
+          "frozen": {
+            "ids": [
+              "$.requests[*].id",
+              "$.requests[*].repoId"
+            ],
+            "instants": [
+              "$.requests[*].createdAt",
+              "$.requests[*].updatedAt",
+              "$.requests[*].buildVerdict.updatedAt",
+              "$.requests[*].approvedAt",
+              "$.requests[*].approvalRequirements[*].satisfiedBy.at",
+              "$.requests[*].mergedToMainAt",
+              "$.requests[*].release.taggedAt",
+              "$.requests[*].release.mergedAt",
+              "$.requests[*].release.createdAt",
+              "$.requests[*].release.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a released request whose deploy is held for a ticket",
       "slug": "a-released-request-whose-deploy-is-held-for-a-ticket",
       "params": {
@@ -795,11 +836,7 @@
               "name": "BranchDeliveryChanged",
               "file": "a-repository-with-a-branch-to-release/createReleaseRequest.BranchDeliveryChanged.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.repoId",
-                  "$.requestId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -827,11 +864,7 @@
               "name": "ReleaseRequestStateChanged",
               "file": "a-repository-with-a-branch-to-release/createReleaseRequest.ReleaseRequestStateChanged.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
-                  "$.repoId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -842,11 +875,7 @@
               "name": "ReleaseRequestStateChanged",
               "file": "a-repository-with-a-branch-to-release/createReleaseRequest.ReleaseRequestStateChanged.2.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
-                  "$.repoId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -952,11 +981,7 @@
               "name": "ReleaseRequestStateChanged",
               "file": "a-repository-with-a-dependency-bump-to-release/createReleaseRequest.ReleaseRequestStateChanged.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
-                  "$.repoId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -967,11 +992,7 @@
               "name": "ReleaseRequestStateChanged",
               "file": "a-repository-with-a-dependency-bump-to-release/createReleaseRequest.ReleaseRequestStateChanged.2.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
-                  "$.repoId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -1014,6 +1035,25 @@
             "instants": [
               "$.deliveries[*].changedAt"
             ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getBranchFamily",
+          "method": "GET",
+          "path": "/release/api/branch-deliveries/family",
+          "query": {
+            "branch": "{branch}"
+          },
+          "status": 200,
+          "file": "a-folded-release-request-with-two-branches/getBranchFamily.json",
+          "frozen": {
+            "ids": [
+              "$.deliveries[*].projectId",
+              "$.deliveries[*].repoId"
+            ],
+            "instants": [],
             "strings": [],
             "listFilteredTo": null
           }
@@ -1087,11 +1127,7 @@
               "name": "BranchDeliveryChanged",
               "file": "a-folded-release-request-with-two-branches/addReleaseRequestSource.BranchDeliveryChanged.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.repoId",
-                  "$.requestId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -1121,11 +1157,7 @@
               "name": "ReleaseRequestStateChanged",
               "file": "a-folded-release-request-with-two-branches/addReleaseRequestSource.ReleaseRequestStateChanged.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
-                  "$.repoId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -1138,11 +1170,7 @@
               "name": "ReleaseRequestStateChanged",
               "file": "a-folded-release-request-with-two-branches/addReleaseRequestSource.ReleaseRequestStateChanged.2.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
-                  "$.repoId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -1217,12 +1245,7 @@
               "name": "BranchDeliveryChanged",
               "file": "a-folded-release-request-with-two-branches/moveReleaseRequestSource.BranchDeliveryChanged.json",
               "frozen": {
-                "ids": [
-                  "$.previousRequestId",
-                  "$.projectId",
-                  "$.repoId",
-                  "$.requestId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -1266,11 +1289,7 @@
               "name": "ReleaseRequestStateChanged",
               "file": "a-folded-release-request-with-two-branches/moveReleaseRequestSource.ReleaseRequestStateChanged.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
-                  "$.repoId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -1281,11 +1300,7 @@
               "name": "ReleaseRequestStateChanged",
               "file": "a-folded-release-request-with-two-branches/moveReleaseRequestSource.ReleaseRequestStateChanged.2.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
-                  "$.repoId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -1298,11 +1313,7 @@
               "name": "ReleaseRequestStateChanged",
               "file": "a-folded-release-request-with-two-branches/moveReleaseRequestSource.ReleaseRequestStateChanged.3.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
-                  "$.repoId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -1343,11 +1354,7 @@
               "name": "BranchDeliveryChanged",
               "file": "a-folded-release-request-with-two-branches/withdrawReleaseRequest.BranchDeliveryChanged.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.repoId",
-                  "$.requestId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -1360,11 +1367,7 @@
               "name": "BranchDeliveryChanged",
               "file": "a-folded-release-request-with-two-branches/withdrawReleaseRequest.BranchDeliveryChanged.2.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.repoId",
-                  "$.requestId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -1377,11 +1380,7 @@
               "name": "ReleaseRequestStateChanged",
               "file": "a-folded-release-request-with-two-branches/withdrawReleaseRequest.ReleaseRequestStateChanged.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
-                  "$.repoId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -1590,9 +1589,6 @@
               "frozen": {
                 "ids": [
                   "$.commentId",
-                  "$.projectId",
-                  "$.repoId",
-                  "$.requestId",
                   "$.threadId"
                 ],
                 "instants": [],
@@ -1918,11 +1914,7 @@
               "name": "BranchDeliveryChanged",
               "file": "a-release-request-named-by-its-readable-ids/withdrawReleaseRequest.BranchDeliveryChanged.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.repoId",
-                  "$.requestId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -1935,11 +1927,7 @@
               "name": "BranchDeliveryChanged",
               "file": "a-release-request-named-by-its-readable-ids/withdrawReleaseRequest.BranchDeliveryChanged.2.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.repoId",
-                  "$.requestId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -1952,11 +1940,7 @@
               "name": "ReleaseRequestStateChanged",
               "file": "a-release-request-named-by-its-readable-ids/withdrawReleaseRequest.ReleaseRequestStateChanged.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
-                  "$.repoId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -2061,7 +2045,6 @@
               "file": "a-release-request-waiting-for-approval-by-a-person/approveReleaseRequest.ApprovalRequirementChanged.json",
               "frozen": {
                 "ids": [
-                  "$.releaseRequestId",
                   "$.repoId"
                 ],
                 "instants": [
@@ -2076,11 +2059,7 @@
               "name": "ReleaseRequestStateChanged",
               "file": "a-release-request-waiting-for-approval-by-a-person/approveReleaseRequest.ReleaseRequestStateChanged.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
-                  "$.repoId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -2125,7 +2104,6 @@
               "file": "a-release-request-waiting-for-approval-by-a-person/declineReleaseRequest.ApprovalRequirementChanged.json",
               "frozen": {
                 "ids": [
-                  "$.releaseRequestId",
                   "$.repoId"
                 ],
                 "instants": [
@@ -2140,11 +2118,7 @@
               "name": "BranchDeliveryChanged",
               "file": "a-release-request-waiting-for-approval-by-a-person/declineReleaseRequest.BranchDeliveryChanged.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.repoId",
-                  "$.requestId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -2157,11 +2131,7 @@
               "name": "ReleaseRequestStateChanged",
               "file": "a-release-request-waiting-for-approval-by-a-person/declineReleaseRequest.ReleaseRequestStateChanged.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
-                  "$.repoId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -2238,9 +2208,6 @@
               "frozen": {
                 "ids": [
                   "$.commentId",
-                  "$.projectId",
-                  "$.repoId",
-                  "$.requestId",
                   "$.threadId"
                 ],
                 "instants": [],
@@ -2279,9 +2246,6 @@
               "frozen": {
                 "ids": [
                   "$.commentId",
-                  "$.projectId",
-                  "$.repoId",
-                  "$.requestId",
                   "$.threadId"
                 ],
                 "instants": [],
@@ -2321,11 +2285,7 @@
               "name": "ReleaseRequestStateChanged",
               "file": "a-release-request-with-a-review-thread/setReleaseRequestThreadResolved.ReleaseRequestStateChanged.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
-                  "$.repoId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -2395,11 +2355,7 @@
               "name": "ReleaseRequestStateChanged",
               "file": "a-release-request-with-a-resolved-review-thread/setReleaseRequestThreadResolved.ReleaseRequestStateChanged.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
-                  "$.repoId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -3689,11 +3645,7 @@
               "name": "ReleaseRequestStateChanged",
               "file": "a-project-whose-mirrored-apps-released-parity-reports/ignoreParityEntry.ReleaseRequestStateChanged.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
-                  "$.repoId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -3704,11 +3656,7 @@
               "name": "ReleaseRequestStateChanged",
               "file": "a-project-whose-mirrored-apps-released-parity-reports/ignoreParityEntry.ReleaseRequestStateChanged.2.json",
               "frozen": {
-                "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
-                  "$.repoId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
@@ -4021,9 +3969,6 @@
               "frozen": {
                 "ids": [
                   "$.commentId",
-                  "$.projectId",
-                  "$.repoId",
-                  "$.requestId",
                   "$.threadId"
                 ],
                 "instants": [],
@@ -4956,7 +4901,6 @@
           "file": "events/approval-required.ApprovalRequirementChanged.json",
           "frozen": {
             "ids": [
-              "$.releaseRequestId",
               "$.repoId"
             ],
             "instants": [
@@ -4993,11 +4937,7 @@
           "name": "BranchDeliveryChanged",
           "file": "events/fold-conflicts.BranchDeliveryChanged.json",
           "frozen": {
-            "ids": [
-              "$.projectId",
-              "$.repoId",
-              "$.requestId"
-            ],
+            "ids": [],
             "instants": [
               "$.changedAt"
             ],
@@ -5010,11 +4950,7 @@
           "name": "ReleaseRequestStateChanged",
           "file": "events/fold-conflicts.ReleaseRequestStateChanged.json",
           "frozen": {
-            "ids": [
-              "$.projectId",
-              "$.releaseRequestId",
-              "$.repoId"
-            ],
+            "ids": [],
             "instants": [
               "$.changedAt"
             ],
@@ -5032,11 +4968,7 @@
           "name": "BranchDeliveryChanged",
           "file": "events/fold-misses-a-branch.BranchDeliveryChanged.json",
           "frozen": {
-            "ids": [
-              "$.projectId",
-              "$.repoId",
-              "$.requestId"
-            ],
+            "ids": [],
             "instants": [
               "$.changedAt"
             ],
@@ -5049,11 +4981,7 @@
           "name": "ReleaseRequestStateChanged",
           "file": "events/fold-misses-a-branch.ReleaseRequestStateChanged.json",
           "frozen": {
-            "ids": [
-              "$.projectId",
-              "$.releaseRequestId",
-              "$.repoId"
-            ],
+            "ids": [],
             "instants": [
               "$.changedAt"
             ],
@@ -5071,11 +4999,7 @@
           "name": "BranchDeliveryChanged",
           "file": "events/release.BranchDeliveryChanged.json",
           "frozen": {
-            "ids": [
-              "$.projectId",
-              "$.repoId",
-              "$.requestId"
-            ],
+            "ids": [],
             "instants": [
               "$.changedAt"
             ],
@@ -5088,11 +5012,7 @@
           "name": "BranchDeliveryChanged",
           "file": "events/release.BranchDeliveryChanged.2.json",
           "frozen": {
-            "ids": [
-              "$.projectId",
-              "$.repoId",
-              "$.requestId"
-            ],
+            "ids": [],
             "instants": [
               "$.changedAt"
             ],
@@ -5105,11 +5025,7 @@
           "name": "ReleaseRequestStateChanged",
           "file": "events/release.ReleaseRequestStateChanged.json",
           "frozen": {
-            "ids": [
-              "$.projectId",
-              "$.releaseRequestId",
-              "$.repoId"
-            ],
+            "ids": [],
             "instants": [
               "$.changedAt"
             ],
@@ -5122,11 +5038,7 @@
           "name": "ReleaseRequestStateChanged",
           "file": "events/release.ReleaseRequestStateChanged.2.json",
           "frozen": {
-            "ids": [
-              "$.projectId",
-              "$.releaseRequestId",
-              "$.repoId"
-            ],
+            "ids": [],
             "instants": [
               "$.changedAt"
             ],
@@ -5139,10 +5051,7 @@
           "name": "SCMRelease",
           "file": "events/release.SCMRelease.json",
           "frozen": {
-            "ids": [
-              "$.releaseRequestId",
-              "$.repository"
-            ],
+            "ids": [],
             "instants": [
               "$.occurredAt"
             ],
@@ -5156,8 +5065,7 @@
           "file": "events/release.SoftwareRelease.json",
           "frozen": {
             "ids": [
-              "$.repoId",
-              "$.repository"
+              "$.repoId"
             ],
             "instants": [],
             "strings": []
@@ -5168,8 +5076,7 @@
           "file": "events/release.SoftwareRelease.2.json",
           "frozen": {
             "ids": [
-              "$.repoId",
-              "$.repository"
+              "$.repoId"
             ],
             "instants": [],
             "strings": []
@@ -5184,11 +5091,7 @@
           "name": "BranchDeliveryChanged",
           "file": "events/release-with-its-deploy-held.BranchDeliveryChanged.json",
           "frozen": {
-            "ids": [
-              "$.projectId",
-              "$.repoId",
-              "$.requestId"
-            ],
+            "ids": [],
             "instants": [
               "$.changedAt"
             ],
@@ -5201,11 +5104,7 @@
           "name": "BranchDeliveryChanged",
           "file": "events/release-with-its-deploy-held.BranchDeliveryChanged.2.json",
           "frozen": {
-            "ids": [
-              "$.projectId",
-              "$.repoId",
-              "$.requestId"
-            ],
+            "ids": [],
             "instants": [
               "$.changedAt"
             ],
@@ -5218,11 +5117,7 @@
           "name": "ReleaseRequestStateChanged",
           "file": "events/release-with-its-deploy-held.ReleaseRequestStateChanged.json",
           "frozen": {
-            "ids": [
-              "$.projectId",
-              "$.releaseRequestId",
-              "$.repoId"
-            ],
+            "ids": [],
             "instants": [
               "$.changedAt"
             ],
@@ -5235,11 +5130,7 @@
           "name": "ReleaseRequestStateChanged",
           "file": "events/release-with-its-deploy-held.ReleaseRequestStateChanged.2.json",
           "frozen": {
-            "ids": [
-              "$.projectId",
-              "$.releaseRequestId",
-              "$.repoId"
-            ],
+            "ids": [],
             "instants": [
               "$.changedAt"
             ],
@@ -5252,10 +5143,7 @@
           "name": "SCMRelease",
           "file": "events/release-with-its-deploy-held.SCMRelease.json",
           "frozen": {
-            "ids": [
-              "$.releaseRequestId",
-              "$.repository"
-            ],
+            "ids": [],
             "instants": [
               "$.occurredAt"
             ],
@@ -5269,8 +5157,7 @@
           "file": "events/release-with-its-deploy-held.SoftwareRelease.json",
           "frozen": {
             "ids": [
-              "$.repoId",
-              "$.repository"
+              "$.repoId"
             ],
             "instants": [],
             "strings": []
@@ -5281,8 +5168,7 @@
           "file": "events/release-with-its-deploy-held.SoftwareRelease.2.json",
           "frozen": {
             "ids": [
-              "$.repoId",
-              "$.repository"
+              "$.repoId"
             ],
             "instants": [],
             "strings": []
@@ -5298,8 +5184,6 @@
           "file": "events/stall.ReleaseRequestStalled.json",
           "frozen": {
             "ids": [
-              "$.projectId",
-              "$.releaseRequestId",
               "$.repoId"
             ],
             "instants": [

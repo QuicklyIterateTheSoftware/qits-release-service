@@ -94,6 +94,8 @@ const (
 	// ownKeepTimes is set, to 1, only for an image that keeps its layers'
 	// file times (qits-5243).
 	ownKeepTimes = "QITS_IMAGE_BUILD_KEEP_TIMESTAMPS"
+	// ownShared asks for the node's shared builder (qits-5447).
+	ownShared = target.EnvSharedBuild
 )
 
 // imageRunRefRule is the command id of a release image's own build: its
@@ -384,6 +386,9 @@ func (p *pipeline) startOwn(ctx context.Context, l system.StepLease) (system.Lea
 		return p.startShared(ctx, atDeclared(l))
 	}
 	p.s.Platform.tellModulePrefix(e.Env)
+	if p.sharesBuilder(ctx, l.WorkKey) {
+		e.Env[ownShared] = sharedImage(l)
+	}
 	if p.noBuilder(ctx, l.WorkKey) {
 		p.s.log().Warn("an image build takes the shared builder: the request's container has no image builder of its own", "request", l.WorkKey, "owner", l.OwnerRef)
 		return p.toShared(ctx, e.OwnerRef, l)
@@ -406,6 +411,33 @@ func (p *pipeline) startOwn(ctx context.Context, l system.StepLease) (system.Lea
 	p.pending[e.OwnerRef] = e
 	p.mu.Unlock()
 	return p.try(ctx, e)
+}
+
+// sharedImage names what l builds, the same in every release: the repository,
+// the Dockerfile and its target.
+func sharedImage(l system.StepLease) string {
+	ib := l.ImageBuild
+	name := l.Builds
+	if name == "" {
+		name = l.ProjectID
+	}
+	return strings.Join([]string{name, ib.DockerfileDir, ib.Dockerfile, ib.Target}, "|")
+}
+
+// sharesBuilder says whether the target that holds the request's volume
+// builds images on its shared builder.
+func (p *pipeline) sharesBuilder(ctx context.Context, workKey string) bool {
+	if len(p.s.SharedBuilders) == 0 {
+		return false
+	}
+	if slices.Contains(p.s.SharedBuilders, "*") {
+		return true
+	}
+	v, err := p.s.queries().GetVolumeByWorkKey(ctx, workKey)
+	if err != nil || v.TargetID == nil {
+		return false
+	}
+	return slices.Contains(p.s.SharedBuilders, p.s.targetNames(ctx)[*v.TargetID])
 }
 
 // freshRun answers the command id a release image's own build runs under
@@ -629,7 +661,8 @@ func (p *pipeline) forget(ref string) {
 
 // ownWhere finds where a release image's command runs after a restart:
 // its own build in its request's live container, its push in the preparer
-// of the target that holds the request's volume.
+// that knows it, else in the one of the target that holds the request's
+// volume.
 func (p *pipeline) ownWhere(ctx context.Context, ref string) (string, error) {
 	owner, ok := imageCommandOwner(ref)
 	if !ok {
@@ -644,6 +677,15 @@ func (p *pipeline) ownWhere(ctx context.Context, ref string) (string, error) {
 		return "", err
 	}
 	if imagePushRefRule.MatchString(ref) {
+		// It runs where it was started: its request may have moved since
+		// (qits-5444).
+		if cs, err := p.t.Preparers(ctx); err == nil {
+			for _, c := range cs {
+				if _, err := p.state(ctx, c.ID, ref); err == nil {
+					return c.ID, nil
+				}
+			}
+		}
 		v, err := q.GetVolume(ctx, b.RequestID)
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && v.TargetID == nil {
 			return "", nil
@@ -651,8 +693,7 @@ func (p *pipeline) ownWhere(ctx context.Context, ref string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		c, err := p.t.Preparer(ctx, *v.TargetID)
-		return c.ID, err
+		return p.preparerID(ctx, *v.TargetID)
 	}
 	row, err := q.LiveContainer(ctx, b.RequestID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && row.ContainerID == nil {
@@ -760,6 +801,15 @@ func (p *pipeline) tryPendingImages(ctx context.Context) error {
 // comes in from the registry as on the shared builder. One build of the
 // request at a time holds that state (flock); a second waits for it.
 //
+// On a target with a shared builder (Service.SharedBuilders, qits-5447) the
+// build gets its address in QITS_IMAGE_BUILD_BUILDKIT_HOST (daemontarget),
+// and runs there: its base images are unpacked once
+// for the node, and the runner deletes what nothing needs. The script waits
+// for a builder that went away and builds again, once; one that does not
+// answer or stays away leaves the build to the request's own.
+// QITS_IMAGE_SHARED_BUILD=1 tells the reader of the log that the build's
+// memory was the shared builder's.
+//
 // buildkitd pulls as the shared builder does: the runner gives a container
 // with its own builder the node's buildkitd registry tables
 // (RegistryConfigEnv), which the script writes to buildkitd.toml in the
@@ -820,20 +870,37 @@ if [ -n "${QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG:-}" ]; then
     unavailable "the node's registry configuration does not decode"
   bkconfig=(--config "$run/buildkitd.toml")
 fi
+own="unix://$run/buildkitd.sock"
+start_own() {
 rootlesskit --state-dir="$run/rk" --net=host --copy-up=/etc --copy-up=/run \
   buildkitd ${bkconfig[@]+"${bkconfig[@]}"} --root "$state" --addr "unix://$run/buildkitd.sock" --oci-worker-no-process-sandbox >"$run/buildkitd.log" 2>&1 &
 bk=$!
-addr="unix://$run/buildkitd.sock"
-up=''
+own_up=''
 for _ in $(seq 1 60); do
-  if buildctl --addr "$addr" debug workers >/dev/null 2>&1; then up=1; break; fi
+  if buildctl --addr "$own" debug workers >/dev/null 2>&1; then own_up=1; break; fi
   kill -0 "$bk" 2>/dev/null || break
   sleep 1
 done
-if [ -z "$up" ]; then
+if [ -z "$own_up" ]; then
   tail -n 5 "$run/buildkitd.log" || true
   unavailable "rootless BuildKit does not start in this container"
 fi
+addr=$own
+}
+# The node's shared builder, when its address was given (qits-5447).
+shared=${QITS_IMAGE_BUILD_BUILDKIT_HOST:-}
+shared_up() {
+  for _ in $(seq 1 "$1"); do
+    if timeout 10 buildctl --addr "$shared" debug workers >/dev/null 2>&1; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+if [ -n "$shared" ] && ! shared_up 10; then
+  echo "qits-release: the node's shared builder does not answer"
+  shared=''
+fi
+if [ -n "$shared" ]; then addr=$shared; else start_own; fi
 cd "$ctx"
 dfdir=${QITS_IMAGE_BUILD_DOCKERFILE_DIR:-}
 if [ -z "$dfdir" ]; then
@@ -887,8 +954,6 @@ fi
 if [ -n "${QITS_IMAGE_BUILD_CACHE_FROM:-}" ]; then args+=(--import-cache "type=registry,ref=$QITS_IMAGE_BUILD_CACHE_FROM"); fi
 if [ -n "${QITS_IMAGE_BUILD_CACHE_INLINE:-}" ]; then args+=(--export-cache "type=inline"); fi
 args+=(--metadata-file "$meta")
-echo "qits-release: building in this request's own BuildKit"
-build=(timeout --kill-after=30 "${QITS_IMAGE_BUILD_TIMEOUT:-3600}" buildctl --addr "$addr" "${args[@]}")
 end="qits-release: end of the build in $run"
 stamp() {
   exec 9>&-
@@ -930,20 +995,65 @@ stamp() {
 }
 year=''
 printf -v year '%(%Y)T' -1 >/dev/null 2>&1 || true
+built() {
+  if [ -z "$shared" ]; then "${build[@]}" 2>&1; return; fi
+  "${build[@]}" 2>&1 | (trap '' HUP INT TERM; exec tee -- "$run/build.log")
+  return "${PIPESTATUS[0]}"
+}
+# Whether the shared builder went away under the build. It may answer again
+# at once, so what buildctl said last counts first.
+lost() {
+  if tail -n 5 "$run/build.log" 2>/dev/null | grep -aqE '^error: .*code = Unavailable'; then return 0; fi
+  ! shared_up 1
+}
+run_build() {
+if [ -n "${QITS_IMAGE_BUILD_LAYOUT:-}" ]; then rm -rf -- "$root/$QITS_IMAGE_BUILD_LAYOUT"; fi
+build=(timeout --kill-after=30 "${QITS_IMAGE_BUILD_TIMEOUT:-3600}" buildctl --addr "$addr" "${args[@]}")
 case "$year" in
   [0-9][0-9][0-9][0-9])
     rc=0
     {
       st=0
-      "${build[@]}" 2>&1 || st=$?
+      built || st=$?
       trap '' PIPE
       printf '%s\n' "$end" 2>/dev/null || true
       exit "$st"
     } | stamp || rc=${PIPESTATUS[0]}
-    if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+    return "$rc"
     ;;
-  *) "${build[@]}" ;;
+  *)
+    rc=0
+    built || rc=$?
+    return "$rc"
+    ;;
 esac
+}
+rc=0
+if [ -n "$shared" ]; then
+  echo "qits-release: building on the node's shared builder"
+  run_build || rc=$?
+  # A build fails for its own reasons; only a builder that went away builds again.
+  if [ "$rc" -ne 0 ] && [ "$rc" -lt 124 ] && lost; then
+    if shared_up 60; then
+      echo "qits-release: the node's shared builder went away and is back; building again"
+      rc=0
+      run_build || rc=$?
+    fi
+    if [ "$rc" -ne 0 ] && lost; then
+      echo "qits-release: the node's shared builder went away"
+      shared=''
+      start_own
+    fi
+  fi
+fi
+# Its memory is the builder's, not this container's: it teaches nothing (recordPeak).
+if [ -n "$shared" ]; then echo "QITS_IMAGE_SHARED_BUILD=1"; fi
+if [ -z "$shared" ]; then
+  echo "qits-release: building in this request's own BuildKit"
+  rc=0
+  run_build || rc=$?
+fi
+if [ "$rc" -ne 0 ]; then exit "$rc"; fi
 digest=$(sed -n 's/.*"containerimage\.digest"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$meta" | head -n 1)
 if [ -n "$digest" ]; then echo "QITS_IMAGE_DIGEST=$digest"; fi
 if [ -n "${QITS_IMAGE_BUILD_LAYOUT:-}" ]; then echo "QITS_IMAGE_LAYOUT=$QITS_IMAGE_BUILD_LAYOUT"; fi

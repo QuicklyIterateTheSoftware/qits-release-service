@@ -1,5 +1,5 @@
 -- name: GetBranchDelivery :one
-select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at
+select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at, given_up_commit
 from branch_delivery
 where repo_id = $1 and branch = $2;
 
@@ -24,20 +24,33 @@ on conflict (repo_id, branch) do update set
     version = excluded.version,
     changed_at = excluded.changed_at;
 
+-- name: SetBranchGivenUp :exec
+-- given_up_commit null: the branch is there again.
+update branch_delivery set given_up_commit = sqlc.narg(given_up_commit)
+where repo_id = @repo_id and branch = @branch and given_up_commit is distinct from sqlc.narg(given_up_commit);
+
 -- name: ListBranchDeliveriesByBranch :many
-select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at
+select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at, given_up_commit
 from branch_delivery
 where branch = $1
 order by repo_name, repo_id;
 
+-- name: ListBranchDeliveriesOfFamily :many
+-- The branch and every <branch>-<suffix>, in every project.
+select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at, given_up_commit
+from branch_delivery
+where branch = sqlc.arg(branch)::text
+   or (starts_with(branch, sqlc.arg(branch)::text || '-') and length(branch) > length(sqlc.arg(branch)::text) + 1)
+order by project_id, repo_name, repo_id, branch;
+
 -- name: ListBranchDeliveriesByProjectAndBranch :many
-select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at
+select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at, given_up_commit
 from branch_delivery
 where branch = $1 and (project_id = $2 or project_slug = $2)
 order by repo_name, repo_id;
 
 -- name: ListBranchDeliveriesOfRequest :many
-select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at
+select project_id, project_slug, repo_id, repo_name, branch, step, request_id, qualified_id, fold_sha, fold_attempt, run_id, version, changed_at, given_up_commit
 from branch_delivery
 where request_id = $1
 order by branch;

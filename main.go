@@ -4,7 +4,7 @@
 // It starts, migrates its databases and checks every caller's roles as the
 // Java release APIs do. It opens, joins, moves, withdraws and folds release
 // requests (qits-3375), and keeps each open request's standing checkout:
-// its volume, one worktree per fold, source and automation, and their
+// its volume, one worktree for the fold and one per automation, and their
 // checkout and dependency steps (qits-3376). Every other route answers 501
 // until its feature lands.
 package main
@@ -205,7 +205,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	co := &checkout.Service{
 		DB: pool, Githost: gh,
 		Credentials: credentials, Log: log, Lifetime: ctx,
-		StartTimeout: cfg.StepStartTimeout, IdleCap: cfg.ContainerIdleCap, GitUnconfined: !cfg.ConfineGit,
+		StartTimeout: cfg.StepStartTimeout, IdleCap: cfg.ContainerIdleCap, GitUnconfined: !cfg.ConfineGit, SharedBuilders: cfg.SharedBuilders,
 	}
 	// The review threads (qits-3639): an unattended thread's ticket goes
 	// through qits-projects' work API with the service's own client.
@@ -290,12 +290,15 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	preparerTarget.Logger = log
 	// The step daemon (qits-5338): every request container (of the tools
 	// image) and every preparer runs it first, and every step goes through
-	// it; qits-system runs no command in a release container.
-	daemons := &daemonhost.Hub{DB: pool, Preparers: preparerTarget.Preparers, Log: log, Lifetime: ctx}
+	// it; qits-system runs no command in a release container. A preparer's
+	// daemon that connects wakes the commands that wait for its container
+	// (qits-5451).
+	daemons := &daemonhost.Hub{DB: pool, Preparers: preparerTarget.Preparers, Log: log, Lifetime: ctx, OnPreparer: co.Kick}
 	stepTarget := &daemontarget.Target{Inner: preparerTarget, Hub: daemons, DB: pool, Tokens: credentials, Logger: log,
 		ToolsImage: cfg.ToolsImage, URL: "wss://release.qits." + cfg.Domain + daemonproto.Path}
 	co.UsePipeline(stepTarget, cfg.PreparerExecs)
 	go stepTarget.RunSweep(ctx, 10*time.Minute)
+	go stepTarget.RunBuildEnds(ctx, 10*time.Second)
 	// qits-3545: the release commit is made by a step in the
 	// request's object store and pushed from there.
 	rr.Committer = co

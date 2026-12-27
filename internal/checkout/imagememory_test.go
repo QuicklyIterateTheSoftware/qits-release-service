@@ -206,6 +206,36 @@ func TestAReleaseImageBuiltInItsContainerRecordsItsPeak(t *testing.T) {
 	}
 }
 
+// qits-5462: a release image that built though the kernel killed a process of
+// its container is built, not built again, and the kill is recorded.
+func TestAReleaseImageBuiltAfterAKillIsNotBuiltAgain(t *testing.T) {
+	f := newFixture(t)
+	tgt := ownPipeline(t, f)
+	dir := fakeBuilder(t, tgt, false, 0)
+	cg := fakeCgroup(t)
+	tgt.Env = append(tgt.Env, "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+t.TempDir())
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	r, _ := f.folded()
+	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
+	b := ownImage(f, r)
+	b.MemoryMB, b.DeclaredMB = 1408, checkout.NativeImageBuildMB
+	if err := os.WriteFile(filepath.Join(dir, "kill-once"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	builtBy(t, f, ownBuilds(f), b)
+	if runs := ownRuns(tgt); len(runs) != 1 {
+		t.Fatalf("%+v, want the one run at 1408 MB", runs)
+	}
+	got, err := f.q.ListStepMemory(f.ctx, store.ListStepMemoryParams{RepoID: r.RepoID, Phase: checkout.ImageMemoryPhase,
+		Step: "image qits/x", Owner: "platform", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !got[0].OomKilled || got[0].Raise || got[0].LimitMb != 1408 {
+		t.Fatalf("%+v, want the one run that lost a process at 1408 MB", got)
+	}
+}
+
 // qits-3958: a release image whose request's container has no builder of
 // its own takes the shared builder at the figure it declares: nothing
 // measures it there.

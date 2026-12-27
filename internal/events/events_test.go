@@ -142,6 +142,33 @@ func TestEveryNameIsPublished(t *testing.T) {
 	}
 }
 
+// Every name declares how long it is kept, and nothing else does; a name
+// that declares nothing is not published (qits-5391). That Names holds every
+// Name constant is TestEveryNameIsPublished's.
+func TestEveryNameDeclaresAKeep(t *testing.T) {
+	if len(keeps) != len(Names) {
+		t.Errorf("%d names keep, %d are published", len(keeps), len(Names))
+	}
+	b := &bus{}
+	p := &Publisher{Bus: b, Log: slog.New(slog.DiscardHandler)}
+	for _, name := range Names {
+		if !keeps[name].Declared() {
+			t.Errorf("%s declares no keep", name)
+		}
+		if err := p.Publish(context.Background(), name, time.Now(), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, e := range b.got {
+		if e.Keep != keeps[e.Name] {
+			t.Errorf("%s published with keep %s", e.Name, e.Keep)
+		}
+	}
+	if err := p.Publish(context.Background(), "Unheard", time.Now(), nil); err == nil || len(b.got) != len(Names) {
+		t.Errorf("an unknown name was published: %v", err)
+	}
+}
+
 // payloads is one payload of every event, by name.
 var payloads = map[string]any{
 	NameChanged: Changed{}, NameStateChanged: StateChanged{}, NameSourceMoved: SourceMoved{},
@@ -181,6 +208,71 @@ func TestEveryEventHasTheReadableIDs(t *testing.T) {
 				t.Errorf("%s has %s and none of %v", name, f, want)
 			}
 		}
+	}
+}
+
+// The technical ids no consumer reads stay out of the events, and the readable
+// id of the same thing is sent always (qits-4928), but for two kinds:
+// previousQualifiedId is there only when a branch moved, and the name of a
+// repository without one is left out of the events whose consumers store it.
+func TestTheDroppedIDsStayOut(t *testing.T) {
+	for name, dropped := range map[string]map[string]string{
+		NameStateChanged:               {"releaseRequestId": "releaseRequestQualifiedId", "repoId": "repoName"},
+		NameStalled:                    {"releaseRequestId": "releaseRequestQualifiedId"},
+		NameRelease:                    {"releaseRequestId": "releaseRequestQualifiedId", "repository": "repositoryName"},
+		NameSoftwareRelease:            {"repository": "repoName"},
+		NameThreadCommented:            {"repoId": "repoName", "requestId": "releaseRequestQualifiedId"},
+		NameApprovalRequirementChanged: {"releaseRequestId": "releaseRequestQualifiedId"},
+		NameBranchDeliveryChanged:      {"requestId": "qualifiedId", "previousRequestId": "previousQualifiedId", "repoId": "repository"},
+	} {
+		absent := []string{"previousQualifiedId"}
+		if name == NameStateChanged || name == NameRelease || name == NameSoftwareRelease {
+			absent = append(absent, "repoName", "repositoryName")
+		}
+		tags := map[string]string{}
+		for _, f := range reflect.VisibleFields(reflect.TypeOf(payloads[name])) {
+			tag, options, _ := strings.Cut(f.Tag.Get("json"), ",")
+			tags[tag] = options
+		}
+		for technical, readable := range dropped {
+			if _, ok := tags[technical]; ok {
+				t.Errorf("%s has %s again", name, technical)
+			}
+			if options, ok := tags[readable]; !ok || (options != "") != slices.Contains(absent, readable) {
+				t.Errorf("%s has %s with the options %q", name, readable, options)
+			}
+		}
+	}
+	// What stays, though it is a technical id.
+	for name, kept := range map[string][]string{
+		NameRelease: {"projectId"}, NameSoftwareRelease: {"projectId", "repoId"}, NameStalled: {"repoId"},
+		NameApprovalRequirementChanged: {"projectId", "repoId"},
+		NameSourceMoved:                {"projectId", "repoId", "fromRequestId", "toRequestId"},
+		NameThreadResolved:             {"projectId", "repoId", "requestId"},
+		NameChanged:                    {"projectId", "repoId", "releaseRequestId"},
+		NameStepChanged:                {"projectId", "repoId", "releaseRequestId", "targetId"},
+	} {
+		for _, id := range kept {
+			if !slices.ContainsFunc(reflect.VisibleFields(reflect.TypeOf(payloads[name])), func(f reflect.StructField) bool {
+				tag, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+				return tag == id
+			}) {
+				t.Errorf("%s has %s no more", name, id)
+			}
+		}
+	}
+}
+
+// The four events that name their project by its slug alone leave an empty
+// projectId out; it is there for a project without a known slug (qits-4928).
+func TestTheProjectIDStandsInForTheSlug(t *testing.T) {
+	for _, name := range []string{NameStateChanged, NameStalled, NameThreadCommented, NameBranchDeliveryChanged} {
+		if raw, err := json.Marshal(payloads[name]); err != nil || strings.Contains(string(raw), "projectId") {
+			t.Errorf("%s: %s %v", name, raw, err)
+		}
+	}
+	if with, without := IDWithoutSlug("p1", "qits"), IDWithoutSlug("p1", ""); with != "" || without != "p1" {
+		t.Errorf("with a slug %q, without %q", with, without)
 	}
 }
 

@@ -6,8 +6,8 @@
 // The container's first process (`sh -c "$QITS_RELEASE_STEP"`) execs it as
 // `exec qits-release-service step-daemon`, so the container lives as long as
 // the daemon does: it ends, and the container with it, only when it is
-// stopped (SIGTERM, as at the container's end) or its token is refused for
-// good.
+// stopped (SIGTERM, as at the container's end). A door that refuses its token
+// it keeps dialling.
 package stepdaemon
 
 import (
@@ -43,6 +43,8 @@ type Daemon struct {
 	URL, Token        string
 	LeaseID, TargetID string
 	Version           string
+	// Spec is the mark of the preparer spec its container was made from.
+	Spec string
 	// State is the state directory (daemonproto.DefaultState).
 	State string
 	// Environ is the environment a step starts from: the daemon's own,
@@ -86,7 +88,7 @@ func New(url, token string) *Daemon {
 		State:        daemonproto.DefaultState,
 		ShmRoot:      "/dev/shm",
 		IsTmpfs:      IsTmpfs,
-		WorkRoot:     daemonproto.WorkRoot,
+		WorkRoot:     "/work",
 		MemoryEvents: "/sys/fs/cgroup/memory.events",
 		MaxRunning:   daemonproto.MaxRunning,
 		Grace:        daemonproto.CancelGrace,
@@ -179,7 +181,7 @@ func (d *Daemon) attach(ctx context.Context, c *websocket.Conn) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	hello := daemonproto.Hello{Type: daemonproto.TypeHello, LeaseID: d.LeaseID, TargetID: d.TargetID,
-		Version: d.Version, Steps: d.heldLocked()}
+		Version: d.Version, Spec: d.Spec, Steps: d.heldLocked()}
 	if err := write(ctx, c, hello); err != nil {
 		return err
 	}

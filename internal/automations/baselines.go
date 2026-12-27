@@ -10,12 +10,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,15 +55,22 @@ import (
 // worktree edit to a .baselines/*.ref without a matching rendered file on disk
 // is refused. The stage itself drops the reference of a freeze the run did not
 // write (orphanFreezes): the app's prune judges the screenshots alone.
+//
+// A run told to (Rules.ChangedOnly, qits-5506) leaves out the files whose bytes
+// their references name already. An unwritten screenshot changes nothing here;
+// an unwritten page keeps its reference while the freeze manifest, which every
+// run writes, names it (unchangedFreezes).
 
 const (
 	baselinesDir         = ".baselines"
 	baselineRefSuffix    = ".ref"
 	envBaselineDir       = "QITS_AUTOMATION_BASELINE_DIR"
 	baselineManifestName = "manifest.json"
+	freezeManifestName   = "manifest.json" // of @qits/angular, in the freeze directory
 	baselineRepo         = "ci-baselines"
 	baselineParallelism  = 8
-	// freezesGlob are the frozen pages, which a run always writes anew, all of them.
+	// freezesGlob are the frozen pages. A run writes them all, or with
+	// Rules.ChangedOnly the changed ones; it always writes their manifest.
 	freezesGlob = "**/testing/browser/freezes/**"
 	// baselineSample is how many of the fold's references sampleMissing asks for.
 	baselineSample = 16
@@ -280,9 +289,48 @@ func scanBaselines(r *repo, root *os.Root, rules Rules, tree map[string]entry, o
 	return staged, refChanges, handled, nil
 }
 
+// hasBaselines reports whether a fold's paths hold .baselines/.
+func hasBaselines(tree []string) bool {
+	return slices.ContainsFunc(tree, func(p string) bool { return strings.HasPrefix(p, baselinesDir+"/") })
+}
+
+// unchangedFreezes adds to handled the references of the pages a run with
+// Rules.ChangedOnly left out: those a manifest it wrote names. A page the
+// manifest names with neither a file nor a reference is an error.
+func unchangedFreezes(root *os.Root, kind string, tree map[string]entry, handled map[string]bool) error {
+	for _, refPath := range slices.Sorted(maps.Keys(handled)) {
+		p, _ := referenceTarget(kind, refPath)
+		if path.Base(p) != freezeManifestName || !dsl.MatchGlob(freezesGlob, p) {
+			continue
+		}
+		in, _, err := openFile(root, p)
+		if err != nil {
+			return err
+		}
+		var manifest struct {
+			Freezes []struct {
+				File string `json:"file"`
+			} `json:"freezes"`
+		}
+		err = json.NewDecoder(io.LimitReader(in, maxBaselineBytes)).Decode(&manifest)
+		in.Close()
+		if err != nil {
+			return fmt.Errorf("the run left %s, which is no freeze manifest: %w", p, err)
+		}
+		for _, f := range manifest.Freezes {
+			page := baselineRefPath(path.Join(path.Dir(p), f.File))
+			if _, ok := tree[page]; !ok && !handled[page] {
+				return fmt.Errorf("%s names %s, which has neither a file nor a reference", p, f.File)
+			}
+			handled[page] = true
+		}
+	}
+	return nil
+}
+
 // orphanFreezes are the fold's references of frozen pages the run did not
-// write, but for those it removed itself. A run writes every freeze anew, so no
-// file backs such a reference any more: a spec was deleted or a shot renamed.
+// write, but for those it removed itself and those it left out as unchanged
+// (unchangedFreezes). No page backs such a reference any more: a spec was deleted or a shot renamed.
 // The release fetches every freeze's blob, and on a new platform no run can
 // upload this one's (qits-4843). A run that wrote no freeze at all says nothing
 // about them.

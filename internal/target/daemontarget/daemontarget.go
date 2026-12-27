@@ -20,6 +20,11 @@
 //     connected waits (target.ErrNotReady). State, Log and Cancel read the
 //     step's row of release_daemon_step; a step with none is
 //     target.ErrNotFound.
+//   - A build that asks for the node's shared builder (target.EnvSharedBuild)
+//     gets its address first (builds.go), and uses its request's own builder
+//     where the target cannot be asked for it.
+//   - A preparer's command starts only in a container of the spec put last
+//     (qits-5451, spec.go).
 //   - End deletes the container's token and rows; Sweep deletes those of
 //     containers that went without an End, and the release-daemon tokens at
 //     qits-idp that no row holds.
@@ -32,7 +37,6 @@ import (
 	"log/slog"
 	"maps"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -83,12 +87,6 @@ type preparerEnv interface {
 	SetPreparerEnv(env map[string]string)
 }
 
-// VolumeRefused is the words of a preparer step that could not enter its
-// request's directory, as Run answers it (target.ErrNotReady): the same
-// words qits-system's runner refused such a command with, so internal/checkout
-// holds the request's volume anew when the refusal lasts (qits-3956).
-const VolumeRefused = "the work volume of %s is not held on this target"
-
 // preparerSyncer is checkout's interface of a target that pins the
 // preparers' image (systemtarget.Target).
 type preparerSyncer interface {
@@ -116,10 +114,19 @@ type Target struct {
 	mu        sync.Mutex
 	targetOf  map[string]string
 	preparers map[string]bool
+	// specHash is the hash of the preparers' spec qits-system held when it
+	// was last asked; recorded: the inner target writes its puts to spec.go's
+	// record.
+	specHash string
+	recorded bool
 	// prepared: the preparers' spec carries the daemon; triedAt is the
 	// last try that failed, so the idp is not asked on every pass.
 	prepared bool
 	triedAt  time.Time
+	// kick wakes RunBuildEnds; said is why a build got no address, by lease
+	// and step, once logged.
+	kick chan struct{}
+	said map[string]map[string]string
 }
 
 var (
@@ -228,7 +235,7 @@ func (t *Target) remember(c target.Container, preparer bool) {
 		t.targetOf[c.ID] = c.TargetID
 	}
 	if preparer {
-		t.preparers[c.ID] = true
+		t.preparers[c.ID], t.specHash = true, c.SpecHash
 	}
 }
 
@@ -243,6 +250,7 @@ func (t *Target) isPreparer(id string) bool {
 // meanwhile: a preparer without the daemon could run no step, so none is
 // asked for until the token exists.
 func (t *Target) prepare(ctx context.Context) error {
+	t.keepRecord()
 	setter, ok := t.Inner.(preparerEnv)
 	if !ok {
 		return nil
@@ -270,16 +278,29 @@ func (t *Target) prepare(ctx context.Context) error {
 	return nil
 }
 
-// Preparer answers the standing preparer of targetID.
+// Preparer answers the standing preparer of targetID: QUEUED, with
+// target.ReplacingDetail, while its container is still the one of the spec
+// before (qits-5451).
 func (t *Target) Preparer(ctx context.Context, targetID string) (target.Container, error) {
 	if err := t.prepare(ctx); err != nil {
 		return target.Container{}, err
 	}
 	c, err := t.Inner.Preparer(ctx, targetID)
-	if err == nil {
-		t.remember(c, true)
+	if err != nil {
+		return c, err
 	}
-	return c, err
+	t.remember(c, true)
+	if c.State != target.Running {
+		return c, nil
+	}
+	held, err := t.held(ctx, c.ID, c.SpecHash)
+	if err != nil {
+		return target.Container{}, err
+	}
+	if held {
+		return target.Container{TargetID: targetID, State: target.Queued, Root: c.Root, Detail: target.ReplacingDetail}, nil
+	}
+	return c, nil
 }
 
 // Preparers answers every live standing preparer.
@@ -374,57 +395,46 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 	if err != nil {
 		return target.ExecState{}, err
 	}
+	b, asks := t.Inner.(target.SharedBuilder)
+	asks = asks && e.Env[target.EnvSharedBuild] != ""
 	if found {
 		if r.State == daemonhost.Offered {
-			return t.offer(ctx, containerID, e)
+			if asks {
+				return t.runBuild(ctx, b, containerID, e)
+			}
+			if err := t.mayStart(ctx, containerID, e.ID); err != nil {
+				return target.ExecState{}, err
+			}
+			return t.offer(ctx, containerID, e, "")
 		}
-		if key, refused := t.volumeRefused(containerID, r); refused {
-			return target.ExecState{}, fmt.Errorf("%w: "+VolumeRefused+" (its step daemon %s)", target.ErrNotReady, key, text(r.Detail))
-		}
-		return stateOf(r), nil
+		return t.settled(r), nil
 	}
 	if t.Hub == nil || !t.Hub.Connected(containerID) {
 		return target.ExecState{}, notConnected(containerID, e.ID)
 	}
+	if asks {
+		return t.runBuild(ctx, b, containerID, e)
+	}
 	if _, err := t.q().OfferDaemonStep(ctx, store.OfferDaemonStepParams{LeaseID: containerID, Key: e.ID}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return target.ExecState{}, err
 	}
-	return t.offer(ctx, containerID, e)
-}
-
-func notConnected(containerID, id string) error {
-	return fmt.Errorf("%w: the step daemon of %s is not connected; %s waits for it", target.ErrNotReady, containerID, id)
-}
-
-func text(p *string) string {
-	if p == nil {
-		return ""
+	// Looked at once the row is stored: a replica that puts a new spec writes
+	// its mark first and looks for such rows then (Write), so one of the two
+	// sees the other.
+	if err := t.mayStart(ctx, containerID, e.ID); err != nil {
+		return target.ExecState{}, err
 	}
-	return *p
+	return t.offer(ctx, containerID, e, "")
 }
 
-// volumeRefused says whether r is a preparer step that never ran because
-// its request's directory is not in the preparer (the request's volume was
-// made while no preparer ran, qits-3956), and names that work key. The
-// daemon ran nothing (it ends such a step at once, 126, with that line), and
-// never runs the key again: the step waits as qits-system's runner made it
-// wait, and checkout holds the request's volume anew; its steps then run
-// under new ids.
-func (t *Target) volumeRefused(containerID string, r store.ReleaseDaemonStep) (string, bool) {
-	if r.State != daemonhost.Exited || r.ExitCode == nil || *r.ExitCode != 126 || !t.isPreparer(containerID) {
-		return "", false
-	}
-	dir, ok := strings.CutPrefix(text(r.Detail), daemonproto.CannotEnter+daemonproto.WorkRoot+"/")
-	if !ok || dir == "" || strings.ContainsAny(dir, "/ ") {
-		return "", false
-	}
-	return dir, true
+func notConnected(containerID, key string) error {
+	return fmt.Errorf("%w: the step daemon of %s is not connected; %s waits for it", target.ErrNotReady, containerID, key)
 }
 
-// offer offers e to the container's daemon and answers what it did with
-// it within OfferWait.
-func (t *Target) offer(ctx context.Context, containerID string, e target.Exec) (target.ExecState, error) {
-	run := daemonproto.Run{Type: daemonproto.TypeRun, Key: e.ID, Script: e.Script, Env: e.Env, Workdir: e.Workdir, SecretFiles: e.SecretFiles}
+// offer offers e to the container's daemon, with the shared builder's address
+// when there is one, and answers what it did with it within OfferWait.
+func (t *Target) offer(ctx context.Context, containerID string, e target.Exec, builder string) (target.ExecState, error) {
+	run := daemonproto.Run{Type: daemonproto.TypeRun, Key: e.ID, Script: e.Script, Env: buildEnv(e.Env, builder), Workdir: e.Workdir, SecretFiles: e.SecretFiles}
 	if t.isPreparer(containerID) {
 		run.WorkKey = e.WorkKey
 	}
@@ -453,10 +463,7 @@ func (t *Target) offer(ctx context.Context, containerID string, e target.Exec) (
 	if !found {
 		return target.ExecState{}, fmt.Errorf("%w: the step daemon of %s took %s and its row is gone", target.ErrNotReady, containerID, e.ID)
 	}
-	if key, refused := t.volumeRefused(containerID, r); refused {
-		return target.ExecState{}, fmt.Errorf("%w: "+VolumeRefused+" (its step daemon %s)", target.ErrNotReady, key, text(r.Detail))
-	}
-	return stateOf(r), nil
+	return t.settled(r), nil
 }
 
 // State reads a step.
@@ -466,10 +473,6 @@ func (t *Target) State(ctx context.Context, containerID, execID string) (target.
 		return target.ExecState{}, err
 	}
 	if !found {
-		return target.ExecState{}, target.ErrNotFound
-	}
-	if _, refused := t.volumeRefused(containerID, r); refused {
-		// It never ran: Run answers it refused.
 		return target.ExecState{}, target.ErrNotFound
 	}
 	switch r.State {
@@ -495,14 +498,14 @@ func (t *Target) State(ctx context.Context, containerID, execID string) (target.
 			if err != nil {
 				return target.ExecState{}, err
 			}
-			return stateOf(r), nil
+			return t.settled(r), nil
 		}
 		if err != nil {
 			return target.ExecState{}, err
 		}
 		r = ended
 	}
-	return stateOf(r), nil
+	return t.settled(r), nil
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -557,7 +560,7 @@ func (t *Target) Log(ctx context.Context, containerID, execID, after string) (ta
 // Cancel stops a step; one ended, or one the daemon never had, is no
 // error.
 func (t *Target) Cancel(ctx context.Context, containerID, execID string) error {
-	_, found, err := t.step(ctx, containerID, execID)
+	r, found, err := t.step(ctx, containerID, execID)
 	if err != nil || !found {
 		return err
 	}
@@ -569,10 +572,14 @@ func (t *Target) Cancel(ctx context.Context, containerID, execID string) error {
 		// Not connected: the Cancel is sent on the daemon's Hello.
 		_ = t.Hub.Cancel(ctx, containerID, execID)
 	}
+	if openBuild(r) {
+		t.wake()
+	}
 	return nil
 }
 
-// End ends a request's container, then its daemon's token and rows.
+// End ends a request's container, then its image builds, its daemon's token
+// and rows.
 func (t *Target) End(ctx context.Context, containerID, reason string) error {
 	if err := t.Inner.End(ctx, containerID, reason); err != nil && !errors.Is(err, target.ErrNotFound) {
 		return err
@@ -581,7 +588,8 @@ func (t *Target) End(ctx context.Context, containerID, reason string) error {
 }
 
 // forget deletes the daemon token of the container's lease, at idp and
-// here, and its rows. A token idp did not delete stays for the sweep.
+// here, ends its image builds and deletes its rows. A token idp did not
+// delete stays for the sweep.
 func (t *Target) forget(ctx context.Context, lease string) error {
 	q := t.q()
 	rows, err := q.ListDaemonTokensOfLease(ctx, &lease)
@@ -600,11 +608,8 @@ func (t *Target) forget(ctx context.Context, lease string) error {
 			return err
 		}
 	}
-	if err := q.DeleteDaemonSteps(ctx, lease); err != nil {
+	if err := t.forgetSteps(ctx, lease); err != nil {
 		return err
-	}
-	if t.Hub != nil {
-		t.Hub.Drop(lease)
 	}
 	t.mu.Lock()
 	delete(t.targetOf, lease)
@@ -658,7 +663,8 @@ func (t *Target) Sweep(ctx context.Context) error {
 			}
 		}
 	}
-	// The rows of a preparer that went.
+	// The rows of a preparer that went, and those kept for a build whose end
+	// failed.
 	leases, err := q.ListDaemonStepLeases(ctx)
 	if err != nil {
 		return err
@@ -673,11 +679,8 @@ func (t *Target) Sweep(ctx context.Context) error {
 			continue
 		}
 		if gone {
-			if err := q.DeleteDaemonSteps(ctx, lease); err != nil {
+			if err := t.forgetSteps(ctx, lease); err != nil {
 				return err
-			}
-			if t.Hub != nil {
-				t.Hub.Drop(lease)
 			}
 		}
 	}

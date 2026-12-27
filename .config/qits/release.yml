@@ -1,6 +1,7 @@
 # How this repository releases: the packaged go-service recipe (qits-ci-service
 # ci/src/main/resources/release-archetypes/go-service.yml). QA vets and tests every module and builds
 # the image; a release pushes the image with its SBOM.
+# The step daemon in the tools image says the version below (QITS_VERSION) in its Hello (qits-5338).
 archetype: go-service
 
 artifacts:

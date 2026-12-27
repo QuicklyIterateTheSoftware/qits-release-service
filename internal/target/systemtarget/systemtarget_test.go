@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-system-golib/leases"
@@ -17,6 +19,8 @@ import (
 
 // fake is qits-system's leases API, as far as the target calls it.
 type fake struct {
+	asked    []string // the shared builder's calls
+	buildErr error
 	mu       sync.Mutex
 	n        int
 	leases   map[string]*leases.Lease
@@ -437,6 +441,142 @@ func TestPreparerImagePinAndRefresh(t *testing.T) {
 	}
 }
 
+// qits-5444: a process that just started does not replace the preparers another
+// one put while commands run in them: it follows what is there, reads them
+// too, and a newer image waits. Once nothing runs it puts its own spec, also
+// when nothing visible changed, as env values are not answered.
+func TestANewProcessReplacesNoPreparerThatIsBusy(t *testing.T) {
+	ctx := t.Context()
+	for name, c := range map[string]struct {
+		image   string
+		env     map[string]string
+		pending bool
+	}{
+		"a newer image":     {image: "img@new", env: map[string]string{"D": "2"}, pending: true},
+		"another variable":  {image: "img@old", env: map[string]string{"E": "1"}, pending: true},
+		"nothing to be put": {image: "img@old", env: map[string]string{"D": "2"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake()
+			old := New(f, leases.LeaseSpec{Image: "img@old", Env: map[string]string{"D": "1"}})
+			if err := old.SyncPreparer(ctx, false); err != nil {
+				t.Fatal(err)
+			}
+			f.preparer.Leases[0].Spec = &leases.LeaseSpec{Image: "img@old"}
+			tg := New(f, leases.LeaseSpec{Image: "img", Env: c.env})
+			tg.Pin = func(context.Context) (string, error) { return c.image, nil }
+			// A log or step read may come before the first pass.
+			if p, err := tg.Preparer(ctx, "t-1"); err != nil || p.State != target.Running {
+				t.Fatal(p, err)
+			}
+			if err := tg.SyncPreparer(ctx, true); err != nil {
+				t.Fatal(err)
+			}
+			if f.puts != 1 || tg.PreparerPendingUpdate() != c.pending {
+				t.Fatalf("puts %d, pending %v", f.puts, tg.PreparerPendingUpdate())
+			}
+			for range 2 {
+				if err := tg.SyncPreparer(ctx, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if f.puts != 2 || f.preparer.Spec.Image != c.image || !maps.Equal(unmarked(f.preparer.Spec.Env), c.env) || tg.PreparerPendingUpdate() {
+				t.Fatalf("puts %d, spec %+v", f.puts, f.preparer.Spec)
+			}
+		})
+	}
+}
+
+// unmarked is env without the spec's mark, which it must hold.
+func unmarked(env map[string]string) map[string]string {
+	out := maps.Clone(env)
+	if out[daemonproto.EnvPreparerSpec] == "" {
+		return nil
+	}
+	delete(out, daemonproto.EnvPreparerSpec)
+	return out
+}
+
+// qits-5451: each put marks its spec. The same spec has the same mark in every
+// process; another image, variable or user another one. The mark is no part of
+// what this process compares, and never of its own spec.
+func TestThePreparersSpecIsMarked(t *testing.T) {
+	ctx := t.Context()
+	mark := func(spec leases.LeaseSpec) string {
+		t.Helper()
+		f := newFake()
+		tg := New(f, spec)
+		for range 2 {
+			if err := tg.SyncPreparer(ctx, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m := f.preparer.Spec.Env[daemonproto.EnvPreparerSpec]
+		if len(m) != 64 || f.puts != 1 || tg.PreparerPendingUpdate() {
+			t.Fatalf("%q, %d puts", m, f.puts)
+		}
+		if _, own := tg.Spec.Env[daemonproto.EnvPreparerSpec]; own || !maps.Equal(spec.Env, tg.Spec.Env) {
+			t.Fatalf("the own env is %v", tg.Spec.Env)
+		}
+		// qits-system lost it: the other put marks it the same.
+		f.preparer = nil
+		if _, err := tg.Preparer(ctx, "t-1"); err != nil || f.preparer.Spec.Env[daemonproto.EnvPreparerSpec] != m {
+			t.Fatal(err, f.preparer)
+		}
+		// A new process that finds it owes nothing for the mark.
+		next := New(f, spec)
+		if err := next.SyncPreparer(ctx, true); err != nil || next.PreparerPendingUpdate() {
+			t.Fatal("owed", err)
+		}
+		return m
+	}
+	env := map[string]string{"A": "1", "B": "2"}
+	one := mark(leases.LeaseSpec{Image: "img", Env: env})
+	if mark(leases.LeaseSpec{Image: "img", Env: map[string]string{"B": "2", "A": "1"}}) != one {
+		t.Fatal("the same spec has another mark")
+	}
+	for _, other := range []leases.LeaseSpec{{Image: "img2", Env: env}, {Image: "img", Env: map[string]string{"A": "1", "B": "3"}}, {Image: "img", Env: env, User: "1"}, {Image: "img"}} {
+		if mark(other) == one {
+			t.Fatalf("%s has the same mark", other)
+		}
+	}
+}
+
+// qits-5444: two replicas during a deployment. One that finds another image
+// than its own does not replace it on a read, and one whose update waits
+// learns that the other put it.
+func TestTwoReplicasReplaceThePreparersOnce(t *testing.T) {
+	ctx := t.Context()
+	f := newFake()
+	img := "img@1"
+	replica := func() *Target {
+		tg := New(f, leases.LeaseSpec{Image: "img"})
+		tg.Pin = func(context.Context) (string, error) { return img, nil }
+		tg.RefreshEvery = time.Nanosecond
+		return tg
+	}
+	a, b := replica(), replica()
+	if err := errors.Join(a.SyncPreparer(ctx, false), b.SyncPreparer(ctx, true)); err != nil || f.puts != 1 {
+		t.Fatal(err, f.puts)
+	}
+	img = "img@2"
+	if err := errors.Join(a.SyncPreparer(ctx, true), b.SyncPreparer(ctx, true)); err != nil || !a.PreparerPendingUpdate() || !b.PreparerPendingUpdate() {
+		t.Fatal(err)
+	}
+	if err := a.SyncPreparer(ctx, false); err != nil || f.puts != 2 {
+		t.Fatal(err, f.puts)
+	}
+	if err := b.SyncPreparer(ctx, true); err != nil || b.PreparerPendingUpdate() || f.puts != 2 {
+		t.Fatal("the other replica still waits", err, f.puts)
+	}
+	// b reads the preparer while the registry names a third image.
+	f.preparer.Spec = &leases.LeaseSpec{Image: "img@other"}
+	img = "img@3"
+	if _, err := b.Preparer(ctx, "t-1"); err != nil || f.puts != 2 || !b.PreparerPendingUpdate() {
+		t.Fatal("a read replaced the preparers", err, f.puts)
+	}
+}
+
 // A request's container asks for no memory when it is made, grows by a
 // resize, and counts as granted only what its runner has limited it to
 // (qits-3945: rel-qargs-rr-19-c2 ran entity-exposure, 3000 MB, under the
@@ -690,5 +830,58 @@ func TestThePreparersEnvIsPutOnce(t *testing.T) {
 	}
 	if err := tg.SyncPreparer(ctx, false); err != nil || f.puts != 2 {
 		t.Fatal(err, f.puts)
+	}
+}
+
+func (f *fake) BeginImageBuild(_ context.Context, leaseID, buildID, image string) (leases.SharedImageBuild, error) {
+	f.asked = append(f.asked, "begin "+leaseID+" "+buildID+" "+image)
+	return leases.SharedImageBuild{Address: "tcp://shared:1", Detail: "d"}, f.buildErr
+}
+
+func (f *fake) EndImageBuild(_ context.Context, leaseID, buildID string) error {
+	f.asked = append(f.asked, "end "+leaseID+" "+buildID)
+	return f.buildErr
+}
+
+// qits-5338: the shared builder's refusal waits as EXEC_REFUSED does; a runner
+// or a qits-system without the calls is told apart from a lease that is gone,
+// and any other failure stays what it is.
+func TestTheSharedBuilderIsAskedFor(t *testing.T) {
+	f := &fake{}
+	var s target.SharedBuilder = New(f, leases.LeaseSpec{})
+	if a, why, err := s.BeginImageBuild(t.Context(), "l1", "b1", "x"); a != "tcp://shared:1" || why != "d" || err != nil {
+		t.Fatal(a, why, err)
+	}
+	if err := s.EndImageBuild(t.Context(), "l1", "b1"); err != nil || !slices.Equal(f.asked, []string{"begin l1 b1 x", "end l1 b1"}) {
+		t.Fatal(err, f.asked)
+	}
+	raw := errors.New("raw")
+	for _, c := range []struct {
+		status     int
+		code       string
+		begin, end error
+	}{
+		{409, leases.CodeImageBuildRefused, target.ErrNotReady, raw},
+		{409, leases.CodeSharedBuilderUnsupported, target.ErrNoSharedBuilder, target.ErrNoSharedBuilder},
+		{404, "", target.ErrNoSharedBuilder, target.ErrNoSharedBuilder},
+		{405, "", target.ErrNoSharedBuilder, target.ErrNoSharedBuilder},
+		{404, leases.CodeNoSuchLease, raw, target.ErrNotFound},
+		{409, "TARGET_UNAVAILABLE", raw, raw},
+		{504, "", raw, raw},
+		{0, "", raw, raw},
+	} {
+		f.buildErr = &leases.Refused{Op: "x", Status: c.status, Code: c.code}
+		is := func(err, want error) bool {
+			if want == raw {
+				return err == f.buildErr
+			}
+			return errors.Is(err, want)
+		}
+		if _, _, err := s.BeginImageBuild(t.Context(), "l1", "b1", "x"); !is(err, c.begin) {
+			t.Errorf("begin %d %s: %v", c.status, c.code, err)
+		}
+		if err := s.EndImageBuild(t.Context(), "l1", "b1"); !is(err, c.end) {
+			t.Errorf("end %d %s: %v", c.status, c.code, err)
+		}
 	}
 }

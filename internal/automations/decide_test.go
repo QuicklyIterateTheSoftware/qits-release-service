@@ -1187,4 +1187,26 @@ func TestTheFirstReleaseOwesTheScreenshotBaselines(t *testing.T) {
 	if got := w.states(sha3)["screenshot-baselines"]; got != Running || all(sha3) {
 		t.Fatal(got)
 	}
+
+	// Then a run writes the changed files alone (qits-5506), but not one
+	// someone asked for, nor one that runs again.
+	r, err := w.q.GetRequest(ctx, "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := w.row(sha3, "screenshot-baselines")
+	for _, c := range []struct {
+		trigger string
+		attempt int32
+		want    bool
+	}{{triggerFold, 1, true}, {triggerManual, 1, false}, {triggerFold, 2, false}} {
+		row.Trigger, row.Attempt = c.trigger, c.attempt
+		rules, err := w.s.Rules(ctx, r, row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if told := rules.Run[EnvChangedOnly] == "true"; told != c.want || rules.ChangedOnly != c.want || (rules.Env()[EnvChangedOnly] == "true") != c.want {
+			t.Errorf("%+v: %+v", c, rules)
+		}
+	}
 }

@@ -291,6 +291,38 @@ func TestProjectListNarrowed(t *testing.T) {
 	if code, got := c.do("GET", "/release/api/branch-deliveries?branch=ticket/qits-1&project="+url.QueryEscape("Qits Platform"), ""); code != http.StatusOK || got["branch"] != "ticket/qits-1" {
 		t.Errorf("the deliveries of a project by name: %d %v", code, got)
 	}
+	// The branches of a work item, in every project.
+	if code, got := c.do("GET", "/release/api/branch-deliveries/family?branch=ticket/qits-1", ""); code != http.StatusOK || got["branch"] != "ticket/qits-1" || got["deliveries"] == nil {
+		t.Errorf("the family of a branch: %d %v", code, got)
+	}
+	if code, got := c.do("GET", "/release/api/branch-deliveries/family", ""); code != http.StatusBadRequest || got["message"] != "branch is required." {
+		t.Errorf("the family of no branch: %d %v", code, got)
+	}
+}
+
+// The list of all projects (qits-5418) is for every caller of a project's own
+// list, whatever project its token names, and needs an agent.
+func TestAnAgentsRequestsOfAllProjects(t *testing.T) {
+	env, all := named(t)
+	const agent = "01a2aa21-3f3d-7a48-bf37-e1b4e16ad0f8"
+	if _, err := env.Deps.DB.Exec(context.Background(), `insert into release_request_participant (request_id, principal, agent_id) values ($1, 'tok-1', $2)`,
+		all[ciID].ID, agent); err != nil {
+		t.Fatal(err)
+	}
+	c := client{t, env, env.Idp.MintWith(t, map[string]any{"project": "another"}, "qits:agent")}
+	code, got := c.do("GET", "/release/api/release-requests?state=all&agent="+agent, "")
+	rows, _ := got["requests"].([]any)
+	if code != http.StatusOK || len(rows) != 1 || rows[0].(map[string]any)["id"] != all[ciID].ID || rows[0].(map[string]any)["projectSlug"] != "qits" {
+		t.Fatalf("%d %v", code, got)
+	}
+	if code, got = c.do("GET", projPrefix+"qits/release-requests?state=all&agent="+agent, ""); code != http.StatusOK || len(got["requests"].([]any)) != 1 {
+		t.Fatalf("the project's own list: %d %v", code, got)
+	}
+	for _, query := range []string{"", "agent=%20", "agent=" + agent + "&limit=0", "agent=" + agent + "&state=nonsense"} {
+		if code, got := c.do("GET", "/release/api/release-requests?"+query, ""); code != http.StatusBadRequest {
+			t.Errorf("%q: %d %v", query, code, got)
+		}
+	}
 }
 
 // A decision names its fold: a sha, which must be the one the request is on,

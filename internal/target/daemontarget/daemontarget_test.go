@@ -663,78 +663,21 @@ func TestAHelloReconciles(t *testing.T) {
 	}
 }
 
-// A preparer step whose request's directory is not in the preparer (its
-// volume was made while no preparer ran, qits-3956) ends at once, 126,
-// having run nothing: it is answered as the refusal qits-system's runner
-// gave, so the checkout holds the volume anew; State reads it as never
-// started. The same end in a request's container is a step's exit.
-func TestAPreparerStepRefusedForItsVolumeWaits(t *testing.T) {
+// An inner target that cannot be asked for the shared builder: the build goes
+// to the daemon without an address, never the caller's.
+func TestABuildWhereNobodyCanBeAskedForTheSharedBuilder(t *testing.T) {
 	e := setup(t)
-	if _, err := e.dt.Preparer(t.Context(), "target-1"); err != nil {
-		t.Fatal(err)
-	}
-	list, _ := e.dt.Preparers(t.Context())
-	p := list[0]
-	d, _, err := e.dial(e.token(daemonhost.PreparerOwnerRef).Token, daemonproto.Hello{LeaseID: p.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if a, ok := d.next().(*daemonproto.Ack); !ok || !a.Hello {
-		t.Fatal(a)
-	}
-	e.registered(d, p.ID)
-	x := target.Exec{ID: "step-1-1", Script: "true", Workdir: "/work/rel-a", WorkKey: "rel-a"}
-	end := func(d *daemon, key, detail string) {
-		t.Helper()
-		now, code := time.Now(), 126
-		d.send(daemonproto.Started{Type: daemonproto.TypeStarted, Key: key, StartedAt: now})
-		d.ack(daemonproto.TypeStarted, key)
-		d.send(daemonproto.Exited{Type: daemonproto.TypeExited, Step: daemonproto.Step{Key: key, State: daemonproto.StateExited,
-			ExitCode: &code, Detail: detail, StartedAt: &now, EndedAt: &now}})
-		d.ack(daemonproto.TypeExited, key)
-	}
-	ch := e.runAsync(p.ID, x)
-	d.run()
-	end(d, x.ID, daemonproto.CannotEnter+"/work/rel-a")
-	got := <-ch
-	if got.err == nil {
-		// The offer was answered by Started before the end was stored.
-		e.waitRow(p.ID, x.ID, daemonhost.Exited)
-		got.s, got.err = e.dt.Run(t.Context(), p.ID, x)
-	}
-	want := "the work volume of rel-a is not held on this target"
-	if !errors.Is(got.err, target.ErrNotReady) || !strings.Contains(got.err.Error(), want) {
-		t.Fatal(got)
-	}
-	// Asked again: the same answer, and nothing is offered again.
-	if _, err := e.dt.Run(t.Context(), p.ID, x); !errors.Is(err, target.ErrNotReady) || !strings.Contains(err.Error(), want) {
-		t.Fatal(err)
-	}
-	d.quiet()
-	if _, err := e.dt.State(t.Context(), p.ID, x.ID); !errors.Is(err, target.ErrNotFound) {
-		t.Fatal(err)
-	}
-	// Another 126 in the preparer is the step's own exit.
-	y := target.Exec{ID: "step-2-1", Script: "true", Workdir: "/work/rel-a", WorkKey: "rel-a"}
-	ch = e.runAsync(p.ID, y)
-	d.run()
-	end(d, y.ID, "")
-	<-ch
-	e.waitRow(p.ID, y.ID, daemonhost.Exited)
-	if s, err := e.dt.Run(t.Context(), p.ID, y); err != nil || s.State != target.ExecExited || *s.ExitCode != 126 {
-		t.Fatal(s, err)
-	}
-
-	// In a request's container it is the step's exit too.
 	c := e.start("a")
-	dc := e.connect(c, "a")
-	ch = e.runAsync(c.ID, x)
-	dc.run()
-	end(dc, x.ID, daemonproto.CannotEnter+"/work/rel-a")
-	<-ch
-	e.waitRow(c.ID, x.ID, daemonhost.Exited)
-	if s, err := e.dt.Run(t.Context(), c.ID, x); err != nil || s.State != target.ExecExited || *s.ExitCode != 126 {
-		t.Fatal(s, err)
+	d := e.connect(c, "a")
+	ch := e.runAsync(c.ID, build())
+	r := d.run()
+	if _, set := r.Env[target.EnvSharedBuildHost]; set || r.Env[target.EnvSharedBuild] != "img" {
+		t.Fatalf("%v", r.Env)
+	}
+	d.send(daemonproto.Started{Type: daemonproto.TypeStarted, Key: r.Key, StartedAt: time.Now()})
+	d.ack(daemonproto.TypeStarted, r.Key)
+	if got := <-ch; got.err != nil || got.s.State != target.ExecRunning || len(e.fake.Ran()) != 0 {
+		t.Fatal(got, e.fake.Ran())
 	}
 }
 
@@ -786,6 +729,49 @@ func TestEndAndSweep(t *testing.T) {
 	_, bLive := e.tokens.live[tb.TokenID]
 	if stray || bLive || !young || !ci {
 		t.Fatal(e.tokens.live)
+	}
+}
+
+// A preparer step refused for its request's volume waits with the daemon's
+// words and leaves no row, so the next Run offers the same key (qits-5443).
+func TestAStepRefusedForItsVolumeIsOfferedAgain(t *testing.T) {
+	e := setup(t)
+	if _, err := e.dt.Preparer(t.Context(), "target-1"); err != nil {
+		t.Fatal(err)
+	}
+	list, err := e.fake.Preparers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := list[0]
+	d, _, err := e.dial(e.token(daemonhost.PreparerOwnerRef).Token, daemonproto.Hello{LeaseID: p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, ok := d.next().(*daemonproto.Ack); !ok || !a.Hello {
+		t.Fatal(a)
+	}
+	e.registered(d, p.ID)
+	x := target.Exec{ID: "step-1-1", Script: "true", Workdir: "/work/rel-a", WorkKey: "rel-a"}
+	words := fmt.Sprintf(daemonproto.VolumeNotHeld, "rel-a")
+	ch := e.runAsync(p.ID, x)
+	d.run()
+	d.send(daemonproto.Refused{Type: daemonproto.TypeRefused, Key: "step-1-1", Reason: words})
+	d.ack(daemonproto.TypeRefused, "step-1-1")
+	if got := <-ch; !errors.Is(got.err, target.ErrNotReady) || !strings.Contains(got.err.Error(), words) {
+		t.Fatal(got)
+	}
+	if rows := e.rows(p.ID); len(rows) != 0 {
+		t.Fatal(rows)
+	}
+	ch = e.runAsync(p.ID, x)
+	if r := d.run(); r.Key != "step-1-1" || r.WorkKey != "rel-a" {
+		t.Fatal(r)
+	}
+	d.send(daemonproto.Started{Type: daemonproto.TypeStarted, Key: "step-1-1", StartedAt: time.Now()})
+	d.ack(daemonproto.TypeStarted, "step-1-1")
+	if got := <-ch; got.err != nil || got.s.State != target.ExecRunning {
+		t.Fatal(got)
 	}
 }
 

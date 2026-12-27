@@ -11,7 +11,6 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 	"qits.wohlben.eu/qits-release-service/internal/target"
-	"qits.wohlben.eu/qits-release-service/internal/target/daemontarget"
 )
 
 // refusedVolume is a request whose fold's checkout its preparer's step daemon
@@ -183,9 +182,9 @@ func TestARefusedCommandIsTriedLessOften(t *testing.T) {
 }
 
 // volumeRefusedBy is daemontarget.Run's answer to a preparer step whose
-// daemon could not enter the request's directory.
+// daemon does not find the request's directory (qits-5443).
 func volumeRefusedBy(workKey string) error {
-	return fmt.Errorf("%w: "+daemontarget.VolumeRefused+" (its step daemon %s)", target.ErrNotReady, workKey, daemonproto.CannotEnter+"/work/"+workKey)
+	return fmt.Errorf("%w: the step daemon refused step-1-1: %s", target.ErrNotReady, fmt.Sprintf(daemonproto.VolumeNotHeld, workKey))
 }
 
 // Only the node's refusal for the request's volume counts: no other refusal,
@@ -193,7 +192,6 @@ func volumeRefusedBy(workKey string) error {
 // TestACommandWaitingForTheNodeMirrorNeverHoldsTheVolumeAnew).
 func TestOnlyARefusalForTheVolumeCounts(t *testing.T) {
 	for text, want := range map[string]bool{
-		// The step daemon's answer, as daemontarget gives it (qits-5338).
 		"Waiting: the target cannot start the command yet; it waits: " + volumeRefusedBy("rel-qsygs-rr-66").Error(): true,
 		"the node mirror does not serve its artifacts yet; a release command reads through it only, so it waits":    false,
 		"the work volume of rel-a is still being purged":                                                            false,

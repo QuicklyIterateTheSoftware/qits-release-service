@@ -52,7 +52,8 @@ const maxBody = 64 << 10
 const excerptLen = 200
 
 // ruleThread: comment and resolve. A bound agent, the desk too, is held to
-// its own project.
+// its own project, and an agent without a project claim to the requests that
+// carry its branch.
 var ruleThread = rule{}
 
 // endedStates are the states a request ends in; its unresolved threads are
@@ -276,7 +277,7 @@ func (s *Service) SetResolved(ctx context.Context, repoID, ref, threadID string,
 	if err != nil {
 		return ThreadView{}, err
 	}
-	if err := c.admit(ruleThread, r.ProjectID, ""); err != nil {
+	if err := c.admitRequest(ctx, s.queries(), ruleThread, r, ""); err != nil {
 		return ThreadView{}, err
 	}
 	if asked == nil {
@@ -349,7 +350,7 @@ func (s *Service) threadRequest(ctx context.Context, repoID, ref string, c Calle
 	if err != nil {
 		return r, err
 	}
-	return r, c.admit(ruleThread, r.ProjectID, "")
+	return r, c.admitRequest(ctx, s.queries(), ruleThread, r, "")
 }
 
 // threadOf reads a thread of request r; 404 for one of another request.
@@ -453,7 +454,7 @@ func (s *Service) announceComment(ctx context.Context, q *store.Queries, r store
 	}
 	mentions := refs.Mentions(cm.Body)
 	e := events.ThreadCommented{
-		ProjectID: r.ProjectID, ProjectSlug: text(r.ProjectSlug), RepoID: r.RepoID, RepoName: text(r.RepoName), RequestID: r.ID, ReleaseRequestQualifiedID: r.QualifiedID,
+		ProjectID: events.IDWithoutSlug(r.ProjectID, text(r.ProjectSlug)), ProjectSlug: text(r.ProjectSlug), RepoName: nameOf(repositoryOf(r).Repository), ReleaseRequestQualifiedID: r.QualifiedID,
 		ThreadID: t.ID, CommentID: cm.ID, Revision: int(cm.Revision), First: first && cm.Revision == 1, Edited: cm.Revision > 1,
 		Author: cm.Author, StartedBy: t.StartedBy, Anchor: anchorOf(t), Excerpt: excerpt(cm.Body), Mentions: nonNil(mentions),
 		Recipients:     recipientsOf(cm.Author, t.StartedBy, earlier, mentions, known, branches),

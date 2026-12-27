@@ -369,6 +369,26 @@ func writeError(status int, body []byte) error {
 	return answered(status, body)
 }
 
+// KeepsGivenUp tells whether the githost keeps commit under the ref of a branch
+// that was given up (qits-5025); false when it has no such ref or commit.
+func (c *Client) KeepsGivenUp(ctx context.Context, repoID, branch, commit string) (bool, error) {
+	return c.Contains(ctx, repoID, commit, "refs/qits/given-up/"+branch+"/"+commit)
+}
+
+// Contains tells whether commit is in the history of in, a commit or a ref;
+// false also when the githost has no such repository, commit or ref.
+func (c *Client) Contains(ctx context.Context, repoID, commit, in string) (bool, error) {
+	var out struct {
+		Contains bool `json:"contains"`
+	}
+	q := url.Values{"commit": {commit}, "in": {in}}
+	err := c.read(ctx, "/githost/api/repositories/"+url.PathEscape(repoID)+"/contains?"+q.Encode(), &out)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return out.Contains, err
+}
+
 // DeleteBranch deletes a branch (DELETE …/branches/{name}, qits:system). A
 // branch that is not there counts as deleted.
 func (c *Client) DeleteBranch(ctx context.Context, repoID, name, projectID, repoName string) error {

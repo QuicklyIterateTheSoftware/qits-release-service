@@ -4,9 +4,8 @@
   "priority": "MEDIUM",
   "projectId": "contract",
   "releaseRequestQualifiedId": "csa-rr-1",
-  "repoId": "00000000-0000-4000-8000-000000000002",
+  "repoId": "00000000-0000-4000-8000-000000000001",
   "repoName": "contract-suite-app",
-  "repository": "00000000-0000-4000-8000-000000000002",
   "section": "artifacts",
   "version": "2026.1208.170000"
 }

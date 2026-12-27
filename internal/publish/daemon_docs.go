@@ -454,9 +454,17 @@ func (r registry) publishDocs(a Artifact, m Manifest, files map[string][]byte, h
 		headers["X-Artifacts-Meta-content.hash"] = hash
 	}
 	url := r.base + "/artifacts/docs/docs/" + a.Name + "/-/" + m.Version
-	status, _, answer, err := r.doWithHeaders(http.MethodPut, url, files[a.ID+".tgz"], "application/gzip", headers)
+	body, ctype := files[a.ID+".tgz"], "application/gzip"
+	list, stored := files[a.ID+refsFile]
+	if stored {
+		body, ctype = list, "application/json"
+	}
+	status, _, answer, err := r.doWithHeaders(http.MethodPut, url, body, ctype, headers)
 	if err != nil {
 		return p, err
+	}
+	if stored && status == http.StatusUnprocessableEntity {
+		return p, missingBlobs(url, list, answer)
 	}
 	switch status {
 	case http.StatusCreated, http.StatusOK:

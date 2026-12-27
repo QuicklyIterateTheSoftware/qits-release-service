@@ -464,13 +464,13 @@ func TestMatchGlob(t *testing.T) {
 }
 
 func TestLayout(t *testing.T) {
-	a, b := SourceWorktree("ticket/a-b"), SourceWorktree("ticket-a/b")
-	if a == b || !strings.HasPrefix(a, SourcesDir+"/ticket-a-b-") {
+	a, b := AutomationWorktree("ticket/a-b"), AutomationWorktree("ticket-a/b")
+	if a == b || !strings.HasPrefix(a, AutomationsDir+"/ticket-a-b-") {
 		t.Errorf("worktrees %q and %q", a, b)
 	}
-	long := SourceWorktree(strings.Repeat("x", 200))
-	if len(long) > len(SourcesDir)+1+60+9 {
-		t.Errorf("a long branch makes %q", long)
+	long := AutomationWorktree(strings.Repeat("x", 200))
+	if len(long) > len(AutomationsDir)+1+60+9 {
+		t.Errorf("a long name makes %q", long)
 	}
 	if w := AutomationWorktree("screenshot-baselines"); !strings.HasPrefix(w, AutomationsDir+"/screenshot-baselines-") {
 		t.Errorf("automation worktree %q", w)
@@ -565,5 +565,23 @@ func TestComposeLeavesOutAStepWhoseCapabilityIsNotRequired(t *testing.T) {
 	}
 	if got, i := stepNames(with, Build), slices.Index(stepNames(with, Build), "b"); i < 0 || i+1 >= len(got) || got[i+1] != "emulator" {
 		t.Errorf("with requires: [kvm] the build is %v", got)
+	}
+}
+
+// An app's frozen pages are fetched before they are staged. A step that
+// publishes them from their references (qits-5507) works with the fetch too.
+func TestRoutesAreFetchedBeforeTheyAreStaged(t *testing.T) {
+	for from, want := range map[string][]string{
+		"":              {StageArtifactsStep, PublishArtifactsStep},
+		"src/a/freezes": {FetchBaselinesStep, StageArtifactsStep, PublishArtifactsStep},
+	} {
+		p, err := Compose(mustArchetype(t, base), nil, Inputs{RoutesFrom: from})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := stepNames(p, Publish)
+		if !slices.Equal(got[len(got)-len(want):], want) || slices.Contains(got, FetchBaselinesStep) != (from != "") {
+			t.Errorf("routes from %q: %v, want %v", from, got, want)
+		}
 	}
 }

@@ -1,7 +1,7 @@
 // Package checkout is a request's standing checkout (feature qits-3376): the
 // volume qits-system holds for the request's whole life, its one object
-// store, and one worktree for the fold, each source branch and each
-// automation, so they move and run at the same time without touching each
+// store, and one worktree for the fold and each automation, so they
+// move and run at the same time without touching each
 // other's files. A moved worktree runs its checkout and dependency steps at
 // once, each as a RELEASE lease of 0 MB: no step here waits for build
 // memory.
@@ -46,7 +46,6 @@ import (
 // Githost is what the checkout asks the githost. *githost.Client is one.
 type Githost interface {
 	File(ctx context.Context, repoID, rev, path string) (string, error)
-	Branch(ctx context.Context, repoID, name string) (githost.Branch, error)
 	Changes(ctx context.Context, repoID, commit, base string) (githost.Changes, error)
 	// ChangesFrom is Changes from its offset-th file on (qits-4002).
 	ChangesFrom(ctx context.Context, repoID, commit, base string, offset int) (githost.Changes, error)
@@ -144,8 +143,11 @@ type Service struct {
 	// TargetNames are the targets' names by their ids, for the reads; without
 	// it they name a target by its id alone.
 	TargetNames func(ctx context.Context) map[string]string
-	known       knownNames
-	Events      *events.Publisher
+	// SharedBuilders names the targets whose image builds use the node's
+	// shared builder (qits-5447); "*" is every one, none by default.
+	SharedBuilders []string
+	known          knownNames
+	Events         *events.Publisher
 	// Credentials commissions the token of each checkout step and deletes
 	// it when the step's lease ends.
 	Credentials Credentials
@@ -298,7 +300,7 @@ func (s *Service) Pass(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
-	phases := []func(context.Context) error{s.volumes, s.volumesLost, s.sync, s.replanStale, s.plan}
+	phases := []func(context.Context) error{s.endMovedImages, s.volumes, s.volumesLost, s.sync, s.replanStale, s.plan}
 	if s.pipe != nil {
 		// What the pipeline holds in this process is held up against the
 		// store before any step is followed or started (qits-3876), and
@@ -314,7 +316,7 @@ func (s *Service) Pass(ctx context.Context) error {
 	}
 	phases = append(phases, s.volumesAnew, s.volumesMove, s.sweep, s.verdicts, s.revoke, s.pruneImageLogs, s.keepReports)
 	if s.pipe != nil {
-		phases = append(phases, s.pipe.barriers, s.pipe.syncPreparer)
+		phases = append(phases, s.pipe.barriers, s.pipe.syncPreparer, s.pipe.watchExchange)
 	}
 	var failed []error
 	for _, phase := range phases {

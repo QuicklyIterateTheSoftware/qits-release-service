@@ -138,6 +138,9 @@ var Routes = []Route{
 	// ProjectReleaseRequestsController: a project's release requests, across its
 	// repositories.
 	op(apigen.OpListProjectReleaseRequests, callers...),
+	// Those of all projects that an agent takes part in (new with qits-5418):
+	// the project list's roles.
+	op(apigen.OpListReleaseRequests, callers...),
 	op(apigen.OpGetProjectReleaseRequest, callers...),
 	// Each repository's last release request (new with qits-4011): what a
 	// repository's card shows, without the project's whole history.
@@ -159,6 +162,8 @@ var Routes = []Route{
 	// BranchDeliveriesController: where a branch stands in each repository.
 	// A branch's steps run to RELEASED and LIVE, which the release brings.
 	op(apigen.OpGetBranchDeliveries, callers...),
+	// A work item's branches in every project (new with qits-5428).
+	op(apigen.OpGetBranchFamily, callers...),
 	// The release preparers (qits-4253), of every project: the step reads' roles.
 	op(apigen.OpGetReleasePreparers, callers...),
 	// The signing key (qits-4180).

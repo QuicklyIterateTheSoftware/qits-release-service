@@ -129,6 +129,11 @@ func stage(r *repo, rules Rules, wt, base, baselineDir string) (Summary, error) 
 			}
 		}
 		changes = append(changes, refChanges...)
+		if rules.ChangedOnly {
+			if err := unchangedFreezes(root, rules.Kind, tree, handled); err != nil {
+				return summary, err
+			}
+		}
 		changes = append(changes, orphanFreezes(rules.Kind, tree, handled, changes)...)
 	}
 	if rules.Bump {

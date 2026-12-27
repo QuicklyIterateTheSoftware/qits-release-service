@@ -68,7 +68,7 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 	if err != nil {
 		return View{}, err
 	}
-	if err := c.admit(ruleDecide, r.ProjectID, ""); err != nil {
+	if err := c.admitRequest(ctx, q, ruleDecide, r, ""); err != nil {
 		return View{}, err
 	}
 	if err := decidableNow(r, verb); err != nil {
@@ -142,7 +142,10 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 			return err
 		}
 		st := standingOf(*needs, decisions, authors)
-		held := a.relative(cur)
+		held, err := a.heldOn(ctx, q, cur)
+		if err != nil {
+			return err
+		}
 		consider := reqs
 		if decision == DecisionApproved {
 			if st.state == ApprovalApproved && !liftsOwnDecline(decisions, a.name) {
@@ -294,7 +297,9 @@ func (s *Service) EligibilityOf(ctx context.Context, repoID, ref string, c Calle
 		return e, nil
 	}
 	e.Viewer = ptr(a.name)
-	e.HeldRoles = a.relative(r)
+	if e.HeldRoles, err = a.heldOn(ctx, q, r); err != nil {
+		return e, err
+	}
 	if r.MergedSha == nil {
 		return e, nil
 	}

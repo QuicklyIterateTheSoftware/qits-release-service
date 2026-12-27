@@ -551,10 +551,8 @@ func (a API) listProjectReleaseRequests(ctx context.Context, call apigen.ListPro
 	if l.Last, err = flag(ctx, "last"); err != nil {
 		return none, err
 	}
-	if raw := calls.QueryText(ctx, "limit"); raw != "" {
-		if l.Limit, err = strconv.Atoi(raw); err != nil || l.Limit < 1 {
-			return none, &requests.Problem{Status: http.StatusBadRequest, Message: fmt.Sprintf("limit is a number from 1, not %q.", raw)}
-		}
+	if l.Limit, err = limit(ctx); err != nil {
+		return none, err
 	}
 	if name := call.Repository(); name != "" {
 		if l.Repository, err = a.Requests.ResolveRepository(ctx, call.ProjectID(), name); err != nil {
@@ -566,6 +564,31 @@ func (a API) listProjectReleaseRequests(ctx context.Context, call apigen.ListPro
 		return none, err
 	}
 	return apigen.ListProjectReleaseRequests200(many(v)), nil
+}
+
+// limit is the query's limit, 0 without one.
+func limit(ctx context.Context) (int, error) {
+	raw := calls.QueryText(ctx, "limit")
+	if raw == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return 0, &requests.Problem{Status: http.StatusBadRequest, Message: fmt.Sprintf("limit is a number from 1, not %q.", raw)}
+	}
+	return n, nil
+}
+
+func (a API) listReleaseRequests(ctx context.Context, call apigen.ListReleaseRequestsCall) (none apigen.ListReleaseRequestsAnswer, _ error) {
+	n, err := limit(ctx)
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Requests.ListAgent(ctx, strings.TrimSpace(call.Agent()), call.State(), n)
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListReleaseRequests200(many(v)), nil
 }
 
 func (a API) listProjectLastReleases(ctx context.Context, call apigen.ListProjectLastReleasesCall) (none apigen.ListProjectLastReleasesAnswer, _ error) {
@@ -775,4 +798,12 @@ func (a API) getBranchDeliveries(ctx context.Context, call apigen.GetBranchDeliv
 		return none, err
 	}
 	return apigen.GetBranchDeliveries200(v), nil
+}
+
+func (a API) getBranchFamily(ctx context.Context, call apigen.GetBranchFamilyCall) (none apigen.GetBranchFamilyAnswer, _ error) {
+	v, err := a.Requests.BranchFamily(ctx, call.Branch())
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetBranchFamily200(v), nil
 }

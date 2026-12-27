@@ -1,6 +1,7 @@
 package requests
 
 import (
+	"context"
 	"slices"
 	"strings"
 
@@ -20,12 +21,15 @@ import (
 //   - desk: the platform's delivery desk, on every project's requests
 //     (qits-5058; Java's desk@<project> decided only its own project's):
 //     context_kind desk-delivery, qits:agent and qits:desk with no wider
-//     role, no foreign clients/ group, a sub and the platform's project
-//     (ApproverCheck.java:120-138). It is checked before the agent. Another
+//     role, no foreign clients/ group, a sub and the platform's project, or no
+//     project claim (ApproverCheck.java:120-138, qits-5426). It is checked before the agent. Another
 //     project's desk holds no approval role.
 //   - agent@<project>: a workspace agent: context_kind workspace or
 //     workspace-admin, qits:agent, no foreign clients/ group and a project
 //     (ApproverCheck.java:149-166).
+//   - agent: a workspace agent without a project claim (qits-5427), on a
+//     request of any project that carries a branch of its items, and on no
+//     other.
 //
 // Anything else holds no approval role: qits:system, a service client, a
 // CI run's token, a bare qits:admin token that is no person's sign-in.
@@ -51,6 +55,9 @@ type approver struct {
 	name    string
 	aliases []string
 	roles   []string
+	// owns, when set, says which branches are of the agent's items: the
+	// approver holds the role agent on a request that carries one.
+	owns func(branch string) bool
 }
 
 // names are every name the approver goes by.
@@ -62,12 +69,19 @@ func (c Caller) approverOf() (approver, bool) {
 	switch {
 	case c.ContextKind == kindDesk && c.has(roleAgent) && c.has(roleDesk) && c.ownClientsOnly() && c.Subject != "" && c.platformDesk():
 		return approver{name: c.Subject, aliases: other(c.Principal, c.Subject), roles: []string{roleDeskA}}, true
-	case (c.ContextKind == kindWorkspace || c.ContextKind == kindWorkspaceAdmin) && c.has(roleAgent) && c.ownClientsOnly() && c.Project != "":
+	case (c.ContextKind == kindWorkspace || c.ContextKind == kindWorkspaceAdmin) && c.has(roleAgent) && c.ownClientsOnly() &&
+		(!c.NoProject && c.Project != "" || c.agentWithoutProject()):
 		name := c.Principal
 		if name == "" {
 			name = c.Subject
 		}
-		return approver{name: name, aliases: other(c.Subject, name), roles: []string{roleAgentA + "@" + c.Project}}, true
+		a := approver{name: name, aliases: other(c.Subject, name)}
+		if c.NoProject {
+			a.owns = c.ownsBranch
+		} else {
+			a.roles = []string{roleAgentA + "@" + c.Project}
+		}
+		return a, true
 	case c.CredentialType == credentialCLI && c.ContextKind == "" && !c.anyClients() && (c.has(roleAdmin) || c.has(roleAdminAgent)) && c.Principal != "":
 		return approver{name: c.Principal, aliases: other(c.Subject, c.Principal), roles: []string{rolePerson}}, true
 	}
@@ -109,6 +123,23 @@ func other(alias, name string) []string {
 		return nil
 	}
 	return []string{alias}
+}
+
+// heldOn are the roles the approver holds on request r: relative, and agent
+// where r carries a branch the approver owns.
+func (a approver) heldOn(ctx context.Context, q *store.Queries, r store.ReleaseRequest) ([]string, error) {
+	held := a.relative(r)
+	if a.owns == nil {
+		return held, nil
+	}
+	carried, err := carriedBy(ctx, q, r)
+	if err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(carried, a.owns) {
+		held = append(held, roleAgentA)
+	}
+	return held, nil
 }
 
 // relative are the approver's roles as they read on request r: a role of

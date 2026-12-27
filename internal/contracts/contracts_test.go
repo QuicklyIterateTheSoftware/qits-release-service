@@ -353,7 +353,9 @@ func artifactsPact(t *testing.T) contracts.ConsumerPact {
 	rows = append(rows, changelogsRows()...)
 	rows = append(rows, imagePinsRows()...)
 	rows = append(rows, holdingsRows()...)
-	return gm.Pact(t, "qits-release-service", nil, rows...)
+	p := gm.Pact(t, "qits-release-service", nil, rows...)
+	p.Rows = append(p.Rows, storedDocsRow())
+	return p
 }
 
 // artifactsBaselineRows are the automation publish step's calls to
@@ -496,6 +498,8 @@ var systemCalls = []leasepact.Call{
 	// The pipeline's containers (internal/target/systemtarget, qits-3601);
 	// their steps run through the step daemon, not qits-system (qits-5338).
 	leasepact.ResizeLeaseMemory, leasepact.PutReleasePreparer, leasepact.GetReleasePreparer,
+	// The node's shared builder for a build in a request's container (qits-5338).
+	leasepact.BeginLeaseImageBuild, leasepact.EndLeaseImageBuild,
 	// The targets' names of the project-wide step reads (qits-3953).
 	leasepact.ListTargets,
 	// The room of each node, which a request waiting on a full node moves
@@ -545,10 +549,22 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 		// run through each container's step daemon (qits-5338).
 		leasepact.Row{Trigger: pass, State: leasepact.RunningReleaseLease, Call: leasepact.ResizeLeaseMemory,
 			Reads: []string{"id", "state", "releaseMemory"}},
+		// An image build asks for its node's shared builder before its step is
+		// offered to the step daemon, and says when it is over (qits-5338).
+		leasepact.Row{Trigger: pass, State: "a running release lease on a target with a shared builder", Call: leasepact.BeginLeaseImageBuild,
+			Reads: []string{"address"}},
+		leasepact.Row{Trigger: pass, State: "a running release lease on a target whose shared builder cannot be had", Call: leasepact.BeginLeaseImageBuild,
+			Variant: "own", Reads: []string{"detail"}},
+		leasepact.Row{Trigger: pass, State: "a running release lease on a target that takes no image build now", Call: leasepact.BeginLeaseImageBuild,
+			Variant: "refused"},
+		leasepact.Row{Trigger: pass, State: "a running release lease on a target without a shared builder", Call: leasepact.BeginLeaseImageBuild,
+			Variant: "unsupported"},
+		leasepact.Row{Trigger: contracts.OnSchedule("daemontarget.Target.RunBuildEnds"), State: "a running release lease on a target with a shared builder",
+			Call: leasepact.EndLeaseImageBuild, Reads: []string{}},
 		leasepact.Row{Trigger: pass, State: leasepact.StandingReleasePreparer, Call: leasepact.PutReleasePreparer,
-			Reads: []string{"ownerApp", "leases[].id", "leases[].targetId", "leases[].state"}},
+			Reads: []string{"ownerApp", "specHash", "leases[].id", "leases[].targetId", "leases[].state"}},
 		leasepact.Row{Trigger: pass, State: leasepact.StandingReleasePreparer, Call: leasepact.GetReleasePreparer,
-			Reads: []string{"ownerApp", "leases[].id", "leases[].targetId", "leases[].pinTargetName", "leases[].state"}},
+			Reads: []string{"ownerApp", "specHash", "leases[].id", "leases[].targetId", "leases[].pinTargetName", "leases[].state"}},
 		// The preparers' read answers each one's lease: its memory and start,
 		// never its spec (qits-4253). Its limit and what it waits for are read
 		// too, but null in the recorded lease, which the Go kit cannot bind.
@@ -773,6 +789,19 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				_, err := on(base).Branch(ctx, op.Params["repositoryId"], op.Params["branch"])
 				return expect(err, githost.ErrNotFound)
+			},
+		},
+		contracts.GoldenRow{
+			// Whether a deleted branch was given up: its last commit is kept. The
+			// recording asks about main, this service about the ref that keeps it.
+			Trigger: contracts.OnEvent(requests.NameDeleteBranch), State: "a repository whose main contains a commit",
+			OperationID: "containsCommit", Client: client, Consumes: []string{"contains"}, Exact: []string{"contains"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				kept, err := on(base).Contains(ctx, op.Params["repositoryId"], op.Params["commit"], op.Params["in"])
+				if err == nil && !kept {
+					err = errors.New("the commit does not read as kept")
+				}
+				return err
 			},
 		},
 		mergeRow("a repository with a branch to fold", []string{"outcome", "sha", "parents", "skipped"}, []string{"outcome"},

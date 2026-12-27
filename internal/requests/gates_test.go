@@ -26,6 +26,9 @@ var (
 		Project: "p1", ContextKind: "workspace"}
 	desk = requests.Caller{Principal: "desk-p1", Subject: "desk-p1", Roles: []string{"qits:agent", "qits:desk"},
 		Project: "p1", PlatformProject: "p1", ContextKind: "desk-delivery"}
+	// claimless is the platform's desk whose token has no project claim.
+	claimless = requests.Caller{Principal: "desk-p1", Subject: "desk-p1", Roles: []string{"qits:agent", "qits:desk"},
+		NoProject: true, ContextKind: "desk-delivery"}
 )
 
 // releaser records the requests handed over at READY.
@@ -116,6 +119,9 @@ func notices(env *testkit.Env, sha string) []string {
 	var out []string
 	for _, e := range env.Bus.Of(events.NameApprovalRequirementChanged) {
 		p := e.Payload.(events.ApprovalRequirementChanged)
+		if p.ReleaseRequestQualifiedID == "" {
+			out = append(out, "no request named: "+p.RequirementID)
+		}
 		if sha == "" || p.MergedSha == sha {
 			out = append(out, p.RequirementID+"="+p.State)
 		}
@@ -894,6 +900,120 @@ func TestAnAgentReleasesItsBranchInAnotherProject(t *testing.T) {
 	}
 }
 
+// ofItems is agent under another name, without a project claim, whose item has
+// the branch.
+func ofItems(name, kind, branch string) requests.Caller {
+	return requests.Caller{Principal: name, Subject: name, Roles: []string{"qits:agent", "clients/" + name},
+		NoProject: true, ContextKind: kind, GitRefs: []string{"refs/heads/" + branch, "refs/heads/" + branch + "-*"}}
+}
+
+// An agent without a project claim acts on a request that carries a branch of
+// its items as an agent with one does in its own project, and on no other
+// (qits-5427). Every write gets the request's branches.
+func TestAnAgentWithoutAProjectActsByItsItems(t *testing.T) {
+	_, s, gh, _ := gated(t)
+	owner, stranger := ofItems("agent-9", "project-agent", "ticket/qits-1"), ofItems("agent-8", "workspace", "ticket/qits-8")
+	a, err := s.Open(ctx, repo, branch(gh, "ticket/qits-1"), "", owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Join(ctx, repo, a.Request.ID, branch(gh, "ticket/qits-2"), "", system); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Join(ctx, repo, a.Request.ID, "ticket/qits-2", "", owner)
+	refusal(t, err, http.StatusForbidden, "git_refs")
+	id, hold := a.Request.ID, true
+	th, err := s.StartThread(ctx, repo, id, "Why?", nil, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []struct {
+		op   string
+		call func(requests.Caller) error
+	}{
+		{"priority", func(c requests.Caller) error { return ignore(s.SetPriority(ctx, repo, id, "ticket/qits-2", "HIGH", c)) }},
+		{"hold", func(c requests.Caller) error { return ignore(s.SetDeployHold(ctx, repo, id, &hold, "", c)) }},
+		{"steer", func(c requests.Caller) error { return ignore(s.MaySteer(ctx, repo, id, c)) }},
+		{"rerun", func(c requests.Caller) error { return ignore(s.MayRerun(ctx, repo, id, c)) }},
+		{"rerun of the automations", func(c requests.Caller) error { return ignore(s.RerunAutomations(ctx, repo, id, c)) }},
+		{"thread", func(c requests.Caller) error { return ignore(s.StartThread(ctx, repo, id, "And?", nil, c)) }},
+		{"reply", func(c requests.Caller) error { return ignore(s.Reply(ctx, repo, id, th.ID, "So.", c)) }},
+		{"resolve", func(c requests.Caller) error { return ignore(s.SetResolved(ctx, repo, id, th.ID, &hold, c)) }},
+		{"move", func(c requests.Caller) error { return ignore(s.Move(ctx, repo, id, "ticket/qits-1", "later", c)) }},
+	} {
+		refusal(t, w.call(stranger), http.StatusForbidden, "without a project")
+		if err := w.call(owner); err != nil {
+			t.Fatalf("%s: %v", w.op, err)
+		}
+	}
+	// Its branch left with the move, and the request is no longer its to act on.
+	_, err = s.Withdraw(ctx, repo, id, "", owner)
+	refusal(t, err, http.StatusForbidden, "without a project")
+	if _, err = s.Join(ctx, repo, id, branch(gh, "ticket/qits-1-more"), "", owner); err != nil {
+		t.Fatal(err)
+	}
+	// It carries another's branch too, and is withdrawn all the same.
+	if v, err := s.Withdraw(ctx, repo, id, "", owner); err != nil || v.State != requests.Withdrawn {
+		t.Fatalf("withdraw: %v %s", err, v.State)
+	}
+	refusal(t, s.AdmitParity(ctx, "p1", owner), http.StatusForbidden, "without a project")
+}
+
+// A workspace agent without a project claim holds the approval role agent on a
+// request that carries a branch of its items, and no role elsewhere; what may
+// be decided is what the eligibility says. An author stays excluded.
+func TestApprovalWithoutAProject(t *testing.T) {
+	_, s, gh, _ := gated(t)
+	s.Automations = automations{gate: requests.Gate{State: requests.GatePassed},
+		reqs: []requests.Requirement{{ID: "review:peer", Reason: "needs peer", Admits: []string{"person", "agent"}, ExcludesAuthors: true, Position: 600}}}
+	author := ofItems("agent-9", "workspace", "ticket/qits-1")
+	a, err := s.Open(ctx, repo, branch(gh, "ticket/qits-1"), "", author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdict(t, s, a.Request, requests.VerdictGreen, "")
+	v := evaluate(t, s, a.Request)
+	admin := ofItems("agent-7", "workspace-admin", "ticket/qits-8")
+	admin.Roles = append(admin.Roles, "qits:admin-agent")
+	two := ofItems("agent-6", "workspace", "ticket/qits-1")
+	two.TwoAgents = true
+	everywhere := ofItems("agent-5", "workspace", "ticket/qits-8")
+	everywhere.GitRefs = []string{"refs/heads/*"}
+	for name, c := range map[string]struct {
+		caller requests.Caller
+		held   []string
+		words  string
+	}{
+		"the author":              {author, []string{"agent"}, "one of the request's authors"},
+		"no branch of its own":    {ofItems("agent-8", "workspace", "ticket/qits-8"), nil, "without a project"},
+		"a pattern for all":       {everywhere, nil, "without a project"},
+		"workspace-admin, no own": {admin, nil, "no approval role"},
+		"a project-agent":         {ofItems("agent-4", "project-agent", "ticket/qits-1"), nil, "verified approver"},
+		"another kind":            {ofItems("agent-3", "agent-container", "ticket/qits-1"), nil, "verified approver"},
+		"two agents":              {two, nil, "verified approver"},
+	} {
+		e, err := s.EligibilityOf(ctx, repo, v.ID, c.caller)
+		if err != nil || e.HeldRoles == nil || !slices.Equal(e.HeldRoles, c.held) || len(e.EligibleRequirementIds) != 0 {
+			t.Errorf("%s: %+v %v", name, e, err)
+		}
+		_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, *v.MergedSha, nil, c.caller)
+		refusal(t, err, http.StatusForbidden, c.words)
+	}
+	admin.GitRefs = []string{"refs/heads/ticket/qits-1"}
+	for _, peer := range []requests.Caller{admin, ofItems("agent-2", "workspace", "ticket/qits-1")} {
+		if e, err := s.EligibilityOf(ctx, repo, v.ID, peer); err != nil || !slices.Equal(e.HeldRoles, []string{"agent"}) ||
+			!slices.Equal(e.EligibleRequirementIds, []string{"review:peer"}) {
+			t.Fatalf("%s: %+v %v", peer.Principal, e, err)
+		}
+	}
+	if v, err = s.Decide(ctx, repo, v.ID, requests.DecisionDeclined, *v.MergedSha, nil, admin); err != nil || v.State != requests.Rejected {
+		t.Fatalf("decline: %v %s", err, v.State)
+	}
+	if v, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, *v.MergedSha, nil, admin); err != nil || v.State != requests.Ready {
+		t.Fatalf("approve: %v %s", err, v.State)
+	}
+}
+
 // When the platform's own wrapper's .config/qits/project.yml enables front_desk.delivery
 // and lists requirements in approves, its delivery desk is admitted to
 // satisfy them once the build is green, while still refused on decline.
@@ -934,6 +1054,12 @@ func TestDeskApprovalPolicy(t *testing.T) {
 // the approvals the platform's own project.yml lists. What the request's own
 // project says of a desk counts for nothing, and its desk decides nothing.
 func TestThePlatformsDeskDecidesInEveryProject(t *testing.T) {
+	for name, by := range map[string]requests.Caller{"with the claim": desk, "without the claim": claimless} {
+		t.Run(name, func(t *testing.T) { decidesInEveryProject(t, by) })
+	}
+}
+
+func decidesInEveryProject(t *testing.T, by requests.Caller) {
 	_, s, gh, rel := gated(t)
 	gh.AddRepository(testkit.Repo{ID: "w", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-qits", Archetype: "PROJECT"})
 	gh.AddRepository(testkit.Repo{ID: "nw", ProjectID: "p2", ProjectSlug: "names", Name: "names-names", Archetype: "PROJECT"})
@@ -975,7 +1101,7 @@ func TestThePlatformsDeskDecidesInEveryProject(t *testing.T) {
 		if len(v.ApprovalRequirements) != 2 || len(admitsDesk(v)) != 0 {
 			t.Fatalf("%q: %+v", settings, v.ApprovalRequirements)
 		}
-		_, err := s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, desk)
+		_, err := s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, by)
 		refusal(t, err, http.StatusForbidden, "manual-review")
 		if _, err := s.Withdraw(ctx, "n1", v.ID, "", system); err != nil {
 			t.Fatal(err)
@@ -995,24 +1121,32 @@ func TestThePlatformsDeskDecidesInEveryProject(t *testing.T) {
 	session.ContextKind = "desk-session"
 	plain := desk
 	plain.Roles = []string{"qits:agent"}
+	list, kindless, admin, every := claimless, claimless, claimless, desk
+	list.NoProject = false
+	kindless.ContextKind = ""
+	admin.Roles = []string{"qits:agent", "qits:desk-admin"}
+	every.Project = "*"
 	for name, c := range map[string]requests.Caller{"the project's own desk": own, "a desk of an unread platform project": unknown,
-		"a desk session": session, "no desk role": plain} {
+		"a desk session": session, "no desk role": plain, "a claim that is no string": list, "no claim and no kind": kindless,
+		"a desk-admin without a claim": admin, "a desk of every project": every} {
 		_, err := s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, c)
 		refusal(t, err, http.StatusForbidden, "verified approver")
 		if e, err := s.EligibilityOf(ctx, "n1", v.ID, c); err != nil || len(e.HeldRoles)+len(e.EligibleRequirementIds) != 0 {
 			t.Fatalf("%s: %+v %v", name, e, err)
 		}
 	}
-	if e, err := s.EligibilityOf(ctx, "n1", v.ID, desk); err != nil || !slices.Equal(e.HeldRoles, []string{"desk"}) ||
-		!slices.Equal(e.EligibleRequirementIds, []string{"manual-review"}) {
-		t.Fatalf("%+v %v", e, err)
+	for _, c := range []requests.Caller{desk, claimless} {
+		if e, err := s.EligibilityOf(ctx, "n1", v.ID, c); err != nil || !slices.Equal(e.HeldRoles, []string{"desk"}) ||
+			!slices.Equal(e.EligibleRequirementIds, []string{"manual-review"}) {
+			t.Fatalf("%+v %v", e, err)
+		}
 	}
-	v, err := s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, desk)
+	v, err := s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, by)
 	if err != nil || rel.count() != 0 {
 		t.Fatalf("%v, %d releases", err, rel.count())
 	}
 	// The rest stays a person's.
-	_, err = s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, desk)
+	_, err = s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, by)
 	refusal(t, err, http.StatusForbidden, "config-directory")
 	if v, err = s.Decide(ctx, "n1", v.ID, requests.DecisionApproved, *v.MergedSha, nil, alice); err != nil || v.State != requests.Ready {
 		t.Fatalf("%v %s", err, v.State)

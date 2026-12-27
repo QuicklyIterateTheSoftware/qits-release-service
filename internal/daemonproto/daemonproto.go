@@ -40,6 +40,9 @@ const (
 	EnvToken = "QITS_RELEASE_DAEMON_TOKEN"
 	// EnvState is the daemon's state directory (DefaultState when unset).
 	EnvState = "QITS_RELEASE_DAEMON_STATE"
+	// EnvPreparerSpec is the mark of the spec a preparer's container was made
+	// from (Hello.Spec, qits-5451).
+	EnvPreparerSpec = "QITS_RELEASE_PREPARER_SPEC"
 	// EnvLeaseID and EnvTargetID are set by qits-system's runner in every
 	// RELEASE lease's container (a request's and the preparer).
 	EnvLeaseID  = "QITS_LEASE_ID"
@@ -59,16 +62,6 @@ const Command = "step-daemon"
 // refused Busy.
 const MaxRunning = 4
 
-// WorkRoot is the root of a release container's work directories: a
-// request's directory is WorkRoot/<work key>, in a preparer and in a
-// request's container alike.
-const WorkRoot = "/work"
-
-// CannotEnter starts the line, and the detail, of a step that could not
-// enter its working directory: the daemon ends it at once with 126, having
-// run nothing. CannotEnter + the directory is the whole detail.
-const CannotEnter = "qits: cannot enter "
-
 // Withheld is the Error of a LogPage the daemon cannot redact: the step was
 // started with a secret this daemon, restarted since, no longer holds. It is
 // for good.
@@ -86,6 +79,10 @@ const CancelGrace = 10 * time.Second
 
 // HeartbeatEvery is how often the daemon sends a Heartbeat.
 const HeartbeatEvery = 20 * time.Second
+
+// VolumeNotHeld is why a Run whose WorkKey folder is missing is refused, formatted with that
+// key. internal/checkout reads the words (volumeRefused).
+const VolumeNotHeld = "the work volume of %s is not held on this target"
 
 // Frame types.
 const (
@@ -133,7 +130,10 @@ type Hello struct {
 	LeaseID  string `json:"leaseId,omitempty"`
 	TargetID string `json:"targetId,omitempty"`
 	Version  string `json:"version,omitempty"`
-	Steps    []Step `json:"steps"`
+	// Spec is EnvPreparerSpec: "" in a request's container, and from a daemon
+	// older than qits-5451.
+	Spec  string `json:"spec,omitempty"`
+	Steps []Step `json:"steps"`
 }
 
 // Heartbeat keeps the connection's idle timers apart.
@@ -155,8 +155,9 @@ type Exited struct {
 	Step
 }
 
-// Refused: the daemon did not start Key and never will under this Run; Busy
-// says it runs MaxRunning steps now and takes Key when offered again. Sticky.
+// Refused: the daemon did not start Key under this Run; Busy says it runs
+// MaxRunning steps now and takes Key when offered again. A refusal that is not
+// Busy may be offered again under the same key too. Sticky.
 type Refused struct {
 	Type   string `json:"type"`
 	Key    string `json:"key"`
@@ -198,7 +199,8 @@ type Ack struct {
 // log. Env is added to the container's own environment (the daemon's
 // variables taken out) and wins. Workdir is its working directory; "" is
 // WorkKey's directory under the container's root (/work/<key>) when WorkKey
-// is set, else /tmp. SecretFiles: each secret variable of Env (by
+// is set, else /tmp. A Run whose WorkKey folder is missing is refused
+// (VolumeNotHeld). SecretFiles: each secret variable of Env (by
 // IsSecret) is written to a tmpfs file and named by <KEY>_FILE instead.
 type Run struct {
 	Type        string            `json:"type"`

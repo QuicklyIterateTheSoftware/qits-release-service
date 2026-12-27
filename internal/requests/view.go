@@ -184,7 +184,7 @@ type ProjectList struct {
 	// Last asks for each repository's last request (LastReleases) instead.
 	Last bool
 	// Agent is the only agent whose requests to list, those it takes part in:
-	// its id, or the name of one of the project's long-running agents.
+	// its id, or the name of a long-running agent, of any project.
 	Agent string
 	// Limit keeps the first ones of the list; 0 keeps all.
 	Limit int
@@ -199,6 +199,26 @@ func agentSubjectStart(agent string) string {
 		return ""
 	}
 	return "tok-workspace-agent-" + strings.ToLower(agent[:18]) + "-"
+}
+
+// standingSubjects are the token subjects of the long-running agents of this
+// name, one for each project: a subject keeps the slug of the project its
+// agent was created for. None for an id. The query adds the projects that have
+// a request here, so the list is answered without qits-projects too.
+func (s *Service) standingSubjects(ctx context.Context, name string) []string {
+	out := []string{}
+	if s.Projects == nil || agentID.MatchString(name) {
+		return out
+	}
+	all, err := s.Projects.Projects(ctx)
+	if err != nil {
+		s.log().Warn("the projects could not be read; an agent's list knows only the projects with a request", "error", err)
+		return out
+	}
+	for _, p := range all {
+		out = append(out, "tok-project-agent-"+p.Slug+"-"+name)
+	}
+	return out
 }
 
 var agentID = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
@@ -237,7 +257,7 @@ func (s *Service) ListProject(ctx context.Context, project string, l ProjectList
 		switch {
 		case l.Agent != "":
 			rows, err = s.queries().ListAgentRequests(ctx, store.ListAgentRequestsParams{
-				Project: project, SubjectStart: agentSubjectStart(l.Agent), Agent: l.Agent})
+				Project: project, SubjectStart: agentSubjectStart(l.Agent), Agent: l.Agent, Subjects: s.standingSubjects(ctx, l.Agent)})
 			rows = slices.DeleteFunc(rows, func(r store.ReleaseRequest) bool { return l.Repository != "" && r.RepoID != l.Repository })
 		case l.Repository != "":
 			rows, err = s.queries().ListRepositoryRequests(ctx, l.Repository)
@@ -263,6 +283,37 @@ func (s *Service) ListProject(ctx context.Context, project string, l ProjectList
 	}
 	if l.Limit > 0 && len(views) > l.Limit {
 		views = views[:l.Limit]
+	}
+	return views, nil
+}
+
+// ListAgent reads the requests of all projects that the agent takes part in
+// (qits-5418): the rows and the order of ListProject with the agent. Without a
+// limit it answers at most the ProjectEndedLimit newest ended ones.
+func (s *Service) ListAgent(ctx context.Context, agent, state string, limit int) ([]View, error) {
+	if agent == "" {
+		return nil, refuse(http.StatusBadRequest, "the release requests of all projects need an agent: agent=<its id, or the name of a long-running one>.")
+	}
+	keep, recentFinalized, err := stateFilter(state)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.queries().ListAgentRequests(ctx, store.ListAgentRequestsParams{
+		Project: "", SubjectStart: agentSubjectStart(agent), Agent: agent, Subjects: s.standingSubjects(ctx, agent)})
+	if err != nil {
+		return nil, err
+	}
+	wanted := ProjectEndedLimit
+	if limit > 0 {
+		wanted = limit
+	}
+	views, err := s.render(ctx, s.queries(), keepEnded(filterListing(rows, keep, recentFinalized), wanted, limit > 0), false)
+	if err != nil {
+		return nil, err
+	}
+	queueOrder(views)
+	if limit > 0 && len(views) > limit {
+		views = views[:limit]
 	}
 	return views, nil
 }
@@ -644,7 +695,7 @@ func (s *Service) may(ctx context.Context, rule rule, repoID, ref string, c Call
 	if err != nil {
 		return View{}, err
 	}
-	if err := c.admitRequest(ctx, s.queries(), rule, r); err != nil {
+	if err := c.admitRequest(ctx, s.queries(), rule, r, ""); err != nil {
 		return View{}, err
 	}
 	return s.view(ctx, r.ID)

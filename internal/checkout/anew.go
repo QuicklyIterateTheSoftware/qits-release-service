@@ -16,8 +16,8 @@ import (
 
 // notReadyWait starts the detail of a command the target refuses for now
 // (target.ErrNotReady: its container's step daemon is not connected, has not
-// taken it, or cannot enter the request's directory in the preparer).
-// follow stores it after "Waiting: ".
+// taken it, or refused it, as in the preparer while the request's directory
+// is not there). follow stores it after "Waiting: ".
 const notReadyWait = "the target cannot start the command yet; it waits: "
 
 // startFailedWait starts the detail of a command whose start failed in any
@@ -68,11 +68,14 @@ const purgedNote = "The old volume is purged; a new one is held once it is gone.
 // none ran (the preparer replaced with a newer image, as when this service
 // was deployed) stays plain, and every preparer command of that request is
 // refused for good: qits-system's runner refused it ("the work volume of
-// <key> is not held on this target"), and the step daemon cannot enter its
-// directory, which daemontarget answers in the same words (qits-5338). The step waited for ever, its worktree in CHECKOUT:
+// <key> is not held on this target"), and the step daemon does in the same
+// words (qits-5443). The step waited for ever, its worktree in CHECKOUT:
 // qsyss-rr-47, qaged-rr-24 and qword-rr-18 on 2026-12-15 from 18:53Z, after
 // qits-release 2026.1215.180054 replaced the preparers. Waiting never ends
 // that; a new volume, made while the preparer runs, does.
+//
+// The preparer's step daemon refuses in the same words while the directory is
+// missing (qits-5443).
 //
 // It is read from the store alone (the step's state, its detail and when it
 // was first refused, volume_refused_at), so any replica, and a process that just started, finds it.
@@ -122,10 +125,10 @@ func (s *Service) refusedLong(run store.ReleaseStepRun, at places) bool {
 		s.now().Sub(*run.VolumeRefusedAt) >= volumePatience
 }
 
-// volumeRefused is how the target refuses a preparer command of a request
-// whose volume the preparer does not hold bound (daemontarget.VolumeRefused,
-// the words qits-system's runner used). target.ErrNotReady is every
-// refusal's error, so only the words tell them apart.
+// volumeRefused is how the step daemon refuses a preparer command of a
+// request whose volume the preparer does not hold (daemonproto.VolumeNotHeld).
+// target.ErrNotReady is every refusal's error, so only the words tell them
+// apart.
 var volumeRefused = regexp.MustCompile(`the work volume of \S+ is not held on this target`)
 
 // volumeRefusal says whether words, a refusal's or the detail that carries

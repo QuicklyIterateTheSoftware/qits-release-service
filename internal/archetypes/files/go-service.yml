@@ -6,8 +6,9 @@
 # docs/release-dsl.md describes the format. Memory figures and their evidence are in the comment
 # above each build and publish step.
 archetype: go-service
-# qits-4007: a Go step's peak may track its limit; it probes downward for its memory.
-memory-probe: true
+# Off (qits-5462): a Go step's peak does not track its limit. A peak near the limit means it
+# nearly ran out, so it gets its margin.
+memory-probe: false
 
 dependencies:
   - name: frontend packages
@@ -227,6 +228,7 @@ build:
       fi
 
       @count-go-tests@
+      @merge-go-cover@
       for dir in $modules; do
         if [ "$dir" = . ]; then
           tag=root
@@ -245,7 +247,8 @@ build:
         counter=$!
         (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" \
           --jsonfile "$reports/go-$tag.json" -- \
-          -timeout 30m -skip "$skip" -coverprofile="$reports/$cover" ./...) || status=1
+          -timeout 30m -skip "$skip" -coverpkg=./... -coverprofile="$reports/$cover" ./...) || status=1
+        merge_go_cover "$reports/$cover"
         kill "$counter" 2>/dev/null || :
         wait "$counter" 2>/dev/null || :
       done

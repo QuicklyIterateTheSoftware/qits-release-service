@@ -140,6 +140,8 @@ func TestNarrowRoutes(t *testing.T) {
 		{"POST", "/release/api/repositories/r/release-requests/1/upstream-overrides", api.Desk, implemented},
 		{"PUT", "/release/api/repositories/r/release-requests/1/deploy-hold", api.Desk, implemented},
 		{"GET", "/release/api/branch-deliveries", api.Agent, implemented},
+		{"GET", "/release/api/branch-deliveries/family", api.Agent, implemented},
+		{"GET", "/release/api/branch-deliveries/family", api.CIRun, http.StatusForbidden},
 		{"GET", "/release/api/repositories/r/release-requests", api.CIRun, implemented},
 		{"GET", "/release/api/repositories/r/release-requests/1/commits", api.CIRun, implemented},
 		{"POST", "/release/api/repositories/r/release-requests", api.Desk, http.StatusForbidden},

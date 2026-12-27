@@ -23,6 +23,7 @@ import (
 
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/holdings"
@@ -1214,6 +1215,9 @@ type brokenTarget struct {
 	// (qits-4732); an error of after is the answer, the command started.
 	before func()
 	after  func() error
+	// lingers, when set and true, takes every cancel of a command, which goes
+	// on, as one in its grace does (qits-5462).
+	lingers func() bool
 	// resized is every resize sent to the target, in order (qits-4153).
 	resized []resizeCall
 }
@@ -1338,6 +1342,9 @@ func (b *brokenTarget) Log(ctx context.Context, id, exec, after string) (target.
 func (b *brokenTarget) Cancel(ctx context.Context, id, exec string) error {
 	if err := b.err("Cancel"); err != nil {
 		return err
+	}
+	if b.lingers != nil && b.lingers() {
+		return nil
 	}
 	return b.Target.Cancel(ctx, id, exec)
 }
@@ -1516,6 +1523,20 @@ func (f *fixture) fold(r store.ReleaseRequest, state string, files map[string]st
 	}
 	f.setState(r.ID, state, &sha)
 	return sha
+}
+
+// automate runs the automation kind of r's fold at sha, "" for the fold's
+// commit: a worktree beside the fold's that runs the checkout, the
+// dependencies and nothing more.
+func (f *fixture) automate(id, kind, sha string) {
+	f.t.Helper()
+	f.s.AutomationSteps = func(string) ([]dsl.PlanStep, bool) { return nil, true }
+	if sha == "" {
+		sha = f.mergedSha(id)
+	}
+	if _, err := f.s.RunAutomation(f.ctx, id, kind, sha); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 func (f *fixture) setState(id, state string, merged *string) {

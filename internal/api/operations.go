@@ -14,6 +14,11 @@ func (a API) GetBranchDeliveries(ctx context.Context, call apigen.GetBranchDeliv
 	return calls.Refusals[apigen.GetBranchDeliveriesAnswer]{400: apigen.GetBranchDeliveries400, 404: apigen.GetBranchDeliveries404, 409: apigen.GetBranchDeliveries409, 503: apigen.GetBranchDeliveries503}.In(ctx, a.Log)(a.getBranchDeliveries(ctx, call))
 }
 
+// GetBranchFamily answers GET /release/api/branch-deliveries/family.
+func (a API) GetBranchFamily(ctx context.Context, call apigen.GetBranchFamilyCall) (apigen.GetBranchFamilyAnswer, error) {
+	return calls.Refusals[apigen.GetBranchFamilyAnswer]{400: apigen.GetBranchFamily400}.In(ctx, a.Log)(a.getBranchFamily(ctx, call))
+}
+
 // GetReleasePreparers answers GET /release/api/preparers.
 func (a API) GetReleasePreparers(ctx context.Context, call apigen.GetReleasePreparersCall) (apigen.GetReleasePreparersAnswer, error) {
 	return calls.Refusals[apigen.GetReleasePreparersAnswer]{503: apigen.GetReleasePreparers503}.In(ctx, a.Log)(a.getReleasePreparers(ctx, call))
@@ -27,6 +32,11 @@ func (a API) ListProjectReleaseSteps(ctx context.Context, call apigen.ListProjec
 // GetProjectReleaseStep answers GET /release/api/projects/{projectId}/steps/{stepRunId}.
 func (a API) GetProjectReleaseStep(ctx context.Context, call apigen.GetProjectReleaseStepCall) (apigen.GetProjectReleaseStepAnswer, error) {
 	return calls.Refusals[apigen.GetProjectReleaseStepAnswer]{404: apigen.GetProjectReleaseStep404, 409: apigen.GetProjectReleaseStep409, 503: apigen.GetProjectReleaseStep503}.In(ctx, a.Log)(a.getProjectReleaseStep(ctx, call))
+}
+
+// ListReleaseRequests answers GET /release/api/release-requests.
+func (a API) ListReleaseRequests(ctx context.Context, call apigen.ListReleaseRequestsCall) (apigen.ListReleaseRequestsAnswer, error) {
+	return calls.Refusals[apigen.ListReleaseRequestsAnswer]{400: apigen.ListReleaseRequests400}.In(ctx, a.Log)(a.listReleaseRequests(ctx, call))
 }
 
 // ListProjectReleaseRequests answers GET /release/api/projects/{projectId}/release-requests.

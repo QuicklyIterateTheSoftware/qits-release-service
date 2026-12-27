@@ -32,10 +32,36 @@ case "$npm_lock_registry" in
     fi ;;
   *) npm_replace_host=always ;;
 esac
-env npm_config_registry="$npm_lock_registry" \
-    "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
-    npm_config_replace_registry_host="$npm_replace_host" \
-    npm ci --ignore-scripts --no-audit --no-fund
+# A pnpm-lock.yaml and no package-lock.json is a pnpm repository (qits-5494). The dependencies phase
+# installed it in this worktree, so this only checks that the install matches the lockfile. It
+# retries a copy that raced the filesystem, and only that (ERR_PNPM_EAGAIN, qits-618).
+if [ -f pnpm-lock.yaml ] && [ ! -f package-lock.json ]; then
+  # pnpm 10 reads npm_config_*, newer ones pnpm_config_*; a scope's registry only a flag gives both.
+  pnpm_registry=${QITS_NPM_PROXY_URL:-$npm_proxy_origin/artifacts/npm/npmjs/}
+  # A log of its own: other commands may share this /tmp.
+  _log=$(mktemp /tmp/qits-pnpm-install.XXXXXX)
+  trap 'rm -f -- "$_log"' EXIT
+  _attempt=1
+  while :; do
+    _status=0
+    env CI=true npm_config_registry="$pnpm_registry" pnpm_config_registry="$pnpm_registry" \
+        pnpm "--config.@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
+          install --frozen-lockfile --ignore-scripts > "$_log" 2>&1 || _status=$?
+    cat "$_log"
+    [ "$_status" != 0 ] || break
+    if [ "$_attempt" -ge 3 ] || ! grep -q ERR_PNPM_EAGAIN "$_log"; then
+      exit "$_status"
+    fi
+    echo "pnpm install hit ERR_PNPM_EAGAIN (attempt $_attempt of 3, ZFS block cloning, qits-618) - retrying in 10s" >&2
+    sleep 10
+    _attempt=$((_attempt + 1))
+  done
+else
+  env npm_config_registry="$npm_lock_registry" \
+      "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
+      npm_config_replace_registry_host="$npm_replace_host" \
+      npm ci --ignore-scripts --no-audit --no-fund
+fi
 
 # A repository that keeps its baselines in the blob store (qits-3013, qits-3418) - `.baselines/`
 # at its root says so - matches screenshots against `.baselines/` without downloading and relies

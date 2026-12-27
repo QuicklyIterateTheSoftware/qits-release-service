@@ -164,7 +164,7 @@ func (s *states) preparing() {
 	} {
 		s.exec(`insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, state,
 			updated_at) values ($1, $2, $3, $4, $5, $4, $6, 1, 1, $7, $8)`,
-			c.worktree, c.request, apigen.ReleaseWorktreeKindSource.String(), sourceBranch, dsl.SourceWorktree(sourceBranch), sourceSHA, checkout.InBuild, at)
+			c.worktree, c.request, apigen.ReleaseWorktreeKindSource.String(), sourceBranch, sourcePath, sourceSHA, checkout.InBuild, at)
 		s.exec(`insert into release_job (id, pipeline_id, position, name, place, worktree_id, generation, sha, kind, created_at)
 			values ($1, $2, $3, 'checkout in the preparer', $4, $5, 1, $6, $7, $8)`,
 			c.job, c.pipeline, c.position, apigen.ReleaseStepPlacePreparer.String(), c.worktree, sourceSHA, apigen.ReleaseWorktreeKindSource.String(), at)

@@ -264,7 +264,8 @@ type ReleaseVolumeDto struct {
 	UpdatedAt  time.Time `json:"updatedAt"`
 }
 
-// ReleaseWorktreeKind: What a worktree of the request is for.
+// ReleaseWorktreeKind: What a worktree of the request is for. SOURCE, a source branch's, is
+// only on requests from before qits-5504: a request has no worktree for a branch any more.
 type ReleaseWorktreeKind struct{ isReleaseWorktreeKind string }
 
 // The values of ReleaseWorktreeKind. There are no others: the zero ReleaseWorktreeKind is no value, and is not written.
@@ -656,8 +657,8 @@ type ReleaseProjectStepRunAnswerDto struct {
 
 // ReleaseStepRerunDtoScope: What runs again: a step never runs alone, since the steps before
 // it make what it reads. QA: the fold's pipeline; AUTOMATION: the automation's run; PUBLISH:
-// the release's publish phase; SOURCE: the source branch's pipeline. Unchanged dependency
-// steps are skipped.
+// the release's publish phase; SOURCE: not answered any more (qits-5504). Unchanged
+// dependency steps are skipped.
 type ReleaseStepRerunDtoScope struct{ isReleaseStepRerunDtoScope string }
 
 // The values of ReleaseStepRerunDtoScope. There are no others: the zero ReleaseStepRerunDtoScope is no value, and is not written.
@@ -708,7 +709,7 @@ type ReleaseStepRerunDto struct {
 	Step ReleaseProjectStepRunDto `json:"step"`
 	// What runs again: a step never runs alone, since the steps before it make what it reads. QA:
 	// the fold's pipeline; AUTOMATION: the automation's run; PUBLISH: the release's publish
-	// phase; SOURCE: the source branch's pipeline. Unchanged dependency steps are skipped.
+	// phase; SOURCE: not answered any more (qits-5504). Unchanged dependency steps are skipped.
 	Scope  ReleaseStepRerunDtoScope `json:"scope"`
 	Detail string                   `json:"detail"`
 }
@@ -1151,9 +1152,9 @@ type ReleaseCheckoutPipelinesDto struct {
 }
 
 // ReleaseFoldPipelineDto: The pipeline of one fold of the request (qits-4251): every move of
-// every worktree of that fold (the fold, its sources, its automations, its release commit and
-// release, a replan, a volume held anew) appended its jobs to it, in order. A new fold has a
-// pipeline of its own.
+// every worktree of that fold (the fold, its automations, its release commit and release, a
+// replan, a volume held anew) appended its jobs to it, in order. A new fold has a pipeline of
+// its own.
 type ReleaseFoldPipelineDto struct {
 	ID int64 `json:"id"`
 	// The fold commit the pipeline is of.
@@ -1401,6 +1402,33 @@ type BranchDelivery struct {
 	Version *string `json:"version"`
 	// When the step was written
 	ChangedAt Instant `json:"changedAt"`
+	// The branch was given up after this step: qits-githost deleted it and keeps this commit, its
+	// last. The step stays what it was. Null for every other branch, also for one that was pushed
+	// again
+	GivenUpCommit *string `json:"givenUpCommit"`
+}
+
+// BranchFamily: Where a branch and its suffixed branches stand, in every project.
+type BranchFamily struct {
+	// The branch asked about
+	Branch string `json:"branch"`
+	// One row per repository and branch
+	Deliveries []FamilyDelivery `json:"deliveries"`
+}
+
+// FamilyDelivery: The last delivery step one branch of the family reached in one repository.
+type FamilyDelivery struct {
+	ProjectID string `json:"projectId"`
+	// The project's slug; null when it is not known.
+	ProjectSlug *string `json:"projectSlug"`
+	RepoID      string  `json:"repoId"`
+	// The repository's name when the step was written; its id when it had none then.
+	Repository string `json:"repository"`
+	Branch     string `json:"branch"`
+	// PUSHED, JOINED, MOVED, FAILED, CONFLICTED, WITHDRAWN, RELEASED or LIVE
+	Step string `json:"step"`
+	// The request carrying the branch; null on PUSHED
+	QualifiedID *string `json:"qualifiedId"`
 }
 
 // CommitDto is the document's schema.
@@ -3175,6 +3203,45 @@ func GetBranchDeliveries503(body APIError) GetBranchDeliveriesAnswer {
 	return GetBranchDeliveriesAnswer{apicall.JSON(503, body)}
 }
 
+// OpGetBranchFamily is the operation getBranchFamily.
+var OpGetBranchFamily = apicall.Operation{ID: "getBranchFamily", Pattern: "GET /release/api/branch-deliveries/family"}
+
+// GetBranchFamilyCall is a call of getBranchFamily.
+type GetBranchFamilyCall struct{ isGetBranchFamilyCall apicall.Call }
+
+// Branch is the query parameter branch. The branch, which names a work item: ticket/<id> or
+// epic/<id>.
+func (c GetBranchFamilyCall) Branch() string { return c.isGetBranchFamilyCall.Text("query", "branch") }
+
+// HasBranch reports whether the call has the parameter branch, be it empty.
+func (c GetBranchFamilyCall) HasBranch() bool {
+	return c.isGetBranchFamilyCall.Given("query", "branch")
+}
+
+// GetBranchFamilyAnswer is an answer of getBranchFamily. Only the functions below make one.
+type GetBranchFamilyAnswer struct{ isGetBranchFamilyAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetBranchFamilyAnswer) With(name, value string) GetBranchFamilyAnswer {
+	return GetBranchFamilyAnswer{a.isGetBranchFamilyAnswer.With(name, value)}
+}
+
+// GetBranchFamily200 answers 200. OK
+func GetBranchFamily200(body BranchFamily) GetBranchFamilyAnswer {
+	return GetBranchFamilyAnswer{apicall.JSON(200, body)}
+}
+
+// GetBranchFamily401 answers 401. Not Authorized
+func GetBranchFamily401() GetBranchFamilyAnswer { return GetBranchFamilyAnswer{apicall.Empty(401)} }
+
+// GetBranchFamily403 answers 403. Not Allowed
+func GetBranchFamily403() GetBranchFamilyAnswer { return GetBranchFamilyAnswer{apicall.Empty(403)} }
+
+// GetBranchFamily400 answers 400. A malformed request
+func GetBranchFamily400(body APIError) GetBranchFamilyAnswer {
+	return GetBranchFamilyAnswer{apicall.JSON(400, body)}
+}
+
 // OpGetReleasePreparers is the operation getReleasePreparers.
 var OpGetReleasePreparers = apicall.Operation{ID: "getReleasePreparers", Pattern: "GET /release/api/preparers"}
 
@@ -3377,8 +3444,8 @@ func (c ListProjectReleaseRequestsCall) HasRepository() bool {
 }
 
 // Agent is the query parameter agent. Only the requests this agent takes part in: it opened
-// or joined them, or added a branch. The agent's id at qits-workspaces, or the name of one of
-// the project's long-running agents. An agent that takes part in none, or that nobody knows,
+// or joined them, or added a branch. The agent's id at qits-workspaces, or the name of a
+// long-running agent, of any project. An agent that takes part in none, or that nobody knows,
 // has an empty list. Not with last.
 func (c ListProjectReleaseRequestsCall) Agent() string {
 	return c.isListProjectReleaseRequestsCall.Text("query", "agent")
@@ -3462,6 +3529,71 @@ func ListProjectReleaseRequests409(body APIError) ListProjectReleaseRequestsAnsw
 // ListProjectReleaseRequests503 answers 503. A service this one needs is not there
 func ListProjectReleaseRequests503(body APIError) ListProjectReleaseRequestsAnswer {
 	return ListProjectReleaseRequestsAnswer{apicall.JSON(503, body)}
+}
+
+// OpListReleaseRequests is the operation listReleaseRequests.
+var OpListReleaseRequests = apicall.Operation{ID: "listReleaseRequests", Pattern: "GET /release/api/release-requests"}
+
+// ListReleaseRequestsCall is a call of listReleaseRequests.
+type ListReleaseRequestsCall struct{ isListReleaseRequestsCall apicall.Call }
+
+// Agent is the query parameter agent. Required: only the requests this agent takes part in:
+// it opened or joined them, or added a branch. The agent's id at qits-workspaces, or the name
+// of a long-running agent, of any project. An agent that takes part in none, or that nobody
+// knows, has an empty list.
+func (c ListReleaseRequestsCall) Agent() string {
+	return c.isListReleaseRequestsCall.Text("query", "agent")
+}
+
+// HasAgent reports whether the call has the parameter agent, be it empty.
+func (c ListReleaseRequestsCall) HasAgent() bool {
+	return c.isListReleaseRequestsCall.Given("query", "agent")
+}
+
+// Limit is the query parameter limit. At most this many requests, the first of the list's
+// order. Left out: every open one and the 200 newest ended ones.
+func (c ListReleaseRequestsCall) Limit() (*int32, error) {
+	return apicall.Optional(c.isListReleaseRequestsCall, "query", "limit", apicall.Int32)
+}
+
+// State is the query parameter state. Only this state (QUEUED, PENDING, FOLDED, CONFLICTED,
+// SOURCE_MISSING, REJECTED, READY, FAILED, RELEASED, FINALIZED, OBSOLETE, WITHDRAWN), or all
+// for every request. Left out: the open ones and the last 10 FINALIZED.
+func (c ListReleaseRequestsCall) State() string {
+	return c.isListReleaseRequestsCall.Text("query", "state")
+}
+
+// HasState reports whether the call has the parameter state, be it empty.
+func (c ListReleaseRequestsCall) HasState() bool {
+	return c.isListReleaseRequestsCall.Given("query", "state")
+}
+
+// ListReleaseRequestsAnswer is an answer of listReleaseRequests. Only the functions below make one.
+type ListReleaseRequestsAnswer struct{ isListReleaseRequestsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListReleaseRequestsAnswer) With(name, value string) ListReleaseRequestsAnswer {
+	return ListReleaseRequestsAnswer{a.isListReleaseRequestsAnswer.With(name, value)}
+}
+
+// ListReleaseRequests200 answers 200. OK
+func ListReleaseRequests200(body Response12) ListReleaseRequestsAnswer {
+	return ListReleaseRequestsAnswer{apicall.JSON(200, body)}
+}
+
+// ListReleaseRequests401 answers 401. Not Authorized
+func ListReleaseRequests401() ListReleaseRequestsAnswer {
+	return ListReleaseRequestsAnswer{apicall.Empty(401)}
+}
+
+// ListReleaseRequests403 answers 403. Not Allowed
+func ListReleaseRequests403() ListReleaseRequestsAnswer {
+	return ListReleaseRequestsAnswer{apicall.Empty(403)}
+}
+
+// ListReleaseRequests400 answers 400. No agent, or a malformed state or limit
+func ListReleaseRequests400(body APIError) ListReleaseRequestsAnswer {
+	return ListReleaseRequestsAnswer{apicall.JSON(400, body)}
 }
 
 // OpListProjectLastReleases is the operation listProjectLastReleases.
@@ -3675,7 +3807,7 @@ func FileParityTicket400(body APIError) FileParityTicketAnswer {
 func FileParityTicket401() FileParityTicketAnswer { return FileParityTicketAnswer{apicall.Empty(401)} }
 
 // FileParityTicket403 answers 403. Not Allowed; also an agent, or a desk that is not the
-// platform's, outside its own project
+// platform's, outside its own project; an agent without a project claim
 func FileParityTicket403(body APIError) FileParityTicketAnswer {
 	return FileParityTicketAnswer{apicall.JSON(403, body)}
 }
@@ -3957,7 +4089,7 @@ func CreateReleaseRequest401() CreateReleaseRequestAnswer {
 }
 
 // CreateReleaseRequest403 answers 403. Not Allowed; also the delivery desk; an agent for a
-// branch not in its git_refs, or outside its own project for main
+// branch not in its git_refs, or outside its own project or without a project claim for main
 func CreateReleaseRequest403(body APIError) CreateReleaseRequestAnswer {
 	return CreateReleaseRequestAnswer{apicall.JSON(403, body)}
 }
@@ -4266,7 +4398,8 @@ func ApproveReleaseRequest401() ApproveReleaseRequestAnswer {
 
 // ApproveReleaseRequest403 answers 403. Not Allowed; also a caller that is neither a person's
 // own sign-in, the delivery desk nor a workspace agent; an agent, or a desk that is not the
-// platform's, outside its own project; a caller that meets none of the open requirements
+// platform's, outside its own project; an agent without a project claim, when the request
+// carries no branch in its git_refs; a caller that meets none of the open requirements
 func ApproveReleaseRequest403(body APIError) ApproveReleaseRequestAnswer {
 	return ApproveReleaseRequestAnswer{apicall.JSON(403, body)}
 }
@@ -5106,7 +5239,8 @@ func RerunReleaseRequestAutomation401() RerunReleaseRequestAutomationAnswer {
 
 // RerunReleaseRequestAutomation403 answers 403. Not Allowed; also a desk that is not the
 // platform's, outside its own project; an agent there, when the request carries no branch in
-// its git_refs
+// its git_refs; an agent without a project claim, when the request carries no branch in its
+// git_refs
 func RerunReleaseRequestAutomation403(body APIError) RerunReleaseRequestAutomationAnswer {
 	return RerunReleaseRequestAutomationAnswer{apicall.JSON(403, body)}
 }
@@ -5806,7 +5940,8 @@ func CancelReleaseRequestStep401() CancelReleaseRequestStepAnswer {
 }
 
 // CancelReleaseRequestStep403 answers 403. Not Allowed; also an agent, or a desk that is not
-// the platform's, outside its own project
+// the platform's, outside its own project; an agent without a project claim, when the request
+// carries no branch in its git_refs
 func CancelReleaseRequestStep403(body APIError) CancelReleaseRequestStepAnswer {
 	return CancelReleaseRequestStepAnswer{apicall.JSON(403, body)}
 }
@@ -5888,7 +6023,8 @@ func RerunReleaseRequestStep401() RerunReleaseRequestStepAnswer {
 
 // RerunReleaseRequestStep403 answers 403. Not Allowed; also a desk that is not the
 // platform's, outside its own project; an agent there, when the request carries no branch in
-// its git_refs
+// its git_refs; an agent without a project claim, when the request carries no branch in its
+// git_refs
 func RerunReleaseRequestStep403(body APIError) RerunReleaseRequestStepAnswer {
 	return RerunReleaseRequestStepAnswer{apicall.JSON(403, body)}
 }
@@ -5979,7 +6115,8 @@ func RelocateReleaseRequest401() RelocateReleaseRequestAnswer {
 }
 
 // RelocateReleaseRequest403 answers 403. Not Allowed; also an agent, or a desk that is not
-// the platform's, outside its own project, and force with a node named by a caller that is no
+// the platform's, outside its own project; an agent without a project claim, when the request
+// carries no branch in its git_refs, and force with a node named by a caller that is no
 // person (qits-4022)
 func RelocateReleaseRequest403(body APIError) RelocateReleaseRequestAnswer {
 	return RelocateReleaseRequestAnswer{apicall.JSON(403, body)}
@@ -6322,8 +6459,9 @@ func DeclineReleaseRequest401() DeclineReleaseRequestAnswer {
 }
 
 // DeclineReleaseRequest403 answers 403. Not Allowed; also a caller that is neither a person's
-// own sign-in nor a workspace agent; an agent outside its own project; a caller that meets
-// none of the requirements. The delivery desk does not decline
+// own sign-in nor a workspace agent; an agent outside its own project; an agent without a
+// project claim, when the request carries no branch in its git_refs; a caller that meets none
+// of the requirements. The delivery desk does not decline
 func DeclineReleaseRequest403(body APIError) DeclineReleaseRequestAnswer {
 	return DeclineReleaseRequestAnswer{apicall.JSON(403, body)}
 }
@@ -6482,7 +6620,8 @@ func SetReleaseRequestDeployHold401() SetReleaseRequestDeployHoldAnswer {
 }
 
 // SetReleaseRequestDeployHold403 answers 403. Not Allowed; also an agent, or a desk that is
-// not the platform's, outside its own project
+// not the platform's, outside its own project; an agent without a project claim, when the
+// request carries no branch in its git_refs
 func SetReleaseRequestDeployHold403(body APIError) SetReleaseRequestDeployHoldAnswer {
 	return SetReleaseRequestDeployHoldAnswer{apicall.JSON(403, body)}
 }
@@ -6563,7 +6702,8 @@ func RerunReleasePipelinePhase401() RerunReleasePipelinePhaseAnswer {
 
 // RerunReleasePipelinePhase403 answers 403. Not Allowed; also a desk that is not the
 // platform's, outside its own project; an agent there, when the request carries no branch in
-// its git_refs
+// its git_refs; an agent without a project claim, when the request carries no branch in its
+// git_refs
 func RerunReleasePipelinePhase403(body APIError) RerunReleasePipelinePhaseAnswer {
 	return RerunReleasePipelinePhaseAnswer{apicall.JSON(403, body)}
 }
@@ -6647,7 +6787,7 @@ func AddReleaseRequestSource401() AddReleaseRequestSourceAnswer {
 }
 
 // AddReleaseRequestSource403 answers 403. Not Allowed; also the delivery desk; an agent for a
-// branch not in its git_refs, or outside its own project for main
+// branch not in its git_refs, or outside its own project or without a project claim for main
 func AddReleaseRequestSource403(body APIError) AddReleaseRequestSourceAnswer {
 	return AddReleaseRequestSourceAnswer{apicall.JSON(403, body)}
 }
@@ -6732,8 +6872,9 @@ func MoveReleaseRequestSource401() MoveReleaseRequestSourceAnswer {
 }
 
 // MoveReleaseRequestSource403 answers 403. Not Allowed; also an agent, or a desk that is not
-// the platform's, outside its own project; an agent for a branch not in its git_refs, unless
-// it is qits:desk-admin
+// the platform's, outside its own project; an agent without a project claim, when the request
+// carries no branch in its git_refs; an agent for a branch not in its git_refs, unless it is
+// qits:desk-admin
 func MoveReleaseRequestSource403(body APIError) MoveReleaseRequestSourceAnswer {
 	return MoveReleaseRequestSourceAnswer{apicall.JSON(403, body)}
 }
@@ -6817,7 +6958,8 @@ func SetReleaseSourcePriority401() SetReleaseSourcePriorityAnswer {
 }
 
 // SetReleaseSourcePriority403 answers 403. Not Allowed; also an agent, or a desk that is not
-// the platform's, outside its own project
+// the platform's, outside its own project; an agent without a project claim, when the request
+// carries no branch in its git_refs
 func SetReleaseSourcePriority403(body APIError) SetReleaseSourcePriorityAnswer {
 	return SetReleaseSourcePriorityAnswer{apicall.JSON(403, body)}
 }
@@ -6981,7 +7123,8 @@ func StartReleaseRequestThread401() StartReleaseRequestThreadAnswer {
 }
 
 // StartReleaseRequestThread403 answers 403. Not Allowed; also an agent, or a desk that is not
-// the platform's, outside its own project
+// the platform's, outside its own project; an agent without a project claim, when the request
+// carries no branch in its git_refs
 func StartReleaseRequestThread403(body APIError) StartReleaseRequestThreadAnswer {
 	return StartReleaseRequestThreadAnswer{apicall.JSON(403, body)}
 }
@@ -7072,7 +7215,8 @@ func AddReleaseRequestThreadComment401() AddReleaseRequestThreadCommentAnswer {
 }
 
 // AddReleaseRequestThreadComment403 answers 403. Not Allowed; also an agent, or a desk that
-// is not the platform's, outside its own project
+// is not the platform's, outside its own project; an agent without a project claim, when the
+// request carries no branch in its git_refs
 func AddReleaseRequestThreadComment403(body APIError) AddReleaseRequestThreadCommentAnswer {
 	return AddReleaseRequestThreadCommentAnswer{apicall.JSON(403, body)}
 }
@@ -7169,7 +7313,8 @@ func EditReleaseRequestThreadComment401() EditReleaseRequestThreadCommentAnswer 
 }
 
 // EditReleaseRequestThreadComment403 answers 403. Not Allowed; also anyone but the comment's
-// author; an agent, or a desk that is not the platform's, outside its own project
+// author; an agent, or a desk that is not the platform's, outside its own project; an agent
+// without a project claim, when the request carries no branch in its git_refs
 func EditReleaseRequestThreadComment403(body APIError) EditReleaseRequestThreadCommentAnswer {
 	return EditReleaseRequestThreadCommentAnswer{apicall.JSON(403, body)}
 }
@@ -7432,7 +7577,8 @@ func WithdrawReleaseRequest401() WithdrawReleaseRequestAnswer {
 
 // WithdrawReleaseRequest403 answers 403. Not Allowed; also a desk that is not the platform's,
 // outside its own project; an agent there, unless every branch on the request but main is in
-// its git_refs
+// its git_refs; an agent without a project claim, when the request carries no branch in its
+// git_refs
 func WithdrawReleaseRequest403(body APIError) WithdrawReleaseRequestAnswer {
 	return WithdrawReleaseRequestAnswer{apicall.JSON(403, body)}
 }
@@ -7638,6 +7784,9 @@ type BranchDeliveriesControllerEndpoints interface {
 	// GetBranchDeliveries answers GET /release/api/branch-deliveries.
 	// Where a branch stands on its way to production, in each repository
 	GetBranchDeliveries(ctx context.Context, call GetBranchDeliveriesCall) (GetBranchDeliveriesAnswer, error)
+	// GetBranchFamily answers GET /release/api/branch-deliveries/family.
+	// Where a work item's branches stand, in every repository of every project
+	GetBranchFamily(ctx context.Context, call GetBranchFamilyCall) (GetBranchFamilyAnswer, error)
 }
 
 // RegisterBranchDeliveriesController registers them on mux, each behind gate. fail is the body of a 500.
@@ -7646,6 +7795,10 @@ func RegisterBranchDeliveriesController(mux apicall.Mux, h BranchDeliveriesContr
 	mux.Handle(OpGetBranchDeliveries.Pattern, gate(OpGetBranchDeliveries, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetBranchDeliveries(ctx, GetBranchDeliveriesCall{c})
 		return a.isGetBranchDeliveriesAnswer, err
+	}, options...)))
+	mux.Handle(OpGetBranchFamily.Pattern, gate(OpGetBranchFamily, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetBranchFamily(ctx, GetBranchFamilyCall{c})
+		return a.isGetBranchFamilyAnswer, err
 	}, options...)))
 }
 
@@ -7676,6 +7829,9 @@ type ProjectReleaseRequestsControllerEndpoints interface {
 	// ListProjectReleaseRequests answers GET /release/api/projects/{projectId}/release-requests.
 	// The project's release requests, across all of its repositories
 	ListProjectReleaseRequests(ctx context.Context, call ListProjectReleaseRequestsCall) (ListProjectReleaseRequestsAnswer, error)
+	// ListReleaseRequests answers GET /release/api/release-requests.
+	// The release requests an agent takes part in, of all projects
+	ListReleaseRequests(ctx context.Context, call ListReleaseRequestsCall) (ListReleaseRequestsAnswer, error)
 	// ListProjectLastReleases answers GET /release/api/projects/{projectId}/last-releases.
 	// Each repository's last release request
 	ListProjectLastReleases(ctx context.Context, call ListProjectLastReleasesCall) (ListProjectLastReleasesAnswer, error)
@@ -7710,6 +7866,10 @@ func RegisterProjectReleaseRequestsController(mux apicall.Mux, h ProjectReleaseR
 	mux.Handle(OpListProjectReleaseRequests.Pattern, gate(OpListProjectReleaseRequests, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListProjectReleaseRequests(ctx, ListProjectReleaseRequestsCall{c})
 		return a.isListProjectReleaseRequestsAnswer, err
+	}, options...)))
+	mux.Handle(OpListReleaseRequests.Pattern, gate(OpListReleaseRequests, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListReleaseRequests(ctx, ListReleaseRequestsCall{c})
+		return a.isListReleaseRequestsAnswer, err
 	}, options...)))
 	mux.Handle(OpListProjectLastReleases.Pattern, gate(OpListProjectLastReleases, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListProjectLastReleases(ctx, ListProjectLastReleasesCall{c})

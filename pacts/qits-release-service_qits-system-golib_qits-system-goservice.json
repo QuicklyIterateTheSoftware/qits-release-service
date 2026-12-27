@@ -8,6 +8,512 @@
         "references": {
           "qits-call": {
             "app": "qits-system-goservice",
+            "operationId": "beginLeaseImageBuild"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "checkout.Service.Pass"
+          },
+          "qits-via": {
+            "artifact": "qits-system-golib",
+            "repository": "qits-system-golib",
+            "version": "v0.20261227.123316"
+          }
+        }
+      },
+      "description": "checkout.Service.Pass: beginLeaseImageBuild",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a running release lease on a target with a shared builder",
+          "params": {
+            "authorization": "Bearer qits_tok_contract-qits-release",
+            "buildId": "image-qits-ci-service",
+            "leaseId": "00000000-0000-4000-8000-000000000002",
+            "ownerRef": "rr-1-build",
+            "targetId": "00000000-0000-4000-8000-000000000001",
+            "workKey": "rel-rr-1"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "image": "qits/qits-ci-service"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/system/api/leases/${leaseId}/image-builds/${buildId}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer qits_tok_contract-qits-release"
+          ],
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/system/api/leases/00000000-0000-4000-8000-000000000002/image-builds/image-qits-ci-service"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "address": "tcp://qits-system-runner-buildkit:1234"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.address": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-system-goservice",
+            "operationId": "beginLeaseImageBuild"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "checkout.Service.Pass"
+          },
+          "qits-via": {
+            "artifact": "qits-system-golib",
+            "repository": "qits-system-golib",
+            "version": "v0.20261227.123316"
+          }
+        }
+      },
+      "description": "checkout.Service.Pass: beginLeaseImageBuild own",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a running release lease on a target whose shared builder cannot be had",
+          "params": {
+            "authorization": "Bearer qits_tok_contract-qits-release",
+            "buildId": "image-qits-ci-service",
+            "leaseId": "00000000-0000-4000-8000-000000000002",
+            "ownerRef": "rr-1-build",
+            "targetId": "00000000-0000-4000-8000-000000000001",
+            "workKey": "rel-rr-1"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "image": "qits/qits-ci-service"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/system/api/leases/${leaseId}/image-builds/${buildId}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer qits_tok_contract-qits-release"
+          ],
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/system/api/leases/00000000-0000-4000-8000-000000000002/image-builds/image-qits-ci-service"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "detail": "the shared builder did not start"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.detail": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-system-goservice",
+            "operationId": "beginLeaseImageBuild"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "checkout.Service.Pass"
+          },
+          "qits-via": {
+            "artifact": "qits-system-golib",
+            "repository": "qits-system-golib",
+            "version": "v0.20261227.123316"
+          }
+        }
+      },
+      "description": "checkout.Service.Pass: beginLeaseImageBuild refused",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a running release lease on a target that takes no image build now",
+          "params": {
+            "authorization": "Bearer qits_tok_contract-qits-release",
+            "buildId": "image-qits-ci-service",
+            "leaseId": "00000000-0000-4000-8000-000000000002",
+            "ownerRef": "rr-1-build",
+            "targetId": "00000000-0000-4000-8000-000000000001",
+            "workKey": "rel-rr-1"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "image": "qits/qits-ci-service"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/system/api/leases/${leaseId}/image-builds/${buildId}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer qits_tok_contract-qits-release"
+          ],
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/system/api/leases/00000000-0000-4000-8000-000000000002/image-builds/image-qits-ci-service"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "IMAGE_BUILD_REFUSED",
+            "message": "the node's disk is short"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 409
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-system-goservice",
+            "operationId": "beginLeaseImageBuild"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "checkout.Service.Pass"
+          },
+          "qits-via": {
+            "artifact": "qits-system-golib",
+            "repository": "qits-system-golib",
+            "version": "v0.20261227.123316"
+          }
+        }
+      },
+      "description": "checkout.Service.Pass: beginLeaseImageBuild unsupported",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a running release lease on a target without a shared builder",
+          "params": {
+            "authorization": "Bearer qits_tok_contract-qits-release",
+            "buildId": "image-qits-ci-service",
+            "leaseId": "00000000-0000-4000-8000-000000000002",
+            "ownerRef": "rr-1-build",
+            "targetId": "00000000-0000-4000-8000-000000000001",
+            "workKey": "rel-rr-1"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "image": "qits/qits-ci-service"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/system/api/leases/${leaseId}/image-builds/${buildId}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer qits_tok_contract-qits-release"
+          ],
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/system/api/leases/00000000-0000-4000-8000-000000000002/image-builds/image-qits-ci-service"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "SHARED_BUILDER_UNSUPPORTED",
+            "message": "The runner of target lab does not report sharedBuilder"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 409
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-system-goservice",
             "operationId": "createLease"
           },
           "qits-trigger": {
@@ -18,7 +524,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -163,7 +669,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -307,7 +813,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -437,7 +943,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -567,7 +1073,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -729,7 +1235,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -871,7 +1377,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -1015,7 +1521,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -1071,7 +1577,8 @@
                 "targetId": "00000000-0000-4000-8000-000000000001"
               }
             ],
-            "ownerApp": "qits-release"
+            "ownerApp": "qits-release",
+            "specHash": "b9463cf5ccb8a6091e840c442444a130c359e7120a04bbdc756559b5cb88b270"
           },
           "contentType": "application/json",
           "encoded": false
@@ -1134,6 +1641,14 @@
                   "match": "type"
                 }
               ]
+            },
+            "$.specHash": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
             }
           },
           "header": {
@@ -1168,7 +1683,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -1300,7 +1815,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -1431,7 +1946,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -1562,7 +2077,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -1706,7 +2221,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -1857,7 +2372,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -1993,7 +2508,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -2071,7 +2586,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -2142,7 +2657,8 @@
                 "targetId": "00000000-0000-4000-8000-000000000001"
               }
             ],
-            "ownerApp": "qits-release"
+            "ownerApp": "qits-release",
+            "specHash": "b9463cf5ccb8a6091e840c442444a130c359e7120a04bbdc756559b5cb88b270"
           },
           "contentType": "application/json",
           "encoded": false
@@ -2197,6 +2713,14 @@
                   "match": "type"
                 }
               ]
+            },
+            "$.specHash": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
             }
           },
           "header": {
@@ -2231,7 +2755,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -2365,6 +2889,87 @@
         "references": {
           "qits-call": {
             "app": "qits-system-goservice",
+            "operationId": "endLeaseImageBuild"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "daemontarget.Target.RunBuildEnds"
+          },
+          "qits-via": {
+            "artifact": "qits-system-golib",
+            "repository": "qits-system-golib",
+            "version": "v0.20261227.123316"
+          }
+        }
+      },
+      "description": "daemontarget.Target.RunBuildEnds: endLeaseImageBuild",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a running release lease on a target with a shared builder",
+          "params": {
+            "authorization": "Bearer qits_tok_contract-qits-release",
+            "buildId": "image-qits-ci-service",
+            "leaseId": "00000000-0000-4000-8000-000000000002",
+            "ownerRef": "rr-1-build",
+            "targetId": "00000000-0000-4000-8000-000000000001",
+            "workKey": "rel-rr-1"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/system/api/leases/${leaseId}/image-builds/${buildId}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer qits_tok_contract-qits-release"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "DELETE",
+        "path": "/system/api/leases/00000000-0000-4000-8000-000000000002/image-builds/image-qits-ci-service"
+      },
+      "response": {
+        "status": 204
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-system-goservice",
             "operationId": "getReleasePreparer"
           },
           "qits-trigger": {
@@ -2375,7 +2980,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -2538,7 +3143,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -2634,7 +3239,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -2778,7 +3383,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -2940,7 +3545,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },
@@ -3036,7 +3641,7 @@
           "qits-via": {
             "artifact": "qits-system-golib",
             "repository": "qits-system-golib",
-            "version": "v0.20261225.182918"
+            "version": "v0.20261227.123316"
           }
         }
       },

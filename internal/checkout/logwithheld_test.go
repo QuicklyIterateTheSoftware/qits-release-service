@@ -38,7 +38,7 @@ func (f *fixture) allPages(id string, stepRun int64, after string) (string, int)
 	return "", 0
 }
 
-// qits-4763: an ended step whose log qits-system withholds answers the log
+// qits-4763: an ended step whose log is withheld answers the log
 // stored when it ended, whole and masked, from its start to its end, passed
 // or failed (exit 5 too, an automation superseded before it started); a
 // lease's cursor starts it anew.

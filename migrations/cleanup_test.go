@@ -6,6 +6,7 @@ package migrations_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,8 +17,9 @@ import (
 	"qits.wohlben.eu/qits-release-service/migrations"
 )
 
-// cleanupVersion is the drop's migration.
-const cleanupVersion = "V0053__"
+// cleanupVersion is the drop's migration, afterCleanupVersion the one that
+// follows it.
+const cleanupVersion, afterCleanupVersion = "V0053__", "V0054__"
 
 // folds stages n requests r1 to r<n>, each with a fold worktree of the id n
 // and two pipelines; jobs jobs spread over the pipelines.
@@ -77,8 +79,9 @@ func planOf(ctx context.Context, pool *db.Pool, n int) error {
 }
 
 // At the live volume, with four writers planning moves throughout, the drop
-// takes well under a second and fails none of them, on the connections and
-// prepared statements they had before it.
+// rewrites no row and fails none of them, on the connections and prepared
+// statements they had before it. Each commits a move before the drop starts,
+// and one it begins after the drop returned.
 func TestTheRetiredColumnsGoBesideLiveWriters(t *testing.T) {
 	const requests, jobs, writers = 11500, 80000, 4 // 23,000 pipelines
 	pool := before(t, cleanupVersion)
@@ -86,11 +89,18 @@ func TestTheRetiredColumnsGoBesideLiveWriters(t *testing.T) {
 	if p, j := count(t, pool, `select count(*) from release_pipeline`), count(t, pool, `select count(*) from release_job`); p != 2*requests || j != jobs {
 		t.Fatalf("%d pipelines, %d jobs staged", p, j)
 	}
+	// Nothing may end the test while the writers run: what can is done first.
+	const filenode = `select pg_relation_filenode('release_pipeline')::bigint`
+	file := count(t, pool, filenode)
+	drop := upTo(t, afterCleanupVersion)
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	var mu sync.Mutex
+	moved := sync.NewCond(&mu)
 	var slowest time.Duration
 	var planned int
+	var moves, later [writers]int // committed per writer; later: begun after the drop
+	var dropped bool
 	var failed error
 	for k := range writers {
 		wg.Go(func() {
@@ -100,37 +110,62 @@ func TestTheRetiredColumnsGoBesideLiveWriters(t *testing.T) {
 					return
 				default:
 				}
-				at := time.Now()
+				mu.Lock()
+				at, afterIt := time.Now(), dropped
+				mu.Unlock()
 				err := planOf(ctx, pool, i%requests+1)
 				mu.Lock()
-				slowest, planned = max(slowest, time.Since(at)), planned+1
-				if err != nil && failed == nil {
+				slowest = max(slowest, time.Since(at))
+				if err == nil {
+					planned++
+					moves[k]++
+					if afterIt {
+						later[k]++
+					}
+				} else if failed == nil {
 					failed = err
 				}
+				moved.Broadcast()
 				mu.Unlock()
+				if err != nil {
+					return
+				}
 			}
 		})
 	}
-	time.Sleep(500 * time.Millisecond)
+	// await blocks until every writer has a move in n, or one has failed.
+	await := func(n *[writers]int) {
+		mu.Lock()
+		defer mu.Unlock()
+		for failed == nil && slices.Contains(n[:], 0) {
+			moved.Wait()
+		}
+	}
+	await(&moves)
 	mu.Lock()
 	usual, beforeIt := slowest, planned
 	slowest = 0
 	mu.Unlock()
 	started := time.Now()
-	_, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{})
+	_, err := db.Migrate(ctx, pool, drop, db.MigrateOptions{})
 	took := time.Since(started)
-	time.Sleep(500 * time.Millisecond)
+	if err == nil {
+		mu.Lock()
+		dropped = true
+		mu.Unlock()
+		await(&later)
+	}
 	close(stop)
 	wg.Wait()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("the drop failed after %s: %v (a writer's error: %v)", took, err, failed)
 	}
 	t.Logf("dropped in %s; %d moves planned before, %d in all; the slowest took %s before, %s from then on", took, beforeIt, planned, usual, slowest)
 	if failed != nil {
 		t.Fatalf("a writer beside the drop: %v", failed)
 	}
-	if took > 3*time.Second || slowest > 3*time.Second || beforeIt == 0 || planned == beforeIt {
-		t.Fatalf("the drop took %s, the slowest write beside it %s", took, slowest)
+	if got := count(t, pool, filenode); got != file {
+		t.Fatalf("the drop rewrote release_pipeline: filenode %d, was %d", got, file)
 	}
 	if got := count(t, pool, `select count(*) from information_schema.columns where table_schema = current_schema()
 		and table_name = 'release_pipeline' and column_name in ('worktree_id', 'generation', 'sha')`); got != 0 {
@@ -140,7 +175,7 @@ func TestTheRetiredColumnsGoBesideLiveWriters(t *testing.T) {
 		t.Fatal("uk_release_pipeline is left")
 	}
 	if got := count(t, pool, `select count(*) from release_job`); got != jobs+planned {
-		t.Fatalf("%d jobs, %d planned", got, planned)
+		t.Fatalf("expected %d jobs (%d staged, %d planned), got %d", jobs+planned, jobs, planned, got)
 	}
 }
 

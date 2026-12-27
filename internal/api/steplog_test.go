@@ -123,7 +123,7 @@ func TestAStepLogIsFollowedAndPaged(t *testing.T) {
 	}
 }
 
-// qits-4763: qits-system withholds a step's log for good. Ended, the step
+// qits-4763: a step's log is withheld for good. Ended, the step
 // answers its stored log; running, a 503 that says why and never to ask again
 // shortly; ended with none stored, a 410. A wait holds none of them.
 func TestAWithheldStepLog(t *testing.T) {

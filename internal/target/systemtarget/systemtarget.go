@@ -15,17 +15,25 @@
 //     and its steps share the preparer's fixed limit.
 //   - A request whose node is full (RELEASE_TARGET_UNAVAILABLE) is
 //     target.ErrTargetFull.
+//   - The shared builder's refusal (IMAGE_BUILD_REFUSED) is
+//     target.ErrNotReady: the build waits.
 package systemtarget
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-system-golib/leases"
@@ -55,6 +63,8 @@ type Leases interface {
 	GetReleasePreparer(ctx context.Context) (leases.ReleasePreparer, error)
 	PutReleasePreparer(ctx context.Context, spec leases.LeaseSpec) (leases.ReleasePreparer, error)
 	ListTargets(ctx context.Context) ([]leases.Target, error)
+	BeginImageBuild(ctx context.Context, leaseID, buildID, image string) (leases.SharedImageBuild, error)
+	EndImageBuild(ctx context.Context, leaseID, buildID string) error
 }
 
 // Target drives qits-system's leases.
@@ -77,6 +87,11 @@ type Target struct {
 
 	mu  sync.Mutex
 	put bool
+	// record keeps the spec put last (RecordPreparer); nil in tests that do
+	// not need it. unaccepted: qits-system is not known to have accepted the
+	// spec written there, by this process or another one.
+	record     target.PreparerRecord
+	unaccepted bool
 	// putImage is the image last put to qits-system for the standing preparer;
 	// wantedImage is the newest image resolved by Pin (differing from putImage
 	// while in-flight preparer commands drain before replacement).
@@ -86,11 +101,18 @@ type Target struct {
 	// envOwed: SetPreparerEnv changed the spec after it was put; the
 	// change waits for the preparers' commands as a newer image does.
 	envOwed bool
+	// adopted: the spec qits-system held was taken over as it is, by a new
+	// process while commands ran under it (adopt). Its env's values are not
+	// answered, so this process's own spec is put once nothing runs.
+	adopted bool
 	// preparers are the preparer leases' ids.
 	preparers map[string]bool
 }
 
-var _ target.Containers = (*Target)(nil)
+var (
+	_ target.Containers    = (*Target)(nil)
+	_ target.SharedBuilder = (*Target)(nil)
+)
 
 // New is a target on l whose preparers run spec.
 func New(l Leases, spec leases.LeaseSpec) *Target { return &Target{L: l, Spec: spec} }
@@ -122,7 +144,82 @@ func (t *Target) log() *slog.Logger {
 func (t *Target) PreparerPendingUpdate() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.put && (t.envOwed || t.wantedImage != "" && t.wantedImage != t.putImage)
+	return t.put && (t.envOwed || t.unaccepted || t.wantedImage != "" && t.wantedImage != t.putImage)
+}
+
+// RecordPreparer has every put of the preparers' spec written to r.
+func (t *Target) RecordPreparer(r target.PreparerRecord) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.record = r
+}
+
+func (t *Target) recorder() target.PreparerRecord {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.record
+}
+
+func (t *Target) setUnaccepted(v bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.unaccepted = v
+}
+
+// marked is spec with its mark in the env, and the mark: a hash of all of
+// spec, so the same spec has the same mark in every process and replaces no
+// preparer (qits-5451). spec's own env is not changed.
+func marked(spec leases.LeaseSpec) (leases.LeaseSpec, string, error) {
+	env := maps.Clone(spec.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	delete(env, daemonproto.EnvPreparerSpec)
+	spec.Env = env
+	b, err := json.Marshal(spec) // a map's keys are sorted
+	if err != nil {
+		return spec, "", err
+	}
+	sum := sha256.Sum256(b)
+	mark := hex.EncodeToString(sum[:])
+	env[daemonproto.EnvPreparerSpec] = mark
+	return spec, mark, nil
+}
+
+// putSpec puts spec with its mark. The mark is written down before the put, so
+// that no process starts a command in a container of the spec before, and the
+// hash qits-system answers after it. held is the hash it holds now. Until the
+// hash is stored the put is owed, also when it may have arrived.
+func (t *Target) putSpec(ctx context.Context, spec leases.LeaseSpec, held string) (leases.ReleasePreparer, error) {
+	spec, mark, err := marked(spec)
+	if err != nil {
+		return leases.ReleasePreparer{}, err
+	}
+	r := t.recorder()
+	if r == nil {
+		return t.L.PutReleasePreparer(ctx, spec)
+	}
+	err = r.Write(ctx, mark, held)
+	if err == nil || errors.Is(err, target.ErrUpdateWaits) {
+		t.setUnaccepted(true)
+	}
+	if err != nil {
+		return leases.ReleasePreparer{}, err
+	}
+	at := t.now()
+	p, err := t.L.PutReleasePreparer(ctx, spec)
+	if err != nil {
+		return p, err
+	}
+	var changedAt *time.Time
+	if p.SpecHash != held {
+		changedAt = &at
+	}
+	if err := r.Accept(ctx, mark, p.SpecHash, changedAt); err != nil {
+		return p, fmt.Errorf("the preparers' spec was put and its hash not stored; it is put again: %w", err)
+	}
+	t.setUnaccepted(false)
+	return p, nil
 }
 
 // SetPreparerEnv adds env to the standing preparers' spec, over what it
@@ -157,13 +254,24 @@ func (t *Target) spec() leases.LeaseSpec {
 // RefreshEvery) and puts the updated spec to qits-system so standing preparers
 // automatically roll onto new release-tools releases. When busy is true and a
 // pinned spec was already put, the replacement waits for active preparer
-// commands to drain instead of cutting them mid-flight.
+// commands to drain instead of cutting them mid-flight. A new process that
+// finds the spec another one put does the same (qits-5444): busy, it takes that
+// one over as it stands, and a newer image waits.
 func (t *Target) SyncPreparer(ctx context.Context, busy bool) error {
 	_, _, err := t.syncPreparer(ctx, busy)
 	return err
 }
 
 func (t *Target) syncPreparer(ctx context.Context, busy bool) (leases.ReleasePreparer, bool, error) {
+	r := t.recorder()
+	if r != nil {
+		// Read anew each time: another process may have left it, or put it.
+		un, err := r.Unaccepted(ctx)
+		if err != nil {
+			return leases.ReleasePreparer{}, false, err
+		}
+		t.setUnaccepted(un)
+	}
 	t.mu.Lock()
 	put := t.put
 	putImage := t.putImage
@@ -196,19 +304,28 @@ func (t *Target) syncPreparer(ctx context.Context, busy bool) (leases.ReleasePre
 		t.mu.Unlock()
 	}
 	t.mu.Lock()
-	owed := t.envOwed
+	owed, adopted := t.envOwed || t.unaccepted, t.adopted
 	t.mu.Unlock()
 
-	if put && wantedImage == putImage && !owed {
+	if put && wantedImage == putImage && !owed && (busy || !adopted) {
 		return leases.ReleasePreparer{}, false, nil
 	}
-	if put && busy {
-		return leases.ReleasePreparer{}, false, nil
+	held := ""
+	if busy || r != nil {
+		cur, err := t.L.GetReleasePreparer(ctx)
+		if err != nil {
+			return leases.ReleasePreparer{}, false, err
+		}
+		if busy && (t.adopt(cur, wantedImage) || put) {
+			return cur, true, nil
+		}
+		// Busy, qits-system holds no spec: there is nothing to cut off.
+		held = cur.SpecHash
 	}
 
 	spec := t.spec()
 	spec.Image = wantedImage
-	p, err := t.L.PutReleasePreparer(ctx, spec)
+	p, err := t.putSpec(ctx, spec, held)
 	if err != nil {
 		return leases.ReleasePreparer{}, false, err
 	}
@@ -218,7 +335,7 @@ func (t *Target) syncPreparer(ctx context.Context, busy bool) (leases.ReleasePre
 	t.putImage = wantedImage
 	// What was owed is put, unless the env changed again meanwhile.
 	if maps.Equal(spec.Env, t.Spec.Env) {
-		t.envOwed = false
+		t.envOwed, t.adopted = false, false
 	}
 	t.mu.Unlock()
 	if prev != "" && prev != wantedImage {
@@ -229,8 +346,40 @@ func (t *Target) syncPreparer(ctx context.Context, busy bool) (leases.ReleasePre
 	return p, true, nil
 }
 
+// adopt takes over cur, the spec qits-system holds, while commands may run
+// under it: false when it holds none. A process that put none yet follows it,
+// with this process's env owed when it names other variables. One whose own
+// update waits only learns whether another replica put it already.
+func (t *Target) adopt(cur leases.ReleasePreparer, want string) bool {
+	if cur.OwnerApp == "" || cur.Spec == nil || cur.Spec.Image == "" {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.put {
+		t.put, t.adopted, t.putImage = true, true, cur.Spec.Image
+		t.envOwed = !slices.Equal(envNames(cur.Spec.Env), envNames(t.Spec.Env))
+	} else if cur.Spec.Image == want {
+		t.putImage = want
+	}
+	return true
+}
+
+// envNames are env's names, sorted, without the spec's mark: each put adds it,
+// and this process's own env never holds it.
+func envNames(env map[string]string) []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(env)), func(k string) bool { return k == daemonproto.EnvPreparerSpec })
+}
+
+// replacing is the preparer of a target whose container is exchanged.
+func replacing(targetID string) target.Container {
+	return target.Container{TargetID: targetID, State: target.Queued, Root: PreparerRoot, Detail: target.ReplacingDetail}
+}
+
 // Preparer answers the standing preparer of targetID, putting the pinned spec
-// first when qits-system holds another or none.
+// first when qits-system holds none. It replaces none that is there, as it
+// does not know what runs in it: SyncPreparer does, once told that nothing
+// runs (qits-5444).
 func (t *Target) Preparer(ctx context.Context, targetID string) (target.Container, error) {
 	t.mu.Lock()
 	put := t.put
@@ -240,7 +389,11 @@ func (t *Target) Preparer(ctx context.Context, targetID string) (target.Containe
 	var haveP bool
 	var err error
 	if !put {
-		if p, haveP, err = t.syncPreparer(ctx, false); err != nil {
+		p, haveP, err = t.syncPreparer(ctx, true)
+		if errors.Is(err, target.ErrUpdateWaits) {
+			return replacing(targetID), nil
+		}
+		if err != nil {
 			return target.Container{}, err
 		}
 	}
@@ -257,7 +410,11 @@ func (t *Target) Preparer(ctx context.Context, targetID string) (target.Containe
 			if want != "" {
 				spec.Image = want
 			}
-			if p, err = t.L.PutReleasePreparer(ctx, spec); err != nil {
+			p, err = t.putSpec(ctx, spec, p.SpecHash)
+			if errors.Is(err, target.ErrUpdateWaits) {
+				return replacing(targetID), nil
+			}
+			if err != nil {
 				return target.Container{}, err
 			}
 			t.mu.Lock()
@@ -274,25 +431,9 @@ func (t *Target) Preparer(ctx context.Context, targetID string) (target.Containe
 			// the registry what the tag resolves to now so replicas never
 			// downgrade each other.
 			if img, perr := t.Pin(ctx); perr == nil {
-				now := t.now()
-				if p.Spec.Image == img {
-					t.mu.Lock()
-					t.checkedAt = now
-					t.wantedImage = img
-					t.putImage = img
-					t.mu.Unlock()
-				} else {
-					spec := t.spec()
-					spec.Image = img
-					if p, err = t.L.PutReleasePreparer(ctx, spec); err != nil {
-						return target.Container{}, err
-					}
-					t.mu.Lock()
-					t.checkedAt = now
-					t.wantedImage = img
-					t.putImage = img
-					t.mu.Unlock()
-				}
+				t.mu.Lock()
+				t.checkedAt, t.wantedImage, t.putImage = t.now(), img, p.Spec.Image
+				t.mu.Unlock()
 			}
 		}
 	}
@@ -308,8 +449,7 @@ func (t *Target) Preparer(ctx context.Context, targetID string) (target.Containe
 	want := t.putImage
 	t.mu.Unlock()
 	if l.State == leases.StateRunning && want != "" && l.Spec != nil && l.Spec.Image != "" && l.Spec.Image != want {
-		return target.Container{TargetID: targetID, State: target.Queued, Root: PreparerRoot,
-			Detail: "the preparer is being replaced with the newer image"}, nil
+		return replacing(targetID), nil
 	}
 	t.mu.Lock()
 	if t.preparers == nil {
@@ -317,7 +457,9 @@ func (t *Target) Preparer(ctx context.Context, targetID string) (target.Containe
 	}
 	t.preparers[l.ID] = true
 	t.mu.Unlock()
-	return containerOf(l, PreparerRoot), nil
+	c := containerOf(l, PreparerRoot)
+	c.SpecHash = p.SpecHash
+	return c, nil
 }
 
 // preparerOn is the preparer of p on targetID: the one that runs there, or
@@ -506,6 +648,35 @@ func appliedMB(l leases.Lease) int {
 	return int(*l.MemoryLimitBytes / (1 << 20))
 }
 
+// BeginImageBuild asks for the shared builder of the node containerID is on.
+func (t *Target) BeginImageBuild(ctx context.Context, containerID, buildID, image string) (address, why string, err error) {
+	b, err := t.L.BeginImageBuild(ctx, containerID, buildID, image)
+	if leases.HasCode(err, leases.CodeImageBuildRefused) {
+		return "", "", fmt.Errorf("%w: %v", target.ErrNotReady, err)
+	}
+	return b.Address, b.Detail, noSharedBuilder(err)
+}
+
+// EndImageBuild says a build BeginImageBuild began is over.
+func (t *Target) EndImageBuild(ctx context.Context, containerID, buildID string) error {
+	err := noSharedBuilder(t.L.EndImageBuild(ctx, containerID, buildID))
+	if errors.Is(err, target.ErrNoSharedBuilder) {
+		return err
+	}
+	return notFound(err)
+}
+
+// noSharedBuilder maps the answers of a runner, or a qits-system, that does not
+// know the calls onto target.ErrNoSharedBuilder. An older qits-system answers
+// the path 404 or 405 without a code.
+func noSharedBuilder(err error) error {
+	r, ok := leases.AsRefused(err)
+	if ok && (r.Code == leases.CodeSharedBuilderUnsupported || r.Code == "" && (r.Status == 404 || r.Status == 405)) {
+		return fmt.Errorf("%w: %v", target.ErrNoSharedBuilder, err)
+	}
+	return err
+}
+
 // notFound maps qits-system's 404 onto target.ErrNotFound.
 func notFound(err error) error {
 	if r, ok := leases.AsRefused(err); ok && r.Status == 404 {
@@ -580,7 +751,9 @@ func (t *Target) Preparers(ctx context.Context) ([]target.Container, error) {
 		}
 		t.preparers[l.ID] = true
 		t.mu.Unlock()
-		out = append(out, containerOf(l, PreparerRoot))
+		c := containerOf(l, PreparerRoot)
+		c.SpecHash = p.SpecHash
+		out = append(out, c)
 	}
 	return out, nil
 }

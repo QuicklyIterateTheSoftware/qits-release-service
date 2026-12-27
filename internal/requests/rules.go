@@ -42,6 +42,8 @@ type rule struct {
 	branch string
 	// abroad: what opens the write to a bound agent outside its own project
 	// (qits-5047, no Java). A rule that does not say it opens nothing there.
+	// An agent without a project claim has no own project: no rule's abroad
+	// is read for it (admitByItems).
 	abroad abroad
 }
 
@@ -84,7 +86,9 @@ var (
 	}
 	// Java withdraw: requireAgentRequest only. A withdrawal ends the whole
 	// request, so in another project every branch on it must be the
-	// agent's: it never takes another's work out there.
+	// agent's: it never takes another's work out there. An agent without a
+	// project claim withdraws a request that carries its branch even when it
+	// carries others' too, as an agent with the claim does in its own project.
 	ruleWithdraw = rule{abroad: abroadAllOwn}
 	// Java rerunPhase is deliberately not bound (ReleaseRequestController
 	// .java:950-959): "it decides nothing". Here a rerun runs the fold's
@@ -105,7 +109,8 @@ var (
 	// the other writes do. Stricter than Java.
 	ruleDecide = rule{}
 	// The parity view's actions (qits-3721, no Java): a bound agent, the
-	// desk too, acts only on its own project's parity.
+	// desk too, acts only on its own project's parity. They are about no
+	// request and no branch, so an agent without a project claim does none.
 	ruleParity = rule{}
 )
 
@@ -121,7 +126,8 @@ func (c Caller) early(r rule) error {
 // admit runs every check of rule r for a write in projectID on branch.
 // It repeats early, so a test of admit alone covers the whole rule.
 // sources are the branches the write acts on, without main: the named one,
-// or all of the request's. Only a rule with abroad set reads them.
+// or all of the request's. A rule with abroad set reads them, and every rule
+// does for an agent without a project claim.
 func (c Caller) admit(r rule, projectID, branch string, sources ...string) error {
 	if err := c.early(r); err != nil {
 		return err
@@ -135,7 +141,11 @@ func (c Caller) admit(r rule, projectID, branch string, sources ...string) error
 	if !c.boundAgent() {
 		return nil
 	}
-	if !c.coversProject(projectID) {
+	if c.agentWithoutProject() {
+		if err := c.admitByItems(projectID, sources); err != nil {
+			return err
+		}
+	} else if !c.coversProject(projectID) {
 		if err := c.admitAbroad(r.abroad, projectID, sources); err != nil {
 			return err
 		}
@@ -148,7 +158,8 @@ func (c Caller) admit(r rule, projectID, branch string, sources ...string) error
 
 // admitAbroad admits a bound agent to a project that is not its own, for its
 // own branches only. The desk has no work of its own, and a token without a
-// project claim has no own project to be outside of: neither gets out.
+// project claim that is no agent's (agentWithoutProject) has no own project to
+// be outside of: neither gets out.
 func (c Caller) admitAbroad(a abroad, projectID string, sources []string) error {
 	if a == abroadNever || projectID == "" || c.Project == "" || c.has(roleDesk) || c.has(roleDeskAdmin) {
 		return refuse(http.StatusForbidden, "An agent may reach only the release requests of its own project.")
@@ -165,22 +176,58 @@ func (c Caller) admitAbroad(a abroad, projectID string, sources []string) error 
 	return nil
 }
 
+// itemKinds are the context kinds of the tokens that are an agent's without a
+// project claim. A token of any other kind, or of none, is refused without one.
+var itemKinds = []string{kindWorkspace, kindWorkspaceAdmin, "project-agent", "named-agent", "refinement", "desk-session"}
+
+// agentWithoutProject: an agent whose token has no project claim. Its items
+// say what it may do, not a project (qits-5427): the branches its git_refs
+// cover, which qits-workspaces keeps to the items it holds. A wider role, a
+// desk, or a token that names two agents is none; qits:admin-agent is the role
+// of the kind workspace-admin.
+func (c Caller) agentWithoutProject() bool {
+	return c.NoProject && !c.TwoAgents && c.has(roleAgent) && slices.Contains(itemKinds, c.ContextKind) &&
+		!c.has(roleAdmin) && !c.has(roleSystem) && !c.has(roleDesk) && !c.has(roleDeskAdmin) &&
+		(!c.has(roleAdminAgent) || c.ContextKind == kindWorkspaceAdmin)
+}
+
+// admitByItems admits an agent without a project claim, in any project, to
+// what an agent with one may do in its own: when one of the branches the write
+// acts on is of its items (qits-5427).
+func (c Caller) admitByItems(projectID string, sources []string) error {
+	if projectID == "" || !slices.ContainsFunc(sources, c.ownsBranch) {
+		return refuse(http.StatusForbidden, "An agent without a project may act only for a branch in its git_refs, or on a release "+
+			"request that carries one, and neither main nor a pattern that covers every branch counts.")
+	}
+	return nil
+}
+
 // besides is the branches without main.
 func besides(main string, branches ...string) []string {
 	return slices.DeleteFunc(branches, func(b string) bool { return b == main })
 }
 
-// admitRequest is admit for a write on a whole request: on all its branches.
-func (c Caller) admitRequest(ctx context.Context, q *store.Queries, r rule, on store.ReleaseRequest) error {
-	sources, err := q.ListSources(ctx, on.ID)
+// admitRequest is admit for a write on a request, with all its branches.
+// branch is the one the write names, "" for none.
+func (c Caller) admitRequest(ctx context.Context, q *store.Queries, r rule, on store.ReleaseRequest, branch string) error {
+	carried, err := carriedBy(ctx, q, on)
 	if err != nil {
 		return err
+	}
+	return c.admit(r, on.ProjectID, branch, carried...)
+}
+
+// carriedBy is the branches request r carries, without main.
+func carriedBy(ctx context.Context, q *store.Queries, r store.ReleaseRequest) ([]string, error) {
+	sources, err := q.ListSources(ctx, r.ID)
+	if err != nil {
+		return nil, err
 	}
 	branches := make([]string, 0, len(sources))
 	for _, s := range sources {
 		branches = append(branches, s.Branch)
 	}
-	return c.admit(r, on.ProjectID, "", besides(on.MainBranch, branches...)...)
+	return besides(r.MainBranch, branches...), nil
 }
 
 func (c Caller) has(role string) bool { return slices.Contains(c.Roles, role) }
@@ -202,7 +249,8 @@ func (c Caller) desk() bool { return c.has(roleDesk) && !c.wider() }
 // AgentAccess.coversProject, through MachineIdentity.claimMatches). As in
 // Java, "*" counts for any caller kind; only the idp's service clients
 // (qits:system) are minted it, and a commission may never state it. The
-// platform's delivery desk covers every project (qits-5058, no Java).
+// platform's delivery desk, with a project claim or without one, covers every
+// project (qits-5058, no Java).
 func (c Caller) coversProject(projectID string) bool {
 	return projectID != "" && (c.Project == anyProject || c.Project == projectID || c.platformDesk())
 }

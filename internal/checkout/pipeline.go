@@ -71,6 +71,13 @@ type pipeline struct {
 	// need is the memory each command running in a request's container
 	// declared.
 	need map[string]map[string]int
+	// synced says the preparers' spec was put, or found put, while nothing
+	// ran in them; starting counts the preparer commands on their way to a
+	// start; wait is the update that waits (syncPreparer, preparerwait.go).
+	synced   bool
+	starting int
+	wait     updateWait
+	exchange exchange
 	// prepping is the command each request runs in a preparer: one at a
 	// time per request, as the runner runs them. The commands a preparer
 	// runs are counted from it (preparing).
@@ -203,7 +210,7 @@ var credentialEnv = append([]string{"QITS_TOKEN", "QITS_TOKEN_SUBJECT", Registry
 // credentialInContainer refuses, CREDENTIAL_IN_CONTAINER, a command bound
 // for a request's container (any place but the preparer) that carries a
 // platform credential (qits-4249, owner decision (a) on qits-3601): one of
-// credentialEnv in its environment, or secret files the runner would
+// credentialEnv in its environment, or secret files the step daemon would
 // write.
 func credentialInContainer(l system.StepLease) error {
 	if l.Place == apigen.ReleaseStepPlacePreparer.String() {
@@ -360,25 +367,6 @@ func (p *pipeline) containerFor(ctx context.Context, l system.StepLease, replace
 type preparerSyncer interface {
 	SyncPreparer(ctx context.Context, busy bool) error
 	PreparerPendingUpdate() bool
-}
-
-func (p *pipeline) preparerBusy() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return len(p.prepping) > 0
-}
-
-// syncPreparer pins and periodically refreshes the standing release preparers'
-// image digest so targets roll onto newly released tools images automatically.
-func (p *pipeline) syncPreparer(ctx context.Context) error {
-	syncer, ok := p.t.(preparerSyncer)
-	if !ok {
-		return nil
-	}
-	if err := syncer.SyncPreparer(ctx, p.preparerBusy()); err != nil {
-		p.s.log().Warn("standing release preparer image could not be synced; a later pass tries again", "error", err)
-	}
-	return nil
 }
 
 // errWaitContainer: the request's container runs another image.
@@ -598,14 +586,21 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	var c target.Container
 	var err error
 	if l.Place == apigen.ReleaseStepPlacePreparer.String() {
+		// Counted before it asks whether an update waits, so that
+		// syncPreparer, which looks the other way round, never replaces the
+		// preparer under a command it did not see.
+		p.mu.Lock()
+		p.starting++
+		p.mu.Unlock()
+		defer func() {
+			p.mu.Lock()
+			p.starting--
+			p.mu.Unlock()
+		}()
 		if syncer, ok := p.t.(preparerSyncer); ok && syncer.PreparerPendingUpdate() {
-			if !p.preparerBusy() {
-				_ = syncer.SyncPreparer(ctx, false)
-			}
-			if syncer.PreparerPendingUpdate() {
-				out.Detail = "the preparer is updating to a newer image; this step waits"
-				return out, nil
-			}
+			// The pass puts it once nothing runs in a preparer.
+			out.Detail = p.updateDetail()
+			return out, nil
 		}
 		if err := p.provision(ctx, l); err != nil {
 			out.Detail = err.Error()
@@ -631,7 +626,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		if c.Detail != "" {
 			out.Detail = c.Detail
 		}
-		if c.State == target.Queued {
+		if c.State == target.Queued && c.Detail != target.ReplacingDetail {
 			p.markAsk(c.TargetID, c.ID, true)
 		}
 		return out, nil
@@ -763,7 +758,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		// qits-3958: the command reports the most memory it used.
 		script = Measured(script)
 	}
-	// A command with a token takes it as a file the runner writes, which
+	// A command with a token takes it as a file the step daemon writes, which
 	// every platform script reads ($QITS_TOKEN_FILE): never in a process's
 	// environment (qits-3510).
 	e := target.Exec{ID: l.OwnerRef, Script: script, Env: env,
@@ -781,17 +776,23 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		out.Detail = "the target runs as many commands as it may; this one waits for its turn"
 		return out, nil
 	}
+	if errors.Is(err, target.ErrReplacing) {
+		// Its container began to be exchanged since it was asked for above.
+		out.Detail = target.ReplacingDetail
+		return out, nil
+	}
 	if errors.Is(err, target.ErrNotReady) {
 		// Its container's step daemon is not connected, has not taken it
-		// yet, refused it, or cannot enter the request's directory in the
-		// preparer: this one waits, and is not counted as lost.
+		// yet, or refused it, as in the preparer while the request's
+		// directory is not there: this one waits, and is not counted as lost.
 		out.Detail, out.OnNode = clip(notReadyWait+err.Error()), true
 		if l.Place == apigen.ReleaseStepPlacePreparer.String() && volumeRefusal(out.Detail) {
 			p.refuse(c.ID, out)
 		}
 		return out, nil
 	}
-	if ctx.Err() != nil {
+	if system.Lost(err) || system.Permanent(err) || ctx.Err() != nil {
+		// qits-system's, asked for the node's shared builder (qits-5338).
 		return out, err
 	}
 	if err != nil {
@@ -1303,6 +1304,25 @@ func (p *pipeline) resize(ctx context.Context, c target.Container, mb int) (targ
 	return p.t.Resize(ctx, c.ID, mb)
 }
 
+// preparerID is the preparer that runs on targetID. While it is exchanged
+// Preparer names none, and what ran in it is still read there.
+func (p *pipeline) preparerID(ctx context.Context, targetID string) (string, error) {
+	c, err := p.t.Preparer(ctx, targetID)
+	if err != nil || c.ID != "" {
+		return c.ID, err
+	}
+	cs, err := p.t.Preparers(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, c := range cs {
+		if c.TargetID == targetID {
+			return c.ID, nil
+		}
+	}
+	return "", nil
+}
+
 // where finds the container a started command runs in: from memory, else
 // through the store after a restart. "" when there is none.
 func (p *pipeline) where(ctx context.Context, ref string) (string, error) {
@@ -1350,8 +1370,7 @@ func (p *pipeline) where(ctx context.Context, ref string) (string, error) {
 		if on == "" {
 			return "", nil
 		}
-		c, err := p.t.Preparer(ctx, on)
-		return c.ID, err
+		return p.preparerID(ctx, on)
 	}
 	row, err := q.LiveContainer(ctx, run.RequestID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && row.ContainerID == nil {

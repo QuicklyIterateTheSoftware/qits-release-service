@@ -15,6 +15,7 @@ package target
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -69,10 +70,22 @@ type NeverFitsError struct{ Detail string }
 
 func (e *NeverFitsError) Error() string { return "target: " + e.Detail }
 
-// ErrNotReady: the target refused to start the command for now (a
-// preparer whose runner has not made the request's directory yet); the
-// command waits and is run again later.
+// ErrNotReady: the target did not start the command for now (its container's
+// step daemon is not connected, or refused it, as a preparer's does before the
+// request's directory is there); the command waits and is run again later.
 var ErrNotReady = errors.New("target: the command cannot start yet")
+
+// ReplacingDetail is what a command reads that waits for its preparer's
+// container to be exchanged for one of the newer spec.
+const ReplacingDetail = "the preparer is being replaced with the newer image"
+
+// ErrReplacing is the ErrNotReady of a preparer whose container is being
+// exchanged: a command started now would be cut off with it (qits-5451).
+var ErrReplacing = fmt.Errorf("%w: %s", ErrNotReady, ReplacingDetail)
+
+// ErrUpdateWaits: the preparers' new spec is not put yet, because a command
+// just started in one, perhaps by another replica. It is put on a later pass.
+var ErrUpdateWaits = errors.New("target: the preparers' update waits for a command that just started")
 
 // ErrTargetFull is Start's answer for a request that counts on no node now
 // (its container ended at a gate) while the node of its work volume holds
@@ -98,11 +111,38 @@ type Container struct {
 	HeldMB int
 	// Detail says why a container is queued or ended, as the target says.
 	Detail string
+	// SpecHash, of a preparer, is qits-system's hash of the preparers' spec
+	// it holds now, which its container may not run yet (qits-5451).
+	SpecHash string
 	// Root holds a request's directory at Root/<work key>, in a preparer
 	// and in a request's container alike (/work on
 	// qits-system-runner-daemon), so a path is the same in both. Commands
 	// are told it, never assume it.
 	Root string
+}
+
+// PreparerRecord keeps which preparer spec was put last, across processes
+// (qits-5451). qits-system answers no env value, so the spec's mark cannot be
+// read back from it.
+type PreparerRecord interface {
+	// Unaccepted says whether a spec was written and qits-system is not known
+	// to have accepted it: it must be put again, by whichever process.
+	Unaccepted(ctx context.Context) (bool, error)
+	// Write records the spec of mark right before it is put. held is the hash
+	// of the spec qits-system holds now. ErrUpdateWaits: do not put it now.
+	Write(ctx context.Context, mark, held string) error
+	// Accept records that qits-system holds the spec of mark as hash.
+	// changedAt is the time right before the put; nil when it changed nothing.
+	Accept(ctx context.Context, mark, hash string, changedAt *time.Time) error
+}
+
+// PreparerOnSpec says whether the preparer of a target runs the spec put last.
+type PreparerOnSpec struct {
+	TargetID string
+	// Running: its lease is RUNNING.
+	Running bool
+	// On: its step daemon is connected and its container is of that spec.
+	On bool
 }
 
 // Spec asks for a request's container.
@@ -167,7 +207,7 @@ type Exec struct {
 	// preparer also has its own /tmp and HOME.
 	WorkKey string
 	// SecretFiles hands the command its secrets (QITS_TOKEN and
-	// QITS_TOKEN_SUBJECT) as files the runner writes to a tmpfs, each named
+	// QITS_TOKEN_SUBJECT) as files the step daemon writes to a tmpfs, each named
 	// by <KEY>_FILE, never as variables of its environment (qits-3510).
 	SecretFiles bool
 }
@@ -199,6 +239,32 @@ type Ranker interface {
 	// when the container no longer waits or runs, and then there is nothing
 	// to re-rank. ErrFixed: this qits-system cannot re-rank.
 	Rerank(ctx context.Context, containerID string, priority int) (found bool, err error)
+}
+
+// EnvSharedBuild asks for the node's shared image builder (qits-5447) and
+// names the image for its clean-up: SharedBuilder is asked for the address
+// before the step is offered (daemontarget).
+const EnvSharedBuild = "QITS_IMAGE_BUILD_SHARED"
+
+// EnvSharedBuildHost is the shared builder's address as the build reads it.
+// Without it the build uses its request's own builder.
+const EnvSharedBuildHost = "QITS_IMAGE_BUILD_BUILDKIT_HOST"
+
+// ErrNoSharedBuilder: the target cannot be asked for its node's shared builder
+// (an older runner or qits-system); the build uses its request's own.
+var ErrNoSharedBuilder = errors.New("target: the node's shared builder cannot be asked for")
+
+// SharedBuilder is a release target that is asked for its node's shared image
+// builder (qits-5338).
+type SharedBuilder interface {
+	// BeginImageBuild answers the shared builder's address for build buildID
+	// of image in a running container; "" and why when the build uses its
+	// request's own. Asked again for a build not ended, it answers the same;
+	// one that ended gets none. ErrNotReady: it waits. ErrNoSharedBuilder.
+	BeginImageBuild(ctx context.Context, containerID, buildID, image string) (address, why string, err error)
+	// EndImageBuild says the build is over; one not known is no error.
+	// ErrNotFound: there is no such container. ErrNoSharedBuilder.
+	EndImageBuild(ctx context.Context, containerID, buildID string) error
 }
 
 // Containers is the container part of a release target: the standing

@@ -40,6 +40,33 @@ func TestDeleteBranch(t *testing.T) {
 	}
 }
 
+// Whether a commit is kept is asked of the ref that keeps it. No such ref is a
+// no; any other answer decides nothing.
+func TestKeepsGivenUp(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		body   string
+		kept   bool
+		failed bool
+	}{
+		{http.StatusOK, `{"contains":true}`, true, false},
+		{http.StatusOK, `{"contains":false}`, false, false},
+		{http.StatusNotFound, `{"error":"no-such-commit"}`, false, false},
+		{http.StatusBadRequest, `{"error":"bad-request"}`, false, true},
+		{http.StatusServiceUnavailable, ``, false, true},
+	} {
+		f := &fake{status: c.status, body: c.body}
+		kept, err := f.client(t).KeepsGivenUp(ctx, "r1", "ticket/x-1", sha1)
+		if kept != c.kept || (err != nil) != c.failed {
+			t.Errorf("%d %s: %v %v", c.status, c.body, kept, err)
+		}
+		if q := f.seen.URL.Query(); f.seen.URL.Path != "/githost/api/repositories/r1/contains" || q.Get("commit") != sha1 ||
+			q.Get("in") != "refs/qits/given-up/ticket/x-1/"+sha1 {
+			t.Errorf("%s", f.seen.URL)
+		}
+	}
+}
+
 // A commit carries the files, its parent and the ref's expected head, and
 // answers the commit; a moved ref and a bad answer are errors.
 func TestCommit(t *testing.T) {

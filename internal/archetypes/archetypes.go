@@ -35,6 +35,15 @@ var countGoTests string
 // countMark is the line of a script the function stands in for.
 const countMark = "@count-go-tests@\n"
 
+// mergeGoCover is the shell function that keeps each line of a cover profile
+// once (qits-5474), for every script that runs go test with coverage.
+//
+//go:embed merge-go-cover.sh
+var mergeGoCover string
+
+// mergeMark is the line of a script the function stands in for.
+const mergeMark = "@merge-go-cover@\n"
+
 // Names lists the archetypes, sorted.
 func Names() []string {
 	entries, err := fs.ReadDir(files, "files")
@@ -63,7 +72,7 @@ func Load(name string) (dsl.Archetype, error) {
 	}
 	a, err := dsl.ParseArchetype(Source(name), name, b)
 	for i, s := range a.Steps[dsl.Build] {
-		a.Steps[dsl.Build][i].Script = strings.NewReplacer(leftOutMark, openapigenLeftOut, countMark, countGoTests).Replace(s.Script)
+		a.Steps[dsl.Build][i].Script = strings.NewReplacer(leftOutMark, openapigenLeftOut, countMark, countGoTests, mergeMark, mergeGoCover).Replace(s.Script)
 	}
 	return a, err
 }

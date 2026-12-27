@@ -189,7 +189,7 @@ func (s *Service) advance(ctx context.Context, runs []store.ReleaseStepRun) erro
 
 // isOriginCheck reports whether (phase, step) is one of the platform's
 // three read-only checkout origin checks. They inspect committed files and
-// do not mutate the shared git object store on fold/source/automation
+// do not mutate the shared git object store on fold/automation
 // worktrees, so they never need the store lock and can be skipped when
 // another worktree of the same request already passed them at the same SHA.
 func isOriginCheck(phase, step string) bool {
@@ -632,7 +632,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		l.CredentialID = issued.TokenID
 		l.Env["QITS_TOKEN"], l.Env["QITS_TOKEN_SUBJECT"] = issued.Token, issued.Subject
 		// The token reaches the step only as files (qits-3510): a 0400 file
-		// the runner writes, named by QITS_TOKEN_FILE, never a variable of its
+		// the step daemon writes, named by QITS_TOKEN_FILE, never a variable of its
 		// environment (qits-4249). The tools image's binary reads the file
 		// (tool.Secret) from qits-release 2026.1216.153451 on, which
 		// release-tools pins.
@@ -796,6 +796,10 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 		s.log().Warn("a step's lease could not be read; it is read again", "lease", *run.LeaseID, "error", err)
 		return true, nil
 	}
+	if brokenByKill(run) && mayEndBroken(run) && !(found && (l.State == system.Running || l.State == system.Exited && l.ExitCode != nil)) {
+		// Its command is gone without a verdict: ended for the kill, or lost.
+		return true, s.rerunBroken(ctx, r, run)
+	}
 	if !found {
 		if s.pipe != nil && run.StartedAt == nil {
 			// A command the pipeline held in a process that restarted never
@@ -867,6 +871,9 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 		}
 		if limit := s.runLimit(ctx, r, run); limit > 0 && s.now().Sub(*run.StartedAt) > limit+runGrace {
 			return false, s.overran(ctx, w, run, l, limit)
+		}
+		if brokenByKill(run) && mayEndBroken(run) {
+			return true, s.endBroken(ctx, run)
 		}
 		return true, nil
 	case system.Exited:
@@ -1010,7 +1017,12 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		// sizes its heap from the limit it starts under, so a learned
 		// figure smaller than the declared one is a smaller heap, and the
 		// build ends with java.lang.OutOfMemoryError, exit 1 (qits-3985).
-		starved := ranOutOfMemory(l, read.Tail, read.Kept)
+		// So does one that a kill broke while it ran, whose log may not be
+		// readable any more (qits-5462).
+		starved := ranOutOfMemory(l, read.Tail, read.Kept) || *l.ExitCode != 0 && brokenByKill(run)
+		// qits-5462: one that exited 0 after a kill passed, and is not run
+		// again, but its limit was too small: it teaches that.
+		killed := starved || lostToMemory(l, peakLog)
 		// qits-4007: only a command that ran to its end teaches. One that
 		// ran again at its declared figure after it ran out of memory is
 		// no sample: a JVM sizes its heap from that limit, so it shows
@@ -1018,28 +1030,18 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		// raise instead, its peak the only measure of what the step
 		// needs, which raises the figure for the next few runs (Learned);
 		// before, it was lost and the next run was killed again.
-		raise := *l.ExitCode == 0 && run.MemoryRetries > 0 && !starved
-		if *l.ExitCode == 0 && run.MemoryRetries == 0 || starved || raise {
-			if err := s.learn(ctx, r, run, peakLog, starved, raise); err != nil {
+		raise := *l.ExitCode == 0 && run.MemoryRetries > 0 && !killed
+		if *l.ExitCode == 0 && run.MemoryRetries == 0 || killed || raise {
+			if err := s.learn(ctx, r, run, peakLog, killed, raise); err != nil {
 				s.log().Warn("a step's memory peak was not recorded", "step run", run.ID, "error", err)
 			}
 		}
 		if starved && underLearned(run) {
-			// Out of memory under its learned figure: it runs once more at
-			// its declared one, charged to no attempt (lost).
-			if err := s.queries().SetStepMemorySizing(ctx, store.SetStepMemorySizingParams{
-				ID: run.ID, MemoryDeclaredMb: run.MemoryDeclaredMb, MemoryRetries: run.MemoryRetries + 1}); err != nil {
-				return false, err
-			}
-			s.end(ctx, l.ID, ReasonExited)
-			run.MemoryRetries++
 			how := "was killed for its memory"
 			if !l.OOMKilled {
 				how = "ran out of memory"
 			}
-			run.Detail = ptr(fmt.Sprintf("Attempt %d %s under the %d MB it learned; it runs again at the %d MB it declares.",
-				run.Attempt, how, *run.MemoryMb, *run.MemoryDeclaredMb))
-			return true, s.again(ctx, run)
+			return true, s.moreMemory(ctx, run, l.ID, ReasonExited, how)
 		}
 	}
 	run.ExitCode, run.OomKilled = int32Of(l.ExitCode), &l.OOMKilled
@@ -1366,10 +1368,11 @@ func (s *Service) lacksBorrowed(ctx context.Context, w *store.ReleaseWorktree, r
 	return true, s.again(ctx, run)
 }
 
-// again queues run to run as a new attempt, under a new owner ref.
+// again queues run to run as a new attempt, under a new owner ref. The store
+// clears memory_broken_at with the attempt (UpdateStepRun).
 func (s *Service) again(ctx context.Context, run store.ReleaseStepRun) error {
 	run.State, run.Attempt, run.LeaseID, run.OwnerRef, run.StartedAt, run.GrantedAt = apigen.ReleaseStepStateQueued.String(), run.Attempt+1, nil, nil, nil, nil
-	run.TokenExpiresAt, run.ExitedAt = nil, nil
+	run.TokenExpiresAt, run.ExitedAt, run.MemoryBrokenAt = nil, nil, nil
 	return s.saveStep(ctx, run)
 }
 

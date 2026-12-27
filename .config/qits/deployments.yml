@@ -43,3 +43,8 @@ memory: 768m
 # The service's own database (empty until qits-3375), the eventstream outbox's database, and its own
 # idp service client.
 resources: postgresql:db, postgresql:eventstream:qits_release_eventstream, idp:client
+
+# No longer read since 2026.1226.105738 (qits-5338). The deployer does not hand them over and deletes
+# the stored values once no version of the last 24 hours reads them (qits-5378). This line can go once
+# they are gone.
+retired-settings: QITS_RELEASE_STEP_DAEMON, QITS_RELEASE_STEP_DAEMON_TARGETS

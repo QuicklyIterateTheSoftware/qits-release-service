@@ -341,7 +341,7 @@ func (s *Service) SetPriority(ctx context.Context, repoID, ref, rawBranch, rawPr
 	if err != nil {
 		return View{}, err
 	}
-	if err := c.admit(rulePriority, r.ProjectID, branch); err != nil {
+	if err := c.admitRequest(ctx, s.queries(), rulePriority, r, branch); err != nil {
 		return View{}, err
 	}
 	err = s.act(ctx, r, c, func(q *store.Queries) error {
@@ -381,7 +381,7 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 	if err != nil {
 		return Moved{}, err
 	}
-	if err := c.admit(ruleMove, r.ProjectID, branch); err != nil {
+	if err := c.admitRequest(ctx, s.queries(), ruleMove, r, branch); err != nil {
 		return Moved{}, err
 	}
 	live, err := s.repository(ctx, r.RepoID)
@@ -472,7 +472,7 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 		}
 		s.recordDelivery(ctx, q, next, deliveryUpdate{
 			Branch: branch, Step: DeliveryMoved, FoldSha: next.MergedSha,
-			PreviousRequestID: ptr(r.ID), PreviousQualifiedID: ptr(r.QualifiedID), At: at,
+			PreviousQualifiedID: ptr(r.QualifiedID), At: at,
 		}, &box)
 		moved := events.SourceMoved{
 			ProjectID: r.ProjectID, ProjectSlug: text(r.ProjectSlug), RepoID: r.RepoID, RepoName: r.RepoName, Branch: branch,
@@ -521,7 +521,7 @@ func (s *Service) Withdraw(ctx context.Context, repoID, ref, reason string, c Ca
 		}
 		// Admitted under the lock: the rule reads the request's branches,
 		// and no other may join between the check and the end.
-		if err := c.admitRequest(ctx, q, ruleWithdraw, r); err != nil {
+		if err := c.admitRequest(ctx, q, ruleWithdraw, r, ""); err != nil {
 			return err
 		}
 		switch {
@@ -855,8 +855,8 @@ func (s *Service) announceState(ctx context.Context, q *store.Queries, r store.R
 	}
 	at := r.UpdatedAt
 	e := events.StateChanged{
-		ReleaseRequestID: r.ID, ReleaseRequestQualifiedID: r.QualifiedID, ProjectID: r.ProjectID,
-		ProjectSlug: text(r.ProjectSlug), RepoID: r.RepoID, RepoName: r.RepoName, BackingBranch: r.FoldBranch, State: r.State,
+		ReleaseRequestQualifiedID: r.QualifiedID, ProjectID: events.IDWithoutSlug(r.ProjectID, text(r.ProjectSlug)),
+		ProjectSlug: text(r.ProjectSlug), RepoName: r.RepoName, BackingBranch: r.FoldBranch, State: r.State,
 		PreviousState: previous, ChangedAt: events.Instant(at), MergedSha: r.MergedSha, Detail: r.Detail,
 		Branches: branchesOf(sources, r.MainBranch), Version: r.Version,
 	}

@@ -9,6 +9,25 @@
 // SCMRelease, SoftwareRelease and ApprovalRequirementChanged projectId is
 // itself the project's slug (its id where the slug is not known), so they
 // carry no projectSlug.
+//
+// A technical id that nobody reads any more is dropped (qits-4928): the
+// request's in ReleaseRequestStateChanged, ReleaseRequestStalled,
+// ApprovalRequirementChanged, SCMRelease, BranchDeliveryChanged and
+// ReleaseRequestThreadCommented, the repository's in
+// ReleaseRequestStateChanged, SCMRelease, SoftwareRelease (whose repoId
+// stays), BranchDeliveryChanged and ReleaseRequestThreadCommented. The last
+// two always name their repository, by its id where the name is not known.
+// The other three leave the name out then, and must: their consumers store it
+// as a real name. Only a request from before the githost named every
+// repository can lack one.
+//
+// ReleaseRequestStateChanged, ReleaseRequestStalled, BranchDeliveryChanged
+// and ReleaseRequestThreadCommented name their project by projectSlug alone,
+// and by projectId only where the slug is not known (IDWithoutSlug): each
+// names it exactly one way. ReleaseRequestChanged, ReleaseRequestSourceMoved,
+// ReleaseRequestStepChanged and ReleaseRequestThreadResolved still send both:
+// qits-workspaces accepts a wait that names their projectId, and such a wait
+// would never fire without it.
 package events
 
 import (
@@ -82,6 +101,29 @@ var Names = []string{
 	NameSigningKeyCreated, NameSigningKeyExported,
 }
 
+// keeps is how long qits-events keeps each event. The publisher decides; the
+// events consumers rebuild their state from are for good; at least 8 days,
+// as waits read 7 days back (qits-5391). A name missing here is not published.
+var keeps = map[string]eventstream.Keep{
+	NameStateChanged:    eventstream.KeepForever,
+	NameSoftwareRelease: eventstream.KeepForever,
+
+	NameCheckoutChanged:   eventstream.KeepDays(10),
+	NameStepChanged:       eventstream.KeepDays(10),
+	NameAutomationChanged: eventstream.KeepDays(10),
+
+	NameChanged:                    eventstream.KeepDays(30),
+	NameSourceMoved:                eventstream.KeepDays(30),
+	NameApprovalRequirementChanged: eventstream.KeepDays(30),
+	NameRelease:                    eventstream.KeepDays(30),
+	NameThreadCommented:            eventstream.KeepDays(30),
+	NameThreadResolved:             eventstream.KeepDays(30),
+	NameBranchDeliveryChanged:      eventstream.KeepDays(30),
+	NameStalled:                    eventstream.KeepDays(30),
+	NameSigningKeyCreated:          eventstream.KeepDays(30),
+	NameSigningKeyExported:         eventstream.KeepDays(30),
+}
+
 // SigningKeyCreated is a signing key stored: generated or imported
 // (qits-4180). createdBy is the caller's principal name.
 type SigningKeyCreated struct {
@@ -102,18 +144,18 @@ type SigningKeyExported struct {
 
 // Release is SCMRelease, field for field as Java's (qits-projects
 // bus/SCMRelease.java) and as its consumers read it: qits-ci
-// (ScmReleaseListener: repository and version required), qits-maintenance
-// (ScmReleasePayload), the events frontend and the landing app. projectId
-// is the project's slug where the request has one, as Java sends it.
+// (ScmReleaseListener), qits-maintenance (ScmReleasePayload), the events
+// frontend and the landing app; but without the ids of the repository and the
+// request (qits-4928). projectId is the project's slug where the request has
+// one, as Java sends it. RepositoryName is left out where it is not known,
+// never the id: qits-maintenance records the release under it.
 // deployHold is left out unless the request holds its deploy.
 type Release struct {
 	ProjectID                 string  `json:"projectId"`
-	Repository                string  `json:"repository"`
 	RepositoryName            *string `json:"repositoryName,omitempty"`
 	Branch                    string  `json:"branch"`
 	Version                   string  `json:"version"`
 	CommitSha                 string  `json:"commitSha"`
-	ReleaseRequestID          string  `json:"releaseRequestId"`
 	OccurredAt                string  `json:"occurredAt"`
 	Priority                  string  `json:"priority"`
 	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId"`
@@ -121,20 +163,22 @@ type Release struct {
 }
 
 // SoftwareRelease is qits-ci's SoftwareRelease (ci-events
-// SoftwareRelease.java), field for field, absent fields left out as Java's
-// CanonicalJson leaves a null out. Its consumers read: qits-artifacts
-// (SoftwareReleaseOriginListener: repoName, version, packageType,
-// packageName, releaseRequestQualifiedId), qits-deployments
+// SoftwareRelease.java), field for field but repository, which was repoId
+// again (qits-4928), absent fields left out as Java's CanonicalJson leaves a
+// null out. RepoName is left out where it is not known, never the id:
+// qits-artifacts stores it as the origin's name. Its consumers read:
+// qits-artifacts (SoftwareReleaseOriginListener: repoName, repoId, projectId,
+// version, packageType, packageName, releaseRequestQualifiedId), qits-deployments
 // (PdSoftwareReleaseSubscriber: repoId, projectId, repoName, version,
 // packageType, packageName, priority, deployHold,
 // releaseRequestQualifiedId; docker only), qits-maintenance
-// (SoftwareReleaseListener: repository, version, packageType,
-// packageName, projectId, section, runId), qits-system (repository,
-// version, packageType, packageName; docker only) and the frontends
-// (version, packageType, packageName, repository, repoId). runId is
+// (SoftwareReleaseListener: repoName, version, packageType,
+// packageName, projectId, section, runId), qits-observability (repoId,
+// projectId, repoName, version, packageType, packageName), qits-system
+// (repoName, version, packageType, packageName; docker only) and the
+// frontends (version, packageType, packageName, repoName). runId is
 // qits-ci's run and has no counterpart here: it is left out.
 type SoftwareRelease struct {
-	Repository                string  `json:"repository"`
 	ProjectID                 string  `json:"projectId,omitempty"`
 	RepoID                    string  `json:"repoId"`
 	RepoName                  *string `json:"repoName,omitempty"`
@@ -162,13 +206,20 @@ type Publisher struct {
 	Lifetime context.Context
 }
 
-// Publish sends one event. A failure is logged and returned: the work it
+// Publish sends one event, kept as long as keeps says for its name; a name
+// keeps lacks is an error. A failure is logged and returned: the work it
 // reports has already been stored.
 func (p *Publisher) Publish(ctx context.Context, name string, at time.Time, payload any) error {
 	if p == nil || p.Bus == nil {
 		return nil
 	}
-	if _, err := p.Bus.Publish(ctx, eventstream.Event{Name: name, OccurredAt: at, Payload: payload}); err != nil {
+	keep, ok := keeps[name]
+	if !ok {
+		err := fmt.Errorf("event %s declares no keep", name)
+		p.log().Error("an event was not published", "event", name, "error", err)
+		return err
+	}
+	if _, err := p.Bus.Publish(ctx, eventstream.Event{Name: name, OccurredAt: at, Payload: payload, Keep: keep}); err != nil {
 		shutdown.Log(p.log(), p.Lifetime, ctx, err, "an event was neither delivered nor stored", "event", name, "error", err)
 		return err
 	}
@@ -201,12 +252,12 @@ type Changed struct {
 }
 
 // StateChanged is ReleaseRequestStateChanged: the request's state moved.
+// RepoName is left out where it is not known, never the id: qits-maintenance
+// records a finalized release under it.
 type StateChanged struct {
-	ReleaseRequestID          string   `json:"releaseRequestId"`
 	ReleaseRequestQualifiedID string   `json:"releaseRequestQualifiedId"`
-	ProjectID                 string   `json:"projectId"`
+	ProjectID                 string   `json:"projectId,omitempty"`
 	ProjectSlug               string   `json:"projectSlug,omitempty"`
-	RepoID                    string   `json:"repoId"`
 	RepoName                  *string  `json:"repoName,omitempty"`
 	BackingBranch             string   `json:"backingBranch"`
 	State                     string   `json:"state"`
@@ -224,9 +275,8 @@ type StateChanged struct {
 // StalledAt. Detail is the request's; for RELEASED, where the request holds
 // none, its newest release's.
 type Stalled struct {
-	ReleaseRequestID          string   `json:"releaseRequestId"`
 	ReleaseRequestQualifiedID string   `json:"releaseRequestQualifiedId"`
-	ProjectID                 string   `json:"projectId"`
+	ProjectID                 string   `json:"projectId,omitempty"`
 	ProjectSlug               string   `json:"projectSlug,omitempty"`
 	RepoID                    string   `json:"repoId"`
 	RepoName                  *string  `json:"repoName,omitempty"`
@@ -328,9 +378,9 @@ type AutomationChanged struct {
 // ApprovalRequirementChanged is ApprovalRequirementChanged: one approval
 // requirement of one fold moved to OPEN, SATISFIED, DECLINED or VOID. It
 // goes out once per request, fold, requirement and state. The Java record's
-// fields; projectId is the project's slug where the request has one.
+// fields but the request's id; projectId is the project's slug where the
+// request has one.
 type ApprovalRequirementChanged struct {
-	ReleaseRequestID          string   `json:"releaseRequestId"`
 	ReleaseRequestQualifiedID string   `json:"releaseRequestQualifiedId"`
 	ProjectID                 string   `json:"projectId"`
 	RepoID                    string   `json:"repoId"`
@@ -352,13 +402,12 @@ type ApprovalRequirementChanged struct {
 // participant, mention, anchor); a mention counts there only when it names
 // a principal literally, roster names and @desk are left to the consumers,
 // which read Mentions. AnchorBranches are the fold's sources whose change
-// covers the anchored lines.
+// covers the anchored lines. RepoName is the repository's id where the name
+// is not known.
 type ThreadCommented struct {
-	ProjectID                 string         `json:"projectId"`
+	ProjectID                 string         `json:"projectId,omitempty"`
 	ProjectSlug               string         `json:"projectSlug,omitempty"`
-	RepoID                    string         `json:"repoId"`
 	RepoName                  string         `json:"repoName"`
-	RequestID                 string         `json:"requestId"`
 	ReleaseRequestQualifiedID string         `json:"releaseRequestQualifiedId"`
 	ThreadID                  string         `json:"threadId"`
 	CommentID                 string         `json:"commentId"`
@@ -414,23 +463,21 @@ type ThreadResolved struct {
 	RequestEnded              bool   `json:"requestEnded"`
 }
 
-// BranchDeliveryChanged is Java's BranchDeliveryChanged (qits-1719), field for
-// field: announced whenever a tracked branch moves to a new delivery position.
+// BranchDeliveryChanged is Java's BranchDeliveryChanged (qits-1719) without the
+// ids of the requests and the repository (qits-4928): announced whenever a tracked branch moves to a
+// new delivery position.
 // Optional fields use omitempty so nulls are absent, matching Java CanonicalJson.
 // Repository is the repository's name (its id where the name is not known).
 // ProjectSlug is not in Java's (qits-4876).
 type BranchDeliveryChanged struct {
-	ProjectID           string  `json:"projectId"`
+	ProjectID           string  `json:"projectId,omitempty"`
 	ProjectSlug         string  `json:"projectSlug,omitempty"`
-	RepoID              string  `json:"repoId"`
 	Repository          string  `json:"repository"`
 	Branch              string  `json:"branch"`
-	RequestID           string  `json:"requestId"`
 	QualifiedID         string  `json:"qualifiedId"`
 	FoldSha             *string `json:"foldSha,omitempty"`
 	FoldAttempt         *string `json:"foldAttempt,omitempty"`
 	Step                string  `json:"step"`
-	PreviousRequestID   *string `json:"previousRequestId,omitempty"`
 	PreviousQualifiedID *string `json:"previousQualifiedId,omitempty"`
 	Failure             *string `json:"failure,omitempty"`
 	RunID               *string `json:"runId,omitempty"`
@@ -438,6 +485,17 @@ type BranchDeliveryChanged struct {
 	Everywhere          *string `json:"everywhere,omitempty"`
 	ChangedAt           string  `json:"changedAt"`
 	AddedBy             *string `json:"addedBy,omitempty"`
+}
+
+// IDWithoutSlug is the projectId of an event that names its project by
+// projectSlug: "", which leaves it out, or the project's id where the slug is
+// not known, since the event would name no project at all then. Consumers read
+// projectId where projectSlug is missing.
+func IDWithoutSlug(id, slug string) string {
+	if slug != "" {
+		return ""
+	}
+	return id
 }
 
 // Raw is t as Instant writes it, in JSON: the document's Instant.

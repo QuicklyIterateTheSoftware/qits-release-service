@@ -25,6 +25,8 @@ const ListenerID = "release-branch-moves"
 type branchEvent struct {
 	RepoID string `json:"repoId"`
 	Branch string `json:"branch"`
+	// SHA is what a deleted branch stood at.
+	SHA string `json:"sha"`
 }
 
 // Listener hears every branch move and deletion in the githost. A move of
@@ -50,7 +52,11 @@ func (s *Service) Listener() eventstream.Listener {
 			case NamePublishCommit:
 				return s.BranchMoved(ctx, e.RepoID, e.Branch)
 			case NameDeleteBranch:
-				return s.BranchDeleted(ctx, e.RepoID, e.Branch)
+				if err := s.BranchDeleted(ctx, e.RepoID, e.Branch); err != nil {
+					return err
+				}
+				// Last: what cannot be looked up now holds no request back.
+				return s.recordBranchGivenUp(ctx, e.RepoID, e.Branch, e.SHA)
 			}
 			return nil
 		},
@@ -68,7 +74,6 @@ func (s *Service) BranchMoved(ctx context.Context, repoID, branch string) error 
 	if releaseBranch(branch) {
 		return nil
 	}
-	s.recordBranchPushed(ctx, repoID, branch)
 	owed, err := s.queries().OweFoldsOfBranch(ctx, store.OweFoldsOfBranchParams{RepoID: repoID, Branch: branch, States: FoldStates})
 	if err != nil {
 		return err
@@ -76,7 +81,8 @@ func (s *Service) BranchMoved(ctx context.Context, repoID, branch string) error 
 	if len(owed) > 0 {
 		s.Kick()
 	}
-	return nil
+	// Last: a push that cannot be recorded now still owes its folds.
+	return s.recordBranchPushed(ctx, repoID, branch)
 }
 
 // BranchDeleted takes a deleted branch off every open request. A request

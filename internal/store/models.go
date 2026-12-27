@@ -9,19 +9,20 @@ import (
 )
 
 type BranchDelivery struct {
-	ProjectID   string
-	ProjectSlug *string
-	RepoID      string
-	RepoName    string
-	Branch      string
-	Step        string
-	RequestID   *string
-	QualifiedID *string
-	FoldSha     *string
-	FoldAttempt *string
-	RunID       *string
-	Version     *string
-	ChangedAt   time.Time
+	ProjectID     string
+	ProjectSlug   *string
+	RepoID        string
+	RepoName      string
+	Branch        string
+	Step          string
+	RequestID     *string
+	QualifiedID   *string
+	FoldSha       *string
+	FoldAttempt   *string
+	RunID         *string
+	Version       *string
+	ChangedAt     time.Time
+	GivenUpCommit *string
 }
 
 type ReleaseApproval struct {
@@ -148,6 +149,12 @@ type ReleaseDaemonStep struct {
 	EndedAt           *time.Time
 	CancelRequestedAt *time.Time
 	CreatedAt         time.Time
+	BuildSeq          int32
+	BuildBegunAt      *time.Time
+	BuildOffered      bool
+	BuildEndedAt      *time.Time
+	BuildEndTries     int32
+	BuildEndAfter     *time.Time
 }
 
 type ReleaseDaemonToken struct {
@@ -264,6 +271,15 @@ type ReleasePipeline struct {
 	CreatedAt  time.Time
 	CliVersion *string
 	FoldSha    string
+}
+
+type ReleasePreparerSpec struct {
+	ID         int16
+	Mark       string
+	SpecHash   *string
+	PutAt      time.Time
+	PriorHash  *string
+	PriorPutAt *time.Time
 }
 
 type ReleaseQueueWait struct {
@@ -515,6 +531,7 @@ type ReleaseStepRun struct {
 	TestRetries      int32
 	DeployedPacts    *string
 	Tests            []byte
+	MemoryBrokenAt   *time.Time
 }
 
 type ReleaseTestFailure struct {
