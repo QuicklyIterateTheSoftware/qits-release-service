@@ -558,6 +558,7 @@ func Render(s PlanStep) string {
 	for _, v := range StoreEnv {
 		b.WriteString("export " + v.Name + "=\"" + v.Value + "\"\n")
 	}
+	b.WriteString(nodeGoCache)
 	b.WriteString(registryPrologue)
 	b.WriteString(platformScript("retry.sh"))
 	b.WriteString(platformScript("token.sh"))

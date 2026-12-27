@@ -22,8 +22,8 @@ import (
 //	/workspace/cache/m2         Maven's local repository (m2/repository) and wrapper (m2/wrapper)
 //	/workspace/cache/pnpm       pnpm's content store
 //	/workspace/cache/npm        npm's cache
-//	/workspace/cache/go/mod     Go's module cache
-//	/workspace/cache/go/build   Go's build cache
+//	/workspace/cache/go/mod     Go's module cache, where the node has none for all requests (qits-5474)
+//	/workspace/cache/go/build   Go's build cache, likewise
 //	/workspace/state            kept for the steps (qits-release keeps the dependency keys in its database)
 const (
 	VolumeRoot     = "/workspace"
@@ -114,6 +114,26 @@ var StoreEnv = []EnvVar{
 	// directory the build never sees.
 	{"GRADLE_USER_HOME", Shell(CacheDir) + "/gradle"},
 }
+
+// NodeGoCacheEnv is set by the runner to the directory of the Go cache that
+// all release containers of a node share (qits-5474), named like the runner's
+// slots.GoCacheEnv.
+const NodeGoCacheEnv = "QITS_NODE_GO_CACHE"
+
+// nodeGoCache points Go at today's directory of the node's Go cache, so that a
+// request neither fetches nor compiles the libraries again. The runner deletes
+// a day's directory 3 h after the day is over (UTC). Our own packages are
+// compiled per request all the same: their path is in the cache's key, which is
+// also why no test result of another request counts. Without the cache, or when
+// this step's user cannot write there, the request's own stores stay.
+const nodeGoCache = "if [ -n \"${" + NodeGoCacheEnv + ":-}\" ]; then\n" +
+	"  qits_go_day=\"$" + NodeGoCacheEnv + "/$(date -u +%Y%m%d)\"\n" +
+	"  if mkdir -p -- \"$qits_go_day/mod\" \"$qits_go_day/build\" 2>/dev/null && [ -w \"$qits_go_day/mod\" ] && [ -w \"$qits_go_day/build\" ]; then\n" +
+	"    export GOMODCACHE=\"$qits_go_day/mod\" GOCACHE=\"$qits_go_day/build\"\n" +
+	"  else\n" +
+	"    echo \"qits-release: the node's Go cache cannot be written; this step uses the request's own\" >&2\n" +
+	"  fi\n" +
+	"fi\n"
 
 // GoModulePrefixEnv is the prefix of the platform's own Go modules, for a step
 // of a platform where it is not qits.$QITS_DOMAIN (qits-4823).
