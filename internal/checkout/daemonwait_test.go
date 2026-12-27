@@ -507,18 +507,22 @@ func TestAnImageThatWaitsForNoDaemonFails(t *testing.T) {
 	}
 }
 
-// Only containers made for one given up count: the first after one that was lost
-// is no new one in a row.
-func TestAContainerMadeAfterALostOneDoesNotCount(t *testing.T) {
+// Only containers made for one given up count: the first after one that ended for
+// another reason is no new one in a row.
+func TestOnlyContainersMadeForOneGivenUpCount(t *testing.T) {
 	x := newWaiting(t)
-	x.tgt.Lose(*x.box().ContainerID)
-	x.untilNew(x.box())
+	first, why := x.box(), "ended for another reason"
+	x.tgt.Lose(*first.ContainerID)
+	if err := x.q.EndContainer(x.ctx, store.EndContainerParams{ID: first.ID, Detail: &why, UpdatedAt: x.c.now()}); err != nil {
+		t.Fatal(err)
+	}
+	x.untilNew(first)
 	for n := range 3 {
 		c := x.box()
 		x.passes(12 * time.Minute)
 		failed := x.fetch().State.String() == apigen.ReleaseStepStateFailed.String()
 		if failed != (n == 2) {
-			t.Fatalf("container %d after the lost one: failed %v: %s", n+1, failed, x.describe())
+			t.Fatalf("container %d after the first: failed %v: %s", n+1, failed, x.describe())
 		}
 		if n < 2 {
 			x.untilNew(c)
