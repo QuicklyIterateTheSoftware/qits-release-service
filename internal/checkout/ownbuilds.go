@@ -414,14 +414,20 @@ func (p *pipeline) startOwn(ctx context.Context, l system.StepLease) (system.Lea
 }
 
 // sharedImage names what l builds, the same in every release: the repository,
-// the Dockerfile and its target.
+// the Dockerfile and its target. A build that pushes also says the image and
+// version it publishes: the node keeps the layers of base images alone, and
+// knows them by the pins (qits-5565).
 func sharedImage(l system.StepLease) string {
 	ib := l.ImageBuild
 	name := l.Builds
 	if name == "" {
 		name = l.ProjectID
 	}
-	return strings.Join([]string{name, ib.DockerfileDir, ib.Dockerfile, ib.Target}, "|")
+	what := []string{name, ib.DockerfileDir, ib.Dockerfile, ib.Target}
+	if ib.Push {
+		what = append(what, ib.Image)
+	}
+	return strings.Join(what, "|")
 }
 
 // sharesBuilder says whether the target that holds the request's volume
