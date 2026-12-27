@@ -848,6 +848,47 @@ func text(p *string) string {
 	return *p
 }
 
+// The delivery desk states why it holds a deploy (qits-5515); everybody else,
+// and a lift, need no reason.
+func TestTheDeskHoldsADeployWithAReason(t *testing.T) {
+	_, s, gh, _ := gated(t)
+	id := open(t, s, branch(gh, "ticket/qits-1")).Request.ID
+	yes, no := true, false
+	refused := func() {
+		t.Helper()
+		for _, by := range []requests.Caller{desk, claimless} {
+			for _, reason := range []string{"", "  "} {
+				_, err := s.SetDeployHold(ctx, repo, id, &yes, reason, by)
+				refusal(t, err, http.StatusBadRequest, "send a reason")
+			}
+		}
+	}
+	refused()
+	if v, err := s.Get(ctx, repo, id); err != nil || v.DeployHold || v.DeployHoldBy != nil || v.DeployHoldAt != nil || v.DeployHoldReason != nil {
+		t.Fatalf("a refused hold was written: %v %+v", err, v)
+	}
+	v, err := s.SetDeployHold(ctx, repo, id, &yes, "qits-5515", desk)
+	if err != nil || !v.DeployHold || text(v.DeployHoldBy) != desk.Principal || text(v.DeployHoldReason) != "qits-5515" {
+		t.Fatalf("%v %+v", err, v)
+	}
+	// Held already: the desk still states why, and the hold stays as it is.
+	refused()
+	if v, err = s.Get(ctx, repo, id); err != nil || !v.DeployHold || text(v.DeployHoldReason) != "qits-5515" {
+		t.Fatalf("a refused hold was written: %v %+v", err, v)
+	}
+	if v, err = s.SetDeployHold(ctx, repo, id, &no, "", desk); err != nil || v.DeployHold {
+		t.Fatalf("lift: %v %+v", err, v)
+	}
+	for _, by := range []requests.Caller{agent, alice} {
+		if v, err = s.SetDeployHold(ctx, repo, id, &yes, "", by); err != nil || !v.DeployHold || v.DeployHoldReason != nil {
+			t.Fatalf("%s: %v %+v", by.Principal, err, v)
+		}
+		if _, err = s.SetDeployHold(ctx, repo, id, &no, "", by); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // A rerun and a decision refuse an agent of another project, which has no
 // branch on the request.
 func TestRerunAndDecisionsAreBoundToTheProject(t *testing.T) {
