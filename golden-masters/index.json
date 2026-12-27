@@ -173,28 +173,7 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          },
-          "publishes": [
-            "ReleaseRequestCheckoutChanged"
-          ],
-          "events": [
-            {
-              "name": "ReleaseRequestCheckoutChanged",
-              "file": "a-mirrored-release-request-whose-build-failed/rerunReleasePipelinePhase.ReleaseRequestCheckoutChanged.json",
-              "frozen": {
-                "ids": [
-                  "$.releaseRequestId"
-                ],
-                "instants": [
-                  "$.changedAt"
-                ],
-                "strings": [
-                  "$.sha",
-                  "$.wantedSha"
-                ]
-              }
-            }
-          ]
+          }
         },
         {
           "operationId": "rerunReleaseRequestStep",
@@ -218,28 +197,7 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          },
-          "publishes": [
-            "ReleaseRequestCheckoutChanged"
-          ],
-          "events": [
-            {
-              "name": "ReleaseRequestCheckoutChanged",
-              "file": "a-mirrored-release-request-whose-build-failed/rerunReleaseRequestStep.ReleaseRequestCheckoutChanged.json",
-              "frozen": {
-                "ids": [
-                  "$.releaseRequestId"
-                ],
-                "instants": [
-                  "$.changedAt"
-                ],
-                "strings": [
-                  "$.sha",
-                  "$.wantedSha"
-                ]
-              }
-            }
-          ]
+          }
         },
         {
           "operationId": "cancelReleaseRequestStep",
@@ -3259,26 +3217,9 @@
             "listFilteredTo": null
           },
           "publishes": [
-            "ReleaseRequestCheckoutChanged",
             "ReleaseRequestStepChanged"
           ],
           "events": [
-            {
-              "name": "ReleaseRequestCheckoutChanged",
-              "file": "a-project-with-steps-running-next-and-waiting/cancelReleaseRequestStep.ReleaseRequestCheckoutChanged.json",
-              "frozen": {
-                "ids": [
-                  "$.releaseRequestId"
-                ],
-                "instants": [
-                  "$.changedAt"
-                ],
-                "strings": [
-                  "$.sha",
-                  "$.wantedSha"
-                ]
-              }
-            },
             {
               "name": "ReleaseRequestStepChanged",
               "file": "a-project-with-steps-running-next-and-waiting/cancelReleaseRequestStep.ReleaseRequestStepChanged.json",

@@ -226,7 +226,6 @@ func (s *Service) moveAnew(ctx context.Context, v store.ReleaseVolume, note stri
 		if err != nil {
 			return err
 		}
-		s.worktreeChanged(ctx, moved)
 		// Its checkout steps too: they never ran, and never will in this volume.
 		if err := s.supersede(ctx, moved, true); err != nil {
 			return err

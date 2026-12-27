@@ -257,7 +257,9 @@ func (s *Service) update(ctx context.Context, a store.ReleaseAutomation, state, 
 	if err != nil {
 		return err
 	}
-	if row.State != a.State || text(row.Detail) != text(a.Detail) {
+	// A derived kind that waited is owed a run: the one state in between that
+	// is told, as an open page would say "waiting" until the run ends.
+	if row.State != a.State && (Ended(row.State) || a.State == Waiting && row.State == Requested) {
 		s.changed(ctx, row)
 	}
 	if row.State != a.State && (row.State == Fresh || row.State == Failed) {

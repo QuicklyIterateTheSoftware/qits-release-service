@@ -49,11 +49,10 @@ const (
 
 	// The standing checkout's events (qits-3376) are new; the Java flow has
 	// none like them.
-	NameCheckoutChanged = "ReleaseRequestCheckoutChanged"
-	NameStepChanged     = "ReleaseRequestStepChanged"
+	NameStepChanged = "ReleaseRequestStepChanged"
 
-	// NameAutomationChanged is new (qits-3378): one automation kind's row
-	// at one fold changed state. qits-maintenance publishes nothing like it;
+	// NameAutomationChanged is new (qits-3378): one automation kind ended at
+	// one fold. qits-maintenance publishes nothing like it;
 	// its ReleaseRequestAutomation is a trigger for qits-ci, not a state.
 	NameAutomationChanged = "ReleaseRequestAutomationChanged"
 
@@ -94,8 +93,12 @@ const (
 
 // Names are every name this service publishes. A test holds the list to
 // the Name constants above.
+//
+// A new one keeps the rule (qits-5566): an event says that something happened
+// that another part or a person acts on. Progress, measurements and settings
+// are none; they are read from the service that has them.
 var Names = []string{
-	NameChanged, NameStateChanged, NameSourceMoved, NameCheckoutChanged, NameStepChanged,
+	NameChanged, NameStateChanged, NameSourceMoved, NameStepChanged,
 	NameAutomationChanged, NameApprovalRequirementChanged, NameRelease, NameSoftwareRelease,
 	NameThreadCommented, NameThreadResolved, NameBranchDeliveryChanged, NameStalled,
 	NameSigningKeyCreated, NameSigningKeyExported,
@@ -108,7 +111,6 @@ var keeps = map[string]eventstream.Keep{
 	NameStateChanged:    eventstream.KeepForever,
 	NameSoftwareRelease: eventstream.KeepForever,
 
-	NameCheckoutChanged:   eventstream.KeepDays(10),
 	NameStepChanged:       eventstream.KeepDays(10),
 	NameAutomationChanged: eventstream.KeepDays(10),
 
@@ -308,23 +310,6 @@ type SourceMoved struct {
 	MovedAt         string  `json:"movedAt"`
 }
 
-// CheckoutChanged is ReleaseRequestCheckoutChanged: the request's volume,
-// or one of its worktrees, changed. Worktree is empty for the volume.
-type CheckoutChanged struct {
-	ReleaseRequestID          string  `json:"releaseRequestId"`
-	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId,omitempty"`
-	WorkKey                   string  `json:"workKey,omitempty"`
-	Worktree                  string  `json:"worktree,omitempty"`
-	Kind                      string  `json:"kind,omitempty"`
-	Branch                    string  `json:"branch,omitempty"`
-	Generation                int64   `json:"generation,omitempty"`
-	WantedSha                 *string `json:"wantedSha,omitempty"`
-	Sha                       *string `json:"sha,omitempty"`
-	State                     string  `json:"state"`
-	Detail                    *string `json:"detail,omitempty"`
-	ChangedAt                 string  `json:"changedAt"`
-}
-
 // StepChanged is ReleaseRequestStepChanged: a step run of the request's
 // standing checkout changed state.
 type StepChanged struct {
@@ -361,8 +346,10 @@ type StepChanged struct {
 }
 
 // AutomationChanged is ReleaseRequestAutomationChanged: an automation kind
-// of a request's fold moved to a state, or its detail changed. Thin: ids,
-// the kind, the fold and the state; the rows are read through the APIs.
+// of a request's fold ended (FRESH, COMMITTED, FAILED), or is owed a run
+// after it waited or was superseded (REQUESTED); no other state is told
+// (qits-5566). Thin: ids, the kind, the fold and the state; the rows are read
+// through the APIs.
 type AutomationChanged struct {
 	ReleaseRequestID          string  `json:"releaseRequestId"`
 	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId,omitempty"`

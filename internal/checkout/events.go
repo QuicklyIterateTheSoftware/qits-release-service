@@ -12,23 +12,8 @@ import (
 )
 
 // The events go out after the row is stored. A failed publish is logged by
-// the publisher; the row stays, and the read APIs show it.
-
-func (s *Service) volumeChanged(ctx context.Context, v store.ReleaseVolume) {
-	_ = s.Events.Publish(ctx, events.NameCheckoutChanged, v.UpdatedAt, events.CheckoutChanged{
-		ReleaseRequestID: v.RequestID, ReleaseRequestQualifiedID: s.requestKeys(ctx, v.RequestID).QualifiedID,
-		WorkKey: v.WorkKey, State: v.State, Detail: v.Detail, ChangedAt: events.Instant(v.UpdatedAt),
-	})
-}
-
-func (s *Service) worktreeChanged(ctx context.Context, w store.ReleaseWorktree) {
-	at := s.now()
-	_ = s.Events.Publish(ctx, events.NameCheckoutChanged, at, events.CheckoutChanged{
-		ReleaseRequestID: w.RequestID, ReleaseRequestQualifiedID: s.requestKeys(ctx, w.RequestID).QualifiedID,
-		Worktree: w.Path, Kind: w.Kind, Branch: w.Branch, Generation: w.Generation,
-		WantedSha: w.WantedSha, Sha: w.Sha, State: w.State, Detail: w.Detail, ChangedAt: events.Instant(at),
-	})
-}
+// the publisher; the row stays, and the read APIs show it. The volume and
+// the worktrees are not told: they are this service's own work (qits-5566).
 
 func (s *Service) stepChanged(ctx context.Context, run store.ReleaseStepRun) {
 	k := s.requestKeys(ctx, run.RequestID)

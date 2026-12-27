@@ -147,8 +147,12 @@ func TestAVolumeHoldThatFailsIsAskedAgain(t *testing.T) {
 	if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()); w.State.String() != checkout.InCheckout || w.Path != "/workspace/fold" {
 		t.Fatalf("%+v", w)
 	}
-	if !strings.Contains(strings.Join(f.bus.names(), ","), events.NameCheckoutChanged) {
-		t.Fatalf("events: %v", f.bus.names())
+	// The volume and the worktrees are this service's own work: no event tells
+	// them (qits-5566).
+	for _, name := range f.bus.names() {
+		if strings.HasSuffix(name, "CheckoutChanged") {
+			t.Fatalf("events: %v", f.bus.names())
+		}
 	}
 }
 

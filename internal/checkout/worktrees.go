@@ -110,7 +110,6 @@ func (s *Service) move(ctx context.Context, w store.ReleaseWorktree, sha string)
 	if err != nil {
 		return err
 	}
-	s.worktreeChanged(ctx, moved)
 	return s.supersede(ctx, moved, false)
 }
 
@@ -346,7 +345,6 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, fold str
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	s.worktreeChanged(ctx, w)
 	if w.State == Ready || w.State == Failed {
 		if s.OnWorktreeSettled != nil {
 			s.OnWorktreeSettled()
@@ -512,7 +510,6 @@ func (s *Service) setWorktree(ctx context.Context, w store.ReleaseWorktree) erro
 	if err := s.queries().SetWorktreeState(ctx, store.SetWorktreeStateParams{ID: w.ID, State: w.State, Detail: w.Detail, UpdatedAt: w.UpdatedAt}); err != nil {
 		return err
 	}
-	s.worktreeChanged(ctx, w)
 	if w.State == Ready || w.State == Failed {
 		if s.OnWorktreeSettled != nil {
 			s.OnWorktreeSettled()
@@ -539,7 +536,6 @@ func (s *Service) replan(ctx context.Context, w *store.ReleaseWorktree, why stri
 	}
 	*w = moved
 	s.log().Info("a worktree is planned again: this service's steps changed since its plan", "request", w.RequestID, "worktree", w.Name, "why", why)
-	s.worktreeChanged(ctx, moved)
 	if err := s.supersede(ctx, moved, false); err != nil {
 		return err
 	}

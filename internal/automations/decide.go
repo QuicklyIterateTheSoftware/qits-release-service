@@ -136,7 +136,7 @@ type Service struct {
 	// MemoryLimits reads qits-maintenance's memory-limit decisions
 	// (qits-3831); unset, a memory-limit run is refused.
 	MemoryLimits MemoryLimits
-	// Events publishes each row's change (ReleaseRequestAutomationChanged).
+	// Events publishes an automation that ended (ReleaseRequestAutomationChanged).
 	Events *events.Publisher
 	// OnSettled, when set, is called when an automation settles (FRESH or FAILED)
 	// or a fold is decided with no owed automations, so checkout unblocks gated
@@ -154,6 +154,12 @@ func (s *Service) settled() {
 		s.OnSettled()
 	}
 }
+
+// Ended says whether an automation in state ended its run: with nothing to
+// change, with a commit the next fold takes in, or with a failure. Only an
+// end is an event (qits-5566); what a kind does before it is read from the
+// request's automations.
+func Ended(state string) bool { return state == Fresh || state == Committed || state == Failed }
 
 // changed publishes a's row as it now stands, its detail redacted.
 func (s *Service) changed(ctx context.Context, a store.ReleaseAutomation) {
@@ -280,7 +286,11 @@ func (s *Service) resume(ctx context.Context) error {
 		return err
 	}
 	for _, a := range rows {
-		s.changed(ctx, a)
+		// An open page read the row as superseded, and nothing else tells
+		// that it runs after all.
+		if a.State == Requested {
+			s.changed(ctx, a)
+		}
 	}
 	return nil
 }
@@ -435,7 +445,11 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 	}
 	owed := false
 	for _, a := range written {
-		s.changed(ctx, a)
+		// A decision ends no run, but it can refuse one: the outputs do not
+		// converge. A kind that carries over ran at an earlier fold.
+		if a.State == Failed {
+			s.changed(ctx, a)
+		}
 		if a.State == Requested || a.State == Waiting || a.State == Running {
 			owed = true
 		}
@@ -444,7 +458,6 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 		s.settled()
 	}
 	for _, a := range ended {
-		s.changed(ctx, a)
 		if err := s.Runner.Stop(ctx, r.ID, a.Kind); err != nil {
 			return err
 		}
