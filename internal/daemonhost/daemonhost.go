@@ -78,9 +78,10 @@ type Hub struct {
 	// once, not at its next tick. Called on the connection's goroutine; it
 	// must not block.
 	OnEnded func(lease, key string)
-	// OnPreparer, when set, is called once a preparer's daemon is connected:
-	// commands may wait for it (qits-5451). It must not block.
-	OnPreparer func()
+	// OnConnected, when set, is called once a daemon is connected: the steps of
+	// a container that just started wait for it (qits-5338), and so do commands
+	// for an exchanged preparer (qits-5451). It must not block.
+	OnConnected func()
 
 	mu    sync.Mutex
 	conns map[string]*conn
@@ -406,8 +407,8 @@ func (h *Hub) serve(ctx context.Context, ws *websocket.Conn, row store.ReleaseDa
 		go older.ws.Close(websocket.StatusPolicyViolation, "a newer connection of this lease")
 	}
 	h.log().Info("a step daemon connected", "lease", lease, "version", hello.Version, "steps", len(hello.Steps))
-	if preparer && h.OnPreparer != nil {
-		h.OnPreparer()
+	if h.OnConnected != nil {
+		h.OnConnected()
 	}
 	for {
 		f, err := h.read(ctx, ws)

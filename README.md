@@ -1108,10 +1108,11 @@ target `internal/checkout` drives: its containers are `systemtarget`'s (qits-sys
   Started is RUNNING, Refused Busy `target.ErrBusy`, another refusal or no answer
   `target.ErrNotReady` (the step waits and is offered again). A container whose daemon is not
   connected answers `target.ErrNotReady` ("the step daemon of … is not connected; … waits for it"):
-  the step waits for it. Its state, log pages (by the daemon's `next` offset) and cancel go down
-  the connection; a RUNNING step whose daemon is away and whose container ended is LOST. A step
-  with no row of the daemon's is none (`target.ErrNotFound`; cancelling it does nothing). A log the
-  daemon withholds (`daemonproto.Withheld`) is `target.ErrLogWithheld`.
+  the step waits for it, and a daemon that connects wakes the checkout at once (`Hub.OnConnected`).
+  Its state, log pages (by the daemon's `next` offset) and cancel go down the connection; a RUNNING
+  step whose daemon is away and whose container ended is LOST. A step with no row of the daemon's is
+  none (`target.ErrNotFound`; cancelling it does nothing). A log the daemon withholds
+  (`daemonproto.Withheld`) is `target.ErrLogWithheld`.
 - **A preparer step refused for its volume.** The daemon refuses a step whose `/work/<workKey>` is
   not there (qits-5443) and does not remember it, so it is offered again. When that lasts five
   minutes (the request's volume was made while no preparer ran, qits-3956), the checkout, which
@@ -1163,7 +1164,7 @@ target `internal/checkout` drives: its containers are `systemtarget`'s (qits-sys
     with the newer image". Its steps and image pushes wait and say so. `Run` looks again once the
     step's row is stored. A daemon older than the mark names none: it counts once it connected after
     the put. Without a connected daemon a command waits for it.
-  - Each node waits for itself. A preparer's daemon that connects starts a pass at once. There is no
+  - Each node waits for itself. A daemon that connects starts a pass at once. There is no
     time after which a command starts in the old container; after 5 minutes the log names the node
     once per put (`watchExchange`, `internal/checkout/preparerwait.go`).
 

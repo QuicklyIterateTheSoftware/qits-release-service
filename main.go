@@ -290,10 +290,10 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	preparerTarget.Logger = log
 	// The step daemon (qits-5338): every request container (of the tools
 	// image) and every preparer runs it first, and every step goes through
-	// it; qits-system runs no command in a release container. A preparer's
-	// daemon that connects wakes the commands that wait for its container
+	// it; qits-system runs no command in a release container. A daemon that
+	// connects wakes the steps that wait for it, and for an exchanged preparer
 	// (qits-5451).
-	daemons := &daemonhost.Hub{DB: pool, Preparers: preparerTarget.Preparers, Log: log, Lifetime: ctx, OnPreparer: co.Kick}
+	daemons := &daemonhost.Hub{DB: pool, Preparers: preparerTarget.Preparers, Log: log, Lifetime: ctx, OnConnected: co.Kick}
 	stepTarget := &daemontarget.Target{Inner: preparerTarget, Hub: daemons, DB: pool, Tokens: credentials, Logger: log,
 		ToolsImage: cfg.ToolsImage, URL: "wss://release.qits." + cfg.Domain + daemonproto.Path}
 	co.UsePipeline(stepTarget, cfg.PreparerExecs)
