@@ -108,7 +108,8 @@ func (f *fixture) tell(m Manifest) {
 	f.m, f.env[EnvManifest] = m, string(raw)
 }
 
-// fetched puts files where the step `fetch baselines` leaves them.
+// fetched puts files where the step `fetch baselines` of an older service
+// leaves them.
 func (f *fixture) fetched(t *testing.T, files map[string]string) {
 	t.Helper()
 	for p, content := range files {

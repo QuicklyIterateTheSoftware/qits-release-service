@@ -567,21 +567,3 @@ func TestComposeLeavesOutAStepWhoseCapabilityIsNotRequired(t *testing.T) {
 		t.Errorf("with requires: [kvm] the build is %v", got)
 	}
 }
-
-// An app's frozen pages are fetched before they are staged. A step that
-// publishes them from their references (qits-5507) works with the fetch too.
-func TestRoutesAreFetchedBeforeTheyAreStaged(t *testing.T) {
-	for from, want := range map[string][]string{
-		"":              {StageArtifactsStep, PublishArtifactsStep},
-		"src/a/freezes": {FetchBaselinesStep, StageArtifactsStep, PublishArtifactsStep},
-	} {
-		p, err := Compose(mustArchetype(t, base), nil, Inputs{RoutesFrom: from})
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := stepNames(p, Publish)
-		if !slices.Equal(got[len(got)-len(want):], want) || slices.Contains(got, FetchBaselinesStep) != (from != "") {
-			t.Errorf("routes from %q: %v, want %v", from, got, want)
-		}
-	}
-}

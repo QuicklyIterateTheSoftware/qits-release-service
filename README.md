@@ -344,8 +344,7 @@ once on every request change:
    lease queued past that is asked for again with a new token, which counts as no failure.
    Every step reads its dependencies through its node's mirror (qits-3986): the runner puts the
    node's addresses in each command and holds a command back while the node's mirror is on but not
-   routed yet, and such a wait never holds the volume anew. The baselines are fetched through the mirror first (`qits_node_registry`), the platform
-   with the step's bearer only when the node has none or it cannot answer.
+   routed yet, and such a wait never holds the volume anew.
 5. **Tokens.** Only the platform's checkout step and its `fetch deployed pacts` step (pact
    providers) get a token: their own, commissioned at qits-idp and deleted when the lease ends.
    `docs/release-dsl.md` says what it can do and how each step keeps it away from repository code.
@@ -936,8 +935,8 @@ as steps of the request.
   says the store lacks it, in two cases: the service says that no release of the repository was
   published here (`QITS_AUTOMATION_ALL_BASELINES`), or the store lacks one of 16 references of the
   fold, picked at random. That sample is all a store that has them is asked for unchanged files. A
-  store that lost only a few blobs can pass it; `fetch baselines` of the release still ends on a
-  missing blob.
+  store that lost only a few blobs can pass it; the release's `publish artifacts` still ends on a
+  missing blob of the routes site and names it (qits-5507).
 - **The list** (`GET …/automations`) answers Java's view. `runIds` are the kind's step runs at the
   fold, oldest first (the CLI shows the newest); `bumpId` is null, since qits-maintenance asks for
   the bump without naming its job, and no consumer reads it.

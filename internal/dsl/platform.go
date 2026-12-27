@@ -213,7 +213,6 @@ const (
 	ExportSourcemapsStep = "export sourcemaps"
 	ExportDaemonStep     = "export daemon"
 	ExportDaemonSbomStep = "export daemon sbom"
-	FetchBaselinesStep   = "fetch baselines"
 	PublishOciMavenStep  = "publish oci jars"
 	StageArtifactsStep   = "stage artifacts"
 	PublishArtifactsStep = "publish artifacts"
@@ -380,8 +379,7 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs) []PlanS
 		// The publish phase runs in the release's own worktree at the
 		// release commit, after its checkout and dependency phases: the
 		// archetype's steps (no token) build the packages, then platform
-		// BuildKit exports / baseline pulls run, then the platform stages
-		// and publishes them.
+		// BuildKit exports run, then the platform stages and publishes them.
 		out = append(out, declared...)
 		if in.HasSourcemaps {
 			s := platformStep(Publish, ExportSourcemapsStep, "", 1800)
@@ -400,11 +398,6 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs) []PlanS
 			s.Buildkit = true
 			s.OutputDir = in.DaemonSbomDir
 			s.MemoryMB, s.LimitMB = NativeImageBuildMB, NativeImageBuildMB
-			out = append(out, s)
-		}
-		if in.RoutesFrom != "" {
-			s := platformFileStep(Publish, FetchBaselinesStep, "baselines.sh", checkTimeout)
-			s.Script = "export QITS_BASELINES_PREFIX=" + shellQuote(in.RoutesFrom) + "\n" + s.Script
 			out = append(out, s)
 		}
 		if in.HasOciMaven {

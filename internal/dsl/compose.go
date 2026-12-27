@@ -101,7 +101,6 @@ type Inputs struct {
 	// reports.
 	CoverageGate bool
 	// Publish-phase platform exports derived from release.yml.
-	RoutesFrom    string
 	HasSourcemaps bool
 	HasDaemon     bool
 	HasDaemonSbom bool
@@ -184,7 +183,7 @@ func Compose(arch *Archetype, over *Overrides, in Inputs) (Plan, error) {
 	// name (and its owner and nonce), so a name is reserved in every phase.
 	reserved := map[string]bool{
 		CheckoutStepName: true, ReleaseMoveStepName: true, StageArtifactsStep: true, PublishArtifactsStep: true,
-		ExportSourcemapsStep: true, ExportDaemonStep: true, ExportDaemonSbomStep: true, FetchBaselinesStep: true,
+		ExportSourcemapsStep: true, ExportDaemonStep: true, ExportDaemonSbomStep: true,
 		PublishOciMavenStep: true, SignApkStep: true, DeployedPactsStep: true, ReportsStep: true,
 	}
 	for _, ph := range plan.Phases {
