@@ -11,16 +11,20 @@ on conflict (lease_id) do update
 set every_seconds = excluded.every_seconds, points = excluded.points, updated_at = now();
 
 -- name: SetStepUsage :exec
--- Only for a step that ran in the reporting container.
-update release_step_run set usage = @usage::jsonb where id = @id and attempt = @attempt and lease_id = @lease_id::text;
+-- Only for a step of the reporting container's own request. A step's lease_id
+-- names its command, never the container.
+update release_step_run s set usage = @usage::jsonb
+from release_container c
+where s.id = @id and s.attempt = @attempt and s.request_id = c.request_id and c.container_id = @lease_id::text;
 
 -- name: ListUsage :many
 -- The containers of a request with their points, oldest first, each with the
--- target its steps ran on.
+-- target of the steps that ran meanwhile.
 select u.lease_id, u.every_seconds, u.points,
        (select s.target_id from release_step_run s
-        where s.request_id = u.request_id and s.lease_id = u.lease_id and s.target_id is not null
-        order by s.id limit 1) as target_id
+        where s.request_id = u.request_id and s.target_id is not null
+          and s.started_at <= u.updated_at and coalesce(s.finished_at, u.updated_at) >= u.started_at
+        order by s.id desc limit 1) as target_id
 from release_usage u where u.request_id = $1
 order by u.started_at, u.lease_id;
 
@@ -34,6 +38,7 @@ where u.request_id <> @request_id::varchar
   and u.updated_at >= @since::timestamptz
   and u.started_at <= @until::timestamptz
   and exists (select 1 from release_step_run s
-              where s.request_id = u.request_id and s.lease_id = u.lease_id and s.target_id = @target_id::text)
+              where s.request_id = u.request_id and s.target_id = @target_id::text
+                and s.started_at <= u.updated_at and coalesce(s.finished_at, u.updated_at) >= u.started_at)
 order by r.qualified_id
 limit 50;

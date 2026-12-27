@@ -18,7 +18,8 @@ where u.request_id <> $1::varchar
   and u.updated_at >= $2::timestamptz
   and u.started_at <= $3::timestamptz
   and exists (select 1 from release_step_run s
-              where s.request_id = u.request_id and s.lease_id = u.lease_id and s.target_id = $4::text)
+              where s.request_id = u.request_id and s.target_id = $4::text
+                and s.started_at <= u.updated_at and coalesce(s.finished_at, u.updated_at) >= u.started_at)
 order by r.qualified_id
 limit 50
 `
@@ -60,8 +61,9 @@ func (q *Queries) ListNeighbours(ctx context.Context, arg ListNeighboursParams) 
 const listUsage = `-- name: ListUsage :many
 select u.lease_id, u.every_seconds, u.points,
        (select s.target_id from release_step_run s
-        where s.request_id = u.request_id and s.lease_id = u.lease_id and s.target_id is not null
-        order by s.id limit 1) as target_id
+        where s.request_id = u.request_id and s.target_id is not null
+          and s.started_at <= u.updated_at and coalesce(s.finished_at, u.updated_at) >= u.started_at
+        order by s.id desc limit 1) as target_id
 from release_usage u where u.request_id = $1
 order by u.started_at, u.lease_id
 `
@@ -74,7 +76,7 @@ type ListUsageRow struct {
 }
 
 // The containers of a request with their points, oldest first, each with the
-// target its steps ran on.
+// target of the steps that ran meanwhile.
 func (q *Queries) ListUsage(ctx context.Context, requestID string) ([]ListUsageRow, error) {
 	rows, err := q.db.Query(ctx, listUsage, requestID)
 	if err != nil {
@@ -141,7 +143,9 @@ func (q *Queries) SaveUsage(ctx context.Context, arg SaveUsageParams) (int64, er
 }
 
 const setStepUsage = `-- name: SetStepUsage :exec
-update release_step_run set usage = $1::jsonb where id = $2 and attempt = $3 and lease_id = $4::text
+update release_step_run s set usage = $1::jsonb
+from release_container c
+where s.id = $2 and s.attempt = $3 and s.request_id = c.request_id and c.container_id = $4::text
 `
 
 type SetStepUsageParams struct {
@@ -151,7 +155,8 @@ type SetStepUsageParams struct {
 	LeaseID string
 }
 
-// Only for a step that ran in the reporting container.
+// Only for a step of the reporting container's own request. A step's lease_id
+// names its command, never the container.
 func (q *Queries) SetStepUsage(ctx context.Context, arg SetStepUsageParams) error {
 	_, err := q.db.Exec(ctx, setStepUsage,
 		arg.Usage,
