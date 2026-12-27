@@ -11,7 +11,8 @@
 //     and <<< FAILURE! or <<< ERROR! blocks) and javac ([ERROR] <file>.java:[l,c]);
 //   - vitest (FAIL <file> > <test>, and × in the tree), jest (● <test>) and
 //     playwright (1) [project] › <file> › <test>);
-//   - tsc (error TS<n>).
+//   - tsc (error TS<n>);
+//   - the checks go-service runs before its tests, sqlc and openapigen (checks.go).
 //
 // A log in which none of them matches has no failures: the caller keeps the
 // log's last lines.
@@ -20,6 +21,7 @@ package failures
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -77,8 +79,9 @@ type Summary struct {
 func (s Summary) Empty() bool { return len(s.Failures) == 0 }
 
 // Text is the summary as a step's detail shows it: a heading, then one
-// line per failure and its error lines indented below it. width cuts each
-// line (0: MaxLineLength).
+// line per failure and its error lines indented below it. Beside failed
+// tests an error keeps one line, as a detail has little room. width cuts
+// each line (0: MaxLineLength).
 func (s Summary) Text(width int) string {
 	if s.Empty() {
 		return ""
@@ -88,9 +91,14 @@ func (s Summary) Text(width int) string {
 	}
 	var b strings.Builder
 	b.WriteString(heading(s))
+	tests := slices.ContainsFunc(s.Failures, func(f Failure) bool { return f.Kind == apigen.ReleaseStepFailureDtoKindTest.String() })
 	for _, f := range s.Failures {
 		b.WriteString("\n- " + cut(f.Name, width))
-		for _, l := range f.Lines {
+		shown := f.Lines
+		if tests && f.Kind == apigen.ReleaseStepFailureDtoKindError.String() && len(shown) > 1 {
+			shown = shown[:1]
+		}
+		for _, l := range shown {
 			b.WriteString("\n    " + cut(l, width))
 		}
 	}
@@ -156,14 +164,11 @@ func Summarize(log string) Summary {
 	log = bounded(log)
 	lines := strings.Split(strings.ReplaceAll(ansi.ReplaceAllString(log, ""), "\r\n", "\n"), "\n")
 	for i, l := range lines {
-		// A carriage return redraws the line: what is left after the last one shows.
-		if j := strings.LastIndexByte(l, '\r'); j >= 0 {
-			l = l[j+1:]
-		}
-		// A lease's own log and an image build's lead each line with its time.
-		lines[i] = stamp.ReplaceAllString(l, "")
+		lines[i] = shownLine(l)
 	}
 	var c collector
+	// First, so that many failed tests do not push them out of the kept ones.
+	checks(lines, &c)
 	// gotestsum's summary repeats what go test printed: one of the two.
 	if !gotestsum(lines, &c) {
 		goTest(lines, &c)
@@ -178,6 +183,17 @@ func Summarize(log string) Summary {
 		compilers(lines, &c)
 	}
 	return c.summary()
+}
+
+// shownLine is what a line without escapes shows, without its time.
+func shownLine(l string) string {
+	l = strings.TrimSuffix(l, "\r")
+	// A carriage return redraws the line: what is left after the last one shows.
+	if j := strings.LastIndexByte(l, '\r'); j >= 0 {
+		l = l[j+1:]
+	}
+	// A lease's own log and an image build's lead each line with its time.
+	return stamp.ReplaceAllString(l, "")
 }
 
 // bounded is the part of log that is read: all of it up to MaxRead bytes,
