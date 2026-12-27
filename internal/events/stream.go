@@ -14,7 +14,8 @@ import (
 
 // The qits-system event that wakes the release service's step and automation
 // loops immediately instead of waiting for the next polling tick: a lease's
-// change. A step's end is not qits-system's: the step daemon reports it to
+// change. qits-system's own stream tells every change (FollowLeases); this
+// event is to stay for the outcomes (qits-5566). A step's end is not qits-system's: the step daemon reports it to
 // this service (internal/daemonhost, Hub.OnEnded), which wakes the loops.
 const NameTargetLeaseChanged = "TargetLeaseChanged"
 

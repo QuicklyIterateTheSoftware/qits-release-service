@@ -49,9 +49,9 @@ const (
 	// KindRequests carries the qualified ids of a project's requests that
 	// changed.
 	KindRequests = "requests"
-	// The leases of a request's steps get a kind of their own, "lease". They
-	// are qits-system's, so they are no part of a look: their listener
-	// publishes them on Feed.Hub with the scope of their request (RequestScope).
+	// The leases of a request have no kind of their own: what a page shows of
+	// them, the node, the memory and what is waited for, is in the request's
+	// placement and in the steps.
 )
 
 const (
@@ -70,10 +70,6 @@ const (
 
 // scope is what a frame belongs to.
 type scope struct{ request, project string }
-
-// RequestScope is the Scope of a frame for the streams of one request, by its
-// id.
-func RequestScope(id string) any { return scope{request: id} }
 
 // Feed serves the live streams. Create it with New.
 type Feed struct {

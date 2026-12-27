@@ -268,13 +268,25 @@ events; qits-events carries what others act on, this carries the rest and keeps 
 - **Two instances** run during a deployment: every 5 seconds the look comes by itself, while somebody
   is connected, and finds what the other one wrote.
 - The streams end with SIGTERM, so a deployment waits for no open page; and with the caller's token.
-- The leases of the steps are to come as `lease` frames, published on `feed.Feed.Hub` with
-  `feed.RequestScope`.
+- The leases have no frames of their own: the page shows of them the node, the memory and what is waited
+  for, and has those from the request's `placement` and the steps.
 
 ## The standing checkout
 
-`internal/checkout` (feature qits-3376). A pass, on a ticker (`QITS_RELEASE_STEP_INTERVAL`) and at
-once on every request change:
+`internal/checkout` (feature qits-3376). A pass runs on a ticker (`QITS_RELEASE_STEP_INTERVAL`), and at
+once on every request change, on the end of a step's command, and on a change of a lease that lets a step
+go on: its state, its exit, or its memory limit once that is applied. Two sources tell the leases, and each
+only wakes the loops, which read from qits-system what is so; a state told twice, late or by both changes
+nothing:
+
+- **qits-system's live stream** (`GET /system/api/live`, qits-5566, `internal/events/leases.go`): every
+  state. Each connect wakes the loops too, for what ended meanwhile.
+- **`TargetLeaseChanged`** on qits-events (`internal/events/stream.go`), for the outcomes.
+
+Without either (an older qits-system, a lost connection) the ticker does it. During a deployment both
+processes hear every state, and an advisory lock lets one pass run at a time.
+
+What a pass does:
 
 1. **Volume.** Every open request is owed a volume: qits-system holds it under the work key
    `rel-<qualified id>`. A failed hold is asked again with backoff. When the request ends, its live

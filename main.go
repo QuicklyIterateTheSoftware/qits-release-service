@@ -350,20 +350,23 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		co.Kick()
 		au.Kick()
 	}
+	wake := func() {
+		co.Kick()
+		au.Kick()
+	}
 	go events.Watch(ctx, events.WatchOptions{
-		Domain:   cfg.Domain,
-		Tokens:   tokens,
-		OwnerApp: "qits-release",
-		Logger:   log,
-		OnWake: func() {
-			co.Kick()
-			au.Kick()
-		},
+		Domain:        cfg.Domain,
+		Tokens:        tokens,
+		OwnerApp:      "qits-release",
+		Logger:        log,
+		OnWake:        wake,
 		OnReleaseWake: rr.Kick,
 	})
+	// The same from qits-system itself (qits-5566): every state of a lease,
+	// while the events are for its outcome.
+	go events.FollowLeases(ctx, sys.Leases, events.LeaseOptions{OnWake: wake, OnReleaseWake: rr.Kick, Logger: log})
 	// The live streams (qits-5566). They end with ctx, so a deployment waits
-	// for no open page. The leases of the steps are to be published on their
-	// hub by a listener of qits-system's live API.
+	// for no open page.
 	streams := feed.New(ctx, pool, rr, co, log)
 	rr.OnChange, co.OnChange, au.OnChange = streams.Changed, streams.Changed, streams.Changed
 	go streams.Run(ctx)
