@@ -142,7 +142,11 @@ func newNpmNet(t *testing.T) *npmNet {
 	}))
 	t.Cleanup(proxy.Close)
 	n.mirror = mirror.URL
-	n.env = []string{"HOME=" + t.TempDir(), "npm_config_update_notifier=false", "npm_config_fetch_retries=0",
+	// The client now and then drops a connection to the proxy during the TLS
+	// handshake, before it asks for anything. It may try again, soon, as in a
+	// real install: asked still counts each tarball served.
+	n.env = []string{"HOME=" + t.TempDir(), "npm_config_update_notifier=false",
+		"npm_config_fetch_retries=2", "npm_config_fetch_retry_mintimeout=50", "npm_config_fetch_retry_maxtimeout=200",
 		"npm_config_strict_ssl=false", "npm_config_https_proxy=" + proxy.URL, "npm_config_noproxy=127.0.0.1"}
 	return n
 }
