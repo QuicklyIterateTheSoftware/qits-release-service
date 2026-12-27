@@ -119,3 +119,47 @@ func TestMemoryLimits(t *testing.T) {
 		t.Fatal("a 503 read as an answer")
 	}
 }
+
+// OnlyPactStates is true when every pin of the upstream's packages is a
+// golden-masters one. Its two reads are cached.
+func TestOnlyPactStates(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		switch r.URL.Path {
+		case "/maintenance/api/artifacts":
+			_, _ = w.Write([]byte(`[{"ecosystem":"npm","name":"@qits/release-golden-masters","repository":"rel"},` +
+				`{"ecosystem":"go","name":"x/rel-golden-masters","repository":"rel"},{"ecosystem":"docker","name":"qits/rel","repository":"rel"},` +
+				`{"ecosystem":"go","name":"x/lib","repository":"lib"}]`))
+		case "/maintenance/api/repositories/app":
+			_, _ = w.Write([]byte(`{"pins":[{"ecosystem":"npm","name":"@qits/release-golden-masters"},{"ecosystem":"go","name":"x/lib"},{"ecosystem":"npm","name":"zod"}]}`))
+		case "/maintenance/api/repositories/images":
+			_, _ = w.Write([]byte(`{"pins":[{"ecosystem":"go","name":"x/rel-golden-masters"},{"ecosystem":"docker","name":"qits/rel"}]}`))
+		case "/maintenance/api/repositories/odd":
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	c := &maintenance.Client{BaseURL: srv.URL, HTTP: srv.Client()}
+	for _, w := range []struct {
+		consumer, upstream string
+		only, fails        bool
+	}{
+		{"app", "rel", true, false},
+		{"app", "lib", false, false},
+		{"app", "other", false, false},
+		{"images", "rel", false, false},
+		{"odd", "rel", false, true},
+		{"gone", "rel", false, true},
+	} {
+		only, err := c.OnlyPactStates(context.Background(), w.consumer, w.upstream)
+		if only != w.only || (err != nil) != w.fails {
+			t.Errorf("%s uses of %s: only=%v err=%v", w.consumer, w.upstream, only, err)
+		}
+	}
+	if calls != 5 {
+		t.Errorf("%d calls, want 5: the artifacts once and each repository once", calls)
+	}
+}

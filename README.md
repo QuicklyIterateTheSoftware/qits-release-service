@@ -555,8 +555,8 @@ roles.
   key check, so nothing unchanged is fetched again.
 - **The gates** of each fold, in Java's order, each with its own state per fold
   (`release_gate`): automations (below), upstream in flight
-  (Java epic qits-897; only a request of a repository this one pins directly holds it, qits-4222, and of a service or an
-  app only when its fold changes the golden masters, the routes or `release.yml`, qits-5532),
+  (Java epic qits-897; only a request of a repository this one pins directly holds it, qits-4222, and not when it pins
+  nothing but that repository's `…golden-masters` packages, qits-5532),
   the build, and approval. A failed automation, a red build or a decline
   makes the request `REJECTED`; all passed makes it `READY`, which hands it to the `Releaser`
   (qits-3379; until then it only logs). An earlier `READY` request of the repository and an owed
