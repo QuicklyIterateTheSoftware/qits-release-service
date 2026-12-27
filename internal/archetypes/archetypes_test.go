@@ -621,7 +621,9 @@ func TestDaemonGoOnlyRunsTheGoSuite(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	for name, body := range map[string]string{"a failing test": `t.Fatal("red")`, "go vet": `t.Logf("%d", "x")`} {
+	for name, body := range map[string]string{"a failing test": `t.Fatal("red")`, "go vet": `t.Logf("%d", "x")`,
+		// Only the full go vet finds it, not the part that go test runs by itself.
+		"all of go vet": `return; X()`} {
 		goTree(t, dir, "", body)
 		if out, _, err := tryStep(t, test, dir, bin); err == nil {
 			t.Errorf("%s passed:\n%s", name, out)
