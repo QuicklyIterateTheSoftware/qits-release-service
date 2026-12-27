@@ -498,6 +498,8 @@ var systemCalls = []leasepact.Call{
 	// The pipeline runner (internal/target/systemtarget, qits-3601).
 	leasepact.StartLeaseExec, leasepact.ListLeaseExecs, leasepact.GetLeaseExec, leasepact.CancelLeaseExec,
 	leasepact.LeaseExecLogPage, leasepact.ResizeLeaseMemory, leasepact.PutReleasePreparer, leasepact.GetReleasePreparer,
+	// The node's shared builder for a build in a request's container (qits-5338).
+	leasepact.BeginLeaseImageBuild, leasepact.EndLeaseImageBuild,
 	// The targets' names of the project-wide step reads (qits-3953).
 	leasepact.ListTargets,
 	// The room of each node, which a request waiting on a full node moves
@@ -560,6 +562,18 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 			Reads: []string{"execId", "text", "cursor", "truncated"}},
 		leasepact.Row{Trigger: pass, State: cmd, Call: leasepact.ResizeLeaseMemory,
 			Reads: []string{"id", "state", "releaseMemory"}},
+		// An image build asks for its node's shared builder before its step is
+		// offered to the step daemon, and says when it is over (qits-5338).
+		leasepact.Row{Trigger: pass, State: "a running release lease on a target with a shared builder", Call: leasepact.BeginLeaseImageBuild,
+			Reads: []string{"address"}},
+		leasepact.Row{Trigger: pass, State: "a running release lease on a target whose shared builder cannot be had", Call: leasepact.BeginLeaseImageBuild,
+			Variant: "own", Reads: []string{"detail"}},
+		leasepact.Row{Trigger: pass, State: "a running release lease on a target that takes no image build now", Call: leasepact.BeginLeaseImageBuild,
+			Variant: "refused"},
+		leasepact.Row{Trigger: pass, State: "a running release lease on a target without a shared builder", Call: leasepact.BeginLeaseImageBuild,
+			Variant: "unsupported"},
+		leasepact.Row{Trigger: contracts.OnSchedule("daemontarget.Target.RunBuildEnds"), State: "a running release lease on a target with a shared builder",
+			Call: leasepact.EndLeaseImageBuild, Reads: []string{}},
 		leasepact.Row{Trigger: pass, State: leasepact.StandingReleasePreparer, Call: leasepact.PutReleasePreparer,
 			Reads: []string{"ownerApp", "specHash", "leases[].id", "leases[].targetId", "leases[].state"}},
 		leasepact.Row{Trigger: pass, State: leasepact.StandingReleasePreparer, Call: leasepact.GetReleasePreparer,

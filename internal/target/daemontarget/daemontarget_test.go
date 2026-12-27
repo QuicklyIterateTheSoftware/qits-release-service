@@ -618,10 +618,10 @@ func TestAnExecIsNeverOffered(t *testing.T) {
 	}
 }
 
-// qits-5447: only the runner can give a build the node's shared builder, so a
-// build that asks for it is an exec although the daemon is connected; its
-// state is read, and it is cancelled, as one.
-func TestABuildThatAsksForTheSharedBuilderIsAnExec(t *testing.T) {
+// A target that cannot be asked for the shared builder leaves that to the
+// runner: the build is an exec although the daemon is connected; its state is
+// read, and it is cancelled, as one.
+func TestABuildIsAnExecWhereNobodyCanBeAskedForTheSharedBuilder(t *testing.T) {
 	e := setup(t)
 	c := e.start("a")
 	d := e.connect(c, "a")

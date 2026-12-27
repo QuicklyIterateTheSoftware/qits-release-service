@@ -21,7 +21,7 @@
 //   - EXEC_REFUSED is target.ErrNotReady: the command waits. The runner
 //     refuses a preparer command until it has made the request's
 //     directory, and every release command while its node mirror is not
-//     routed. A qits-system before qits-4386 answers a refusal 502
+//     routed. IMAGE_BUILD_REFUSED, the shared builder's, is the same. A qits-system before qits-4386 answers a refusal 502
 //     EXEC_FAILED, which is any other error of Run: the command waits too.
 //   - A command qits-system marked FAILED that never reached its runner
 //     (a refused start: no start time) is no command: qits-system gives
@@ -78,6 +78,8 @@ type Leases interface {
 	GetReleasePreparer(ctx context.Context) (leases.ReleasePreparer, error)
 	PutReleasePreparer(ctx context.Context, spec leases.LeaseSpec) (leases.ReleasePreparer, error)
 	ListTargets(ctx context.Context) ([]leases.Target, error)
+	BeginImageBuild(ctx context.Context, leaseID, buildID, image string) (leases.SharedImageBuild, error)
+	EndImageBuild(ctx context.Context, leaseID, buildID string) error
 }
 
 // Target drives qits-system's leases.
@@ -124,7 +126,10 @@ type Target struct {
 	preparers map[string]bool
 }
 
-var _ target.Target = (*Target)(nil)
+var (
+	_ target.Target        = (*Target)(nil)
+	_ target.SharedBuilder = (*Target)(nil)
+)
 
 // New is a target on l whose preparers run spec.
 func New(l Leases, spec leases.LeaseSpec) *Target { return &Target{L: l, Spec: spec} }
@@ -696,6 +701,35 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 	}
 	t.remember(containerID, e.ID, x.ID)
 	return stateOf(e.ID, x), nil
+}
+
+// BeginImageBuild asks for the shared builder of the node containerID is on.
+func (t *Target) BeginImageBuild(ctx context.Context, containerID, buildID, image string) (address, why string, err error) {
+	b, err := t.L.BeginImageBuild(ctx, containerID, buildID, image)
+	if leases.HasCode(err, leases.CodeImageBuildRefused) {
+		return "", "", fmt.Errorf("%w: %v", target.ErrNotReady, err)
+	}
+	return b.Address, b.Detail, noSharedBuilder(err)
+}
+
+// EndImageBuild says a build BeginImageBuild began is over.
+func (t *Target) EndImageBuild(ctx context.Context, containerID, buildID string) error {
+	err := noSharedBuilder(t.L.EndImageBuild(ctx, containerID, buildID))
+	if errors.Is(err, target.ErrNoSharedBuilder) {
+		return err
+	}
+	return notFound(err)
+}
+
+// noSharedBuilder maps the answers of a runner, or a qits-system, that does not
+// know the calls onto target.ErrNoSharedBuilder. An older qits-system answers
+// the path 404 or 405 without a code.
+func noSharedBuilder(err error) error {
+	r, ok := leases.AsRefused(err)
+	if ok && (r.Code == leases.CodeSharedBuilderUnsupported || r.Code == "" && (r.Status == 404 || r.Status == 405)) {
+		return fmt.Errorf("%w: %v", target.ErrNoSharedBuilder, err)
+	}
+	return err
 }
 
 func (t *Target) remember(containerID, id, execID string) {

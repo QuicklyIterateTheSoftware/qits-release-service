@@ -149,6 +149,12 @@ type ReleaseDaemonStep struct {
 	EndedAt           *time.Time
 	CancelRequestedAt *time.Time
 	CreatedAt         time.Time
+	BuildSeq          int32
+	BuildBegunAt      *time.Time
+	BuildOffered      bool
+	BuildEndedAt      *time.Time
+	BuildEndTries     int32
+	BuildEndAfter     *time.Time
 }
 
 type ReleaseDaemonToken struct {

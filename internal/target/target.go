@@ -223,7 +223,6 @@ type LogPage struct {
 	Next string
 }
 
-// Target is a release target as qits-release drives it.
 // Ranker is a Target that re-ranks a request's work (qits-3950).
 type Ranker interface {
 	// Rerank moves the live container containerID, and every live lease of
@@ -233,12 +232,33 @@ type Ranker interface {
 	Rerank(ctx context.Context, containerID string, priority int) (found bool, err error)
 }
 
-// EnvSharedBuild asks the runner for the node's shared image builder
-// (qits-5447) and names the image for its clean-up. Only the runner can answer
-// it, with the builder's address in QITS_IMAGE_BUILD_BUILDKIT_HOST: a command
-// that carries it runs as an exec, never through a step daemon.
+// EnvSharedBuild asks for the node's shared image builder (qits-5447) and
+// names the image for its clean-up. A step of a step daemon asks SharedBuilder
+// for the address (daemontarget); for an exec its runner puts it in.
 const EnvSharedBuild = "QITS_IMAGE_BUILD_SHARED"
 
+// EnvSharedBuildHost is the shared builder's address as the build reads it.
+// Without it the build uses its request's own builder.
+const EnvSharedBuildHost = "QITS_IMAGE_BUILD_BUILDKIT_HOST"
+
+// ErrNoSharedBuilder: the target cannot be asked for its node's shared builder
+// (an older runner or qits-system); a runner may still give it to an exec.
+var ErrNoSharedBuilder = errors.New("target: the node's shared builder cannot be asked for")
+
+// SharedBuilder is a Target that is asked for its node's shared image builder
+// (qits-5338).
+type SharedBuilder interface {
+	// BeginImageBuild answers the shared builder's address for build buildID
+	// of image in a running container; "" and why when the build uses its
+	// request's own. Asked again for a build not ended, it answers the same;
+	// one that ended gets none. ErrNotReady: it waits. ErrNoSharedBuilder.
+	BeginImageBuild(ctx context.Context, containerID, buildID, image string) (address, why string, err error)
+	// EndImageBuild says the build is over; one not known is no error.
+	// ErrNotFound: there is no such container. ErrNoSharedBuilder.
+	EndImageBuild(ctx context.Context, containerID, buildID string) error
+}
+
+// Target is a release target as qits-release drives it.
 type Target interface {
 	// Preparer makes the standing preparer of a target live and answers
 	// it. It reaches every request's volume on that target (each exec sees

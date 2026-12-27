@@ -68,8 +68,9 @@ returning *;
 
 -- name: DeleteOfferedDaemonStep :exec
 -- A step the daemon refused, or one whose offer this process lost: it is
--- offered again from the start, under the same key.
-delete from release_daemon_step where lease_id = $1 and key = $2 and state = 'OFFERED';
+-- offered again from the start, under the same key. One that asked for the
+-- shared builder keeps its row, OFFERED: its build is still to be ended.
+delete from release_daemon_step where lease_id = $1 and key = $2 and state = 'OFFERED' and build_seq = 0;
 
 -- name: CancelDaemonStep :one
 update release_daemon_step set cancel_requested_at = coalesce(cancel_requested_at, $3)
@@ -77,7 +78,66 @@ where lease_id = $1 and key = $2
 returning *;
 
 -- name: DeleteDaemonSteps :exec
-delete from release_daemon_step where lease_id = $1;
+-- The rows of a container that ended, but for those whose build could not be
+-- ended yet, in fewer than max_tries tries.
+delete from release_daemon_step
+where lease_id = @lease_id
+  and (build_begun_at is null or build_ended_at is not null or build_end_tries >= @max_tries::int);
+
+-- name: BeginDaemonBuild :one
+-- The step is about to ask for the shared builder: its first ask, the same one
+-- again, or a new one after the last ended. Nothing is answered for a step
+-- that is no longer only offered, was cancelled, or whose build is being ended.
+insert into release_daemon_step (lease_id, key, state, build_seq, build_begun_at, build_offered)
+values (@lease_id, @key, 'OFFERED', 1, @begun_at::timestamptz, false)
+on conflict (lease_id, key) do update
+set build_seq = release_daemon_step.build_seq
+        + case when release_daemon_step.build_seq = 0 or release_daemon_step.build_ended_at is not null then 1 else 0 end,
+    build_begun_at = excluded.build_begun_at, build_ended_at = null, build_end_tries = 0, build_end_after = null
+where release_daemon_step.state = 'OFFERED' and release_daemon_step.cancel_requested_at is null
+  and (release_daemon_step.build_ended_at is not null or release_daemon_step.build_end_tries = 0)
+returning *;
+
+-- name: AnswerDaemonBuild :one
+-- The ask was answered, and the step is about to be offered to the daemon: from
+-- now on it is no exec. An end tried while the ask was under way may have come
+-- before it, so it is owed again.
+update release_daemon_step set build_offered = true, build_ended_at = null, build_end_tries = 0, build_end_after = null
+where lease_id = @lease_id and key = @key and build_seq = @build_seq
+returning *;
+
+-- name: DropDaemonBuild :execrows
+-- The step runs as an exec instead: only one never offered to the daemon.
+delete from release_daemon_step where lease_id = $1 and key = $2 and state = 'OFFERED' and not build_offered;
+
+-- name: ListOwedDaemonBuilds :many
+-- The builds whose end is owed and due: their step ended or was cancelled, or
+-- it is offered and was not asked for again since stale_at.
+select * from release_daemon_step
+where build_begun_at is not null and build_ended_at is null
+  and (build_end_after is null or build_end_after <= @now::timestamptz)
+  and (state not in ('OFFERED', 'RUNNING') or build_end_tries > 0
+    or state = 'OFFERED' and (cancel_requested_at is not null or build_begun_at < @stale_at::timestamptz))
+order by lease_id, key;
+
+-- name: ClaimDaemonBuildEnd :one
+-- One process tries the end, and the next try is not before retry_at. Nothing
+-- is answered when the step moved on since it was listed.
+update release_daemon_step set build_end_tries = build_end_tries + 1, build_end_after = @retry_at::timestamptz
+where lease_id = @lease_id and key = @key and state = @state and build_seq = @build_seq
+  and build_begun_at = @begun_at::timestamptz and build_ended_at is null and build_end_tries = @build_end_tries
+returning *;
+
+-- name: EndDaemonBuild :exec
+-- The end that was claimed as try build_end_tries is said.
+update release_daemon_step set build_ended_at = @ended_at::timestamptz
+where lease_id = @lease_id and key = @key and build_seq = @build_seq and build_ended_at is null
+  and build_end_tries = @build_end_tries;
+
+-- name: LoseDaemonBuildSteps :exec
+-- The container ended: its steps with a build that is not ended are over.
+update release_daemon_step set state = 'LOST', detail = @detail::text, ended_at = @ended_at::timestamptz
+where lease_id = @lease_id and state in ('OFFERED', 'RUNNING') and build_begun_at is not null and build_ended_at is null;
 
 -- name: GetPreparerSpec :one
 select * from release_preparer_spec where id = 1;

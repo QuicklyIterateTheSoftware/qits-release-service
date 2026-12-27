@@ -121,7 +121,7 @@ func (t *Target) mayStart(ctx context.Context, containerID, key string) error {
 	}
 	p, connected := t.Hub.Peer(containerID)
 	if !connected {
-		return fmt.Errorf("%w: the step daemon of %s is not connected; %s waits for it", target.ErrNotReady, containerID, key)
+		return notConnected(containerID, key)
 	}
 	row, found, err := t.specRow(ctx)
 	if err != nil || !found {
