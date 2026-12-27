@@ -146,6 +146,11 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 			// An unchanged run needs no store; a changed one fails at its uploads.
 			fmt.Fprintln(stderr, "qits-release: whether "+baselineRepo+" holds the fold's baselines is not known: "+redact(err.Error()))
 		}
+		if lacks && rules.ChangedOnly {
+			fmt.Fprintf(stderr, "qits-release: %s lacks baselines of the fold, and this run left out the unchanged ones. "+
+				"`qits release-request regenerate --kind %s` renders and uploads all of them\n", baselineRepo, rules.Kind)
+			return 1
+		}
 		rules.AllBaselines = lacks
 	}
 	if rules.AllBaselines {
@@ -224,6 +229,9 @@ func runStage(r *repo, baselineDir string, all bool, getenv func(string) string,
 	}
 	if all {
 		env = append(env, EnvAllBaselines+"=true")
+	}
+	if getenv(EnvChangedOnly) == "true" {
+		env = append(env, EnvChangedOnly+"=true")
 	}
 	var out bytes.Buffer
 	code, err := stageRun(env, &limited{w: &out, n: 1 << 20}, stderr)
