@@ -120,8 +120,11 @@ type Fake struct {
 	images     []string
 	specs      []target.Spec
 	procs      map[string]*exec.Cmd
-	wg         sync.WaitGroup
-	closed     bool
+	// sessions are the commands whose session may have processes yet, by the
+	// session, with their container.
+	sessions map[int]string
+	wg       sync.WaitGroup
+	closed   bool
 	// Most is the most commands that ran at once in a preparer; mostOne
 	// the most of one request's.
 	most, running int
@@ -204,6 +207,7 @@ type run struct {
 func (f *Fake) init() {
 	if f.containers == nil {
 		f.containers, f.byRef, f.procs = map[string]*box{}, map[string]string{}, map[string]*exec.Cmd{}
+		f.sessions = map[int]string{}
 	}
 }
 
@@ -614,18 +618,21 @@ func (f *Fake) End(_ context.Context, id, _ string) error {
 	return nil
 }
 
-// end ends container id, b, and kills the commands that run in it. Locked
-// by the caller.
+// end ends container id, b, and every process in it. Locked by the caller.
 func (f *Fake) end(b *box, id string) {
 	b.State, b.GrantedMB, b.RequestedMB, b.askedAt = target.Ended, 0, 0, 0
-	for eid, r := range b.execs {
+	for _, r := range b.execs {
 		if r.state.State == target.ExecRunning {
 			r.state.State = target.ExecLost
-			if cmd := f.procs[id+"/"+eid]; cmd != nil && cmd.Process != nil {
-				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			}
 		}
 	}
+	sids := map[int]bool{}
+	for sid, ctr := range f.sessions {
+		if ctr == id {
+			sids[sid] = true
+		}
+	}
+	killSessions(sids)
 }
 
 // Run starts a command.
@@ -697,7 +704,7 @@ func (f *Fake) Run(_ context.Context, id string, e target.Exec) (target.ExecStat
 	}
 	out := &locked{mu: &f.mu, b: &r.log}
 	cmd.Stdout, cmd.Stderr = out, out
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		code := 127
 		r.state.State, r.state.ExitCode = target.ExecExited, &code
@@ -705,6 +712,7 @@ func (f *Fake) Run(_ context.Context, id string, e target.Exec) (target.ExecStat
 	}
 	key := id + "/" + e.ID
 	f.procs[key] = cmd
+	f.sessions[cmd.Process.Pid] = id
 	if b.preparer {
 		f.running++
 		f.most = max(f.most, f.running)
@@ -729,9 +737,13 @@ func (f *Fake) wait(b *box, r *run, key string, cmd *exec.Cmd, workKey string) {
 	} else if err != nil {
 		code = 127
 	}
+	empty := len(members(map[int]bool{cmd.Process.Pid: true})) == 0
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	delete(f.procs, key)
+	if empty {
+		delete(f.sessions, cmd.Process.Pid)
+	}
 	if b.preparer {
 		f.running--
 		f.runningOf[workKey]--
@@ -974,12 +986,12 @@ func (f *Fake) Lose(id string) { _ = f.End(context.Background(), id, "lost") }
 func (f *Fake) Stop() {
 	f.mu.Lock()
 	f.closed = true
-	for _, cmd := range f.procs {
-		if cmd.Process != nil {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		}
+	sids := map[int]bool{}
+	for sid := range f.sessions {
+		sids[sid] = true
 	}
 	f.mu.Unlock()
+	killSessions(sids)
 	f.wg.Wait()
 }
 
