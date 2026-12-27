@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -140,11 +141,9 @@ func (p *process) holds(lease string, d *daemon, id string) {
 	if _, err := p.dt.Run(p.t.Context(), lease, preparerStep(id)); !errors.Is(err, target.ErrReplacing) || !errors.Is(err, target.ErrNotReady) {
 		p.t.Fatal(err)
 	}
-	for _, r := range p.rows(lease) {
-		if r.Key == id {
-			p.t.Fatalf("the row of a held step stays: %+v", r)
-		}
-	}
+	eventually(p.t, "the row of the held step goes", func() bool {
+		return !slices.ContainsFunc(p.rows(lease), func(r store.ReleaseDaemonStep) bool { return r.Key == id })
+	})
 	select {
 	case f := <-d.frames:
 		p.t.Fatalf("the old container was sent %#v", f)
@@ -164,7 +163,7 @@ func (p *process) row() store.ReleasePreparerSpec {
 // settled says every row of a step is long ago, so no put waits for one.
 func (p *platform) settled() {
 	p.t.Helper()
-	if _, err := p.pool.Exec(p.t.Context(), "update release_daemon_step set created_at = created_at - interval '31 seconds'"); err != nil {
+	if _, err := p.pool.Exec(p.t.Context(), "update release_daemon_step set created_at = created_at - interval '31 seconds', offered_at = offered_at - interval '31 seconds'"); err != nil {
 		p.t.Fatal(err)
 	}
 }
@@ -236,6 +235,7 @@ func TestARunThatAskedBeforeThePutIsHeld(t *testing.T) {
 	a, b := p.process("img@1"), p.process("img@1")
 	a.passes()
 	b.passes()
+	b.asked = func(key string) (bool, bool) { return key == "taken", true }
 	d := b.joins("p-1", p.mark())
 	if c, err := b.dt.Preparer(t.Context(), "t-1"); err != nil || c.State != target.Running {
 		t.Fatal(c, err)
@@ -253,7 +253,17 @@ func TestARunThatAskedBeforeThePutIsHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.holds("p-1", d, "step-1-1")
+	// One that the daemon has keeps its row.
+	if _, err := store.Open(p.pool).OfferDaemonStep(t.Context(), store.OfferDaemonStepParams{LeaseID: "p-1", Key: "taken"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.dt.Run(t.Context(), "p-1", preparerStep("taken")); !errors.Is(err, target.ErrReplacing) {
+		t.Fatal(err)
+	}
 	d.quiet()
+	if r := b.rows("p-1"); len(r) != 1 || r[0].Key != "taken" {
+		t.Fatalf("%+v", r)
+	}
 }
 
 // A daemon older than the mark names no spec: it counts once it connected
@@ -304,6 +314,20 @@ func TestAPutWaitsForACommandThatJustStarted(t *testing.T) {
 		a.passes()
 		a.accepted(p)
 	}
+	// An old row whose step is offered again counts from then.
+	if _, err := q.OfferDaemonStep(t.Context(), store.OfferDaemonStepParams{LeaseID: "p-2", Key: "again"}); err != nil {
+		t.Fatal(err)
+	}
+	p.settled()
+	if _, err := q.OfferDaemonStep(t.Context(), store.OfferDaemonStepParams{LeaseID: "p-2", Key: "again"}); err != nil {
+		t.Fatal(err)
+	}
+	a.image += "x"
+	if err := a.pass(); !errors.Is(err, target.ErrUpdateWaits) {
+		t.Fatal(err)
+	}
+	p.settled()
+	a.passes()
 	// A request's own step is no preparer's.
 	lease := "ctr-1"
 	if _, err := q.InsertDaemonToken(t.Context(), store.InsertDaemonTokenParams{OwnerRef: "r", TokenID: "x", Subject: "x", Token: "x"}); err != nil {

@@ -402,45 +402,69 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 			return s, err
 		}
 	}
-	if t.Hub == nil || !t.Hub.Connected(containerID) {
+	conn := t.conn(containerID)
+	if conn == nil {
 		return target.ExecState{}, notConnected(containerID, e.ID)
 	}
-	if asks {
-		return t.runBuild(ctx, b, containerID, e)
-	}
-	if err := t.offering(ctx, containerID, e.ID, func(q *store.Queries) error {
-		_, err := q.OfferDaemonStep(ctx, store.OfferDaemonStepParams{LeaseID: containerID, Key: e.ID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil // it is stored already
+	if found && r.CancelRequestedAt != nil {
+		// Its end was asked for, and now it is wanted again: from the start, once
+		// the daemon certainly has not the offer before.
+		if r.UnheldAt == nil {
+			offer := ""
+			if r.Offer != nil && r.OfferedAt != nil && t.now().Sub(*r.OfferedAt) > time.Minute {
+				offer = *r.Offer // no other caller is about to send it any more
+			}
+			go t.Hub.Settle(context.WithoutCancel(ctx), conn, e.ID, offer)
+			return target.ExecState{}, fmt.Errorf("%w: the end of the step %s was asked for, and its step daemon is asked whether it has it", target.ErrNotReady, e.ID)
 		}
-		return err
-	}); err != nil {
-		return target.ExecState{}, err
+		if err := t.q().ReviveDaemonStep(ctx, store.ReviveDaemonStepParams{LeaseID: containerID, Key: e.ID, CancelRequestedAt: *r.CancelRequestedAt}); err != nil {
+			return target.ExecState{}, err
+		}
 	}
-	// Looked at once the row is stored: a replica that puts a new spec writes
-	// its mark first and looks for such rows then (Write), so one of the two
-	// sees the other.
-	if err := t.mayStart(ctx, containerID, e.ID); err != nil {
-		return target.ExecState{}, err
+	if asks {
+		return t.runBuild(ctx, b, conn, containerID, e)
 	}
-	return t.offer(ctx, containerID, e, "")
+	return t.offer(ctx, conn, containerID, e, "")
+}
+
+func (t *Target) conn(containerID string) *daemonhost.Conn {
+	if t.Hub == nil {
+		return nil
+	}
+	return t.Hub.Conn(containerID)
 }
 
 func notConnected(containerID, key string) error {
 	return &target.DaemonAwayError{ContainerID: containerID, Key: key}
 }
 
-// offer offers e to the container's daemon, with the shared builder's address
-// when there is one, and answers what it did with it within OfferWait.
-func (t *Target) offer(ctx context.Context, containerID string, e target.Exec, builder string) (target.ExecState, error) {
+// offer offers e down conn, with the shared builder's address when there is one,
+// and answers what the daemon did with it within OfferWait. conn was taken before
+// the offer is stored (daemonhost.Hub.Offer).
+func (t *Target) offer(ctx context.Context, conn *daemonhost.Conn, containerID string, e target.Exec, builder string) (target.ExecState, error) {
 	run := daemonproto.Run{Type: daemonproto.TypeRun, Key: e.ID, Script: e.Script, Env: buildEnv(e.Env, builder), Workdir: e.Workdir, SecretFiles: e.SecretFiles}
 	if t.isPreparer(containerID) {
 		run.WorkKey = e.WorkKey
 	}
-	if t.Hub == nil {
-		return target.ExecState{}, notConnected(containerID, e.ID)
+	var row store.ReleaseDaemonStep
+	err := t.offering(ctx, containerID, e.ID, func(q *store.Queries) (err error) {
+		row, err = q.OfferDaemonStep(ctx, store.OfferDaemonStepParams{LeaseID: containerID, Key: e.ID})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// It runs or ended meanwhile.
+		return t.State(ctx, containerID, e.ID)
 	}
-	o, answered, err := t.Hub.Offer(ctx, containerID, run, t.offerWait())
+	if err != nil {
+		return target.ExecState{}, err
+	}
+	// Looked at once the row is stored: a replica that puts a new spec writes
+	// its mark first and looks for such rows then (Write), so one of the two
+	// sees the other.
+	if err := t.mayStart(ctx, conn, containerID, e.ID, row.Offer); err != nil {
+		return target.ExecState{}, err
+	}
+	o, answered, err := t.Hub.Offer(ctx, conn, run, *row.Offer, t.offerWait())
 	if errors.Is(err, daemonhost.ErrNotConnected) {
 		return target.ExecState{}, notConnected(containerID, e.ID)
 	}
@@ -562,7 +586,6 @@ func (t *Target) Cancel(ctx context.Context, containerID, execID string) error {
 		return err
 	}
 	if t.Hub != nil {
-		t.Hub.ForgetOffer(containerID, execID)
 		// Not connected: the Cancel is sent on the daemon's Hello.
 		_ = t.Hub.Cancel(ctx, containerID, execID)
 	}

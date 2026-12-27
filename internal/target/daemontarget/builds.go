@@ -75,10 +75,7 @@ func (t *Target) settled(r store.ReleaseDaemonStep) target.ExecState {
 // runBuild asks b for the shared builder and offers e to the daemon with its
 // address. e has no row yet, or is OFFERED. Where the target cannot be asked,
 // it is offered without one and uses its request's own builder.
-func (t *Target) runBuild(ctx context.Context, b target.SharedBuilder, containerID string, e target.Exec) (target.ExecState, error) {
-	if t.Hub == nil || !t.Hub.Connected(containerID) {
-		return target.ExecState{}, notConnected(containerID, e.ID)
-	}
+func (t *Target) runBuild(ctx context.Context, b target.SharedBuilder, conn *daemonhost.Conn, containerID string, e target.Exec) (target.ExecState, error) {
 	q := t.q()
 	var r store.ReleaseDaemonStep
 	began := true
@@ -100,12 +97,12 @@ func (t *Target) runBuild(ctx context.Context, b target.SharedBuilder, container
 			return t.settled(r), nil
 		}
 		t.ownBuilder(containerID, e.ID, "it was cancelled, or its build before is still being ended")
-		return t.offer(ctx, containerID, e, "")
+		return t.offer(ctx, conn, containerID, e, "")
 	}
 	if err != nil {
 		return target.ExecState{}, err
 	}
-	if err := t.mayStart(ctx, containerID, e.ID); err != nil {
+	if err := t.mayStart(ctx, conn, containerID, e.ID, nil); err != nil {
 		return target.ExecState{}, err
 	}
 	address, why, err := b.BeginImageBuild(ctx, containerID, buildID(r), e.Env[target.EnvSharedBuild])
@@ -140,7 +137,7 @@ func (t *Target) runBuild(ctx context.Context, b target.SharedBuilder, container
 	if address == "" {
 		t.ownBuilder(containerID, e.ID, why)
 	}
-	return t.offer(ctx, containerID, e, address)
+	return t.offer(ctx, conn, containerID, e, address)
 }
 
 // ownBuilder logs, once per step and reason, why a build uses its request's own
@@ -243,10 +240,6 @@ func (t *Target) endBuild(ctx context.Context, b target.SharedBuilder, r store.R
 	if err != nil {
 		log.Warn("the end of an image build could not be claimed; it is tried again", "error", err)
 		return
-	}
-	if c.State == daemonhost.Offered && t.Hub != nil {
-		// Its kept offer names a builder it is no longer let into.
-		t.Hub.ForgetOffer(c.LeaseID, c.Key)
 	}
 	ectx, cancel := context.WithTimeout(ctx, endWait)
 	defer cancel()

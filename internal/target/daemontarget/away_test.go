@@ -49,6 +49,13 @@ func blocked[T any](t *testing.T, ch <-chan T) {
 	}
 }
 
+// drop ends d's connection and waits until the door knows it.
+func (e *env) drop(d *daemon, c target.Container) {
+	e.t.Helper()
+	_ = d.c.CloseNow()
+	eventually(e.t, "the connection is gone", func() bool { return !e.hub.Connected(c.ID) })
+}
+
 func ending(err error) bool {
 	return errors.Is(err, target.ErrNotReady) && strings.Contains(err.Error(), "being ended")
 }
@@ -83,21 +90,21 @@ func TestAContainerGivenUpGetsNoOffer(t *testing.T) {
 	}
 }
 
-// An offer whose daemon went before it answered is not sent again to a
+// An offer whose daemon went before it answered keeps the container, until the
+// daemon connects again without it. Then it is offered again, but not to a
 // container given up meanwhile.
 func TestAReconnectSendsNoOfferToAContainerGivenUp(t *testing.T) {
 	for _, given := range []bool{false, true} {
 		e := setup(t)
+		e.dt.OfferWait = 100 * time.Millisecond
 		c := e.start("a")
 		e.stored(c, "a")
+		x := target.Exec{ID: "step-1-1", Script: "true"}
 		d := e.connect(c, "a")
-		got := e.runAsync(c.ID, target.Exec{ID: "step-1-1", Script: "true"})
+		got := e.runAsync(c.ID, x)
 		d.run()
-		_ = d.c.CloseNow()
+		e.drop(d, c)
 		<-got
-		for e.hub.Connected(c.ID) {
-			time.Sleep(time.Millisecond)
-		}
 		if e.giveUp(c) {
 			t.Fatal("given up with an offer out")
 		}
@@ -108,9 +115,17 @@ func TestAReconnectSendsNoOfferToAContainerGivenUp(t *testing.T) {
 			}
 		}
 		again := e.connect(c, "a")
+		if r := e.rows(c.ID); len(r) != 0 {
+			t.Fatalf("%+v", r)
+		}
+		again.quiet()
+		_, err := e.dt.Run(t.Context(), c.ID, x)
 		if given {
+			if !ending(err) {
+				t.Fatal(err)
+			}
 			again.quiet()
-		} else if r := again.run(); r.Key != "step-1-1" {
+		} else if r := again.run(); r.Key != x.ID {
 			t.Fatalf("%+v", r)
 		}
 	}
@@ -209,10 +224,7 @@ func TestAStepWithNoEndKeepsItsContainer(t *testing.T) {
 			d.send(daemonproto.Exited{Type: daemonproto.TypeExited, Step: daemonproto.Step{Key: "step-1-1", State: daemonproto.StateExited, ExitCode: &code, EndedAt: &at}})
 		}
 		e.waitRow(c.ID, "step-1-1", state)
-		_ = d.c.CloseNow()
-		for e.hub.Connected(c.ID) {
-			time.Sleep(time.Millisecond)
-		}
+		e.drop(d, c)
 		if given := e.giveUp(c); given != (state == "EXITED") {
 			t.Fatalf("%s: given up %v", state, given)
 		}

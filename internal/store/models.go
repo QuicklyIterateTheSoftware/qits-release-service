@@ -157,6 +157,9 @@ type ReleaseDaemonStep struct {
 	BuildEndedAt      *time.Time
 	BuildEndTries     int32
 	BuildEndAfter     *time.Time
+	Offer             *string
+	OfferedAt         *time.Time
+	UnheldAt          *time.Time
 }
 
 type ReleaseDaemonToken struct {
