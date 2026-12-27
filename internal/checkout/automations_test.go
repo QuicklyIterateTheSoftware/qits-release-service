@@ -316,7 +316,8 @@ func TestTheCataloguesAutomationSteps(t *testing.T) {
 
 // Bump automations (dependency-bump, estate-pins) omit the repository's
 // dependencies phase so an older GC'd pin on main cannot deadlock the bump
-// before it rewrites the manifest (qits-3833); derived automations keep it.
+// before it rewrites the manifest (qits-3833), and the origin checks, which
+// the fold makes; derived automations keep both.
 func TestBumpAutomationsSkipRepositoryDependencies(t *testing.T) {
 	f := newFixture(t)
 	f.repo.Commit("main", ".config/qits/release-steps.yml", spyStep)
@@ -355,10 +356,29 @@ func TestBumpAutomationsSkipRepositoryDependencies(t *testing.T) {
 			if strings.HasPrefix(n, "dependencies/") {
 				t.Fatalf("%s must not run repository dependencies, got %v", kind, names)
 			}
+			if strings.HasPrefix(n, "checkout/check ") {
+				t.Fatalf("%s must leave the origin checks to the fold, got %v", kind, names)
+			}
 		}
 	}
 	if names := stepsOf("entity-diagram"); !slices.Contains(names, "dependencies/fetch") {
 		t.Fatalf("derived automation entity-diagram lost dependencies/fetch: %v", names)
+	}
+	var fold []string
+	for _, wt := range f.view(r.ID).Worktrees {
+		if wt.Kind.String() != apigen.ReleaseWorktreeKindFold.String() {
+			continue
+		}
+		for _, s := range f.steps(r.ID) {
+			if s.WorktreeID == wt.ID && s.Phase == string(dsl.Checkout) {
+				fold = append(fold, s.Step)
+			}
+		}
+	}
+	for _, check := range []string{"check lockfile origins", "check migration versions", "check go module origins"} {
+		if !slices.Contains(fold, check) {
+			t.Fatalf("the fold does not %s: %v", check, fold)
+		}
 	}
 }
 
