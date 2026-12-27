@@ -1114,7 +1114,7 @@ the two apart.
   Started, Exited and Refused are stored idempotently and acked. Forget is never sent.
 - **A step.** Every step starts through its container's daemon. One with no exec of its id is offered (row OFFERED) and Run waits 10 s: Started is RUNNING, Refused Busy
   `target.ErrBusy`, another refusal or no answer `target.ErrNotReady` (the step waits and is offered
-  again). Each offer has an id in the row (V0072) and is sent once, on the connection that was there before
+  again). Each offer has an id in the row (V0073) and is sent once, on the connection that was there before
   the row was stored. The row goes only when the daemon certainly has not the step. A Refused does not say
   so: it comes again until it is acked, and may be about an older offer. So the daemon is asked for the
   step's log on the same connection, after the Refused: it answers `missing` for a step it has not, and
