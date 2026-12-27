@@ -1,0 +1,211 @@
+# plan of archetype "app"
+
+## phase checkout (4 steps)
+
+### checkout 1: checkout
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 900s
+lease: 0 MB, limit 1000 MB
+script: platform/checkout.sh
+
+### checkout 2: check lockfile origins
+owner: platform
+builtin: check-lockfile-origins, brought by qits-3376
+
+### checkout 3: check migration versions
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/migration-versions.sh
+
+### checkout 4: check go module origins
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/go-origins.sh
+
+## phase dependencies (1 steps)
+
+### dependencies 1: npm packages
+owner: archetype (qits-release-service/internal/archetypes/files/app.yml)
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 3000 MB, limit 3000 MB
+key: package-lock.json, pnpm-lock.yaml
+script:
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  npm_hosted_origin="https://registry.qits.$qits_domain"
+  npm_proxy_origin="https://registry.qits.$qits_domain"
+  npm_hosted_path=/artifacts/npm/npm/
+  npm_lock_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/artifacts/npm/npmjs/}"
+  case "$npm_lock_registry" in
+    "$npm_proxy_origin"/*)
+      npm_replace_host=npmjs
+      # Told another module prefix, the lockfiles may name the sources' registry (qits-4826): each
+      # tarball is fetched from the platform's instead. Its root is the registry of this install,
+      # because npm puts a replaced url's path under the registry's own.
+      if [ -n "${QITS_GO_MODULE_PREFIX:-}" ]; then
+        npm_replace_host=always
+        npm_lock_registry="$npm_proxy_origin/"
+      fi ;;
+    *) npm_replace_host=always ;;
+  esac
+
+  # No lifecycle scripts (owner ruling 2026-12-09): no dependency's install script runs.
+  # esbuild, lmdb and @parcel/watcher load their prebuilt platform packages without one.
+  #
+  # A pnpm-lock.yaml and no package-lock.json is a pnpm repository (qits-5494). The request's
+  # worktrees share one pnpm store and hard-link its files, so only the first install writes them.
+  # node_modules goes first, as npm ci does: pnpm trusts one it made, even with files missing.
+  if [ -f pnpm-lock.yaml ] && [ ! -f package-lock.json ]; then
+    # pnpm 10 reads npm_config_*, newer ones pnpm_config_*; a scope's registry only a flag gives both.
+    pnpm_registry=${QITS_NPM_PROXY_URL:-$npm_proxy_origin/artifacts/npm/npmjs/}
+    rm -rf ./node_modules
+    _attempt=1
+    while :; do
+      _status=0
+      env CI=true npm_config_registry="$pnpm_registry" pnpm_config_registry="$pnpm_registry" \
+          pnpm "--config.@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
+            install --frozen-lockfile --ignore-scripts > "$QITS_STEP_TMP/pnpm-install.log" 2>&1 || _status=$?
+      cat "$QITS_STEP_TMP/pnpm-install.log"
+      [ "$_status" != 0 ] || break
+      if [ "$_attempt" -ge 3 ] || ! grep -q ERR_PNPM_EAGAIN "$QITS_STEP_TMP/pnpm-install.log"; then
+        exit "$_status"
+      fi
+      echo "pnpm install hit ERR_PNPM_EAGAIN (attempt $_attempt of 3, ZFS block cloning, qits-618) - retrying in 10s" >&2
+      sleep 10
+      _attempt=$((_attempt + 1))
+    done
+  else
+    env npm_config_registry="$npm_lock_registry" \
+        "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
+        npm_config_replace_registry_host="$npm_replace_host" \
+        npm ci --ignore-scripts --no-audit --no-fund
+  fi
+
+  install_coverage_provider() {
+    _vitest=$(node -p "require('./node_modules/vitest/package.json').version" 2>/dev/null) \
+      || return 2
+    [ -n "$_vitest" ] || return 2
+    [ ! -f node_modules/@vitest/coverage-v8/package.json ] || return 0
+    _scratch=$(mktemp -d) || return 1
+    _status=0
+    (
+      cd "$_scratch" || exit 1
+      npm init -y > /dev/null 2>&1 || exit 1
+      "$@" npm install --ignore-scripts --no-save --no-package-lock --legacy-peer-deps --no-audit --no-fund \
+        "@vitest/coverage-v8@$_vitest" > "$QITS_STEP_TMP/coverage-provider.log" 2>&1 || exit 1
+    ) && (
+      provider=node_modules/@vitest/coverage-v8
+      mkdir -p "$provider/node_modules/@vitest" || exit 1
+      cp -a "$_scratch/node_modules/@vitest/coverage-v8/." "$provider/" || exit 1
+      for dep in "$_scratch"/node_modules/*; do
+        [ "${dep##*/}" = @vitest ] || cp -a "$dep" "$provider/node_modules/" || exit 1
+      done
+      for dep in "$_scratch"/node_modules/@vitest/*; do
+        [ "${dep##*/}" = coverage-v8 ] || cp -a "$dep" "$provider/node_modules/@vitest/" || exit 1
+      done
+    ) || _status=1
+    rm -rf "$_scratch"
+    return "$_status"
+  }
+
+  install_coverage_provider env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/artifacts/npm/npmjs/}" \
+    "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" || coverage_status=$?
+
+## phase build (6 steps)
+
+### build 1: check application consistency
+owner: platform
+builtin: check-consistency, brought by qits-3377
+
+### build 2: check pact parity
+owner: platform
+builtin: check-pact-parity, brought by qits-3377
+
+### build 3: build and test
+owner: archetype (qits-release-service/internal/archetypes/files/app.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 6000 MB, limit 6000 MB
+script:
+  # The coverage provider was put into node_modules by the dependencies phase.
+  coverage_flags=""
+  if [ -f node_modules/@vitest/coverage-v8/package.json ]; then
+    coverage_flags="--coverage --coverage-reporters=json"
+  elif [ -f node_modules/vitest/package.json ]; then
+    echo "coverage: could not supply @vitest/coverage-v8 for this vitest; the tests run without coverage"
+  else
+    echo "coverage: no vitest in node_modules, so there is nothing to measure"
+  fi
+
+  # A pnpm repository's scripts are run by pnpm (qits-5522). It hands a script every argument
+  # after its name; npm wants a -- before them.
+  run=npm
+  args=--
+  if [ -f pnpm-lock.yaml ] && [ ! -f package-lock.json ]; then
+    run=pnpm
+    args=
+  fi
+
+  "$run" run --if-present lint
+
+  mkdir -p .qits-reports
+  "$run" run --if-present test $args --reporters=junit --reporters=default \
+    --output-file=.qits-reports/vitest-unit.xml $coverage_flags
+
+  build_status=0
+  "$run" run build || build_status=$?
+  echo "step limits: pids.peak=$(cat /sys/fs/cgroup/pids.peak 2>/dev/null || echo n/a) pids.max=$(cat /sys/fs/cgroup/pids.max 2>/dev/null || echo n/a) memory.peak=$(cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo n/a) zombies=$(grep -l '^State:.Z' /proc/[0-9]*/status 2>/dev/null | wc -l | tr -d ' ') nproc=$(ulimit -u 2>/dev/null || echo n/a)"
+  [ "$build_status" -eq 0 ] || exit "$build_status"
+
+### build 4: keep app bundle
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/app-keep.sh
+
+### build 5: check screenshot-baselines
+owner: platform
+builtin: check-outputs, brought by qits-3378
+kind: screenshot-baselines
+
+### build 6: submit reports
+owner: platform
+builtin: submit-reports, brought by qits-3377
+always: true
+
+## phase publish (3 steps)
+
+### publish 1: app bundle
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 6000 MB, limit 6000 MB
+script: platform/app-bundle.sh
+
+### publish 2: stage artifacts
+owner: platform
+builtin: stage-artifacts, brought by qits-3379
+
+### publish 3: publish artifacts
+owner: platform
+builtin: publish-artifacts, brought by qits-3379

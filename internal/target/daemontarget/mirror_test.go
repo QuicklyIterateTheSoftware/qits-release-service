@@ -45,8 +45,8 @@ func (e *env) reconnect(c target.Container, p *proxy) {
 }
 
 // The real step daemon refuses a step while the node mirror is to be replaced
-// (qits-5518): Run says so each time, as a wait and not as a full daemon, and
-// keeps no row. The step starts once, after the wait, also when the daemon
+// (qits-5518): Run says so each time, as a wait and not as a full daemon, and its
+// row goes once the daemon has said that it has no such step. The step starts once, after the wait, also when the daemon
 // connects anew between the refusals.
 func TestAStepRefusedForTheNodeMirrorStartsOnceAfterIt(t *testing.T) {
 	for name, reconnects := range map[string]bool{"on one connection": false, "with a reconnect after each refusal": true} {
@@ -62,14 +62,12 @@ func TestAStepRefusedForTheNodeMirrorStartsOnceAfterIt(t *testing.T) {
 				if _, err := e.dt.Run(t.Context(), c.ID, x); !errors.Is(err, target.ErrNotReady) || errors.Is(err, target.ErrBusy) || !strings.Contains(err.Error(), mirrorGoes) {
 					t.Fatal(err)
 				}
-				if rows := e.rows(c.ID); len(rows) != 0 {
-					t.Fatal(rows)
+				if reconnects {
+					e.reconnect(c, p) // maybe before the daemon has answered whether it has the step
 				}
+				eventually(t, "the refused step has no row", func() bool { return len(e.rows(c.ID)) == 0 })
 				if _, err := e.dt.State(t.Context(), c.ID, x.ID); !errors.Is(err, target.ErrNotFound) {
 					t.Fatal(err)
-				}
-				if reconnects {
-					e.reconnect(c, p)
 				}
 			}
 			e.mirrorSays(daemonproto.FileReleaseWaits, "")

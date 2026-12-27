@@ -82,11 +82,15 @@ type step struct {
 	cancelled bool
 	shm       string
 	done      chan struct{}
+	usage     *daemonproto.StepUsage
 }
 
 func (s *step) report() daemonproto.Step {
 	r := daemonproto.Step{Key: s.key, State: s.state, ExitCode: s.exitCode, OOMKilled: s.oom, Detail: s.detail,
 		StartedAt: s.startedAt, EndedAt: s.endedAt}
+	if s.state != daemonproto.StateRunning {
+		r.Usage = s.usage
+	}
 	if !s.forgotten {
 		if fi, err := os.Stat(filepath.Join(s.dir, fileLog)); err == nil {
 			r.LogBytes = fi.Size()
@@ -292,6 +296,7 @@ func (d *Daemon) startLocked(s *step, r *daemonproto.Run, acc accepted, secretFi
 		return
 	}
 	oom0 := oomKills(d.MemoryEvents)
+	d.meterStartLocked(s)
 	if err := cmd.Start(); err != nil {
 		d.failLocked(s, logf, "qits: cannot start the step in "+workdir+": "+err.Error())
 		return
@@ -311,8 +316,14 @@ func (d *Daemon) startLocked(s *step, r *daemonproto.Run, acc accepted, secretFi
 		logf.Close()
 		code := exitCode(cmd.ProcessState, err)
 		oom := oomKills(d.MemoryEvents) > oom0
+		last, measured := d.Meter.Read()
 		d.mu.Lock()
 		defer d.mu.Unlock()
+		if s.usage != nil && measured {
+			s.usage.End = last
+		} else {
+			s.usage = nil
+		}
 		state := daemonproto.StateExited
 		if s.cancelled {
 			state = daemonproto.StateCancelled

@@ -985,6 +985,78 @@ type ReleaseStepLogPageDto struct {
 	Cut bool `json:"cut"`
 }
 
+// ReleaseRequestUsageDto is the document's schema.
+type ReleaseRequestUsageDto struct {
+	Totals     ReleaseUsageTotalsDto      `json:"totals"`
+	Containers []ReleaseUsageContainerDto `json:"containers"`
+	Steps      []ReleaseUsageStepDto      `json:"steps"`
+}
+
+// ReleaseUsageTotalsDto: Over all containers of the request, from their first point to their
+// last.
+type ReleaseUsageTotalsDto struct {
+	Seconds         float64 `json:"seconds"`
+	CpuSeconds      float64 `json:"cpuSeconds"`
+	ReadBytes       *int64  `json:"readBytes"`
+	WrittenBytes    *int64  `json:"writtenBytes"`
+	PeakMemoryBytes int64   `json:"peakMemoryBytes"`
+}
+
+// ReleaseUsageContainerDto: One container of the request. others are the qualified ids of the
+// other release requests that ran on its node meanwhile.
+type ReleaseUsageContainerDto struct {
+	LeaseID         string                 `json:"leaseId"`
+	TargetName      *string                `json:"targetName"`
+	Cores           int32                  `json:"cores"`
+	NodeMemoryBytes *int64                 `json:"nodeMemoryBytes"`
+	DiskEstimated   bool                   `json:"diskEstimated"`
+	Others          []string               `json:"others"`
+	Points          []ReleaseUsagePointDto `json:"points"`
+}
+
+// ReleaseUsagePointDto: cores, nodeCores and the wait shares (0 to 1) are averages over the
+// seconds before at. readBytes and writtenBytes are totals since the first point, and so are
+// the node's. The memory is what was in use.
+type ReleaseUsagePointDto struct {
+	At               time.Time `json:"at"`
+	Seconds          float64   `json:"seconds"`
+	Cores            float64   `json:"cores"`
+	NodeCores        float64   `json:"nodeCores"`
+	ReadBytes        *int64    `json:"readBytes"`
+	WrittenBytes     *int64    `json:"writtenBytes"`
+	NodeReadBytes    *int64    `json:"nodeReadBytes"`
+	NodeWrittenBytes *int64    `json:"nodeWrittenBytes"`
+	MemoryBytes      int64     `json:"memoryBytes"`
+	NodeMemoryBytes  *int64    `json:"nodeMemoryBytes"`
+	WaitCpu          float64   `json:"waitCpu"`
+	WaitDisk         float64   `json:"waitDisk"`
+	WaitMemory       float64   `json:"waitMemory"`
+}
+
+// ReleaseUsageStepDto: What one step used. otherCores is what other work on the node used
+// meanwhile. shared: another step ran beside it in the container, so the numbers are of both.
+// shortage says what the node was short of, null for nothing.
+type ReleaseUsageStepDto struct {
+	StepRunID    int64            `json:"stepRunId"`
+	Phase        string           `json:"phase"`
+	Step         string           `json:"step"`
+	Worktree     string           `json:"worktree"`
+	State        ReleaseStepState `json:"state"`
+	Attempt      int32            `json:"attempt"`
+	StartedAt    time.Time        `json:"startedAt"`
+	FinishedAt   time.Time        `json:"finishedAt"`
+	Seconds      float64          `json:"seconds"`
+	Cores        float64          `json:"cores"`
+	OtherCores   float64          `json:"otherCores"`
+	ReadBytes    *int64           `json:"readBytes"`
+	WrittenBytes *int64           `json:"writtenBytes"`
+	WaitCpu      float64          `json:"waitCpu"`
+	WaitDisk     float64          `json:"waitDisk"`
+	WaitMemory   float64          `json:"waitMemory"`
+	Shared       bool             `json:"shared"`
+	Shortage     *string          `json:"shortage"`
+}
+
 // ReleaseStepRunsDto is the document's schema.
 type ReleaseStepRunsDto struct {
 	Steps []ReleaseStepRunDto `json:"steps"`
@@ -2917,7 +2989,9 @@ type SetReleaseRequestDeployHold struct {
 	// releases.
 	Hold *bool `json:"hold,omitempty"`
 	// Why, in one line of at most 120 characters; absent or blank for none. It is stored with who
-	// switched the hold and quoted in the issue qits-deployments files for the held deploy.
+	// switched the hold and quoted in the issue qits-deployments files for the held deploy. The
+	// delivery desk must give one with a hold (hold true): it can be a ticket's id, with the
+	// explanation in a comment on that ticket.
 	Reason string `json:"reason,omitempty"`
 }
 
@@ -5875,6 +5949,80 @@ func GetReleaseRequestSteps503(body APIError) GetReleaseRequestStepsAnswer {
 	return GetReleaseRequestStepsAnswer{apicall.JSON(503, body)}
 }
 
+// OpGetReleaseRequestUsage is the operation getReleaseRequestUsage.
+var OpGetReleaseRequestUsage = apicall.Operation{ID: "getReleaseRequestUsage", Pattern: "GET /release/api/repositories/{repoId}/release-requests/{requestId}/usage"}
+
+// GetReleaseRequestUsageCall is a call of getReleaseRequestUsage.
+type GetReleaseRequestUsageCall struct{ isGetReleaseRequestUsageCall apicall.Call }
+
+// Project is the query parameter project. The project whose repositories and requests the
+// names are of: its slug, name or id. Left out, a name of two projects is refused.
+func (c GetReleaseRequestUsageCall) Project() string {
+	return c.isGetReleaseRequestUsageCall.Text("query", "project")
+}
+
+// HasProject reports whether the call has the parameter project, be it empty.
+func (c GetReleaseRequestUsageCall) HasProject() bool {
+	return c.isGetReleaseRequestUsageCall.Given("query", "project")
+}
+
+// RepoID is the path parameter repoId. The repository: its name or id, or - for the
+// repository of the request.
+func (c GetReleaseRequestUsageCall) RepoID() string {
+	return c.isGetReleaseRequestUsageCall.Text("path", "repoId")
+}
+
+// RequestID is the path parameter requestId. The release request: its qualified id
+// (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the
+// repository's only open request.
+func (c GetReleaseRequestUsageCall) RequestID() string {
+	return c.isGetReleaseRequestUsageCall.Text("path", "requestId")
+}
+
+// GetReleaseRequestUsageAnswer is an answer of getReleaseRequestUsage. Only the functions below make one.
+type GetReleaseRequestUsageAnswer struct{ isGetReleaseRequestUsageAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetReleaseRequestUsageAnswer) With(name, value string) GetReleaseRequestUsageAnswer {
+	return GetReleaseRequestUsageAnswer{a.isGetReleaseRequestUsageAnswer.With(name, value)}
+}
+
+// GetReleaseRequestUsage200 answers 200. OK
+func GetReleaseRequestUsage200(body ReleaseRequestUsageDto) GetReleaseRequestUsageAnswer {
+	return GetReleaseRequestUsageAnswer{apicall.JSON(200, body)}
+}
+
+// GetReleaseRequestUsage401 answers 401. Not Authorized
+func GetReleaseRequestUsage401() GetReleaseRequestUsageAnswer {
+	return GetReleaseRequestUsageAnswer{apicall.Empty(401)}
+}
+
+// GetReleaseRequestUsage403 answers 403. Not Allowed
+func GetReleaseRequestUsage403() GetReleaseRequestUsageAnswer {
+	return GetReleaseRequestUsageAnswer{apicall.Empty(403)}
+}
+
+// GetReleaseRequestUsage404 answers 404. NO_SUCH_RELEASE_REQUEST: no such request in the
+// repository
+func GetReleaseRequestUsage404(body APIError) GetReleaseRequestUsageAnswer {
+	return GetReleaseRequestUsageAnswer{apicall.JSON(404, body)}
+}
+
+// GetReleaseRequestUsage400 answers 400. A malformed request
+func GetReleaseRequestUsage400(body APIError) GetReleaseRequestUsageAnswer {
+	return GetReleaseRequestUsageAnswer{apicall.JSON(400, body)}
+}
+
+// GetReleaseRequestUsage409 answers 409. It cannot be done now, or the name names several
+func GetReleaseRequestUsage409(body APIError) GetReleaseRequestUsageAnswer {
+	return GetReleaseRequestUsageAnswer{apicall.JSON(409, body)}
+}
+
+// GetReleaseRequestUsage503 answers 503. A service this one needs is not there
+func GetReleaseRequestUsage503(body APIError) GetReleaseRequestUsageAnswer {
+	return GetReleaseRequestUsageAnswer{apicall.JSON(503, body)}
+}
+
 // OpCancelReleaseRequestStep is the operation cancelReleaseRequestStep.
 var OpCancelReleaseRequestStep = apicall.Operation{ID: "cancelReleaseRequestStep", Pattern: "POST /release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/cancel"}
 
@@ -7971,6 +8119,9 @@ type ReleaseRequestControllerEndpoints interface {
 	// GetReleaseRequestSteps answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/steps.
 	// The step runs of the request's standing checkout
 	GetReleaseRequestSteps(ctx context.Context, call GetReleaseRequestStepsCall) (GetReleaseRequestStepsAnswer, error)
+	// GetReleaseRequestUsage answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/usage.
+	// What the request used of CPU, disk and memory over time, beside its node
+	GetReleaseRequestUsage(ctx context.Context, call GetReleaseRequestUsageCall) (GetReleaseRequestUsageAnswer, error)
 	// CancelReleaseRequestStep answers POST /release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/cancel.
 	// Cancel a step run
 	CancelReleaseRequestStep(ctx context.Context, call CancelReleaseRequestStepCall) (CancelReleaseRequestStepAnswer, error)
@@ -8131,6 +8282,10 @@ func RegisterReleaseRequestController(mux apicall.Mux, h ReleaseRequestControlle
 	mux.Handle(OpGetReleaseRequestSteps.Pattern, gate(OpGetReleaseRequestSteps, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetReleaseRequestSteps(ctx, GetReleaseRequestStepsCall{c})
 		return a.isGetReleaseRequestStepsAnswer, err
+	}, options...)))
+	mux.Handle(OpGetReleaseRequestUsage.Pattern, gate(OpGetReleaseRequestUsage, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetReleaseRequestUsage(ctx, GetReleaseRequestUsageCall{c})
+		return a.isGetReleaseRequestUsageAnswer, err
 	}, options...)))
 	mux.Handle(OpCancelReleaseRequestStep.Pattern, gate(OpCancelReleaseRequestStep, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.CancelReleaseRequestStep(ctx, CancelReleaseRequestStepCall{c})

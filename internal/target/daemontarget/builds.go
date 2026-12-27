@@ -72,28 +72,21 @@ func (t *Target) settled(r store.ReleaseDaemonStep) target.ExecState {
 	return stateOf(r)
 }
 
-// runBuild asks for the shared builder and offers e to the daemon with its
+// runBuild asks b for the shared builder and offers e to the daemon with its
 // address. e has no row yet, or is OFFERED. Where the target cannot be asked,
-// a step never offered to the daemon runs as an exec, whose runner may still
-// give it the builder.
-func (t *Target) runBuild(ctx context.Context, containerID string, e target.Exec) (target.ExecState, error) {
-	if t.Hub == nil || !t.Hub.Connected(containerID) {
-		return target.ExecState{}, notConnected(containerID, e.ID)
-	}
-	b, ok := t.Inner.(target.SharedBuilder)
-	if !ok {
-		// It has a row only after a version that could ask.
-		if _, found, err := t.step(ctx, containerID, e.ID); err != nil {
-			return target.ExecState{}, err
-		} else if !found {
-			return t.Inner.Run(ctx, containerID, e)
-		}
-		t.ownBuilder(containerID, e.ID, "this target cannot be asked for it")
-		return t.offer(ctx, containerID, e, "")
-	}
+// it is offered without one and uses its request's own builder.
+func (t *Target) runBuild(ctx context.Context, b target.SharedBuilder, conn *daemonhost.Conn, containerID string, e target.Exec) (target.ExecState, error) {
 	q := t.q()
-	r, err := q.BeginDaemonBuild(ctx, store.BeginDaemonBuildParams{LeaseID: containerID, Key: e.ID, BegunAt: t.now()})
-	if errors.Is(err, pgx.ErrNoRows) {
+	var r store.ReleaseDaemonStep
+	began := true
+	err := t.offering(ctx, containerID, e.ID, func(q *store.Queries) (err error) {
+		r, err = q.BeginDaemonBuild(ctx, store.BeginDaemonBuildParams{LeaseID: containerID, Key: e.ID, BegunAt: t.now()})
+		if began = !errors.Is(err, pgx.ErrNoRows); !began {
+			return nil
+		}
+		return err
+	})
+	if err == nil && !began {
 		r, found, err := t.step(ctx, containerID, e.ID)
 		switch {
 		case err != nil:
@@ -104,28 +97,22 @@ func (t *Target) runBuild(ctx context.Context, containerID string, e target.Exec
 			return t.settled(r), nil
 		}
 		t.ownBuilder(containerID, e.ID, "it was cancelled, or its build before is still being ended")
-		return t.offer(ctx, containerID, e, "")
+		return t.offer(ctx, conn, containerID, e, "")
 	}
 	if err != nil {
 		return target.ExecState{}, err
 	}
-	if err := t.mayStart(ctx, containerID, e.ID); err != nil {
+	if err := t.mayStart(ctx, conn, containerID, e.ID, nil); err != nil {
 		return target.ExecState{}, err
 	}
 	address, why, err := b.BeginImageBuild(ctx, containerID, buildID(r), e.Env[target.EnvSharedBuild])
-	if errors.Is(err, target.ErrNoSharedBuilder) {
-		dropped, derr := q.DropDaemonBuild(ctx, store.DropDaemonBuildParams{LeaseID: containerID, Key: e.ID})
-		if derr != nil {
-			return target.ExecState{}, derr
-		}
-		if dropped > 0 {
-			return t.Inner.Run(ctx, containerID, e)
-		}
+	unasked := errors.Is(err, target.ErrNoSharedBuilder)
+	if unasked {
 		address, why, err = "", err.Error(), nil
 	}
 	if err != nil {
-		// It waits as an exec that did not start, and asks again. The build may
-		// have begun: its row says so.
+		// The step waits, and asks again. The build may have begun: its row
+		// says so.
 		return target.ExecState{}, err
 	}
 	r, err = q.AnswerDaemonBuild(ctx, store.AnswerDaemonBuildParams{LeaseID: containerID, Key: e.ID, BuildSeq: r.BuildSeq})
@@ -135,13 +122,22 @@ func (t *Target) runBuild(ctx context.Context, containerID string, e target.Exec
 	if err != nil {
 		return target.ExecState{}, err
 	}
+	if unasked {
+		// This ask began no build, and a target that cannot be asked cannot be told of an
+		// end: none is owed. The step asks under a new id if it is offered again.
+		if err := q.EndDaemonBuild(ctx, store.EndDaemonBuildParams{LeaseID: containerID, Key: e.ID, BuildSeq: r.BuildSeq,
+			BuildEndTries: r.BuildEndTries, EndedAt: t.now()}); err != nil {
+			return target.ExecState{}, err
+		}
+		r.BuildEndedAt = ptr(t.now())
+	}
 	if r.State != daemonhost.Offered {
 		return t.settled(r), nil
 	}
 	if address == "" {
 		t.ownBuilder(containerID, e.ID, why)
 	}
-	return t.offer(ctx, containerID, e, address)
+	return t.offer(ctx, conn, containerID, e, address)
 }
 
 // ownBuilder logs, once per step and reason, why a build uses its request's own
@@ -244,10 +240,6 @@ func (t *Target) endBuild(ctx context.Context, b target.SharedBuilder, r store.R
 	if err != nil {
 		log.Warn("the end of an image build could not be claimed; it is tried again", "error", err)
 		return
-	}
-	if c.State == daemonhost.Offered && t.Hub != nil {
-		// Its kept offer names a builder it is no longer let into.
-		t.Hub.ForgetOffer(c.LeaseID, c.Key)
 	}
 	ectx, cancel := context.WithTimeout(ctx, endWait)
 	defer cancel()

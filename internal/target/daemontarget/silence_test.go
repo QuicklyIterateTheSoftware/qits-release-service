@@ -42,7 +42,8 @@ type proxy struct {
 	mu   sync.Mutex
 	to   string
 	cut  bool
-	gen  int // of the connections that still forward
+	mute bool // nothing reaches the daemon
+	gen  int  // of the connections that still forward
 	open []net.Conn
 }
 
@@ -83,14 +84,14 @@ func newProxy(t *testing.T, to string) *proxy {
 			p.mu.Lock()
 			p.open = append(p.open, up)
 			p.mu.Unlock()
-			go p.pipe(c, up, gen)
-			go p.pipe(up, c, gen)
+			go p.pipe(c, up, gen, true)
+			go p.pipe(up, c, gen, false)
 		}
 	}()
 	return p
 }
 
-func (p *proxy) pipe(dst, src net.Conn, gen int) {
+func (p *proxy) pipe(dst, src net.Conn, gen int, down bool) {
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := src.Read(buf)
@@ -100,7 +101,7 @@ func (p *proxy) pipe(dst, src net.Conn, gen int) {
 			p.mu.Unlock()
 			return
 		}
-		if n > 0 {
+		if n > 0 && !(down && p.mute) {
 			_, _ = dst.Write(buf[:n])
 		}
 		if err != nil {
@@ -124,7 +125,14 @@ func (p *proxy) die() {
 func (p *proxy) heal(to string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.cut, p.to = false, to
+	p.cut, p.mute, p.to = false, false, to
+}
+
+// deafen lets nothing more through to the daemon until heal.
+func (p *proxy) deafen() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.mute = true
 }
 
 func address(wsURL string) string {
@@ -145,7 +153,7 @@ func (e *env) replace(preparers func(context.Context) ([]target.Container, error
 }
 
 // serveDaemon runs the real step daemon of c through p.
-func (e *env) serveDaemon(c target.Container, p *proxy) (state string) {
+func (e *env) serveDaemon(c target.Container, p *proxy, set ...func(*stepdaemon.Daemon)) (state string) {
 	t := e.t
 	t.Helper()
 	d := stepdaemon.New("ws://"+p.ln.Addr().String()+daemonproto.Path, e.token("a").Token)
@@ -159,6 +167,9 @@ func (e *env) serveDaemon(c target.Container, p *proxy) (state string) {
 	d.BackoffBase, d.BackoffCap = 10*time.Millisecond, 50*time.Millisecond
 	d.Heartbeat, d.Silence = 100*time.Millisecond, 2*time.Second
 	d.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	for _, f := range set {
+		f(d)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); _ = d.Serve(ctx) }()
