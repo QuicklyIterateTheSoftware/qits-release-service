@@ -7,6 +7,7 @@ import (
 	"time"
 
 	eventstream "qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -15,7 +16,11 @@ import (
 // the publisher; the row stays, and the read APIs show it. The volume and
 // the worktrees are not told: they are this service's own work (qits-5566).
 
+// stepChanged tells a step run's new state, if it is an event (stepIsTold).
 func (s *Service) stepChanged(ctx context.Context, run store.ReleaseStepRun) {
+	if !stepIsTold(run) {
+		return
+	}
 	k := s.requestKeys(ctx, run.RequestID)
 	_ = s.Events.Publish(ctx, events.NameStepChanged, run.UpdatedAt, events.StepChanged{
 		ReleaseRequestID: run.RequestID, ReleaseRequestQualifiedID: k.QualifiedID, ProjectID: k.ProjectID,
@@ -25,6 +30,22 @@ func (s *Service) stepChanged(ctx context.Context, run store.ReleaseStepRun) {
 		Phase: run.Phase, Step: run.Step, Sha: run.Sha, State: run.State, Attempt: run.Attempt, LeaseID: run.LeaseID,
 		ExitCode: run.ExitCode, OOMKilled: run.OomKilled, Detail: run.Detail, ChangedAt: events.Instant(run.UpdatedAt),
 	})
+}
+
+// stepIsTold says whether run, as just stored, is an event. LEASED, STARTING
+// and ENDING are not (qits-5566): RUNNING or the end follows them, mostly
+// within a second, and until then the read APIs show them. A step that ran
+// and waits for its lease again is told: the last event said it runs, and
+// nothing else would take that back while it waits. again clears StartedAt,
+// so only such a step is LEASED or STARTING with one.
+func stepIsTold(run store.ReleaseStepRun) bool {
+	switch run.State {
+	case apigen.ReleaseStepStateLeased.String(), apigen.ReleaseStepStateStarting.String():
+		return run.StartedAt != nil
+	case apigen.ReleaseStepStateEnding.String():
+		return false
+	}
+	return true
 }
 
 // KickingBus passes every event on to Bus and, after a request's state or
