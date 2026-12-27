@@ -343,3 +343,23 @@ func TestADeclaredModuleTakesTheModulePrefix(t *testing.T) {
 		}
 	}
 }
+
+// qits-5522: an app without a Dockerfile gets the SBOM of the platform's; its
+// earlier version that had one in docker/ gets that one's.
+func TestAnAppsImageSbomIsOfTheDockerfileItWasBuiltFrom(t *testing.T) {
+	const yml = "archetype: app\nartifacts:\n  - { type: docker, name: qits/x }\n"
+	for _, c := range []struct {
+		name, want string
+		files      map[string]string
+	}{
+		{"the platform's", "pkg:docker/node@24-alpine", map[string]string{".config/qits/release.yml": yml}},
+		{"its own", "pkg:docker/alpine@3.20", map[string]string{".config/qits/release.yml": yml, "docker/Dockerfile": "FROM alpine:3.20\n"}},
+		{"another archetype's", "", map[string]string{".config/qits/release.yml": strings.Replace(yml, "app", "oci", 1)}},
+	} {
+		s := &Service{Githost: filesGithost{files: c.files}, Platform: Platform{Domain: "example.org"}}
+		got, err := s.imageSbomsOf(context.Background(), "repo", "sha", "2026.1214.1", []string{"qits/x"}, "", true, false)
+		if err != nil || (len(got) == 1) != (c.want != "") || len(got) == 1 && !strings.Contains(string(got[0].Sbom), c.want) {
+			t.Errorf("%s: %s %v", c.name, got, err)
+		}
+	}
+}

@@ -475,14 +475,19 @@ func TestAnImageAsksTheBuildMemoryItsPlanDeclares(t *testing.T) {
 		{"declared", "archetype: go-service\n", "memory:\n  build/build image: 7000\n", "qits/x", 7000},
 		// qits-4025: an app's source-map export builds the same Dockerfile.
 		{"app", "archetype: app\n", "", "qits/x", dsl.SourcemapsMB},
+		// qits-5522: the platform's Dockerfile only copies the finished app.
+		{"app without a Dockerfile", "archetype: app\n", "", "qits/x", checkout.DefaultImageBuildMB},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.s.Releases = tagReads{gitGithost: f.gh}
 			r := f.open(requests.Pending)
 			yml := c.yml + "artifacts:\n  - { type: docker, name: " + c.image + " }\n"
-			if c.name == "app" {
+			if strings.HasPrefix(c.name, "app") {
 				yml += "  - { type: docs, name: \"@sourcemaps/x\" }\n"
+			}
+			if c.name == "app" {
+				f.repo.Commit(r.FoldBranch, "docker/Dockerfile", "FROM scratch\n")
 			}
 			f.repo.Commit(r.FoldBranch, ".config/qits/release.yml", yml)
 			if c.steps != "" {

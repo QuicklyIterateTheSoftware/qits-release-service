@@ -111,6 +111,7 @@ jobs and steps"); in a RELEASE lease it is `/workspace`. The layout, under that 
 | `/workspace/cache/pnpm`, `/workspace/cache/npm` | the pnpm store and the npm cache. pnpm hard-links the store's files into each worktree of the request, so only the first install writes them (qits-5494); it always links and never clones, as a clone on ZFS fails with `ERR_PNPM_EAGAIN`; `npm ci` writes them all each time |
 | `/workspace/cache/go/mod`, `/workspace/cache/go/build` | Go's module and build caches, where the node has no shared one: with `QITS_NODE_GO_CACHE` set by the runner, both are in its directory of the day, shared by all requests on the node (qits-5474) |
 | `/workspace/cache/gradle` | Gradle's user home (`GRADLE_USER_HOME`): its dependency cache (qits-4186) |
+| `/workspace/bundle` | the app the fold's `build and test` made, as hard links, with its commit and version, for the image of its release (qits-5522) |
 | `/workspace/state` | kept for the steps; qits-release keeps the dependency keys in its database, the steps their marks (`deps/`) |
 | `/workspace/state/release/<version>` | the release's files, written by `stage artifacts` (no token) |
 
@@ -595,9 +596,11 @@ itself, with no container; it names the feature that brings it.
 | dependencies | `fetch deployed pacts` (first; java-service, go-service; the fold only) | script with a token, qits-3377 |
 | build | `check application consistency` (first) | builtin in the preparer, qits-3377, qits-4252 |
 | build | `check pact parity` (second; drift is reported, never refused, qits-3721) | builtin in the preparer, qits-3377, qits-4252 |
+| build | `keep app bundle` (an app whose image the platform makes, after `build and test`; see "The image of an app without a Dockerfile") | script, no token, qits-5522 |
 | build | `check <kind>` after a step with `check-outputs` | builtin, qits-3378 |
 | build | `check golden-master coverage` (java-service, go-service, android-library; a report, never a gate) | script that runs the tools image's `check-golden-master-coverage`, no token, qits-4716 |
 | build | `submit reports` (last) | builtin in the request's container, no token, qits-3377, qits-5225 |
+| publish | `app bundle` (an app whose image the platform makes, after the repository's publish steps; see "The image of an app without a Dockerfile") | script, no token, qits-5522 |
 | publish | `sign apk` (android-app only, after the archetype's and the repository's publish steps; see "Signing the APK") | script with the signing key as secret files, in the preparer, qits-4187, qits-4249 |
 | publish | the archetype's publish steps, then `stage artifacts` (in a container), then `publish artifacts` (last, in the preparer) | builtins, qits-3379, qits-4249 |
 
@@ -901,7 +904,7 @@ repository of that kind needs no `release-steps.yml` for them:
   `build daemon` (6000 MB, 2400 s), so a red suite costs no native compile.
   `publish/publish jars` packages the declared maven artifacts.
   A Go daemon (qits-4659) has a root `go.mod`: `dependencies/go modules` fetches its modules, and
-  `build and test` runs `go vet` and the tests of every module, with go-service's report and
+  `build and test` runs the tests of every module with all of `go vet` (`-vet=all`), with go-service's report and
   coverage files. `TestOwnPacts` runs with them, so a stale pact fails the step. The root decides:
   with a `pom.xml` and a `go.mod` both suites run, one after the other in the same 2400 s; with
   neither, `build and test` fails. `docker/Dockerfile` still has a `binary` stage with the one
@@ -1623,6 +1626,30 @@ with before they declared `build:` (qits-platform-access-mcp-service, qits-syste
 qits-mirror-node, the build-images, qits/project-agent after the daemon image of its release) are
 kept only to make the SBOMs of earlier versions (qits-3949) whose release.yml declares no `build:`
 map for the image; the SBOM of the version being released is made from the plain build it gets.
+
+### The image of an app without a Dockerfile
+
+qits-5522. An `archetype: app` repository with an image and neither `Dockerfile` nor
+`docker/Dockerfile` gets its image from the platform: `internal/dsl/app/Dockerfile` (Node, `curl`,
+the app, not root, `node server/server.mjs`). The image build installs and builds nothing. An app
+with a Dockerfile, or whose `build:` map names a `dockerfile`, `target`, `check` or `sbom-target`,
+is built as any other repository.
+
+- **The build** must leave exactly one `dist/<name>/server/server.mjs`. Everything in `dist/<name>`
+  but source maps goes into the image; it brings no `node_modules`, so the server must be bundled.
+- **`keep app bundle`** keeps the fold's `dist/` in `/workspace/bundle`, because the move to the
+  release commit removes it.
+- **`app bundle`** ships that app only if the release commit changes nothing but the version in
+  `package.json` or `package-lock.json`, the kept app is of the release's own fold, and no file in it
+  holds the version it was built with. Otherwise, as on another volume, it builds the app from the
+  release commit. Without an app the release fails; no image is made without one. Its log says which
+  of the two it did, and why.
+- **Source maps**: with a `@sourcemaps/…` docs artifact, the maps under `browser/` go to
+  `.qits-sourcemaps`. The step fails when there is none, when two share a name, or when a script
+  names its map. No image holds a map.
+- **The context** is the release's worktree, never the commit on the git host, and
+  `Dockerfile.dockerignore` lets only the app through. The image's SBOM is made from the platform's
+  Dockerfile.
 
 ## The deployed pacts
 

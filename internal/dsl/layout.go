@@ -23,6 +23,7 @@ import (
 //	/workspace/cache/npm        npm's cache
 //	/workspace/cache/go/mod     Go's module cache, where the node has none for all requests (qits-5474)
 //	/workspace/cache/go/build   Go's build cache, likewise
+//	/workspace/bundle           the app the fold built, for its release's image (qits-5522)
 //	/workspace/state            kept for the steps (qits-release keeps the dependency keys in its database)
 const (
 	VolumeRoot   = "/workspace"

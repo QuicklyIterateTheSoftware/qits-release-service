@@ -1065,7 +1065,12 @@ anew after ten minutes ("The wait for a step daemon").
   pool and the proxy of the environment. It reconnects for as long as it runs, also on 401/403,
   after 500 ms·2^min(n,6), at most 30 s, from 500 ms again after a connection that held. Every
   connection opens with Hello (every step it holds), then the sticky frames (Started, Exited,
-  Refused) not yet acked, then a heartbeat every 20 s.
+  Refused) not yet acked, then a heartbeat and a WebSocket ping every 20 s.
+- **A dead connection** (qits-5505). A connection can stop to carry data without being closed, and a
+  write into it still succeeds. One that brought neither a frame nor a pong for 60 s is given up
+  without a close handshake, and so is one that did not take a frame within 10 s. The daemon then
+  connects again, within 90 s in all. Frames wait in a queue that one goroutine writes, so a blocked
+  write holds up no step. The log says "the connection brought nothing" or "a write failed".
 - **Steps.** A key runs at most once for the life of the container: a held key, also a forgotten
   one, answers its state. Beyond 4 running steps a Run is refused Busy and not remembered. A step
   is `bash -c` (`sh -c` without bash) in a session of its own, stdin `/dev/null`, its output to
@@ -1098,7 +1103,10 @@ the two apart.
   naming another lease is closed, 1008); the preparers share one token (owner ref `preparer`, kept
   across restarts), and a preparer's daemon must name a live standing preparer in its Hello
   (`QITS_LEASE_ID`). A newer connection of a lease replaces the older; one silent for 60 s is
-  dropped. A Hello is acked, then reconciled with `release_daemon_step`: a step it lacks that ran
+  dropped. The connections of a lease are reconciled one after the other; one accepted before the
+  lease's present one is refused, since its Hello does not know what started since, and frames
+  that a replaced connection still brings are left: they come again on the newer one.
+  A Hello is acked, then reconciled with `release_daemon_step`: a step it lacks that ran
   is LOST, one offered and not taken is offered again (or, after a restart of this service and in a
   preparer always, its row is deleted and the checkout offers it again under the same key), a cancel asked meanwhile is sent.
   Started, Exited and Refused are stored idempotently and acked. Forget is never sent.

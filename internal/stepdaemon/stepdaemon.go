@@ -60,6 +60,9 @@ type Daemon struct {
 	MaxRunning   int
 	Grace        time.Duration
 	Heartbeat    time.Duration
+	// Silence is the package's Silence, WriteTimeout one frame's limit.
+	Silence      time.Duration
+	WriteTimeout time.Duration
 	BackoffBase  time.Duration
 	BackoffCap   time.Duration
 	Client       *http.Client
@@ -69,7 +72,7 @@ type Daemon struct {
 	steps  map[string]*step
 	sticky []sticky
 	seq    int
-	conn   *websocket.Conn
+	link   *link
 	wg     sync.WaitGroup // the waiters of steps
 }
 
@@ -92,6 +95,8 @@ func New(url, token string) *Daemon {
 		MaxRunning:   daemonproto.MaxRunning,
 		Grace:        daemonproto.CancelGrace,
 		Heartbeat:    daemonproto.HeartbeatEvery,
+		Silence:      Silence,
+		WriteTimeout: writeTimeout,
 		BackoffBase:  BackoffBase,
 		BackoffCap:   BackoffCap,
 		Client:       &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone()},
@@ -151,20 +156,25 @@ func (d *Daemon) session(ctx context.Context) (connected bool, err error) {
 	defer c.CloseNow()
 	c.SetReadLimit(ReadLimit)
 
-	if err := d.attach(ctx, c); err != nil {
-		return true, err
-	}
-	defer d.detach(c)
+	sctx, end := context.WithCancelCause(ctx)
+	defer end(nil)
+	l := newLink(c, d.Log, end)
+	d.attach(l)
+	defer d.detach(l)
+	go l.write(sctx, d.WriteTimeout)
+	go l.watch(sctx, d.Heartbeat, d.Silence)
 	d.Log.Info("step daemon: connected", "url", d.URL)
-
-	sctx, stop := context.WithCancel(ctx)
-	defer stop()
-	go d.heartbeat(sctx, c)
 	for {
+		// The end of sctx closes the connection without a close handshake,
+		// which a dead peer would not answer.
 		_, b, err := c.Read(sctx)
 		if err != nil {
+			if cause := context.Cause(sctx); cause != nil {
+				err = cause
+			}
 			return true, err
 		}
+		signal(l.heard)
 		v, err := daemonproto.Decode(b)
 		if err != nil {
 			d.Log.Warn("step daemon: skipped a frame", "error", err)
@@ -174,69 +184,31 @@ func (d *Daemon) session(ctx context.Context) (connected bool, err error) {
 	}
 }
 
-// attach writes Hello and the sticky frames, then makes c the connection
+// attach queues Hello and the sticky frames, then makes l the connection
 // every later frame goes to: all under mu, so nothing overtakes the Hello.
-func (d *Daemon) attach(ctx context.Context, c *websocket.Conn) error {
+func (d *Daemon) attach(l *link) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	hello := daemonproto.Hello{Type: daemonproto.TypeHello, LeaseID: d.LeaseID, TargetID: d.TargetID,
-		Version: d.Version, Spec: d.Spec, Steps: d.heldLocked()}
-	if err := write(ctx, c, hello); err != nil {
-		return err
-	}
+	l.send(daemonproto.Hello{Type: daemonproto.TypeHello, LeaseID: d.LeaseID, TargetID: d.TargetID,
+		Version: d.Version, Spec: d.Spec, Steps: d.heldLocked()})
 	for _, s := range d.sticky {
-		if err := write(ctx, c, s.frame); err != nil {
-			return err
-		}
+		l.send(s.frame)
 	}
-	d.conn = c
-	return nil
+	d.link = l
 }
 
-func (d *Daemon) detach(c *websocket.Conn) {
+func (d *Daemon) detach(l *link) {
 	d.mu.Lock()
-	if d.conn == c {
-		d.conn = nil
+	if d.link == l {
+		d.link = nil
 	}
 	d.mu.Unlock()
 }
 
-func (d *Daemon) heartbeat(ctx context.Context, c *websocket.Conn) {
-	t := time.NewTicker(d.Heartbeat)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			if err := write(ctx, c, daemonproto.Heartbeat{Type: daemonproto.TypeHeartbeat}); err != nil {
-				c.CloseNow()
-				return
-			}
-		}
-	}
-}
-
-func write(ctx context.Context, c *websocket.Conn, v any) error {
-	b, err := daemonproto.Encode(v)
-	if err != nil {
-		return err
-	}
-	wctx, cancel := context.WithTimeout(ctx, writeTimeout)
-	defer cancel()
-	return c.Write(wctx, websocket.MessageText, b)
-}
-
-// sendLocked writes v to the connection, if there is one; a failed write
-// closes it, and the session reconnects. Called with mu held.
+// sendLocked queues v on the connection, if there is one. Called with mu held.
 func (d *Daemon) sendLocked(v any) {
-	if d.conn == nil {
-		return
-	}
-	if err := write(context.Background(), d.conn, v); err != nil {
-		d.Log.Warn("step daemon: a write failed", "error", err)
-		d.conn.CloseNow()
-		d.conn = nil
+	if d.link != nil {
+		d.link.send(v)
 	}
 }
 
