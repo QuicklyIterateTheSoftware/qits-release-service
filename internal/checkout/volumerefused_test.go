@@ -1,6 +1,7 @@
 package checkout_test
 
 import (
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 )
 
@@ -186,6 +188,8 @@ func TestOnlyARefusalForTheVolumeCounts(t *testing.T) {
 	for text, want := range map[string]bool{
 		"Waiting: the target cannot start the command yet; it waits: " + target.ErrNotReady.Error() +
 			": qits-system refused to start a command: 409 EXEC_REFUSED: the work volume of rel-qsygs-rr-66 is not held on this target": true,
+		"Waiting: the target cannot start the command yet; it waits: " + target.ErrNotReady.Error() +
+			": the step daemon refused step-1-1: " + fmt.Sprintf(daemonproto.VolumeNotHeld, "rel-a"): true,
 		"the node mirror does not serve its artifacts yet; a release command reads through it only, so it waits": false,
 		"the work volume of rel-a is still being purged":                                                         false,
 		"the runner cannot hand secrets as files":                                                                false,

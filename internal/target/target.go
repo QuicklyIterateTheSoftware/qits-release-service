@@ -61,8 +61,8 @@ type NeverFitsError struct{ Detail string }
 func (e *NeverFitsError) Error() string { return "target: " + e.Detail }
 
 // ErrNotReady: the target refused to start the command for now (a
-// preparer whose runner has not made the request's directory yet); the
-// command waits and is run again later.
+// preparer whose runner has not made the request's directory yet, which its
+// step daemon refuses too); the command waits and is run again later.
 var ErrNotReady = errors.New("target: the command cannot start yet")
 
 // ErrTargetFull is Start's answer for a request that counts on no node now

@@ -149,6 +149,15 @@ func (d *Daemon) run(r *daemonproto.Run) {
 		d.refuseLocked(r.Key, false, err.Error())
 		return
 	}
+	// qits-5443: the runner makes a request's folder a moment after the hold. Refused in the words
+	// checkout reads (volumeRefused), and not remembered, the step waits and is offered again; the
+	// volume is held anew after volumePatience.
+	if r.WorkKey != "" {
+		if fi, err := os.Stat(filepath.Join(d.WorkRoot, r.WorkKey)); err != nil || !fi.IsDir() {
+			d.refuseLocked(r.Key, false, fmt.Sprintf(daemonproto.VolumeNotHeld, r.WorkKey))
+			return
+		}
+	}
 	d.unstickLocked(daemonproto.TypeRefused, r.Key)
 	dir := filepath.Join(d.State, r.Key)
 	if err := os.MkdirAll(d.State, 0o700); err != nil {
@@ -181,6 +190,10 @@ func (d *Daemon) run(r *daemonproto.Run) {
 // variables that go to files.
 func (d *Daemon) accept(r *daemonproto.Run) (accepted, []string, error) {
 	acc := accepted{Key: r.Key, Script: r.Script, SecretFiles: r.SecretFiles, AcceptedAt: time.Now().UTC()}
+	// Also beside a Workdir: run looks for its folder under WorkRoot.
+	if r.WorkKey != "" && !validKey(r.WorkKey) {
+		return acc, nil, fmt.Errorf("%q is not a work key", r.WorkKey)
+	}
 	switch {
 	case r.Workdir != "":
 		if !filepath.IsAbs(r.Workdir) {
@@ -188,9 +201,6 @@ func (d *Daemon) accept(r *daemonproto.Run) (accepted, []string, error) {
 		}
 		acc.Workdir = r.Workdir
 	case r.WorkKey != "":
-		if !validKey(r.WorkKey) {
-			return acc, nil, fmt.Errorf("%q is not a work key", r.WorkKey)
-		}
 		acc.Workdir = filepath.Join(d.WorkRoot, r.WorkKey)
 	default:
 		acc.Workdir = "/tmp"

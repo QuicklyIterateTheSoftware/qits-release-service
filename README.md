@@ -1044,8 +1044,10 @@ is missing leaves the container held open, and the old exec path still serves it
 - **Steps.** A key runs at most once for the life of the container: a held key, also a forgotten
   one, answers its state. Beyond 4 running steps a Run is refused Busy and not remembered. A step
   is `bash -c` (`sh -c` without bash) in a session of its own, stdin `/dev/null`, its output to
-  `<state>/<key>/log`, in its workdir, `/work/<workKey>` or `/tmp`; one that cannot enter it ends
-  126 with a line in its log. `accepted` (the Run without a secret's value) is written before it
+  `<state>/<key>/log`, in its workdir, `/work/<workKey>` or `/tmp`. A preparer step whose work
+  folder is missing is refused with "the work volume of <key> is not held on this target" and not
+  remembered, so the same key is offered again; a workdir missing otherwise ends the step 126 with
+  a line in its log. `accepted` (the Run without a secret's value) is written before it
   starts, `pid` when it starts and `exit` (`<code|-> <oom 0|1> <ended> <state>`) when it ends,
   each by a rename. With `secretFiles`, each secret variable (`IsSecret`, the runner's) goes to
   `/dev/shm/qits-step.<key>/<KEY>` (0400 in 0700) as `<KEY>_FILE`; a `/dev/shm` that is no tmpfs

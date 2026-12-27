@@ -669,6 +669,49 @@ func TestEndAndSweep(t *testing.T) {
 	}
 }
 
+// A preparer step refused for its request's volume waits with the daemon's
+// words and leaves no row, so the next Run offers the same key (qits-5443).
+func TestAStepRefusedForItsVolumeIsOfferedAgain(t *testing.T) {
+	e := setup(t)
+	if _, err := e.dt.Preparer(t.Context(), "target-1"); err != nil {
+		t.Fatal(err)
+	}
+	list, err := e.fake.Preparers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := list[0]
+	d, _, err := e.dial(e.token(daemonhost.PreparerOwnerRef).Token, daemonproto.Hello{LeaseID: p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, ok := d.next().(*daemonproto.Ack); !ok || !a.Hello {
+		t.Fatal(a)
+	}
+	e.registered(d, p.ID)
+	x := target.Exec{ID: "step-1-1", Script: "true", Workdir: "/work/rel-a", WorkKey: "rel-a"}
+	words := fmt.Sprintf(daemonproto.VolumeNotHeld, "rel-a")
+	ch := e.runAsync(p.ID, x)
+	d.run()
+	d.send(daemonproto.Refused{Type: daemonproto.TypeRefused, Key: "step-1-1", Reason: words})
+	d.ack(daemonproto.TypeRefused, "step-1-1")
+	if got := <-ch; !errors.Is(got.err, target.ErrNotReady) || !strings.Contains(got.err.Error(), words) {
+		t.Fatal(got)
+	}
+	if rows := e.rows(p.ID); len(rows) != 0 {
+		t.Fatal(rows)
+	}
+	ch = e.runAsync(p.ID, x)
+	if r := d.run(); r.Key != "step-1-1" || r.WorkKey != "rel-a" {
+		t.Fatal(r)
+	}
+	d.send(daemonproto.Started{Type: daemonproto.TypeStarted, Key: "step-1-1", StartedAt: time.Now()})
+	d.ack(daemonproto.TypeStarted, "step-1-1")
+	if got := <-ch; got.err != nil || got.s.State != target.ExecRunning {
+		t.Fatal(got)
+	}
+}
+
 // The door: no daemon token's subject is 403; a container's token speaks
 // for its own lease only; a preparer's names a live preparer.
 func TestTheDoorRefuses(t *testing.T) {

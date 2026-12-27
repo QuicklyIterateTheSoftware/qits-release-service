@@ -3,6 +3,7 @@ package stepdaemon
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -165,9 +166,9 @@ func TestExitCodes(t *testing.T) {
 	if ex := until[dp.Exited](t, p, "step-5-1"); *ex.ExitCode != 137 {
 		t.Fatalf("killed = %#v", ex.Step)
 	}
-	// A missing workdir: 126 with a line in the log, as the runner does.
+	// A missing workdir without a WorkKey: 126 with a line in the log, as the runner does.
 	r := run("step-5-2", "echo never")
-	r.WorkKey = "missing"
+	r.Workdir = filepath.Join(d.WorkRoot, "missing")
 	p.send(t, r)
 	if ex := until[dp.Exited](t, p, "step-5-2"); *ex.ExitCode != 126 {
 		t.Fatalf("no workdir = %#v", ex.Step)
@@ -199,6 +200,40 @@ func TestExitCodes(t *testing.T) {
 	}
 	p.send(t, readLog("step-5-1", 0))
 	nextIs[dp.LogPage](t, p)
+}
+
+// A preparer step whose work folder is not there yet is refused and not
+// remembered: the same key runs once the folder is made (qits-5443).
+func TestAMissingWorkFolderIsRefused(t *testing.T) {
+	dr := newDoor(t)
+	d := testDaemon(t, dr.url())
+	serve(t, d)
+	p, _ := dr.accept(t)
+	folder := filepath.Join(d.WorkRoot, "rel-a")
+	for key, workdir := range map[string]string{"step-6-1": "", "step-6-2": folder} {
+		r := run(key, "true")
+		r.WorkKey, r.Workdir = "rel-a", workdir
+		p.send(t, r)
+		ref := until[dp.Refused](t, p, key)
+		if ref.Busy || ref.Reason != "the work volume of rel-a is not held on this target" {
+			t.Fatalf("refused = %#v", ref)
+		}
+		if _, err := os.Stat(filepath.Join(d.State, key)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("the refused key is remembered: %v", err)
+		}
+		p.send(t, ack(dp.TypeRefused, key))
+	}
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for key, workdir := range map[string]string{"step-6-1": "", "step-6-2": folder} {
+		r := run(key, "true")
+		r.WorkKey, r.Workdir = "rel-a", workdir
+		p.send(t, r)
+		if ex := until[dp.Exited](t, p, key); ex.State != dp.StateExited || ex.ExitCode == nil || *ex.ExitCode != 0 {
+			t.Fatalf("exited = %#v", ex.Step)
+		}
+	}
 }
 
 func TestSecretFiles(t *testing.T) {

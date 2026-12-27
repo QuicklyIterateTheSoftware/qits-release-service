@@ -16,7 +16,7 @@ import (
 
 // notReadyWait starts the detail of a command the target refuses for now
 // (target.ErrNotReady: the runner has not made the request's directory in
-// the preparer). follow stores it after "Waiting: ".
+// the preparer; the step daemon there refuses too). follow stores it after "Waiting: ".
 const notReadyWait = "the target cannot start the command yet; it waits: "
 
 // startFailedWait starts the detail of a command whose start failed in any
@@ -72,6 +72,9 @@ const purgedNote = "The old volume is purged; a new one is held once it is gone.
 // qits-release 2026.1215.180054 replaced the preparers. Waiting never ends
 // that; a new volume, made while the preparer runs, does.
 //
+// The preparer's step daemon refuses in the same words while the directory is
+// missing (qits-5443).
+//
 // It is read from the store alone (the step's state, its detail and when it
 // was first refused, volume_refused_at), so any replica, and a process that just started, finds it.
 func (s *Service) volumesAnew(ctx context.Context) error {
@@ -122,7 +125,8 @@ func (s *Service) refusedLong(run store.ReleaseStepRun, at places) bool {
 
 // volumeRefused is how qits-system's runner refuses a preparer command of a
 // request whose volume it does not hold bound (LeaseExecs). EXEC_REFUSED is
-// its code for every refusal, so only the words tell them apart.
+// its code for every refusal, so only the words tell them apart. The step
+// daemon refuses in them too (daemonproto.VolumeNotHeld).
 var volumeRefused = regexp.MustCompile(`the work volume of \S+ is not held on this target`)
 
 // volumeRefusal says whether words, a refusal's or the detail that carries

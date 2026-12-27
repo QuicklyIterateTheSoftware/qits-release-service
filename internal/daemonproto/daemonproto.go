@@ -72,6 +72,10 @@ const CancelGrace = 10 * time.Second
 // HeartbeatEvery is how often the daemon sends a Heartbeat.
 const HeartbeatEvery = 20 * time.Second
 
+// VolumeNotHeld is why a Run whose WorkKey folder is missing is refused, formatted with that
+// key. These are the runner's words, which internal/checkout reads (volumeRefused).
+const VolumeNotHeld = "the work volume of %s is not held on this target"
+
 // Frame types.
 const (
 	// daemon → qits-release
@@ -140,8 +144,9 @@ type Exited struct {
 	Step
 }
 
-// Refused: the daemon did not start Key and never will under this Run; Busy
-// says it runs MaxRunning steps now and takes Key when offered again. Sticky.
+// Refused: the daemon did not start Key under this Run; Busy says it runs
+// MaxRunning steps now and takes Key when offered again. A refusal that is not
+// Busy may be offered again under the same key too. Sticky.
 type Refused struct {
 	Type   string `json:"type"`
 	Key    string `json:"key"`
@@ -183,7 +188,8 @@ type Ack struct {
 // log. Env is added to the container's own environment (the daemon's
 // variables taken out) and wins. Workdir is its working directory; "" is
 // WorkKey's directory under the container's root (/work/<key>) when WorkKey
-// is set, else /tmp. SecretFiles: each secret variable of Env (by
+// is set, else /tmp. A Run whose WorkKey folder is missing is refused
+// (VolumeNotHeld). SecretFiles: each secret variable of Env (by
 // IsSecret) is written to a tmpfs file and named by <KEY>_FILE instead.
 type Run struct {
 	Type        string            `json:"type"`
