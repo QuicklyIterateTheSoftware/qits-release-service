@@ -51,6 +51,10 @@ const (
 	// none like them.
 	NameStepChanged = "ReleaseRequestStepChanged"
 
+	// NamePhaseEnded is new (qits-5566): the build or the publish phase of one
+	// move of a worktree ended.
+	NamePhaseEnded = "ReleaseRequestPhaseEnded"
+
 	// NameAutomationChanged is new (qits-3378): one automation kind ended at
 	// one fold. qits-maintenance publishes nothing like it;
 	// its ReleaseRequestAutomation is a trigger for qits-ci, not a state.
@@ -98,7 +102,7 @@ const (
 // that another part or a person acts on. Progress, measurements and settings
 // are none; they are read from the service that has them.
 var Names = []string{
-	NameChanged, NameStateChanged, NameSourceMoved, NameStepChanged,
+	NameChanged, NameStateChanged, NameSourceMoved, NameStepChanged, NamePhaseEnded,
 	NameAutomationChanged, NameApprovalRequirementChanged, NameRelease, NameSoftwareRelease,
 	NameThreadCommented, NameThreadResolved, NameBranchDeliveryChanged, NameStalled,
 	NameSigningKeyCreated, NameSigningKeyExported,
@@ -112,6 +116,7 @@ var keeps = map[string]eventstream.Keep{
 	NameSoftwareRelease: eventstream.KeepForever,
 
 	NameStepChanged:       eventstream.KeepDays(10),
+	NamePhaseEnded:        eventstream.KeepDays(10),
 	NameAutomationChanged: eventstream.KeepDays(10),
 
 	NameChanged:                    eventstream.KeepDays(30),
@@ -212,6 +217,13 @@ type Publisher struct {
 // keeps lacks is an error. A failure is logged and returned: the work it
 // reports has already been stored.
 func (p *Publisher) Publish(ctx context.Context, name string, at time.Time, payload any) error {
+	return p.PublishAs(ctx, "", name, at, payload)
+}
+
+// PublishAs is Publish under an id the caller makes, a UUID: an event sent
+// again with the same id, time and payload stays one event at qits-events. A
+// new id when empty.
+func (p *Publisher) PublishAs(ctx context.Context, id, name string, at time.Time, payload any) error {
 	if p == nil || p.Bus == nil {
 		return nil
 	}
@@ -221,7 +233,7 @@ func (p *Publisher) Publish(ctx context.Context, name string, at time.Time, payl
 		p.log().Error("an event was not published", "event", name, "error", err)
 		return err
 	}
-	if _, err := p.Bus.Publish(ctx, eventstream.Event{Name: name, OccurredAt: at, Payload: payload, Keep: keep}); err != nil {
+	if _, err := p.Bus.Publish(ctx, eventstream.Event{ID: id, Name: name, OccurredAt: at, Payload: payload, Keep: keep}); err != nil {
 		shutdown.Log(p.log(), p.Lifetime, ctx, err, "an event was neither delivered nor stored", "event", name, "error", err)
 		return err
 	}
@@ -311,7 +323,8 @@ type SourceMoved struct {
 }
 
 // StepChanged is ReleaseRequestStepChanged: a step run of the request's
-// standing checkout changed state.
+// standing checkout changed state. LEASED, STARTING and ENDING are not told
+// (qits-5566), but for a step that ran and waits for its lease again.
 type StepChanged struct {
 	ReleaseRequestID string `json:"releaseRequestId"`
 	// The request's project, repository and qualified id, and the step's
@@ -343,6 +356,24 @@ type StepChanged struct {
 	OOMKilled  *bool   `json:"oomKilled,omitempty"`
 	Detail     *string `json:"detail,omitempty"`
 	ChangedAt  string  `json:"changedAt"`
+}
+
+// PhaseEnded is ReleaseRequestPhaseEnded: every step of a phase of one move
+// of a worktree ended, State SUCCEEDED or FAILED. Phase is build or publish.
+// It goes out once per worktree, generation and phase; a phase that was
+// superseded, is owed or never began is not told.
+type PhaseEnded struct {
+	ReleaseRequestQualifiedID string `json:"releaseRequestQualifiedId"`
+	ProjectID                 string `json:"projectId,omitempty"`
+	ProjectSlug               string `json:"projectSlug,omitempty"`
+	RepoName                  string `json:"repoName,omitempty"`
+	WorktreeID                int64  `json:"worktreeId"`
+	WorktreeKind              string `json:"worktreeKind"`
+	Generation                int64  `json:"generation"`
+	Phase                     string `json:"phase"`
+	Sha                       string `json:"sha"`
+	State                     string `json:"state"`
+	ChangedAt                 string `json:"changedAt"`
 }
 
 // AutomationChanged is ReleaseRequestAutomationChanged: an automation kind

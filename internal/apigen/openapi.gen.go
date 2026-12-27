@@ -428,6 +428,19 @@ type ReleaseAutomationsDto struct {
 	Automations        []ReleaseRequestAutomationDto `json:"automations"`
 }
 
+// ReleaseRequestPlaceDto: Where one release request stands and runs: its queue and placement
+// alone, as the request's own reads answer them.
+type ReleaseRequestPlaceDto struct {
+	QualifiedID string              `json:"qualifiedId"`
+	Queue       ReleaseQueueDto     `json:"queue"`
+	Placement   ReleasePlacementDto `json:"placement"`
+}
+
+// ReleaseRequestPlacesDto is the document's schema.
+type ReleaseRequestPlacesDto struct {
+	Requests []ReleaseRequestPlaceDto `json:"requests"`
+}
+
 // ReleaseQueueDtoGroup is the document's schema.
 type ReleaseQueueDtoGroup struct{ isReleaseQueueDtoGroup string }
 
@@ -3316,6 +3329,9 @@ func GetBranchFamily400(body APIError) GetBranchFamilyAnswer {
 	return GetBranchFamilyAnswer{apicall.JSON(400, body)}
 }
 
+// OpStreamReleaseRequests is the operation streamReleaseRequests.
+var OpStreamReleaseRequests = apicall.Operation{ID: "streamReleaseRequests", Pattern: "GET /release/api/live"}
+
 // OpGetReleasePreparers is the operation getReleasePreparers.
 var OpGetReleasePreparers = apicall.Operation{ID: "getReleasePreparers", Pattern: "GET /release/api/preparers"}
 
@@ -3976,6 +3992,66 @@ func IgnoreParityEntry502(body APIError) IgnoreParityEntryAnswer {
 // IgnoreParityEntry503 answers 503. Service Unavailable
 func IgnoreParityEntry503(body APIError) IgnoreParityEntryAnswer {
 	return IgnoreParityEntryAnswer{apicall.JSON(503, body)}
+}
+
+// OpListReleaseRequestPlaces is the operation listReleaseRequestPlaces.
+var OpListReleaseRequestPlaces = apicall.Operation{ID: "listReleaseRequestPlaces", Pattern: "GET /release/api/projects/{projectId}/release-requests/places"}
+
+// ListReleaseRequestPlacesCall is a call of listReleaseRequestPlaces.
+type ListReleaseRequestPlacesCall struct{ isListReleaseRequestPlacesCall apicall.Call }
+
+// ProjectID is the path parameter projectId. The project: its slug, name or id.
+func (c ListReleaseRequestPlacesCall) ProjectID() string {
+	return c.isListReleaseRequestPlacesCall.Text("path", "projectId")
+}
+
+// Requests is the query parameter requests. The requests' qualified ids, separated by commas,
+// at most 200.
+func (c ListReleaseRequestPlacesCall) Requests() string {
+	return c.isListReleaseRequestPlacesCall.Text("query", "requests")
+}
+
+// ListReleaseRequestPlacesAnswer is an answer of listReleaseRequestPlaces. Only the functions below make one.
+type ListReleaseRequestPlacesAnswer struct{ isListReleaseRequestPlacesAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListReleaseRequestPlacesAnswer) With(name, value string) ListReleaseRequestPlacesAnswer {
+	return ListReleaseRequestPlacesAnswer{a.isListReleaseRequestPlacesAnswer.With(name, value)}
+}
+
+// ListReleaseRequestPlaces200 answers 200. OK
+func ListReleaseRequestPlaces200(body ReleaseRequestPlacesDto) ListReleaseRequestPlacesAnswer {
+	return ListReleaseRequestPlacesAnswer{apicall.JSON(200, body)}
+}
+
+// ListReleaseRequestPlaces400 answers 400. No request is named, or more than 200
+func ListReleaseRequestPlaces400(body APIError) ListReleaseRequestPlacesAnswer {
+	return ListReleaseRequestPlacesAnswer{apicall.JSON(400, body)}
+}
+
+// ListReleaseRequestPlaces401 answers 401. Not Authorized
+func ListReleaseRequestPlaces401() ListReleaseRequestPlacesAnswer {
+	return ListReleaseRequestPlacesAnswer{apicall.Empty(401)}
+}
+
+// ListReleaseRequestPlaces403 answers 403. Not Allowed
+func ListReleaseRequestPlaces403() ListReleaseRequestPlacesAnswer {
+	return ListReleaseRequestPlacesAnswer{apicall.Empty(403)}
+}
+
+// ListReleaseRequestPlaces404 answers 404. It is not there
+func ListReleaseRequestPlaces404(body APIError) ListReleaseRequestPlacesAnswer {
+	return ListReleaseRequestPlacesAnswer{apicall.JSON(404, body)}
+}
+
+// ListReleaseRequestPlaces409 answers 409. It cannot be done now, or the name names several
+func ListReleaseRequestPlaces409(body APIError) ListReleaseRequestPlacesAnswer {
+	return ListReleaseRequestPlacesAnswer{apicall.JSON(409, body)}
+}
+
+// ListReleaseRequestPlaces503 answers 503. A service this one needs is not there
+func ListReleaseRequestPlaces503(body APIError) ListReleaseRequestPlacesAnswer {
+	return ListReleaseRequestPlacesAnswer{apicall.JSON(503, body)}
 }
 
 // OpGetProjectReleaseRequest is the operation getProjectReleaseRequest.
@@ -7950,6 +8026,20 @@ func RegisterBranchDeliveriesController(mux apicall.Mux, h BranchDeliveriesContr
 	}, options...)))
 }
 
+// LiveEndpoints are the operations of the tag Live.
+type LiveEndpoints interface {
+	// StreamReleaseRequests answers GET /release/api/live.
+	// Follow a release request, or a project's, as it changes
+	// It is raw: a stream of events
+	StreamReleaseRequests(w http.ResponseWriter, r *http.Request)
+}
+
+// RegisterLive registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterLive(mux apicall.Mux, h LiveEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpStreamReleaseRequests.Pattern, gate(OpStreamReleaseRequests, http.HandlerFunc(h.StreamReleaseRequests)))
+}
+
 // ReleasePreparersEndpoints are the operations of the tag Release Preparers.
 type ReleasePreparersEndpoints interface {
 	// GetReleasePreparers answers GET /release/api/preparers.
@@ -7995,6 +8085,9 @@ type ProjectReleaseRequestsControllerEndpoints interface {
 	// IgnoreParityEntry answers POST /release/api/projects/{projectId}/parity/ignores.
 	// Ignore a parity entry: commit its exclusion and ship it through a release request
 	IgnoreParityEntry(ctx context.Context, call IgnoreParityEntryCall) (IgnoreParityEntryAnswer, error)
+	// ListReleaseRequestPlaces answers GET /release/api/projects/{projectId}/release-requests/places.
+	// Where some of the project's release requests stand and run
+	ListReleaseRequestPlaces(ctx context.Context, call ListReleaseRequestPlacesCall) (ListReleaseRequestPlacesAnswer, error)
 	// GetProjectReleaseRequest answers GET /release/api/projects/{projectId}/release-requests/{ref}.
 	// One of the project's release requests, by its id or qualified id
 	GetProjectReleaseRequest(ctx context.Context, call GetProjectReleaseRequestCall) (GetProjectReleaseRequestAnswer, error)
@@ -8038,6 +8131,10 @@ func RegisterProjectReleaseRequestsController(mux apicall.Mux, h ProjectReleaseR
 	mux.Handle(OpIgnoreParityEntry.Pattern, gate(OpIgnoreParityEntry, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.IgnoreParityEntry(ctx, IgnoreParityEntryCall{c})
 		return a.isIgnoreParityEntryAnswer, err
+	}, options...)))
+	mux.Handle(OpListReleaseRequestPlaces.Pattern, gate(OpListReleaseRequestPlaces, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListReleaseRequestPlaces(ctx, ListReleaseRequestPlacesCall{c})
+		return a.isListReleaseRequestPlacesAnswer, err
 	}, options...)))
 	mux.Handle(OpGetProjectReleaseRequest.Pattern, gate(OpGetProjectReleaseRequest, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetProjectReleaseRequest(ctx, GetProjectReleaseRequestCall{c})

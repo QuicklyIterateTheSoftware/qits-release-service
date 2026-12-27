@@ -143,6 +143,8 @@ var Routes = []Route{
 	// the project list's roles.
 	op(apigen.OpListReleaseRequests, callers...),
 	op(apigen.OpGetProjectReleaseRequest, callers...),
+	// Where some of them stand (new with qits-5566): the project list's roles.
+	op(apigen.OpListReleaseRequestPlaces, callers...),
 	// Each repository's last release request (new with qits-4011): what a
 	// repository's card shows, without the project's whole history.
 	op(apigen.OpListProjectLastReleases, callers...),
@@ -160,6 +162,9 @@ var Routes = []Route{
 	// with qits-3953): the request reads' roles.
 	op(apigen.OpListProjectReleaseSteps, callers...),
 	op(apigen.OpGetProjectReleaseStep, callers...),
+	// Every change of a request, or which of a project's changed (new with
+	// qits-5566): the roles of getReleaseRequest and of the project's list.
+	op(apigen.OpStreamReleaseRequests, callers...),
 	// BranchDeliveriesController: where a branch stands in each repository.
 	// A branch's steps run to RELEASED and LIVE, which the release brings.
 	op(apigen.OpGetBranchDeliveries, callers...),
@@ -195,6 +200,7 @@ func Register(mux app.Mux, guard app.Guard, a API) {
 	failed := calls.Failed(a.Log)
 	apigen.RegisterReleaseRequestController(mux, a, gate, failed, wire)
 	apigen.RegisterProjectReleaseRequestsController(mux, a, gate, failed, wire)
+	apigen.RegisterLive(mux, a, gate, failed, wire)
 	apigen.RegisterBranchDeliveriesController(mux, a, gate, failed, wire)
 	apigen.RegisterReleasePreparers(mux, a, gate, failed, wire)
 	apigen.RegisterSigningKeys(mux, a, gate, failed, wire)

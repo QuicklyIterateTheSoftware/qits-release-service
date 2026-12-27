@@ -172,7 +172,7 @@ func TestEveryNameDeclaresAKeep(t *testing.T) {
 // payloads is one payload of every event, by name.
 var payloads = map[string]any{
 	NameChanged: Changed{}, NameStateChanged: StateChanged{}, NameSourceMoved: SourceMoved{},
-	NameStepChanged: StepChanged{}, NameAutomationChanged: AutomationChanged{},
+	NameStepChanged: StepChanged{}, NamePhaseEnded: PhaseEnded{}, NameAutomationChanged: AutomationChanged{},
 	NameApprovalRequirementChanged: ApprovalRequirementChanged{}, NameRelease: Release{}, NameSoftwareRelease: SoftwareRelease{},
 	NameThreadCommented: ThreadCommented{}, NameThreadResolved: ThreadResolved{}, NameBranchDeliveryChanged: BranchDeliveryChanged{},
 	NameStalled: Stalled{}, NameSigningKeyCreated: SigningKeyCreated{}, NameSigningKeyExported: SigningKeyExported{},
@@ -263,10 +263,10 @@ func TestTheDroppedIDsStayOut(t *testing.T) {
 	}
 }
 
-// The four events that name their project by its slug alone leave an empty
+// The five events that name their project by its slug alone leave an empty
 // projectId out; it is there for a project without a known slug (qits-4928).
 func TestTheProjectIDStandsInForTheSlug(t *testing.T) {
-	for _, name := range []string{NameStateChanged, NameStalled, NameThreadCommented, NameBranchDeliveryChanged} {
+	for _, name := range []string{NameStateChanged, NameStalled, NameThreadCommented, NameBranchDeliveryChanged, NamePhaseEnded} {
 		if raw, err := json.Marshal(payloads[name]); err != nil || strings.Contains(string(raw), "projectId") {
 			t.Errorf("%s: %s %v", name, raw, err)
 		}
@@ -282,6 +282,7 @@ func TestAnUnknownReadableIDIsLeftOut(t *testing.T) {
 		NameChanged: {"projectSlug"}, NameStateChanged: {"projectSlug"}, NameStalled: {"projectSlug"}, NameSourceMoved: {"projectSlug"},
 		NameThreadCommented: {"projectSlug"}, NameBranchDeliveryChanged: {"projectSlug"}, NameThreadResolved: {"projectSlug", "repoName"},
 		NameStepChanged:       {"projectSlug", "repoName", "targetName"},
+		NamePhaseEnded:        {"projectSlug", "repoName"},
 		NameAutomationChanged: {"releaseRequestQualifiedId"},
 	}
 	for name, fields := range added {

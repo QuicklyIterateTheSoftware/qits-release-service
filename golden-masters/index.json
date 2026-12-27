@@ -3217,9 +3217,23 @@
             "listFilteredTo": null
           },
           "publishes": [
+            "ReleaseRequestPhaseEnded",
             "ReleaseRequestStepChanged"
           ],
           "events": [
+            {
+              "name": "ReleaseRequestPhaseEnded",
+              "file": "a-project-with-steps-running-next-and-waiting/cancelReleaseRequestStep.ReleaseRequestPhaseEnded.json",
+              "frozen": {
+                "ids": [],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.sha"
+                ]
+              }
+            },
             {
               "name": "ReleaseRequestStepChanged",
               "file": "a-project-with-steps-running-next-and-waiting/cancelReleaseRequestStep.ReleaseRequestStepChanged.json",
@@ -3240,6 +3254,29 @@
               }
             }
           ]
+        },
+        {
+          "operationId": "streamReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/live?request=csa-rr-99",
+          "status": 404,
+          "file": "a-project-with-steps-running-next-and-waiting/streamReleaseRequests.json"
+        },
+        {
+          "operationId": "listReleaseRequestPlaces",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/places?requests=csa-rr-2,csa-rr-3,csa-rr-4",
+          "status": 200,
+          "file": "a-project-with-steps-running-next-and-waiting/listReleaseRequestPlaces.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.requests[*].queue.predictedStartAt",
+              "$.requests[*].queue.predictedFinishAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },

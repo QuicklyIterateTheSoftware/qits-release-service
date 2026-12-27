@@ -12,6 +12,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/config"
+	"qits.wohlben.eu/qits-release-service/internal/feed"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/signingkeys"
 )
@@ -52,6 +53,8 @@ type Deps struct {
 	// Daemon is the step daemon's door (qits-5338, internal/daemonhost);
 	// nil answers 503.
 	Daemon http.Handler
+	// Live serves the live streams (qits-5566); nil answers 503.
+	Live *feed.Feed
 }
 
 // JSON writes v as a JSON response with status.

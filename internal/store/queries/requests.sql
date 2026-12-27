@@ -31,6 +31,11 @@ where (project_id = @project::text or project_slug = @project::text)
 order by created_at desc
 limit 1;
 
+-- name: ListProjectRequestsNamed :many
+-- The requests of the project (its id or slug) with one of these qualified ids.
+select * from release_request
+where (project_id = @project::text or project_slug = @project::text) and qualified_id = any(@qualified_ids::text[]);
+
 -- name: ListRepositoryRequests :many
 -- Newest first.
 select * from release_request where repo_id = $1 order by created_at desc, number desc;
