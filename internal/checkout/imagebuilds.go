@@ -1046,6 +1046,16 @@ func (s *Service) imageAsks(ctx context.Context, r store.ReleaseRequest, rel sto
 	if err != nil {
 		return nil, err.Error(), nil
 	}
+	provided := false
+	if dockerfileDir == "" {
+		plan, err := s.planOf(ctx, r, sha)
+		if errors.Is(err, errUnreachable) {
+			return nil, "", err
+		}
+		if provided = err == nil && plan.AppImage; provided {
+			dockerfileDir = dsl.AppImageDir
+		}
+	}
 	plans, why := s.imagePlans(names, decls, rel.Version, dockerfileDir, false)
 	if why != "" {
 		return nil, why, nil
@@ -1061,6 +1071,10 @@ func (s *Service) imageAsks(ctx context.Context, r store.ReleaseRequest, rel sto
 	gitURL, err := s.imageGitURL(ctx, r, sha)
 	if err != nil {
 		return nil, "", err
+	}
+	if provided {
+		// The app and its Dockerfile are in the worktree, not in the commit.
+		gitURL = ""
 	}
 	for _, p := range plans {
 		name := p.ib.Name
@@ -1184,6 +1198,11 @@ func (s *Service) imageDecls(ctx context.Context, repoID, sha string) (map[strin
 	if err != nil {
 		return nil, err
 	}
+	return imageDeclsIn(content)
+}
+
+// imageDeclsIn are the images the release.yml content declares, by name.
+func imageDeclsIn(content []byte) (map[string]dsl.ImageDecl, error) {
 	list, err := dsl.ReadImages(content)
 	if err != nil {
 		return nil, err

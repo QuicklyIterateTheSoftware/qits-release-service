@@ -70,6 +70,21 @@ func TestEveryArchetypeParsesAndComposes(t *testing.T) {
 // brings (qits-4188: android-app with requires: [kvm]).
 var goldenReleases = map[string]string{
 	"android-app-kvm": "archetype: android-app\nrequires: [kvm]\n",
+	"app-provided":    "archetype: app\nartifacts:\n  - { type: docker, name: qits/x }\n  - { type: docs, name: \"@sourcemaps/x\" }\n",
+}
+
+// providedPlan is Plan, and for a release the platform makes the image of
+// the plan of a repository without a Dockerfile (qits-5522).
+func providedPlan(release string, coverageGate bool) (dsl.Plan, error) {
+	plan, err := Plan([]byte(release), nil, coverageGate)
+	if err != nil {
+		return plan, err
+	}
+	provided, err := dsl.AppImageProvided([]byte(release))
+	if provided {
+		plan = dsl.WithAppImage(plan)
+	}
+	return plan, err
 }
 
 func TestGoldenPlans(t *testing.T) {
@@ -82,7 +97,7 @@ func TestGoldenPlans(t *testing.T) {
 	}
 	for name, release := range releases {
 		t.Run(name, func(t *testing.T) {
-			plan, err := Plan([]byte(release), nil, true)
+			plan, err := providedPlan(release, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -115,7 +130,7 @@ func TestEveryRenderedStepIsValidShell(t *testing.T) {
 	}
 	for _, release := range releases {
 		name := strings.TrimSpace(release)
-		plan, err := Plan([]byte(release), nil, false)
+		plan, err := providedPlan(release, false)
 		if err != nil {
 			t.Fatal(err)
 		}

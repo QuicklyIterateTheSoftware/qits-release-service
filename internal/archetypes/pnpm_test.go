@@ -181,3 +181,44 @@ func TestAPnpmAppsImageBuildIsToldTheNpmRepository(t *testing.T) {
 		t.Errorf("the two builds lack %q:\n%s", want, b)
 	}
 }
+
+// qits-5522: a pnpm app's scripts are run by pnpm, which takes a script's
+// arguments as they are; npm wants them after a --.
+func TestAnAppsScriptsRunWithItsPackageManager(t *testing.T) {
+	plan, err := Plan([]byte("archetype: app\n"), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step, _ := planStep(t, plan, dsl.Build, "build and test")
+	const flags = "--reporters=junit --reporters=default --output-file=.qits-reports/vitest-unit.xml"
+	for _, c := range []struct {
+		runs, other string
+		locks       []string
+		sep         string
+	}{
+		{"pnpm", "npm", []string{"pnpm-lock.yaml"}, ""},
+		{"npm", "pnpm", []string{"package-lock.json"}, "-- "},
+		{"npm", "pnpm", []string{"package-lock.json", "pnpm-lock.yaml"}, "-- "},
+	} {
+		dir, bin := repoDir(t, "archetype: app\n", false), fakeTools(t, "npm", "pnpm")
+		for _, l := range c.locks {
+			if err := os.WriteFile(filepath.Join(dir, l), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if out, _, err := tryStep(t, step, dir, bin); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		b, _ := os.ReadFile(filepath.Join(bin, c.runs+".calls"))
+		want := ""
+		for _, args := range []string{"run --if-present lint", "run --if-present test " + c.sep + flags, "run build"} {
+			want += dir + ": " + args + "\n"
+		}
+		if string(b) != want {
+			t.Errorf("%v:\n%swant\n%s", c.locks, b, want)
+		}
+		if b, err := os.ReadFile(filepath.Join(bin, c.other+".calls")); err == nil {
+			t.Errorf("%v: %s ran: %s", c.locks, c.other, b)
+		}
+	}
+}

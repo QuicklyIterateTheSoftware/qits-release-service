@@ -272,10 +272,11 @@ func (s *Service) imageSboms(ctx context.Context, r store.ReleaseRequest, rel st
 // legacyImageSpec, as a version released before build: maps built it;
 // without it such an image is plain, as this release builds it.
 func (s *Service) imageSbomsOf(ctx context.Context, repoID, sha, version string, names []string, dockerfileDir string, bare, legacy bool) ([]publish.ImageSbom, error) {
-	decls, err := s.imageDecls(ctx, repoID, sha)
-	if errors.Is(err, errUnreachable) {
+	yml, err := s.file(ctx, repoID, sha, dsl.ReleasePath)
+	if err != nil {
 		return nil, err
 	}
+	decls, err := imageDeclsIn(yml)
 	if err != nil {
 		return nil, nil // the image build fails the release on it, saying so
 	}
@@ -290,6 +291,13 @@ func (s *Service) imageSbomsOf(ctx context.Context, repoID, sha, version string,
 		content, err := s.raw(ctx, repoID, sha, p)
 		if err != nil {
 			return nil, err
+		}
+		if content == nil && ib.DockerfileDir == "" && ib.Dockerfile == "Dockerfile" {
+			// An app without one gets the platform's (qits-5522); its earlier
+			// versions may have had their own in docker/.
+			if content, err = s.appDockerfile(ctx, repoID, sha, yml); err != nil {
+				return nil, err
+			}
 		}
 		if content == nil {
 			s.log().Warn("an image's SBOM is not made: its Dockerfile is not at the release commit", "image", name, "dockerfile", p, "version", version)
@@ -311,6 +319,20 @@ func (s *Service) imageSbomsOf(ctx context.Context, repoID, sha, version string,
 		out = append(out, publish.ImageSbom{Name: name, Sbom: doc, Path: pl.sbomPath})
 	}
 	return out, nil
+}
+
+// appDockerfile is the Dockerfile an app's image was built from at sha, where
+// its release.yml is yml and it has none at its root: its own in docker/, else
+// the platform's; nil for a repository the platform makes no image of.
+func (s *Service) appDockerfile(ctx context.Context, repoID, sha string, yml []byte) ([]byte, error) {
+	facts, ferr := dsl.ReadRelease(yml)
+	if ferr != nil || facts.Archetype != dsl.AppArchetype {
+		return nil, nil
+	}
+	if provided, err := s.appImageProvided(ctx, repoID, sha, yml); err != nil || provided {
+		return dsl.AppDockerfile, err
+	}
+	return s.raw(ctx, repoID, sha, "docker/Dockerfile")
 }
 
 // imageSteps names the publish steps that build an image.
@@ -748,6 +770,14 @@ func (s *Service) releaseEnv(ctx context.Context, r store.ReleaseRequest, run st
 			return strings.HasPrefix(o.Step, dsl.SubmoduleStepPrefix) && o.Phase == run.Phase && keptRun(o)
 		}) {
 			env[dsl.SubmodulesKeptEnv] = "1"
+		}
+	}
+	if step.Name == dsl.AppBundleStep && step.Owner == dsl.OwnerPlatform {
+		// The fold's app is the release's when nothing but the version
+		// changed since (qits-5522). What cannot be read says no: the step
+		// builds the app itself.
+		if files, why := s.releaseChanges(ctx, r, rel); why == "" && !slices.ContainsFunc(files, func(f string) bool { return !slices.Contains(dsl.AppVersionFiles, f) }) {
+			env[dsl.AppFoldEnv] = rel.FoldSha
 		}
 	}
 	// The release's Android versionCode (qits-4186): the android-app
