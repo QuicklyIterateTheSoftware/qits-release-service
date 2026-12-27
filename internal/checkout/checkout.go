@@ -148,7 +148,10 @@ type Service struct {
 	SharedBuilders []string
 	known          knownNames
 	ends           toldEnds
-	Events         *events.Publisher
+	// OnChange, when set, is called after each write of a step run, a worktree
+	// or a volume (internal/feed); it must not wait.
+	OnChange func()
+	Events   *events.Publisher
 	// Credentials commissions the token of each checkout step and deletes
 	// it when the step's lease ends.
 	Credentials Credentials
@@ -875,10 +878,17 @@ func (s *Service) release(ctx context.Context, v store.ReleaseVolume) error {
 	return s.setVolume(ctx, v, apigen.ReleaseVolumeStateReleased.String(), nil, 0, s.now())
 }
 
+func (s *Service) changed() {
+	if s.OnChange != nil {
+		s.OnChange()
+	}
+}
+
 // setVolume stores the volume's state.
 func (s *Service) setVolume(ctx context.Context, v store.ReleaseVolume, state string, detail *string, attempts int32, due time.Time) error {
 	detail = safe(detail)
 	v.State, v.Detail, v.Attempts, v.DueAt, v.UpdatedAt = state, detail, attempts, due, s.now()
+	defer s.changed()
 	return s.queries().UpdateVolume(ctx, store.UpdateVolumeParams{
 		RequestID: v.RequestID, State: v.State, TargetID: v.TargetID, VolumeName: v.VolumeName,
 		Attempts: v.Attempts, Detail: v.Detail, DueAt: v.DueAt, UpdatedAt: v.UpdatedAt,

@@ -16,6 +16,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/calls"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/enum"
+	"qits.wohlben.eu/qits-release-service/internal/feed"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/signingkeys"
 )
@@ -26,6 +27,7 @@ type API struct {
 	Requests *requests.Service
 	Checkout *checkout.Service
 	Keys     *signingkeys.Service
+	Live     *feed.Feed
 	Log      *slog.Logger
 }
 

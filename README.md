@@ -244,6 +244,30 @@ readers take `projectId` where `projectSlug` is missing. qits-events finds a pro
 `ReleaseRequestChanged`, `…SourceMoved`, `…StepChanged` and `…ThreadResolved` keep `projectId` beside
 the slug: qits-workspaces accepts a wait that names it there, and such a wait would never fire without it.
 
+### The live API
+
+`GET /release/api/live` (qits-5566, `internal/feed`) tells an open page what changes, as server-sent
+events; qits-events carries what others act on, this carries the rest and keeps nothing. The hub is
+`live` of qits-integrations-golib, whose package documentation has the wire format.
+
+- **`?request=<qualified id>`**: the rows of the request, then `ready`, then each row that changes or
+  goes: `request`, `step`, `automation`, `worktree`, `volume`, as `GET …/{requestId}`, `…/steps`,
+  `…/automations` and `…/checkout` answer them.
+- **`?project=<slug>`**: at most once a second the qualified ids (`requests`) of what changed, and of
+  the requests whose place in the queue moved: `GET …/release-requests/places` reads those places.
+- **A write waits for nothing.** It only says that something was written (`OnChange`), which does
+  nothing while no stream is open. One goroutine then looks, at most once a second however many writes
+  there were: one statement compares a print of each watched request with the last one (about 5 ms
+  for 60 open requests among 8,000; it takes in a row's `xmin`, so it needs no `updated_at`), and one
+  per project reads the queue. A followed request with another print is read again, about 30
+  statements, as opening its page does; nothing else is read. A followed open request is also
+  read every 30 seconds, for what qits-system and qits-deployments say of it.
+- **Two instances** run during a deployment: every 5 seconds the look comes by itself, while somebody
+  is connected, and finds what the other one wrote.
+- The streams end with SIGTERM, so a deployment waits for no open page; and with the caller's token.
+- The leases of the steps are to come as `lease` frames, published on `feed.Feed.Hub` with
+  `feed.RequestScope`.
+
 ## The standing checkout
 
 `internal/checkout` (feature qits-3376). A pass, on a ticker (`QITS_RELEASE_STEP_INTERVAL`) and at
@@ -1291,6 +1315,7 @@ operation's own words.
 | `GET …/{requestId}/usage` (new: CPU, disk and memory over time, beside the node's) | 1 | qits-5539, served |
 | `GET …/projects/{projectId}/steps`, `…/projects/{projectId}/steps/{stepRunId}`, `POST …/{requestId}/steps/{stepRunId}/cancel`, `…/rerun` (new: the project's steps in execution order, a step's cancel and rerun) | 4 | qits-3953, served |
 | `GET /release/api/preparers` (new: each target's release preparer and what it runs) | 1 | qits-4253, served |
+| `GET /release/api/live` (new: every change of a request, or which of a project's changed; see "The live API") | 1 | qits-5566, served |
 | `GET …/projects/{projectId}/release-requests/places` (new: the queue and placement of some requests alone) | 1 | qits-5566, served |
 | `GET …/projects/{projectId}/last-releases` (new: each repository's newest open request, else its newest released one) | 1 | qits-4011, served |
 | `GET …/{requestId}/reports` (new: the fold's pact parity report, with what it adds to and closes of the newest release's), `GET …/projects/{projectId}/parity` (new: each repository's parity at its newest release, its own operations only, each with its actions); stored from the parity check's log in `release_request_report`, never a gate. `POST …/projects/{projectId}/parity/tickets` and `…/parity/ignores` (new: the parity view's actions, see "Parity actions") | 4 | qits-3721, served |

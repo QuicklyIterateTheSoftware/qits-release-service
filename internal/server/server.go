@@ -47,5 +47,5 @@ func Register(mux app.Mux, d *app.Deps, probes *health.Registry) {
 		})
 	}
 	mux.Handle("/release/daemon", d.Auth.Middleware()(door))
-	api.Register(mux, d.Auth, api.API{Requests: d.Requests, Checkout: d.Checkout, Keys: d.SigningKeys, Log: log})
+	api.Register(mux, d.Auth, api.API{Requests: d.Requests, Checkout: d.Checkout, Keys: d.SigningKeys, Live: d.Live, Log: log})
 }

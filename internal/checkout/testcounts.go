@@ -256,6 +256,7 @@ func (s *Service) saveTests(ctx context.Context, run store.ReleaseStepRun, t tes
 	if err != nil {
 		return err
 	}
+	defer s.changed()
 	return s.queries().SetStepTests(ctx, store.SetStepTestsParams{ID: run.ID, Attempt: run.Attempt, Run: c.Run, Tests: b})
 }
 

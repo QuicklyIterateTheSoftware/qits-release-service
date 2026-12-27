@@ -16,8 +16,10 @@ import (
 // the publisher; the row stays, and the read APIs show it. The volume and
 // the worktrees are not told: they are this service's own work (qits-5566).
 
-// stepChanged tells a step run's new state, if it is an event (stepIsTold).
+// stepChanged tells a step run's new state: the live streams always, and
+// qits-events if it is an event (stepIsTold).
 func (s *Service) stepChanged(ctx context.Context, run store.ReleaseStepRun) {
+	s.changed()
 	if !stepIsTold(run) {
 		return
 	}

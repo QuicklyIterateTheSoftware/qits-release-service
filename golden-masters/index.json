@@ -3256,6 +3256,13 @@
           ]
         },
         {
+          "operationId": "streamReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/live?request=csa-rr-99",
+          "status": 404,
+          "file": "a-project-with-steps-running-next-and-waiting/streamReleaseRequests.json"
+        },
+        {
           "operationId": "listReleaseRequestPlaces",
           "method": "GET",
           "path": "/release/api/projects/{projectId}/release-requests/places?requests=csa-rr-2,csa-rr-3,csa-rr-4",

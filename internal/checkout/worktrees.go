@@ -345,6 +345,7 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, fold str
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
+	s.changed()
 	if w.State == Ready && kept > 0 {
 		s.phasesEnded(w, w.Generation)
 	}
@@ -513,6 +514,7 @@ func (s *Service) setWorktree(ctx context.Context, w store.ReleaseWorktree) erro
 	if err := s.queries().SetWorktreeState(ctx, store.SetWorktreeStateParams{ID: w.ID, State: w.State, Detail: w.Detail, UpdatedAt: w.UpdatedAt}); err != nil {
 		return err
 	}
+	s.changed()
 	if w.State == Ready || w.State == Failed {
 		if s.OnWorktreeSettled != nil {
 			s.OnWorktreeSettled()

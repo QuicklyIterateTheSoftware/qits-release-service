@@ -143,10 +143,20 @@ type Service struct {
 	// build steps without waiting for StepInterval.
 	OnSettled func()
 
+	// OnChange, when set, is called after an automation is written
+	// (internal/feed); it must not wait.
+	OnChange func()
+
 	kick chan struct{}
 	once sync.Once
 	// qualifiedIDs are the requests' qualified ids by their ids.
 	qualifiedIDs sync.Map
+}
+
+func (s *Service) written() {
+	if s.OnChange != nil {
+		s.OnChange()
+	}
 }
 
 func (s *Service) settled() {
@@ -284,6 +294,9 @@ func (s *Service) resume(ctx context.Context) error {
 		Detail: "its request folded to the same commit again; owed a run at this fold"})
 	if err != nil {
 		return err
+	}
+	if len(rows) > 0 {
+		s.written()
 	}
 	for _, a := range rows {
 		// An open page read the row as superseded, and nothing else tells
@@ -442,6 +455,9 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 		return err
 	}); err != nil {
 		return err
+	}
+	if len(written)+len(ended) > 0 {
+		s.written()
 	}
 	owed := false
 	for _, a := range written {

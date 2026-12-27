@@ -416,6 +416,12 @@ type expectation struct {
 // reads that come again with every change of the queue: one statement, and
 // another one for the steps it has no run time of.
 func (r *Reader) Plan(ctx context.Context, q *store.Queries, project string) (Plan, error) {
+	return r.PlanAt(ctx, q, project, r.now())
+}
+
+// PlanAt is Plan with its predictions made at now. At the zero time they depend
+// on the steps alone, so two plans can be compared.
+func (r *Reader) PlanAt(ctx context.Context, q *store.Queries, project string, now time.Time) (Plan, error) {
 	rows, err := LiveOfProject(ctx, q, project)
 	if err != nil {
 		return Plan{}, err
@@ -424,7 +430,7 @@ func (r *Reader) Plan(ctx context.Context, q *store.Queries, project string) (Pl
 	if err != nil {
 		return Plan{}, err
 	}
-	return Compute(rows, d, r.now()), nil
+	return Compute(rows, d, now), nil
 }
 
 func (r *Reader) durations(ctx context.Context, q *store.Queries, rows []Row) (Durations, error) {

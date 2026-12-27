@@ -3329,6 +3329,9 @@ func GetBranchFamily400(body APIError) GetBranchFamilyAnswer {
 	return GetBranchFamilyAnswer{apicall.JSON(400, body)}
 }
 
+// OpStreamReleaseRequests is the operation streamReleaseRequests.
+var OpStreamReleaseRequests = apicall.Operation{ID: "streamReleaseRequests", Pattern: "GET /release/api/live"}
+
 // OpGetReleasePreparers is the operation getReleasePreparers.
 var OpGetReleasePreparers = apicall.Operation{ID: "getReleasePreparers", Pattern: "GET /release/api/preparers"}
 
@@ -8021,6 +8024,20 @@ func RegisterBranchDeliveriesController(mux apicall.Mux, h BranchDeliveriesContr
 		a, err := h.GetBranchFamily(ctx, GetBranchFamilyCall{c})
 		return a.isGetBranchFamilyAnswer, err
 	}, options...)))
+}
+
+// LiveEndpoints are the operations of the tag Live.
+type LiveEndpoints interface {
+	// StreamReleaseRequests answers GET /release/api/live.
+	// Follow a release request, or a project's, as it changes
+	// It is raw: a stream of events
+	StreamReleaseRequests(w http.ResponseWriter, r *http.Request)
+}
+
+// RegisterLive registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterLive(mux apicall.Mux, h LiveEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpStreamReleaseRequests.Pattern, gate(OpStreamReleaseRequests, http.HandlerFunc(h.StreamReleaseRequests)))
 }
 
 // ReleasePreparersEndpoints are the operations of the tag Release Preparers.
