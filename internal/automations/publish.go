@@ -120,6 +120,7 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	}
 	r := &repo{dir: storeOf(wt), timeout: 10 * time.Minute}
 	withToken := tokenEnv(remote, header)
+	took := lapTimer(stderr)
 
 	// 1. The fold, from the githost, into the store.
 	foldRef := "refs/qits/auto/" + rules.Kind + "/fold"
@@ -132,6 +133,8 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "qits-release: superseded before start: %s is no longer at the fold %s\n", branch, base[:12])
 		return ExitSuperseded
 	}
+
+	took("read the fold")
 
 	// 2. The stage, with no token.
 	baselineDir, err := os.MkdirTemp("", "qits-auto-baselines-")
@@ -157,6 +160,7 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%s may lack baselines of the fold: every rendered one it lacks is uploaded\n", baselineRepo)
 	}
 	summary, code := runStage(r, baselineDir, rules.AllBaselines, getenv, stderr)
+	took("compare and commit")
 	if code != 0 {
 		return code
 	}
@@ -183,6 +187,7 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	}
 
 	// 3. Check and push.
+	took("upload")
 	commit := *summary.Commit
 	paths, err := verify(r, rules, base, commit)
 	if err != nil {
@@ -193,6 +198,7 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "qits-release: the githost did not take the push of "+commit+" to "+ref+": "+redact(err.Error()))
 		return ExitPushRefused
 	}
+	took("push")
 	// The store keeps the derived branch it pushed.
 	if _, err := r.git(nil, "update-ref", ref, commit); err != nil {
 		fmt.Fprintln(stderr, "qits-release: "+err.Error())
@@ -202,6 +208,18 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	summary.Paths = paths
 	printSummary(stdout, tool.Bound(getenv), summary)
 	return 0
+}
+
+// lapTimer answers a function that logs how long the part since its last call
+// took, when that was a second or more.
+func lapTimer(w io.Writer) func(part string) {
+	since := time.Now()
+	return func(part string) {
+		if d := time.Since(since); d >= time.Second {
+			fmt.Fprintf(w, "qits-release: %s took %.1f s\n", part, d.Seconds())
+		}
+		since = time.Now()
+	}
 }
 
 // maxSummaryBytes bounds the summary line. The service reads it from the

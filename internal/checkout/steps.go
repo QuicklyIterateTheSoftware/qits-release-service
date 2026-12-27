@@ -875,7 +875,7 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 		if brokenByKill(run) && mayEndBroken(run) {
 			return true, s.endBroken(ctx, run)
 		}
-		if away := daemonAwayDetail(run, l); !sameText(run.Detail, away) && (away != nil || strings.HasPrefix(text(run.Detail), awayNote)) {
+		if away := daemonAwayDetail(r, run, l); !sameText(run.Detail, away) && (away != nil || strings.HasPrefix(text(run.Detail), awayNote)) {
 			run.Detail = away
 			return true, s.saveStep(ctx, run)
 		}

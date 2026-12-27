@@ -14,7 +14,7 @@ func TestAStepUsesTheNodesGoCacheOfTheDay(t *testing.T) {
 	node := t.TempDir()
 	run := func(cache string) string {
 		t.Helper()
-		cmd := exec.Command("sh", "-c", "set -eu\nGOMODCACHE=own GOCACHE=own\n"+nodeGoCache+`echo "$GOMODCACHE $GOCACHE"`)
+		cmd := exec.Command("sh", "-c", "set -eu\nGOMODCACHE=own GOCACHE=own\n"+nodeGoCache+`echo "$GOMODCACHE $GOCACHE${pnpm_config_cache_dir:+ $pnpm_config_cache_dir}"`)
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), NodeGoCacheEnv + "=" + cache}
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -25,7 +25,8 @@ func TestAStepUsesTheNodesGoCacheOfTheDay(t *testing.T) {
 	before := time.Now().UTC().Format("20060102")
 	got := run(node)
 	day := node + "/" + time.Now().UTC().Format("20060102")
-	if got != day+"/mod "+day+"/build\n" && got != node+"/"+before+"/mod "+node+"/"+before+"/build\n" {
+	want := func(day string) string { return day + "/mod " + day + "/build " + day + "/pnpm\n" }
+	if got != want(day) && got != want(node+"/"+before) {
 		t.Errorf("with a cache: %q", got)
 	}
 	if got := run(""); got != "own own\n" {

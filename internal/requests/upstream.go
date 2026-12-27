@@ -31,6 +31,9 @@ import (
 //     through Downstream; an unknown one never holds (UNKNOWN; UR:188-192).
 //     Two requests directly upstream of each other hold neither
 //     (UR:197-225).
+//   - This request's repository uses more of it than its pact states
+//     (qits-5532). Changed pact states are an ordinary owed bump: they never
+//     delay a build. When that cannot be read, the request waits.
 //   - It applies only while the fold's build has not started (UG:76-90).
 //   - A person or the delivery desk overrides it per upstream request; an
 //     override never expires (C:1143-1146).
@@ -71,6 +74,9 @@ func (s *Service) upstreamGate(ctx context.Context, r store.ReleaseRequest, v *s
 			unknown = append(unknown, c.QualifiedID)
 			continue
 		case !up:
+			continue
+		}
+		if s.onlyPactStates(ctx, r, c) {
 			continue
 		}
 		// A cycle holds neither side.
@@ -119,6 +125,21 @@ func (s *Service) upstreamOf(ctx context.Context, c store.ReleaseRequest, names 
 		return false, false
 	}
 	return slices.ContainsFunc(closure, func(n string) bool { return slices.Contains(names, n) }), true
+}
+
+// onlyPactStates says whether r's repository uses nothing of c's but its
+// pact states; false when that cannot be read.
+func (s *Service) onlyPactStates(ctx context.Context, r, c store.ReleaseRequest) bool {
+	p, ok := s.downstream().(PactStates)
+	if !ok || repoName(r) == "" || repoName(c) == "" {
+		return false
+	}
+	only, err := p.OnlyPactStates(ctx, repoName(r), repoName(c))
+	if err != nil && ctx.Err() == nil {
+		s.log().WarnContext(ctx, "what a repository uses of an upstream one cannot be read, so its request waits",
+			"request", r.QualifiedID, "upstream", c.QualifiedID, "error", err)
+	}
+	return err == nil && only
 }
 
 func repoNames(r store.ReleaseRequest) []string {

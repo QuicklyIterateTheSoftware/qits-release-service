@@ -347,3 +347,24 @@ func TestASkipSettlesTheDeployment(t *testing.T) {
 		t.Fatalf("a skipped release was taken for a failed one: %s %s", got.State, text(got.Detail))
 	}
 }
+
+// A tagged release whose publish phase hangs is ended by a person's withdraw,
+// as the warning of a container that is left says (qits-5338), and by no one
+// else's.
+func TestPersonCanWithdrawAPublishingRelease(t *testing.T) {
+	_, s, gh := releasing(t)
+	v := toReady(t, s, gh)
+	if _, err := s.DB.Exec(ctx, "update release_release set stage = $1, publish_state = $2 where request_id = $3", requests.StagePublishing, requests.PhasePending, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(ctx, "update release_request set state = $1 where id = $2", requests.Released, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Withdraw(ctx, repo, "ci-rr-1", "", system); err == nil {
+		t.Fatal("no person withdrew a tagged release")
+	}
+	w, err := s.Withdraw(ctx, repo, "ci-rr-1", "", requests.Caller{Principal: "alice", CredentialType: "cli", Roles: []string{"qits:admin"}})
+	if err != nil || w.State != requests.Withdrawn || w.Release == nil || w.Release.Stage != requests.StageSuperseded {
+		t.Fatalf("%v %+v", err, w)
+	}
+}

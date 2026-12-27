@@ -141,21 +141,3 @@ func (h *Hub) admitted(owner, why string) {
 	}
 	h.refusals[owner] = why
 }
-
-// offerable says whether the step, which its row held as OFFERED, may be
-// offered again to the daemon that reconnected.
-func (h *Hub) offerable(ctx context.Context, lease, key string) (bool, error) {
-	ok := false
-	err := Offering(ctx, h.DB, lease, func(q *store.Queries) error {
-		r, err := q.GetDaemonStep(ctx, store.GetDaemonStepParams{LeaseID: lease, Key: key})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		ok = err == nil && r.State == Offered && r.CancelRequestedAt == nil
-		return err
-	})
-	if errors.Is(err, ErrEnding) {
-		return false, nil
-	}
-	return ok, err
-}

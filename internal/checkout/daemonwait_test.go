@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/daemonhost"
 	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/target/daemontarget"
@@ -346,11 +348,11 @@ func TestAContainerInWhichAStepMayRunIsLeft(t *testing.T) {
 				if n := w.count("the container is not ended, as a step may still run in it"); n != 1 {
 					t.Fatalf("%d warnings", n)
 				}
-				kind, out := "the step ", fmt.Sprintf("qits release-request cancel-step %d", s.ID)
+				kind, out := "the step ", fmt.Sprintf("qits release-request cancel-step --project=qits --repository=%s %d", x.name, s.ID)
 				if publish {
-					kind, out = "the publish step ", "a publish step takes no cancel"
+					kind, out = "the publish step ", "qits release-request withdraw --project=qits --repository="+x.name+" --request=qx-rr-1"
 				}
-				for _, want := range []string{kind, fmt.Sprintf("/fetch (%d)", s.ID), out, "since="} {
+				for _, want := range []string{kind, "request=qx-rr-1", fmt.Sprintf("/fetch (%d)", s.ID), out, "since="} {
 					if w.count(want) == 0 {
 						t.Errorf("the warning does not say %q", want)
 					}
@@ -363,15 +365,22 @@ func TestAContainerInWhichAStepMayRunIsLeft(t *testing.T) {
 				if limit != (state == daemonhost.Running) {
 					t.Errorf("the warning names the time limit: %v", limit)
 				}
-				if state == daemonhost.Running && w.count("nothing but the end") != 0 {
-					t.Error("the warning says that only the request's end helps, beside a time limit")
-				}
 				_, err := x.s.Cancel(x.ctx, x.id, s.ID, "ann", "")
 				if publish {
 					if !errors.Is(err, checkout.ErrNotCancellable) {
 						t.Fatal(err)
 					}
-					if state == daemonhost.Running {
+					if state == daemonhost.Offered {
+						// What the warning's withdraw does.
+						x.setState(x.id, requests.Withdrawn, nil)
+						x.passes(5 * time.Minute)
+						if got, err := x.q.LiveContainer(x.ctx, x.id); err == nil {
+							t.Fatalf("the container of a withdrawn request stays: %+v\n%s", got, x.describe())
+						}
+						if run := x.run(s); run.State != apigen.ReleaseStepStateSuperseded.String() {
+							t.Fatal(x.describe())
+						}
+					} else {
 						x.passes(90 * time.Minute)
 						if got := x.failure(s.ID); got != checkout.FailTimeout {
 							t.Fatalf("failed for %q: %s", got, x.describe())
@@ -390,6 +399,40 @@ func TestAContainerInWhichAStepMayRunIsLeft(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A publish step stopped by its time limit while its daemon was away has failed,
+// and does not run again when its container is ended for what waits: only a
+// person's rerun of the phase runs it.
+func TestAStoppedPublishStepDoesNotRunAgainWithItsContainerEnded(t *testing.T) {
+	x := newWaiting(t)
+	c := x.offered(daemonhost.Running)
+	s := x.fetch()
+	if _, err := x.s.DB.Exec(x.ctx, "update release_step_run set phase = 'publish', timeout_seconds = 60 where id = $1", s.ID); err != nil {
+		t.Fatal(err)
+	}
+	sb, r := ownBuilds(x.fixture), x.request(x.id)
+	for range 20 {
+		// An image that waits for the daemon too.
+		if st, err := sb.Build(x.ctx, ownImage(x.fixture, r)); err != nil || st.State != checkout.ImageBuilding {
+			t.Fatal(st, err)
+		}
+		x.passes(time.Minute)
+	}
+	if got := x.failure(s.ID); got != checkout.FailTimeout {
+		t.Fatalf("failed for %q: %s", got, x.describe())
+	}
+	rows, err := x.q.ListContainersOfRequest(x.ctx, x.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(rows, func(r store.ReleaseContainer) bool { return r.ID == c.ID }); i < 0 || rows[i].DaemonGivenUpAt == nil {
+		t.Fatalf("the container was not given up: %+v", rows)
+	}
+	x.passes(5 * time.Minute)
+	if run := x.run(s); run.State != apigen.ReleaseStepStateFailed.String() || run.Attempt != 1 {
+		t.Fatalf("%+v", run)
 	}
 }
 
@@ -450,7 +493,7 @@ func TestAPreparerWithoutItsDaemonIsLeft(t *testing.T) {
 	if len(before) == 0 || len(after) != len(before) || after[0].ID != before[0].ID || after[0].State != target.Running {
 		t.Fatalf("%+v %+v", before, after)
 	}
-	if n := w.count("the step daemon of a node's preparer is not connected"); n != 1 {
+	if n := w.count("the step daemon of a node's preparer is not connected"); n != 1 || w.count("qits targets leases end "+after[0].ID) != 1 {
 		t.Fatalf("%d warnings", n)
 	}
 }

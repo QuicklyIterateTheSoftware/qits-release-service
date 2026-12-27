@@ -112,6 +112,10 @@ type env struct {
 	hub    *daemonhost.Hub
 	dt     *daemontarget.Target
 	url    string
+	// asked says whether the daemon holds a step of which it is asked for one
+	// byte of the log (daemonhost settleRefused), and whether it answers; nil:
+	// it holds none. Set before the daemon dials.
+	asked func(key string) (held, answer bool)
 }
 
 func setup(t *testing.T) *env {
@@ -183,9 +187,21 @@ func (e *env) dial(bearer string, hello daemonproto.Hello) (*daemon, *http.Respo
 				return
 			}
 			f, err := daemonproto.Decode(b)
-			if err == nil {
-				d.frames <- f
+			if err != nil {
+				continue
 			}
+			if r, ok := f.(*daemonproto.ReadLog); ok && r.Max == 1 {
+				held, answer := false, true
+				if e.asked != nil {
+					held, answer = e.asked(r.Key)
+				}
+				if answer {
+					b, _ := daemonproto.Encode(daemonproto.LogPage{Type: daemonproto.TypeLogPage, RequestID: r.RequestID, Key: r.Key, Missing: !held})
+					_ = c.Write(context.Background(), websocket.MessageText, b)
+				}
+				continue
+			}
+			d.frames <- f
 		}
 	}()
 	e.t.Cleanup(func() { _ = c.CloseNow() })
@@ -558,9 +574,7 @@ func TestRefusalsAndTimeouts(t *testing.T) {
 	if got := <-ch; !errors.Is(got.err, target.ErrNotReady) || !strings.Contains(got.err.Error(), "relative") {
 		t.Fatal(got)
 	}
-	if rows := e.rows(c.ID); len(rows) != 0 {
-		t.Fatal(rows)
-	}
+	eventually(t, "the refused step's row goes", func() bool { return len(e.rows(c.ID)) == 0 })
 	e.dt.OfferWait = 200 * time.Millisecond
 	if _, err := e.dt.Run(t.Context(), c.ID, target.Exec{ID: "step-2-1", Script: "true", Workdir: "/tmp"}); !errors.Is(err, target.ErrNotReady) {
 		t.Fatal(err)
@@ -619,9 +633,8 @@ func TestCancelIsSentAgainAfterAReconnect(t *testing.T) {
 	}
 }
 
-// A Hello reconciles: a running step it lacks is LOST, an offered one it
-// lacks is offered again; one this process lost the offer of is deleted,
-// so the checkout offers it from the start.
+// A Hello reconciles: a running step it lacks is LOST, the row of an offered one
+// it lacks goes, and the checkout offers it again; so after a restart.
 func TestAHelloReconciles(t *testing.T) {
 	e := setup(t)
 	e.dt.OfferWait = 200 * time.Millisecond
@@ -638,10 +651,16 @@ func TestAHelloReconciles(t *testing.T) {
 	d.run()
 	_ = d.c.Close(websocket.StatusNormalClosure, "")
 	d = e.connect(c, "a")
+	e.waitRow(c.ID, "step-1-1", daemonhost.Lost)
+	if rows := e.rows(c.ID); len(rows) != 1 {
+		t.Fatal(rows)
+	}
+	if _, err := e.dt.Run(t.Context(), c.ID, target.Exec{ID: "step-2-1", Script: "true", Workdir: "/tmp"}); !errors.Is(err, target.ErrNotReady) {
+		t.Fatal(err)
+	}
 	if r := d.run(); r.Key != "step-2-1" {
 		t.Fatal(r.Key)
 	}
-	e.waitRow(c.ID, "step-1-1", daemonhost.Lost)
 	if s, err := e.dt.State(t.Context(), c.ID, "step-1-1"); err != nil || s.State != target.ExecLost {
 		t.Fatal(s, err)
 	}
@@ -761,9 +780,7 @@ func TestAStepRefusedForItsVolumeIsOfferedAgain(t *testing.T) {
 	if got := <-ch; !errors.Is(got.err, target.ErrNotReady) || !strings.Contains(got.err.Error(), words) {
 		t.Fatal(got)
 	}
-	if rows := e.rows(p.ID); len(rows) != 0 {
-		t.Fatal(rows)
-	}
+	eventually(t, "the refused step's row goes", func() bool { return len(e.rows(p.ID)) == 0 })
 	ch = e.runAsync(p.ID, x)
 	if r := d.run(); r.Key != "step-1-1" || r.WorkKey != "rel-a" {
 		t.Fatal(r)

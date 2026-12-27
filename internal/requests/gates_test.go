@@ -681,6 +681,51 @@ func TestTheContractReviewSeesTheWholeClosure(t *testing.T) {
 	}
 }
 
+// pactStates is a downstream that also answers what a consumer uses.
+type pactStates struct {
+	downstream
+	only bool
+	err  error
+}
+
+func (p pactStates) OnlyPactStates(_ context.Context, consumer, upstream string) (bool, error) {
+	if consumer != "qits-ci-service" || upstream != "qits-lib" {
+		return false, errors.New("asked for " + consumer + " and " + upstream)
+	}
+	return p.only, p.err
+}
+
+// A repository that uses only the pact states of the one in flight does not
+// wait for it (qits-5532). One that uses more does, and so does one whose
+// dependencies cannot be read.
+func TestTheUpstreamGateDoesNotWaitForPactStates(t *testing.T) {
+	env, s, gh, _ := gated(t)
+	env.Githost.AddRepository(testkit.Repo{ID: "r2", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-lib", ShortSlug: "lib"})
+	gh.Push("r2", "ticket/qits-2")
+	up, err := s.Open(ctx, "r2", "ticket/qits-2", "", system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdict(t, s, up.Request, requests.VerdictRunning, "")
+	d := downstream{"r2": {"qits-ci-service"}, repo: {}}
+	s.Downstream = pactStates{d, false, nil}
+	v := evaluate(t, s, open(t, s, branch(gh, "ticket/qits-1")).Request)
+	for _, w := range []struct {
+		d     pactStates
+		state string
+	}{
+		{pactStates{d, false, nil}, requests.GatePending},
+		{pactStates{d, false, errors.New("maintenance is away")}, requests.GatePending},
+		{pactStates{d, true, nil}, requests.GatePassed},
+	} {
+		s.Downstream = w.d
+		v = evaluate(t, s, v)
+		if g := gateOf(v, requests.KindUpstream); g.State != w.state {
+			t.Fatalf("only=%v err=%v: %+v %q", w.d.only, w.d.err, g, text(g.Detail))
+		}
+	}
+}
+
 // The upstream-in-flight gate holds the build while an upstream request is
 // in flight, unless the closure is unknown, the two hold each other, or a
 // person overrides it.
@@ -805,6 +850,47 @@ func text(p *string) string {
 		return ""
 	}
 	return *p
+}
+
+// The delivery desk states why it holds a deploy (qits-5515); everybody else,
+// and a lift, need no reason.
+func TestTheDeskHoldsADeployWithAReason(t *testing.T) {
+	_, s, gh, _ := gated(t)
+	id := open(t, s, branch(gh, "ticket/qits-1")).Request.ID
+	yes, no := true, false
+	refused := func() {
+		t.Helper()
+		for _, by := range []requests.Caller{desk, claimless} {
+			for _, reason := range []string{"", "  "} {
+				_, err := s.SetDeployHold(ctx, repo, id, &yes, reason, by)
+				refusal(t, err, http.StatusBadRequest, "send a reason")
+			}
+		}
+	}
+	refused()
+	if v, err := s.Get(ctx, repo, id); err != nil || v.DeployHold || v.DeployHoldBy != nil || v.DeployHoldAt != nil || v.DeployHoldReason != nil {
+		t.Fatalf("a refused hold was written: %v %+v", err, v)
+	}
+	v, err := s.SetDeployHold(ctx, repo, id, &yes, "qits-5515", desk)
+	if err != nil || !v.DeployHold || text(v.DeployHoldBy) != desk.Principal || text(v.DeployHoldReason) != "qits-5515" {
+		t.Fatalf("%v %+v", err, v)
+	}
+	// Held already: the desk still states why, and the hold stays as it is.
+	refused()
+	if v, err = s.Get(ctx, repo, id); err != nil || !v.DeployHold || text(v.DeployHoldReason) != "qits-5515" {
+		t.Fatalf("a refused hold was written: %v %+v", err, v)
+	}
+	if v, err = s.SetDeployHold(ctx, repo, id, &no, "", desk); err != nil || v.DeployHold {
+		t.Fatalf("lift: %v %+v", err, v)
+	}
+	for _, by := range []requests.Caller{agent, alice} {
+		if v, err = s.SetDeployHold(ctx, repo, id, &yes, "", by); err != nil || !v.DeployHold || v.DeployHoldReason != nil {
+			t.Fatalf("%s: %v %+v", by.Principal, err, v)
+		}
+		if _, err = s.SetDeployHold(ctx, repo, id, &no, "", by); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // A rerun and a decision refuse an agent of another project, which has no

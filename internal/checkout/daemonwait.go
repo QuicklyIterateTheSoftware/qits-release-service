@@ -95,19 +95,20 @@ func (p *pipeline) runsWithoutDaemon(container string) (time.Time, bool) {
 
 // daemonAwayDetail is what a running step says whose lease is l: nil when its
 // daemon is there.
-func daemonAwayDetail(run store.ReleaseStepRun, l system.Lease) *string {
+func daemonAwayDetail(r store.ReleaseRequest, run store.ReleaseStepRun, l system.Lease) *string {
 	if l.DaemonAway == nil {
 		return nil
 	}
 	return ptr(clip(fmt.Sprintf("%s%s. Its container is not ended, because the step may still run in it. Unless the daemon connects again, %s.",
-		awayNote, clockTime(*l.DaemonAway), wayOut(run, false))))
+		awayNote, clockTime(*l.DaemonAway), wayOut(r, run, false))))
 }
 
-// wayOut says what ends run while its daemon is away.
-func wayOut(run store.ReleaseStepRun, offered bool) string {
-	cancel := fmt.Sprintf("a cancel ends the step (qits release-request cancel-step %d)", run.ID)
+// wayOut says what ends run, a step of r, while its daemon is away. Its commands
+// are complete, to be copied.
+func wayOut(r store.ReleaseRequest, run store.ReleaseStepRun, offered bool) string {
+	cancel := fmt.Sprintf("a cancel ends the step: qits release-request cancel-step %s %d", inProject(r), run.ID)
 	if publishes(run) {
-		cancel = "nothing but the end of its request ends it: a publish step takes no cancel"
+		cancel = "a publish step takes no cancel, " + withdrawn(r)
 	}
 	if offered || run.TimeoutSeconds == nil {
 		// Its time limit counts from its start, which nobody knows of.
@@ -115,9 +116,23 @@ func wayOut(run store.ReleaseStepRun, offered bool) string {
 	}
 	limit := fmt.Sprintf("its time limit of %d s ends the step", *run.TimeoutSeconds)
 	if publishes(run) {
-		return limit + " (a publish step takes no cancel)"
+		return limit + "; before that, " + withdrawn(r)
 	}
 	return limit + ", or " + cancel
+}
+
+// withdrawn says how the end of r ends what runs in its container.
+func withdrawn(r store.ReleaseRequest) string {
+	who := ""
+	if r.Version != nil {
+		// requests.Withdraw: only a person ends a tagged release.
+		who = " (its version is tagged, so only a person may)"
+	}
+	return fmt.Sprintf("the end of its request ends it%s: qits release-request withdraw %s --request=%s", who, inProject(r), r.QualifiedID)
+}
+
+func inProject(r store.ReleaseRequest) string {
+	return fmt.Sprintf("--project=%s --repository=%s", cmp.Or(text(r.ProjectSlug), r.ProjectID), cmp.Or(text(r.RepoName), r.RepoID))
 }
 
 // daemonless is a container that daemonWaits looks at. row is nil for a
@@ -270,7 +285,7 @@ func (p *pipeline) daemonAway(ctx context.Context, w target.DaemonWatch, c daemo
 	if now.Sub(away) < daemonPatience {
 		return nil
 	}
-	left, err := p.leaves(ctx, open)
+	left, err := p.leaves(ctx, c, open)
 	if err != nil {
 		return err
 	}
@@ -306,35 +321,32 @@ func (p *pipeline) daemonAway(ctx context.Context, w target.DaemonWatch, c daemo
 	}
 	attrs := []any{"container", c.id, "node", node, "since", away}
 	if left != nil {
-		attrs = append(attrs, "step", left.step, "command", left.ref, "way out", left.out)
+		attrs = append(attrs, "request", left.request, "step", left.step, "command", left.ref)
 	}
 	if c.row == nil {
 		p.s.log().Warn("the step daemon of a node's preparer is not connected; the preparer commands of every request on the node wait for it, and qits-release does not end a preparer",
-			append(attrs, "waiting", strings.Join(p.named(ctx, c.waiting), ", "))...)
+			append(attrs, "waiting", strings.Join(p.named(ctx, c.waiting), ", "), "way out", "qits targets leases end "+c.id)...)
 		return nil
 	}
-	p.s.log().Warn("the step daemon of a request's container is not connected; the container is not ended, as a step may still run in it", attrs...)
+	p.s.log().Warn("the step daemon of a request's container is not connected; the container is not ended, as a step may still run in it",
+		append(attrs, "way out", left.out)...)
 	return nil
 }
 
-// leftFor is the command a container is left for: the step's name and command,
-// why in words, and what ends it.
-type leftFor struct{ step, ref, why, out string }
+// leftFor is the command a container is left for: its request's qualified id, the
+// step's name and command, why in words, and what ends it.
+type leftFor struct{ request, step, ref, why, out string }
 
 // leaves answers why a container is not ended for its daemon; nil when nothing
 // may run in it.
-func (p *pipeline) leaves(ctx context.Context, open []target.OpenStep) (*leftFor, error) {
+func (p *pipeline) leaves(ctx context.Context, c daemonless, open []target.OpenStep) (*leftFor, error) {
 	for _, s := range open {
 		if s.Stopped {
 			continue
 		}
-		name, run, err := p.commandName(ctx, s.Key)
+		l, name, err := p.leftForCommand(ctx, c, s.Key, s.Offered)
 		if err != nil {
 			return nil, err
-		}
-		l := &leftFor{step: name, ref: s.Key, out: "its command ends by itself, or with its request"}
-		if run != nil {
-			l.out = wayOut(*run, s.Offered)
 		}
 		how := "may still run in it"
 		if s.Offered {
@@ -344,6 +356,43 @@ func (p *pipeline) leaves(ctx context.Context, open []target.OpenStep) (*leftFor
 		return l, nil
 	}
 	return nil, nil
+}
+
+// leftForCommand names the command ref of c, its request and its way out.
+func (p *pipeline) leftForCommand(ctx context.Context, c daemonless, ref string, offered bool) (*leftFor, string, error) {
+	name, run, err := p.commandName(ctx, ref)
+	if err != nil {
+		return nil, "", err
+	}
+	q := p.s.queries()
+	id := ""
+	if run != nil {
+		id = run.RequestID
+	} else if owner, ok := imageCommandOwner(ref); ok {
+		b, err := q.GetImageBuild(ctx, owner)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, "", err
+		}
+		id = b.RequestID
+	}
+	if id == "" && c.row != nil {
+		id = c.row.RequestID
+	}
+	l := &leftFor{step: name, ref: ref, out: "its command ends by itself"}
+	r, err := q.GetRequest(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return l, name, nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	l.request = r.QualifiedID
+	if run != nil {
+		l.out = wayOut(r, *run, offered)
+	} else {
+		l.out += ", and " + withdrawn(r)
+	}
+	return l, name, nil
 }
 
 // commandName names a command for a person: a step with its kind and id. run
