@@ -681,6 +681,47 @@ func TestTheContractReviewSeesTheWholeClosure(t *testing.T) {
 	}
 }
 
+// Of a service or an app other repositories use only the contracts: its
+// release holds nobody when it leaves them as they are (qits-5532). One that
+// changes them does, and so does a library's.
+func TestTheUpstreamGateHoldsOnlyForChangedContracts(t *testing.T) {
+	const masters = "contracts:\n  provider: qits-lib\n  golden-masters: { from: golden-masters/, packages: [go] }\n"
+	for name, c := range map[string]struct {
+		release string
+		file    string
+		holds   bool
+	}{
+		"a service that keeps its golden masters":    {"archetype: go-service\n" + masters, "internal/a.go", false},
+		"a service that changes its golden masters":  {"archetype: go-service\n" + masters, "golden-masters/no-key/getKey.json", true},
+		"a folder that only starts like the masters": {"archetype: go-service\n" + masters, "golden-masters-old/a.json", false},
+		"a service without golden masters":           {"archetype: go-service\n", "internal/a.go", false},
+		"an app":                                     {"archetype: app\n", "src/a.ts", false},
+		"a changed release.yml":                      {"archetype: go-service\n" + masters, ".config/qits/release.yml", true},
+		"a library":                                  {"archetype: go-library\n", "a.go", true},
+		"a base image":                               {"archetype: oci\n", "Dockerfile", true},
+		"no release.yml":                             {"", "a.go", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env, s, gh, _ := gated(t)
+			env.Githost.AddRepository(testkit.Repo{ID: "r2", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-lib", ShortSlug: "lib"})
+			if c.release != "" {
+				gh.SetFile("r2", ".config/qits/release.yml", c.release)
+			}
+			gh.PushFiles("r2", "ticket/qits-2", c.file)
+			up, err := s.Open(ctx, "r2", "ticket/qits-2", "", system)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Downstream = downstream{"r2": {"qits-ci-service"}, repo: {}}
+			verdict(t, s, up.Request, requests.VerdictRunning, "")
+			v := evaluate(t, s, open(t, s, branch(gh, "ticket/qits-1")).Request)
+			if g := gateOf(v, requests.KindUpstream); (g.State == requests.GatePending) != c.holds {
+				t.Fatalf("holds=%v, want %v: %+v %q", !c.holds, c.holds, g, text(g.Detail))
+			}
+		})
+	}
+}
+
 // The upstream-in-flight gate holds the build while an upstream request is
 // in flight, unless the closure is unknown, the two hold each other, or a
 // person overrides it.
