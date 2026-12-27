@@ -172,7 +172,7 @@ func TestEveryNameDeclaresAKeep(t *testing.T) {
 // payloads is one payload of every event, by name.
 var payloads = map[string]any{
 	NameChanged: Changed{}, NameStateChanged: StateChanged{}, NameSourceMoved: SourceMoved{},
-	NameCheckoutChanged: CheckoutChanged{}, NameStepChanged: StepChanged{}, NameAutomationChanged: AutomationChanged{},
+	NameStepChanged: StepChanged{}, NameAutomationChanged: AutomationChanged{},
 	NameApprovalRequirementChanged: ApprovalRequirementChanged{}, NameRelease: Release{}, NameSoftwareRelease: SoftwareRelease{},
 	NameThreadCommented: ThreadCommented{}, NameThreadResolved: ThreadResolved{}, NameBranchDeliveryChanged: BranchDeliveryChanged{},
 	NameStalled: Stalled{}, NameSigningKeyCreated: SigningKeyCreated{}, NameSigningKeyExported: SigningKeyExported{},
@@ -281,8 +281,8 @@ func TestAnUnknownReadableIDIsLeftOut(t *testing.T) {
 	added := map[string][]string{
 		NameChanged: {"projectSlug"}, NameStateChanged: {"projectSlug"}, NameStalled: {"projectSlug"}, NameSourceMoved: {"projectSlug"},
 		NameThreadCommented: {"projectSlug"}, NameBranchDeliveryChanged: {"projectSlug"}, NameThreadResolved: {"projectSlug", "repoName"},
-		NameStepChanged:     {"projectSlug", "repoName", "targetName"},
-		NameCheckoutChanged: {"releaseRequestQualifiedId"}, NameAutomationChanged: {"releaseRequestQualifiedId"},
+		NameStepChanged:       {"projectSlug", "repoName", "targetName"},
+		NameAutomationChanged: {"releaseRequestQualifiedId"},
 	}
 	for name, fields := range added {
 		raw, err := json.Marshal(payloads[name])

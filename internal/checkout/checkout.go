@@ -481,12 +481,8 @@ func backoff(attempts int32) time.Duration {
 // a rerun or an approval, which owes them a volume again.
 func (s *Service) volumes(ctx context.Context) error {
 	q := s.queries()
-	made, err := q.EnsureVolumes(ctx, requests.VolumeStates)
-	if err != nil {
+	if _, err := q.EnsureVolumes(ctx, requests.VolumeStates); err != nil {
 		return err
-	}
-	for _, v := range made {
-		s.volumeChanged(ctx, v)
 	}
 	revived, err := q.ReviveVolumes(ctx, requests.VolumeStates)
 	if err != nil {
@@ -494,7 +490,6 @@ func (s *Service) volumes(ctx context.Context) error {
 	}
 	for _, v := range revived {
 		s.log().Info("a request that was rejected has work again; its volume is held anew", "workKey", v.WorkKey)
-		s.volumeChanged(ctx, v)
 	}
 	ended, err := q.ListVolumesOfEndedRequests(ctx, requests.VolumeStates)
 	if err != nil {
@@ -879,21 +874,14 @@ func (s *Service) release(ctx context.Context, v store.ReleaseVolume) error {
 	return s.setVolume(ctx, v, apigen.ReleaseVolumeStateReleased.String(), nil, 0, s.now())
 }
 
-// setVolume stores the volume's state and announces a change.
+// setVolume stores the volume's state.
 func (s *Service) setVolume(ctx context.Context, v store.ReleaseVolume, state string, detail *string, attempts int32, due time.Time) error {
 	detail = safe(detail)
-	changed := v.State != state || !sameText(v.Detail, detail)
 	v.State, v.Detail, v.Attempts, v.DueAt, v.UpdatedAt = state, detail, attempts, due, s.now()
-	if err := s.queries().UpdateVolume(ctx, store.UpdateVolumeParams{
+	return s.queries().UpdateVolume(ctx, store.UpdateVolumeParams{
 		RequestID: v.RequestID, State: v.State, TargetID: v.TargetID, VolumeName: v.VolumeName,
 		Attempts: v.Attempts, Detail: v.Detail, DueAt: v.DueAt, UpdatedAt: v.UpdatedAt,
-	}); err != nil {
-		return err
-	}
-	if changed {
-		s.volumeChanged(ctx, v)
-	}
-	return nil
+	})
 }
 
 func sameText(a, b *string) bool {

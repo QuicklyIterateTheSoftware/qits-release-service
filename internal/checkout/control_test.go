@@ -90,14 +90,7 @@ func TestAStepsEventNamesItsProject(t *testing.T) {
 	f.bus.mu.Lock()
 	defer f.bus.mu.Unlock()
 	var seen, named bool
-	var checkouts int
 	for _, e := range f.bus.events {
-		if c, ok := e.Payload.(events.CheckoutChanged); ok {
-			checkouts++
-			if c.ReleaseRequestID != r.ID || c.ReleaseRequestQualifiedID != r.QualifiedID {
-				t.Fatalf("checkout event %+v of %s", c, r.QualifiedID)
-			}
-		}
 		if !strings.HasSuffix(e.Name, events.NameStepChanged) {
 			continue
 		}
@@ -126,7 +119,7 @@ func TestAStepsEventNamesItsProject(t *testing.T) {
 			t.Fatalf("event %s", raw)
 		}
 	}
-	if !seen || !named || checkouts == 0 {
-		t.Fatalf("step events %v, with a target %v, checkout events %d", seen, named, checkouts)
+	if !seen || !named {
+		t.Fatalf("step events %v, with a target %v", seen, named)
 	}
 }

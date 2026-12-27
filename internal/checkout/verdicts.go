@@ -198,7 +198,7 @@ func (s *Service) Rerun(ctx context.Context, requestID string) error {
 	if err := q.RestartAttemptIfFinished(ctx, store.RestartAttemptIfFinishedParams{ID: r.ID, At: at}); err != nil {
 		return err
 	}
-	moved, err := q.MoveWorktree(ctx, store.MoveWorktreeParams{ID: w.ID, WantedSha: w.WantedSha, UpdatedAt: at})
+	_, err = q.MoveWorktree(ctx, store.MoveWorktreeParams{ID: w.ID, WantedSha: w.WantedSha, UpdatedAt: at})
 	if err != nil {
 		return err
 	}
@@ -206,7 +206,6 @@ func (s *Service) Rerun(ctx context.Context, requestID string) error {
 	if err := q.InsertRerun(ctx, store.InsertRerunParams{RequestID: r.ID, Phase: "QA", At: at}); err != nil {
 		return err
 	}
-	s.worktreeChanged(ctx, moved)
 	s.Kick()
 	return nil
 }

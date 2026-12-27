@@ -174,9 +174,13 @@ and fields, with the new ids. The review threads add `ReleaseRequestThreadCommen
 `SigningKeyCreated` and `SigningKeyExported`, new too (see "The signing key").
 
 Each event declares how long qits-events keeps it (qits-5391, the table in `internal/events`):
-`ReleaseRequestStateChanged` and `SoftwareRelease` for good; `ReleaseRequestStepChanged`,
-`ReleaseRequestCheckoutChanged` and `ReleaseRequestAutomationChanged` 10 days; every other one
-30 days.
+`ReleaseRequestStateChanged` and `SoftwareRelease` for good; `ReleaseRequestStepChanged`
+and `ReleaseRequestAutomationChanged` 10 days; every other one 30 days.
+
+**What is an event (qits-5566):** something happened that another part or a person acts on. Progress,
+measurements and settings are none: they are read from the service that has them. So the request's
+volume and worktrees are not told (`ReleaseRequestCheckoutChanged` is gone; `GET …/checkout` reads
+them), and an automation is told when it ended, not while it waits or runs.
 
 `ReleaseRequestStalled` is new too (qits-4035): it goes out once when a request has stood in one
 state on one fold past that state's threshold, so the delivery desk can be told. PENDING and FOLDED
@@ -386,10 +390,13 @@ failed so far, the first 20 failed names, and how many are expected. Null while 
   does not.
 - It is information only: no verdict, gate or wait reads it.
 
-Changes go out as `ReleaseRequestCheckoutChanged` and `ReleaseRequestStepChanged`, under the same
-prefix. Each change of an automation's row (qits-3378) goes out as
+A step's changes go out as `ReleaseRequestStepChanged`, under the same prefix. An automation that
+ended (qits-3378, qits-5566: `FRESH`, `COMMITTED` or `FAILED`) goes out as
 `ReleaseRequestAutomationChanged`: the request, the automation's id, its kind, its fold, its state,
-its redacted detail and its commit. The events pact holds no name: qits-events' golden masters
+its redacted detail and its commit. One state before the end is told, `REQUESTED` of a kind that
+waited or was superseded and is owed a run now: nothing else tells an open request page that it no
+longer waits. No event tells a kind that does not apply, is owed a run at once, runs, waits, is
+superseded, or carries over from the fold before; the request's automations are read for that. The events pact holds no name: qits-events' golden masters
 replay the library's own pact event, and a publish is the same call for every name. `GET …/{requestId}/checkout` and `GET …/{requestId}/steps` read them, with the request reads'
 roles.
 
