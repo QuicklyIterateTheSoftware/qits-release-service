@@ -29,7 +29,8 @@ const fakeDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef01234
 // and, for a build, records its arguments, its environment and the docker
 // config it was given in dir, runs out of heap once while a file oom-once is
 // in dir, moves a file memory-once in dir over its cgroup's memory.current
-// once it built, waits until FAKE_WAIT builds started at once when that is set, or
+// once it built, has its cgroup count an out-of-memory kill while a file
+// kill-once is in dir and builds on, waits until FAKE_WAIT builds started at once when that is set, or
 // while a file hold is in dir, writes what an export writes, an OCI image layout
 // where it is asked for one (qits-4259), and the metadata of the image. Its
 // skopeo records its arguments, its environment, the auth file and the
@@ -79,6 +80,7 @@ if [ -e "$FAKE_BUILDS/hold" ]; then
   while [ -e "$FAKE_BUILDS/hold" ]; do sleep 0.05; done
 fi
 if [ -e "$FAKE_BUILDS/memory-once" ]; then mv "$FAKE_BUILDS/memory-once" "$QITS_MEMORY_CGROUP/memory.current"; fi
+if [ -e "$FAKE_BUILDS/kill-once" ]; then rm "$FAKE_BUILDS/kill-once"; echo 'oom_kill 1' > "$QITS_MEMORY_CGROUP/memory.events"; fi
 if [ -n "$dest" ]; then mkdir -p "$dest"; echo '{"sbom":true}' > "$dest/sbom.json"; fi
 if [ -n "$layout" ]; then
   mkdir -p "$layout/blobs/sha256"

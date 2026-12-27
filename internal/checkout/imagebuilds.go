@@ -1563,7 +1563,9 @@ type imageMeasurer interface {
 // b asks now ran again at its declared figure after it ran out of memory:
 // it is no sample (qits-4007: it shows what that figure gives), but its
 // peak is recorded as a raise (qits-4034), which lifts what the image asks
-// for its next LearnWindow builds to that peak plus the margin.
+// for its next LearnWindow builds to that peak plus the margin. One that
+// exited 0 after an out-of-memory kill is built, as a step passed (qits-5462),
+// and teaches the kill.
 func (sb *SystemImageBuilds) learn(ctx context.Context, b ImageBuild, l system.Lease) bool {
 	m, ok := sb.System.(imageMeasurer)
 	if !ok || !m.Measures(l.ID) || l.ExitCode == nil || *l.ExitCode == OwnBuildUnavailable {
@@ -1579,11 +1581,12 @@ func (sb *SystemImageBuilds) learn(ctx context.Context, b ImageBuild, l system.L
 	}
 	log := lastPageOf(ctx, sb.System, l.ID)
 	oom := ranOutOfMemory(l, log)
-	raise := *l.ExitCode == 0 && limit > asks && !oom
-	if sb.DB != nil && b.Repository != "" && (*l.ExitCode == 0 && limit <= asks || oom || raise) {
+	killed := oom || lostToMemory(l, log)
+	raise := *l.ExitCode == 0 && limit > asks && !killed
+	if sb.DB != nil && b.Repository != "" && (*l.ExitCode == 0 && limit <= asks || killed || raise) {
 		if err := recordPeak(ctx, store.Open(sb.DB), store.InsertStepMemoryParams{
 			RepoID: b.Repository, Phase: ImageMemoryPhase, Step: imageMemoryStep(b), Owner: string(dsl.OwnerPlatform),
-			LimitMb: int32(limit), Raise: raise}, log, oom); err != nil && sb.Log != nil {
+			LimitMb: int32(limit), Raise: raise}, log, killed); err != nil && sb.Log != nil {
 			sb.Log.Warn("an image build's memory peak was not recorded", "image", b.Name, "command", l.ID, "error", err)
 		}
 	}

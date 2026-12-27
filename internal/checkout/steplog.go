@@ -51,8 +51,9 @@ func (b keepBounds) or() keepBounds {
 }
 
 // errorMarks are the lines of a failed log kept wherever they sit: Maven's
-// errors and its surefire summary, go test's failures and a panic.
-var errorMarks = regexp.MustCompile(`\[ERROR\]|Tests run:.*Failures|BUILD FAILURE|--- FAIL|FAIL\t|panic:`)
+// errors and its surefire summary, go test's failures, a panic, and an
+// out-of-memory kill, told while the step still ran (qits-5462).
+var errorMarks = regexp.MustCompile(`\[ERROR\]|Tests run:.*Failures|BUILD FAILURE|--- FAIL|FAIL\t|panic:|` + regexp.QuoteMeta(OOMKillMarker))
 
 // cutLine is the line that stands where what is named was left out of a
 // stored log.

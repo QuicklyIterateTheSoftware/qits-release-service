@@ -7,11 +7,17 @@ package store
 
 import (
 	"context"
+	"time"
 )
 
 const insertStepMemory = `-- name: InsertStepMemory :exec
 insert into release_step_memory (repo_id, phase, step, owner, peak_mb, limit_mb, oom_killed, step_run_id, raise, probe)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+select $1::varchar, $2::varchar, $3::varchar, $4::varchar, $5::integer, $6::integer,
+       $7::boolean, $8::bigint, $9::boolean, $10::boolean
+where not ($7::boolean and exists (
+  select 1 from release_step_memory m
+  where m.repo_id = $1::varchar and m.phase = $2::varchar and m.step = $3::varchar and m.owner = $4::varchar
+    and m.step_run_id = $8::bigint and m.limit_mb = $6::integer and m.oom_killed))
 `
 
 type InsertStepMemoryParams struct {
@@ -29,7 +35,9 @@ type InsertStepMemoryParams struct {
 
 // One measured command of a step (qits-3958); raise marks the run again at
 // its declared figure after it ran out of memory (qits-4034); probe marks a
-// run at a probe figure (qits-4007).
+// run at a probe figure (qits-4007). A step run that ran out of memory under a
+// limit is recorded once, also when a pass that was cut off comes to it again
+// (qits-5462).
 func (q *Queries) InsertStepMemory(ctx context.Context, arg InsertStepMemoryParams) error {
 	_, err := q.db.Exec(ctx, insertStepMemory,
 		arg.RepoID,
@@ -115,6 +123,27 @@ type SetStepBorrowRetriesParams struct {
 func (q *Queries) SetStepBorrowRetries(ctx context.Context, arg SetStepBorrowRetriesParams) error {
 	_, err := q.db.Exec(ctx, setStepBorrowRetries, arg.ID, arg.BorrowRetries)
 	return err
+}
+
+const setStepBroken = `-- name: SetStepBroken :execrows
+update release_step_run set memory_broken_at = $1::timestamptz
+where id = $2 and attempt = $3::int and state = 'RUNNING'
+`
+
+type SetStepBrokenParams struct {
+	At      time.Time
+	ID      int64
+	Attempt int32
+}
+
+// The attempt was found broken by an out-of-memory kill while it runs
+// (qits-5462). An attempt that ended meanwhile is left alone.
+func (q *Queries) SetStepBroken(ctx context.Context, arg SetStepBrokenParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setStepBroken, arg.At, arg.ID, arg.Attempt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setStepMemoryProbe = `-- name: SetStepMemoryProbe :exec

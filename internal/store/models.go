@@ -524,6 +524,7 @@ type ReleaseStepRun struct {
 	TestRetries      int32
 	DeployedPacts    *string
 	Tests            []byte
+	MemoryBrokenAt   *time.Time
 }
 
 type ReleaseTestFailure struct {

@@ -82,6 +82,9 @@ func Of(log string) Tally {
 	return t
 }
 
+// Failed is how many of the tests counted so far failed.
+func (t Tally) Failed() int { return t.past.plus(t.now).failed }
+
 func (t *Tally) line(l string) {
 	if own, ok := strings.CutPrefix(l, Prefix); ok {
 		t.goLine(own)

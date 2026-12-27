@@ -54,6 +54,17 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   the fold's layers, and one that compiles again needs what the step needs (qits-4369).
   Out of memory under that, it runs once more at its declared figure, under a new command id. A
   build on the node's shared builder is measured by nothing and asks its declared figure.
+- **A kill while a step runs** (qits-5462). When the kernel kills a process of the container for its
+  memory, the command says so in its log within about a second (`qits-release: the kernel killed a
+  process of the container for its memory`), and once more when it ends. `RunTestCounts` looks for
+  that line. A step is broken by the kill when, after it and in the same attempt, a test failed that
+  had not failed before, or its log did not grow for 90 seconds; a log that cannot be read is not
+  silent. It is stored in `release_step_run.memory_broken_at` (`V0069`), and the checkout pass ends
+  the command, keeps its log and, only once the command is gone, runs the step once more at its
+  declared figure, charged to no attempt. A step that goes on well after a kill is left alone, and so
+  is one at its declared figure, as there is no more memory to repeat it with, and one that publishes.
+  A step or image build that exits 0 after a kill has passed and is not repeated. That kill, and one
+  in the log of a step a person cancels, raises the figure as any other.
 - **One BuildKit per node, where it is switched on** (qits-5447, `QITS_RELEASE_SHARED_BUILDERS`). An
   image build is still a command of its request's container, but it builds in the node's BuildKit, so
   a base image is unpacked once for the node. qits-system-runner-godaemon gives the address and

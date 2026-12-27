@@ -1214,6 +1214,9 @@ type brokenTarget struct {
 	// (qits-4732); an error of after is the answer, the command started.
 	before func()
 	after  func() error
+	// lingers, when set and true, takes every cancel of a command, which goes
+	// on, as one in its grace does (qits-5462).
+	lingers func() bool
 	// resized is every resize sent to the target, in order (qits-4153).
 	resized []resizeCall
 }
@@ -1338,6 +1341,9 @@ func (b *brokenTarget) Log(ctx context.Context, id, exec, after string) (target.
 func (b *brokenTarget) Cancel(ctx context.Context, id, exec string) error {
 	if err := b.err("Cancel"); err != nil {
 		return err
+	}
+	if b.lingers != nil && b.lingers() {
+		return nil
 	}
 	return b.Target.Cancel(ctx, id, exec)
 }

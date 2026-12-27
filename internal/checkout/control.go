@@ -45,7 +45,8 @@ var liveStates = []string{apigen.ReleaseStepStateQueued.String(), apigen.Release
 // It runs under the checkout pass's lock, so no pass follows the step at
 // the same time. A step that ended, one whose verdict is being read
 // (ENDING), and a publish step (it may have pushed part of its output) are
-// refused with ErrNotCancellable.
+// refused with ErrNotCancellable. A step that lost a process for its memory
+// teaches that its limit was too small.
 func (s *Service) Cancel(ctx context.Context, requestID string, stepRunID int64, by, reason string) (store.ReleaseStepRun, error) {
 	unlock, err := s.passLock(ctx)
 	if err != nil {
@@ -73,6 +74,7 @@ func (s *Service) Cancel(ctx context.Context, requestID string, stepRunID int64,
 		why += ": " + reason
 	}
 	keep := func() error { return nil }
+	teach := func() {}
 	if ref := run.LeaseID; ref != nil || run.OwnerRef != nil {
 		if ref == nil {
 			ref = run.OwnerRef
@@ -87,6 +89,19 @@ func (s *Service) Cancel(ctx context.Context, requestID string, stepRunID int64,
 		keep = func() error {
 			s.keepTests(ctx, run, read)
 			return s.keepLog(ctx, run.ID, *ref, read.Whole, err)
+		}
+		if s.pipe != nil && stepOwnerRef.MatchString(*ref) && s.seekable(*ref) && (strings.Contains(read.Whole, OOMKillMarker) || brokenByKill(run)) {
+			// It lost a process for its memory (qits-5462): a person who
+			// cancels it is often first to see it, and its next run asks more.
+			teach = func() {
+				r, err := q.GetRequest(ctx, run.RequestID)
+				if err == nil {
+					err = s.learn(ctx, r, run, read.Whole, true, false)
+				}
+				if err != nil {
+					s.log().Warn("the memory of a cancelled step was not recorded", "step run", run.ID, "error", err)
+				}
+			}
 		}
 		if err := s.System.EndStep(ctx, *ref, "cancelled by "+by); err != nil {
 			// The command may still run: the step is not marked, so the
@@ -106,6 +121,7 @@ func (s *Service) Cancel(ctx context.Context, requestID string, stepRunID int64,
 	if err := s.fail(ctx, &w, run, FailCancelled, why+"."); err != nil {
 		return run, err
 	}
+	teach()
 	s.log().Info("a step was cancelled", "request", run.RequestID, "step", run.ID, "name", run.Phase+"/"+run.Step, "by", by)
 	s.Kick()
 	return q.GetStepRun(ctx, run.ID)

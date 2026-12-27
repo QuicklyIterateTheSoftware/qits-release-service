@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -246,16 +247,103 @@ func recordPeak(ctx context.Context, q *store.Queries, p store.InsertStepMemoryP
 	return q.InsertStepMemory(ctx, p)
 }
 
-// ranOutOfMemory says whether the command l ran out of memory: killed by the
-// kernel, or exited non-zero with an out-of-memory line in one of logs.
+// ranOutOfMemory says whether the command l failed for want of memory: killed
+// by the kernel, or exited non-zero with an out-of-memory line in one of logs.
+// One that exited 0 did not, though the kernel killed a process of its
+// container (qits-5462): it passed, and lostToMemory says what it teaches.
 func ranOutOfMemory(l system.Lease, logs ...string) bool {
-	if l.OOMKilled {
-		return true
-	}
-	if l.ExitCode == nil || *l.ExitCode == 0 {
+	if l.ExitCode != nil && *l.ExitCode == 0 {
 		return false
 	}
-	return slices.ContainsFunc(logs, OutOfMemory)
+	return l.OOMKilled || l.ExitCode != nil && slices.ContainsFunc(logs, OutOfMemory)
+}
+
+// lostToMemory says whether the kernel killed a process of the container for
+// its memory while the command l ran, whatever it exited with: its limit was
+// too small, so its step asks for more next time.
+func lostToMemory(l system.Lease, log string) bool {
+	return l.OOMKilled || strings.Contains(log, OOMKillMarker)
+}
+
+// brokenByKill says whether run's attempt was found broken by an
+// out-of-memory kill (qits-5462, testRead.broken). A finding from before the
+// attempt started is an earlier attempt's, left by a process of an older
+// version, which does not clear it.
+func brokenByKill(run store.ReleaseStepRun) bool {
+	return run.MemoryBrokenAt != nil && run.StartedAt != nil && !run.MemoryBrokenAt.Before(*run.StartedAt)
+}
+
+// mayEndBroken says whether run's command may be ended early once a kill broke
+// it: only under a learned figure, as only then there is more memory to repeat
+// it with, and never one that may have pushed part of its output.
+func mayEndBroken(run store.ReleaseStepRun) bool { return underLearned(run) && !publishes(run) }
+
+// ReasonBroken ends the command of a step an out-of-memory kill broke.
+const ReasonBroken = "the kernel killed a process of it for its memory, and it went on broken; it runs again with more"
+
+// endingBroken is the detail of a step whose command was told to end for
+// ReasonBroken and is not gone yet.
+const endingBroken = "The kernel killed a process of it for its memory, and then a test failed or its log stood still. " +
+	"Its command is ended; it then runs again at the memory it declares."
+
+// endBroken ends the running command of a step an out-of-memory kill broke
+// (qits-5462): a killed test Postgres otherwise fails or holds up every test
+// after it, for many minutes, before the step runs again. The step stays
+// RUNNING until the command is gone (rerunBroken): it still holds its memory
+// and ports. An end that fails is asked again on the next pass, and so is one
+// that did not land.
+func (s *Service) endBroken(ctx context.Context, run store.ReleaseStepRun) error {
+	told := text(run.Detail) == endingBroken
+	if !told {
+		// Read before the end, which may take the log with it.
+		read, readErr := s.readLog(ctx, *run.LeaseID)
+		if err := s.keepLog(ctx, run.ID, *run.LeaseID, read.Whole, readErr); err != nil {
+			return err
+		}
+		s.keepTests(ctx, run, read)
+	}
+	if err := s.System.EndStep(ctx, *run.LeaseID, ReasonBroken); err != nil {
+		s.log().Warn("a step broken by an out-of-memory kill could not be ended; the next pass tries again", "step run", run.ID, "error", err)
+		return nil
+	}
+	if told {
+		return nil
+	}
+	s.log().Info("a step broken by an out-of-memory kill is ended", "request", run.RequestID, "step run", run.ID, "memory", *run.MemoryMb)
+	run.Detail = ptr(endingBroken)
+	return s.saveStep(ctx, run)
+}
+
+// rerunBroken runs a step again that an out-of-memory kill broke, once its
+// command is gone, ended by endBroken or by itself without a verdict.
+func (s *Service) rerunBroken(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun) error {
+	// Gone with its node, its request moves, as for any lost step (lost).
+	if s.wasMoved(run.RequestID) {
+		return nil
+	}
+	if moved, err := s.lostRequest(ctx, run.RequestID); err != nil || moved {
+		return err
+	}
+	// It printed no peak: it teaches that its limit was too small.
+	if err := s.learn(ctx, r, run, "", true, false); err != nil {
+		s.log().Warn("a step's memory peak was not recorded", "step run", run.ID, "error", err)
+	}
+	return s.moreMemory(ctx, run, *run.LeaseID, ReasonBroken, "went on broken after the kernel killed a process of it for its memory")
+}
+
+// moreMemory runs a step again that ran out of memory under its learned
+// figure: once more, at its declared one, charged to no attempt (lost). It
+// ends the lease its command ran under; how says what became of the attempt.
+func (s *Service) moreMemory(ctx context.Context, run store.ReleaseStepRun, leaseID, reason, how string) error {
+	if err := s.queries().SetStepMemorySizing(ctx, store.SetStepMemorySizingParams{
+		ID: run.ID, MemoryDeclaredMb: run.MemoryDeclaredMb, MemoryRetries: run.MemoryRetries + 1}); err != nil {
+		return err
+	}
+	s.end(ctx, leaseID, reason)
+	run.MemoryRetries++
+	run.Detail = ptr(fmt.Sprintf("Attempt %d %s under the %d MB it learned; it runs again at the %d MB it declares.",
+		run.Attempt, how, *run.MemoryMb, *run.MemoryDeclaredMb))
+	return s.again(ctx, run)
 }
 
 // outOfMemory matches what a process prints when it runs out of memory
@@ -270,7 +358,8 @@ var outOfMemory = regexp.MustCompile(`java\.lang\.OutOfMemoryError|fatal error: 
 	`The forked VM terminated without properly saying goodbye|` + regexp.QuoteMeta(OOMKillMarker))
 
 // OOMKillMarker starts the line Measured prints when the container's
-// memory.events counted an OOM kill while the command ran.
+// memory.events counted an OOM kill while the command ran: within about a
+// second of the kill (qits-5462), and once more when the command ended.
 const OOMKillMarker = "qits-release: the kernel killed a process of the container for its memory"
 
 // OutOfMemory says whether a step's log shows it ran out of memory.
@@ -311,7 +400,11 @@ const MemoryTagEnv = "QITS_RELEASE_MEMORY_TAG"
 // the peak is the log's last line. A container without a cgroup v2 memory
 // file prints no peak. Where the cgroup's memory.events counted an OOM kill
 // while the script ran (a child of the command, which leaves its exit code
-// to its parent), the line before says so (OOMKillMarker).
+// to its parent), the line before says so (OOMKillMarker). The sampler says it
+// too, as soon as it sees one (qits-5462): a command that lost its test
+// database can go on for many minutes. It writes to the script's stderr on a
+// descriptor of its own, which nothing it starts inherits: its last sleep
+// outlives it, and would hold the log open. It is gone before the closing lines.
 //
 // Commands that run at once in one container share its cgroup (qits-4007:
 // before, each learned the sum of them all, and their holds counted it
@@ -405,9 +498,16 @@ qits_kills() {
   done < "$qits_cg/memory.events"
   echo "$qits_k"
 }
+qits_tell() {
+  qits_n=$(qits_kills)
+  [ "$qits_n" -gt "$qits_told" ] 2>/dev/null || return 0
+  qits_told=$qits_n
+  echo "` + OOMKillMarker + ` ($((qits_n - qits_k0)) OOM kills so far)" >&3
+}
 qits_k0=$(qits_kills)
+qits_told=$qits_k0
 qits_self=$$
-( while kill -0 "$qits_self" 2>/dev/null; do qits_peak; sleep 1; done ) </dev/null >/dev/null 2>&1 &
+( while kill -0 "$qits_self" 2>/dev/null; do qits_peak 3>&-; qits_tell; sleep 1 3>&-; done ) </dev/null 3>&2 >/dev/null 2>&1 &
 qits_s=$!
 if command -v bash >/dev/null 2>&1; then ` + MemoryTagEnv + `=$qits_tag bash "$qits_m/step"; else ` + MemoryTagEnv + `=$qits_tag sh "$qits_m/step"; fi
 qits_rc=$?
