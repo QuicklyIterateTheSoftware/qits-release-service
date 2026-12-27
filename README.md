@@ -927,7 +927,13 @@ as steps of the request.
   copy and uploads it to `ci-baselines` (skipping blobs `HEAD` reports stored) before pushing the
   commit. A failed upload stops the push, so no committed `.ref` ever names an un-uploaded blob, and
   an edited `.ref` with no rendered file on disk is refused. The reference of a frozen page
-  (`testing/browser/freezes/`) the run did not write is removed: a run writes them all.
+  (`testing/browser/freezes/`) the run did not write is removed, unless the run left the page out as unchanged.
+- **Unchanged baselines stay unwritten** (qits-5506). The run is told `QITS_BASELINES_CHANGED_ONLY=true`, and
+  `@qits/angular/screenshots` then writes no picture and no page whose bytes the reference names. The
+  freeze manifest, which every run writes, names the pages that still exist. A run writes everything
+  before the first release here, when someone asked for it, and when it runs again. When the store lacks
+  one of the 16 sampled references after a run that left files out, the step fails and says to ask for
+  the run (`regenerate`).
 - **Baselines the store lacks** (qits-4843). A new platform gets a repository with its references and
   an empty `ci-baselines`. A rendered file whose reference is unchanged is uploaded too, where `HEAD`
   says the store lacks it, in two cases: the service says that no release of the repository was

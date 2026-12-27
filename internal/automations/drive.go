@@ -402,6 +402,12 @@ func (s *Service) Rules(ctx context.Context, r store.ReleaseRequest, a store.Rel
 	}
 	rules := Rules{Kind: k.Name, Paths: f.paths(k), Bump: k.Bump, Item: ItemOf(subjects), Gitlinks: map[string]string{},
 		AllBaselines: k.SeedsStore && f.unseeded}
+	// Every file is written where the store may lack some: before the first
+	// release, when someone asked for the run, and when it runs again.
+	if k.SeedsStore && !f.unseeded && a.Trigger != triggerManual && a.Attempt <= 1 && hasBaselines(f.tree) {
+		rules.ChangedOnly = true
+		rules.Run = map[string]string{EnvChangedOnly: "true"}
+	}
 	if k.Name == "dependency-bump" {
 		return s.bumpRules(ctx, r, a, f, rules.Item)
 	}

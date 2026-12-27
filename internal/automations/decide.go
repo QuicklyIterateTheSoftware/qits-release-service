@@ -784,7 +784,7 @@ func (s *Service) factsOf(ctx context.Context, r store.ReleaseRequest, sha strin
 	}
 	f.entities = EntitiesPath([]byte(f.files[dsl.ReleasePath]))
 	if rel, err := dsl.ReadRelease([]byte(f.files[dsl.ReleasePath])); err == nil && rel.RoutesFrom != "" &&
-		slices.ContainsFunc(tree, func(p string) bool { return strings.HasPrefix(p, baselinesDir+"/") }) {
+		hasBaselines(tree) {
 		_, err := s.q().GetPreviousPublishedVersion(ctx, store.GetPreviousPublishedVersionParams{RepoID: r.RepoID})
 		if f.unseeded = errors.Is(err, pgx.ErrNoRows); err != nil && !f.unseeded {
 			return f, err
