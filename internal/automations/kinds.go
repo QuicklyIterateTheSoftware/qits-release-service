@@ -146,7 +146,7 @@ var Kinds = []Kind{
 			"**/testing/browser/freezes/**"},
 		CheckedByQA: true, RunsWhenChecked: true, SeedsStore: true, Admits: []string{admitAgent, admitPerson},
 		// npm ci and a headless browser rendering every spec.
-		MemoryMB: 6000, TimeoutSeconds: 1800, Script: script("screenshot-baselines"),
+		MemoryMB: 6000, TimeoutSeconds: 1800, RunEnv: true, Script: script("screenshot-baselines"),
 	},
 	{
 		Name: "cli-tapes", Label: "CLI tapes", Stage: StageDerived, Paths: []string{"tapes/golden/**", "tapes/recordings/**", ".baselines/tapes/recordings/**"},

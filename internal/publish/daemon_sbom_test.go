@@ -22,7 +22,7 @@ func TestStageDaemonSbomAtItsDeclaredPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	files, err := stage(root, m, time.Now())
+	files, err := stage(root, m, nil, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

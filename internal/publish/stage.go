@@ -60,7 +60,11 @@ func StageMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		return code
 	}
 	defer wt.Close()
-	files, err := stage(wt, m, time.Now().UTC())
+	var files map[string][]byte
+	refs, err := refsOf(volume, m)
+	if err == nil {
+		files, err = stage(wt, m, refs, time.Now().UTC())
+	}
 	if err == nil {
 		err = writeRelease(volume, m.Version, files)
 	}
@@ -69,6 +73,11 @@ func StageMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "qits-release: %d file(s) of %d artifact(s) are in %s\n", len(files), len(m.Artifacts), ReleaseDir(m.Version))
+	for _, a := range m.Artifacts {
+		if n := len(refs[a.ID]); n > 0 {
+			fmt.Fprintf(stdout, "qits-release: %s has %d file(s) in ci-baselines; none is staged\n", a.Name, n)
+		}
+	}
 	staged := Staged{Files: map[string]string{}}
 	for name, b := range files {
 		sum := sha256.Sum256(b)
@@ -79,8 +88,9 @@ func StageMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// stage builds the release's files, by name.
-func stage(wt *os.Root, m Manifest, now time.Time) (map[string][]byte, error) {
+// stage builds the release's files, by name. A docs site in refs (refsOf)
+// has none: ci-baselines holds its files.
+func stage(wt *os.Root, m Manifest, refs map[string][]docsFile, now time.Time) (map[string][]byte, error) {
 	out := map[string][]byte{}
 	for _, a := range m.Artifacts {
 		var err error
@@ -121,6 +131,9 @@ func stage(wt *os.Root, m Manifest, now time.Time) (map[string][]byte, error) {
 		case TypeDaemon:
 			out[a.ID+".bin"], err = stageDaemon(wt, a)
 		case TypeDocs:
+			if len(refs[a.ID]) > 0 {
+				break
+			}
 			out[a.ID+".tgz"], err = stageDocs(wt, a)
 		case TypeApk:
 			out[a.ID+".apk"], err = readRegular(wt, a.Path, capOf(".apk"))

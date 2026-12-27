@@ -188,7 +188,7 @@ func (s *Service) advance(ctx context.Context, runs []store.ReleaseStepRun) erro
 
 // isOriginCheck reports whether (phase, step) is one of the platform's
 // three read-only checkout origin checks. They inspect committed files and
-// do not mutate the shared git object store on fold/source/automation
+// do not mutate the shared git object store on fold/automation
 // worktrees, so they never need the store lock and can be skipped when
 // another worktree of the same request already passed them at the same SHA.
 func isOriginCheck(phase, step string) bool {

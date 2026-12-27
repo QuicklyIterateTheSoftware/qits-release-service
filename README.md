@@ -8,7 +8,7 @@ The goal: a new push builds at once, because the checkout and the dependencies a
 checkout (qits-3376), builds, gates and approval (qits-3377), the automations (qits-3378) and the
 shadow trigger (qits-3380). A request can be opened, joined,
 moved and withdrawn, and the githost folds its sources. Each open request keeps a volume with one
-worktree per fold, source and automation, and runs their checkout and dependency steps at once on
+worktree for the fold and one per automation, and runs their checkout and dependency steps at once on
 0-MB leases. The fold's worktree builds on leases of the memory its steps declare; its gates and
 approval move the request to `READY`. The automations run as steps of the request and fold their
 output in.
@@ -27,7 +27,8 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
 - **New names**, so both flows can share a repository: a request is `<short slug>-rr-<n>`, numbered
   from 1 (for example `qrels-rr-1`), and release branches are under `rel/`, never `release/`.
 - **A standing checkout per request.** A volume on one runner node is kept for the whole life of the
-  request, with one worktree per source branch and one per automation.
+  request, with one worktree for the fold and one per automation. The source branches have none
+  (owner, 2026-12-27, qits-5504): the githost makes the fold, and every check runs on it.
 - **Memory leases.** Checkout and dependency steps run without a lease. Only build steps lease
   memory, in units of 1 MB, as the release DSL declares; qits-system keeps the pool.
 - **Learned memory** (qits-3958, qits-4007). A step asks for what it really needs, not the worst
@@ -67,10 +68,11 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   in the log of a step a person cancels, raises the figure as any other.
 - **One BuildKit per node, where it is switched on** (qits-5447, `QITS_RELEASE_SHARED_BUILDERS`). An
   image build is still a command of its request's container, but it builds in the node's BuildKit, so
-  a base image is unpacked once for the node. qits-system-runner-godaemon gives the address and
-  deletes what neither a pin, an open request nor an image's latest build needs. When the builder goes
-  away, the command waits for it up to a minute and builds again; without it, it uses the request's
-  own. Such a build teaches no memory figure.
+  a base image is unpacked once for the node. qits-release asks for the address before it gives the
+  step to the container's step daemon ("The door and the exec path"); for an exec the runner puts it
+  in. qits-system-runner-godaemon deletes what neither a pin, an open request nor an image's latest
+  build needs. When the builder goes away, the command waits for it up to a minute and builds again;
+  without it, it uses the request's own. Such a build teaches no memory figure.
 - **The fold is made in the githost**, through its merge API.
 - **Shadow run by toggle.** While a toggle in qits-toggles is off, the service mirrors every Java
   request and stops before the tag: no tag, no `SCMRelease`, no publish, no deploy, and its events
@@ -316,9 +318,9 @@ once on every request change:
    `NO_ROOM`), unless `force`, which moves it there past that bound (`&force=true` on the hold); force
    with a node named is a person's own sign-in's alone (403 for an agent, the desk or a service).
 2. **Worktrees.** On a new fold, the fold's worktree (`/workspace/fold`) moves to the fold commit,
-   an automation's (`/workspace/auto/<kind>-<hash>`) only when the kind is owed a run, each source's
-   (`/workspace/src/<branch>-<hash>`) to the commit the fold took of it. A source that left leaves its
-   worktree. A branch name a step does not take folds, but its worktree is not checked out. The
+   an automation's (`/workspace/auto/<kind>-<hash>`) only when the kind is owed a run. A
+   source branch has no worktree: a fault of its lockfiles or migrations fails the same check on the
+   fold. One that a version before qits-5504 made is `LEFT` on the next pass, and its steps end. The
    fold's worktree is `LENT` while its release runs in its directory (qits-4251): it stays there
    until a new fold before the tag takes it back.
 3. **Plan.** Each move's checkout and dependency steps come from the repository's
@@ -819,8 +821,8 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
 - **Rerun** (`POST …/steps/{stepRunId}/rerun`) runs the worktree's move that holds the step again,
   at the same commit: a step never runs alone, since the steps before it make what it reads; unchanged
   dependency steps are skipped. A fold's step runs the QA phase again, an automation's step its
-  automation, a release's step its publish phase (when it failed), a source's step that source's
-  move (once it ended). A step of an older move, a queued request and an ended one are 409.
+  automation, a release's step its publish phase (when it failed). A step of a source's worktree
+  (from before qits-5504), a step of an older move, a queued request and an ended one are 409.
 - **Where it runs (qits-3961).** Every request answer carries `placement`, flat so a consumer's
   pact binds each field in every request: the node (the target that holds its work volume, else
   the one its running step or container runs on, by name), its volume's state, its live container
@@ -930,7 +932,13 @@ as steps of the request.
   copy and uploads it to `ci-baselines` (skipping blobs `HEAD` reports stored) before pushing the
   commit. A failed upload stops the push, so no committed `.ref` ever names an un-uploaded blob, and
   an edited `.ref` with no rendered file on disk is refused. The reference of a frozen page
-  (`testing/browser/freezes/`) the run did not write is removed: a run writes them all.
+  (`testing/browser/freezes/`) the run did not write is removed, unless the run left the page out as unchanged.
+- **Unchanged baselines stay unwritten** (qits-5506). The run is told `QITS_BASELINES_CHANGED_ONLY=true`, and
+  `@qits/angular/screenshots` then writes no picture and no page whose bytes the reference names. The
+  freeze manifest, which every run writes, names the pages that still exist. A run writes everything
+  before the first release here, when someone asked for it, and when it runs again. When the store lacks
+  one of the 16 sampled references after a run that left files out, the step fails and says to ask for
+  the run (`regenerate`).
 - **Baselines the store lacks** (qits-4843). A new platform gets a repository with its references and
   an empty `ci-baselines`. A rendered file whose reference is unchanged is uploaded too, where `HEAD`
   says the store lacks it, in two cases: the service says that no release of the repository was
@@ -1107,8 +1115,25 @@ the two apart.
   again). A step with a row stays the daemon's: its state, log pages (by the daemon's `next`
   offset) and cancel go down the connection; a RUNNING step whose daemon is away and whose
   container ended is LOST. Everything else is an exec of qits-system, as before: a container of
-  another image than the tools image (it has no binary), one whose daemon is not connected, and a
-  step whose exec already ran or runs.
+  another image than the tools image (it has no binary), one whose daemon is not connected, a
+  step whose exec already ran or runs, and a build the node's shared builder cannot be asked for.
+- **A build on the node's shared builder** (`internal/target/daemontarget/builds.go`). A step with
+  `QITS_IMAGE_BUILD_SHARED`, its image, asks qits-system for the builder first (`PUT
+  /system/api/leases/{id}/image-builds/{buildId}`) and is offered with the address in
+  `QITS_IMAGE_BUILD_BUILDKIT_HOST`.
+  - Without an address it builds with its request's own builder, and the log says why, once.
+    `IMAGE_BUILD_REFUSED` waits as `EXEC_REFUSED` does; any other failure is asked again, as a failed
+    start of an exec is. Where the runner or qits-system does not know the call, the step is an exec
+    and the runner puts the address in.
+  - The step's row (`V0071`) says that a build was asked for before the ask is sent, and that its end
+    was said (`DELETE` on the same path). The end is owed once the step is over or cancelled, or,
+    with its daemon connected, was offered and not offered again for 5 minutes. It is said at once
+    when a read or a cancel tells, else every 10 seconds; one that fails is tried again after 15
+    seconds, then after twice as long each time, up to 10 minutes.
+  - The build's id is the step's key; a step offered again after its build ended asks under
+    `<key>.<n>`, as an ended id gets no builder.
+  - A container that ended has its builds ended before its rows go. A row whose end fails goes after
+    five tries: the runner then ends the build by itself.
 - **Tokens.** End of a request container deletes its token at qits-idp and its rows; a sweep every
   10 minutes does it for containers that went without an End, and deletes `release-daemon`
   tokens at qits-idp that no row holds (older than 10 minutes). The raw token is stored, as

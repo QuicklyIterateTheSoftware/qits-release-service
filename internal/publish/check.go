@@ -67,10 +67,14 @@ type Checked struct {
 }
 
 // Check holds the files in dir (the release directory) to m and copies
-// them into out. It answers each artifact's digests.
-func Check(dir *os.Root, m Manifest, out string) ([]Checked, error) {
+// them into out. It answers each artifact's digests. A docs site in refs
+// (refsOf) has no staged file: its list is written into out.
+func Check(dir *os.Root, m Manifest, refs map[string][]docsFile, out string) ([]Checked, error) {
 	want := map[string]bool{}
 	for _, a := range m.Artifacts {
+		if len(refs[a.ID]) > 0 {
+			continue
+		}
 		for _, f := range FilesOf(a) {
 			want[f] = true
 		}
@@ -103,6 +107,14 @@ func Check(dir *os.Root, m Manifest, out string) ([]Checked, error) {
 	}
 	var checked []Checked
 	for _, a := range m.Artifacts {
+		if files := refs[a.ID]; len(files) > 0 {
+			c, err := checkRefs(a, files, out)
+			if err != nil {
+				return nil, fmt.Errorf("%s %s: %v", a.Type, a.Name, err)
+			}
+			checked = append(checked, c)
+			continue
+		}
 		hash, err := checkArtifact(a, m, read)
 		if err != nil {
 			return nil, fmt.Errorf("%s %s: %v", a.Type, a.Name, err)

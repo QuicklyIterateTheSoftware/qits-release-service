@@ -168,7 +168,11 @@ func CheckMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "qits-release: the check was told no record of the staged files:", err)
 		return 2
 	}
-	checked, err := Check(dir, m, out)
+	var checked []Checked
+	refs, err := refsOf(volume, m)
+	if err == nil {
+		checked, err = Check(dir, m, refs, out)
+	}
 	if err == nil {
 		err = sameAsStaged(checked, staged)
 	}
@@ -329,7 +333,7 @@ func checkedOf(out string, m Manifest) ([]Checked, error) {
 		return nil, errors.New("the check answered no summary of the release's files")
 	}
 	for i, a := range m.Artifacts {
-		names := FilesOf(a)
+		names := checkedFiles(a, checked[i])
 		validHash := strings.HasPrefix(checked[i].ContentHash, HashPrefix) ||
 			((a.Type == TypeDaemon || a.Type == TypeDocs || a.Type == TypeApk) && strings.HasPrefix(checked[i].ContentHash, "sha256:"))
 		if checked[i].ID != a.ID || len(checked[i].Files) != len(names) || !validHash {
@@ -769,11 +773,14 @@ func caseEscape(module string) string {
 
 // sameAsStaged holds the checked files to what the stage step wrote, as the
 // service recorded it when that step ended: the same names, the same
-// digests, nothing more and nothing less.
+// digests, nothing more and nothing less. A list of refs is the check's own.
 func sameAsStaged(checked []Checked, staged Staged) error {
 	n := 0
 	for _, c := range checked {
 		for name, sum := range c.Files {
+			if strings.HasSuffix(name, refsFile) {
+				continue
+			}
 			n++
 			if staged.Files[name] != sum {
 				return fmt.Errorf("%s is not the file the stage step wrote", name)

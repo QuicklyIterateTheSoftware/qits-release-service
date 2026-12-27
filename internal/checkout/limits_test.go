@@ -94,22 +94,18 @@ func TestATerminalLeaseIsEndedOnce(t *testing.T) {
 // volume goes.
 func TestSupersededAndWithdrawnStepsEndTheirLeases(t *testing.T) {
 	f := newFixture(t)
-	f.repo.Commit("ticket/qits-1", "a.go", "1\n")
-	r := f.open(requests.Pending, "ticket/qits-1")
-	f.fold(r, requests.Folded, nil)
+	r, _ := f.folded()
 	f.pass()
+	f.automate(r.ID, "openapi", "")
 	f.pass()
 	f.foldCheckedOut(r.ID)
-	for _, name := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins"} {
-		f.exit(r.ID, apigen.ReleaseWorktreeKindSource.String(), name, 0, false)
-	}
-	dep := f.step(r.ID, apigen.ReleaseWorktreeKindSource.String(), "fetch")
+	f.exit(r.ID, apigen.ReleaseWorktreeKindAutomation.String(), "checkout", 0, false)
+	dep := f.step(r.ID, apigen.ReleaseWorktreeKindAutomation.String(), "fetch")
 	f.sys.set(*dep.LeaseID, system.Running, nil, false)
 	f.pass()
 	// The move's end fails; the lease then exits by itself.
 	f.sys.endErr = system.Unreachable("endLease")
-	f.repo.Commit("ticket/qits-1", "a.go", "2\n")
-	f.fold(f.request(r.ID), requests.Folded, nil)
+	f.automate(r.ID, "openapi", "")
 	f.pass()
 	f.sys.endErr = nil
 	f.sys.set(*dep.LeaseID, system.Exited, code(0), false)
@@ -122,7 +118,7 @@ func TestSupersededAndWithdrawnStepsEndTheirLeases(t *testing.T) {
 	}
 
 	// Withdrawn: the live steps end, then the leases left on the volume.
-	live := f.step(r.ID, apigen.ReleaseWorktreeKindSource.String(), "checkout")
+	live := f.step(r.ID, apigen.ReleaseWorktreeKindAutomation.String(), "checkout")
 	if live.LeaseID == nil {
 		t.Fatalf("%+v", live)
 	}

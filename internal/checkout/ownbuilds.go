@@ -94,7 +94,7 @@ const (
 	// ownKeepTimes is set, to 1, only for an image that keeps its layers'
 	// file times (qits-5243).
 	ownKeepTimes = "QITS_IMAGE_BUILD_KEEP_TIMESTAMPS"
-	// ownShared asks the runner for the node's shared builder (qits-5447).
+	// ownShared asks for the node's shared builder (qits-5447).
 	ownShared = target.EnvSharedBuild
 )
 
@@ -802,12 +802,13 @@ func (p *pipeline) tryPendingImages(ctx context.Context) error {
 // request at a time holds that state (flock); a second waits for it.
 //
 // On a target with a shared builder (Service.SharedBuilders, qits-5447) the
-// runner gives its address in QITS_IMAGE_BUILD_BUILDKIT_HOST, and the build
-// runs there: its base images are unpacked once for the node, and the runner
-// deletes what nothing needs. The script waits for a builder that went away
-// and builds again, once; one that does not answer or stays away leaves the
-// build to the request's own. QITS_IMAGE_SHARED_BUILD=1 tells the reader of
-// the log that the build's memory was the shared builder's.
+// build gets its address in QITS_IMAGE_BUILD_BUILDKIT_HOST (daemontarget, or
+// for an exec the runner), and runs there: its base images are unpacked once
+// for the node, and the runner deletes what nothing needs. The script waits
+// for a builder that went away and builds again, once; one that does not
+// answer or stays away leaves the build to the request's own.
+// QITS_IMAGE_SHARED_BUILD=1 tells the reader of the log that the build's
+// memory was the shared builder's.
 //
 // buildkitd pulls as the shared builder does: the runner gives a container
 // with its own builder the node's buildkitd registry tables
@@ -886,7 +887,7 @@ if [ -z "$own_up" ]; then
 fi
 addr=$own
 }
-# The node's shared builder, when the runner gave its address (qits-5447).
+# The node's shared builder, when its address was given (qits-5447).
 shared=${QITS_IMAGE_BUILD_BUILDKIT_HOST:-}
 shared_up() {
   for _ in $(seq 1 "$1"); do

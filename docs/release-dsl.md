@@ -21,12 +21,12 @@ not the repository has a `release-steps.yml`. A repository's own steps go in `re
 
 | Phase | Runs on | Memory | What it does |
 |---|---|---|---|
-| `checkout` | every source worktree and the fold | none: a 0-MB lease, 1000 MB limit | moves the worktree, materialises submodules, checks origins |
-| `dependencies` | every source worktree and the fold | a 0-MB lease and a 1000 MB limit, or its `memory:` | fetches packages into the volume's shared stores |
+| `checkout` | the fold, each automation and the release | none: a 0-MB lease, 1000 MB limit | moves the worktree, materialises submodules, checks origins |
+| `dependencies` | the fold, the release, and each automation that runs the repository's code | a 0-MB lease and a 1000 MB limit, or its `memory:` | fetches packages into the volume's shared stores |
 | `build` | the fold | the step's `memory:` | QA: compile, test, reports, image build without push |
 | `publish` | the fold at the release tag | the step's `memory:` | builds and pushes what the release ships |
 
-Checkout and dependencies run as soon as a source branch moves, before any memory is free. Build
+Checkout and dependencies run as soon as a new fold lands, before any memory is free. Build
 runs when its memory is leased. Publish runs after the tag, on the same worktree, so nothing is set
 up again.
 
@@ -105,7 +105,6 @@ jobs and steps"); in a RELEASE lease it is `/workspace`. The layout, under that 
 |---|---|
 | `/workspace/git` | the one object store (a bare repository) |
 | `/workspace/fold` | the fold's worktree; the build runs here, then the release (qits-4251) |
-| `/workspace/src/<branch>-<hash>` | one worktree per source branch (`dsl.SourceWorktree`) |
 | `/workspace/auto/<kind>-<hash>` | one worktree per automation |
 | `/workspace/rel/<version>` | the release's name for the fold's worktree lent to it, a link; a worktree of its own where the fold's could not be lent |
 | `/workspace/cache/m2` | Maven: `repository/` and the wrapper's distributions |
@@ -408,7 +407,7 @@ requires: [kvm]
 
 qits-3601. A fold has one **pipeline**, its commit's (qits-4251). A pipeline has **jobs**. A job has
 **steps**. A job is a run of consecutive steps of one worktree's move in one place. Every move of a
-worktree of the fold appends its jobs: the fold's, a source's, an automation's, the release
+worktree of the fold appends its jobs: the fold's, an automation's, the release
 commit's, the release's, a replan's and one on a volume held anew. None makes a pipeline of its own;
 only a new fold does. The request's git store (`git/` on its volume) is
 written only by the platform's code, so the place follows who writes it (qits-3510):
@@ -1023,7 +1022,8 @@ The release then runs:
    `<path>/target/<artifactId>-<version>.aar` and the pom the service made), `aN.tgz` (npm:
    `<path>/<name without @, / as ->-<version>.tgz`), `aN.zip`/`aN.mod`/`aN.info` (Go: the module
    zip it builds from the files the manifest lists), `aN.apk` (apk: the file `path` names), and
-   `aN.sbom.json`.
+   `aN.sbom.json`. It writes nothing for a `contracts.routes` site whose pages are baseline
+   references ("A site from stored files" below).
 3. **`publish artifacts`** (internal/publish, a `qits:ci-run` token with the request's repository
    claim and a lifetime, in the target's preparer, qits-4249; it opens the volume from the request's
    directory, so neither a staged file nor the worktree can lead out of it by a link): in this order, so the token is never beside anything read from the volume:
@@ -1047,6 +1047,23 @@ The release then runs:
      service lists the tags for the step (the manifest's `tags`), and the step waits while the
      githost does not. A store that does not answer exits 3.
    - it prints one summary line, which the service keeps with the step run.
+
+**A site from stored files** (qits-5507, `internal/publish/refs.go`). A frontend keeps its frozen
+pages out of git: git holds `.baselines/<path>.ref`, one line `sha256:<hex> <bytes>`, and
+qits-artifacts holds the files in `ci-baselines`. The `@routes/<application>` site of such an app is
+published by naming those files, so none is downloaded, packed or sent:
+
+- The check, with no token, reads the references below `contracts.routes`' `from:` at the release
+  commit, from the request's git store and not from the worktree. It writes the list to
+  `aN.refs.json` in the container's `/tmp` and computes the content hash, the same one the packed
+  files have (`DocsHash`). The stage step reads the references too, so a wrong one fails there.
+- A site whose newest version has that hash is unchanged and nothing is sent. Otherwise the step sends
+  the list: `PUT /artifacts/docs/docs/<site>/-/<version>` as `application/json`,
+  `{"files":[{"path","sha256","size"}]}`.
+- The store answers 422 when `ci-baselines` lacks a file. The step fails and names the first ones;
+  `qits release-request regenerate --kind screenshot-baselines` uploads them.
+- A malformed reference is refused, and so is a commit that holds both references and files of the
+  site. A site whose files are all in git is packed and sent as before.
 
 An exit code of 0 does not say what was published. When the publish step exited 0 and its log cannot
 be read (its runner is away, or restarted and withholds the log), the service reads the log again for
@@ -1244,7 +1261,7 @@ artifacts:
   `app/build/outputs/apk/release/app-release.apk`, the path the apk artifact names. It is
   unsigned: the platform's `sign apk` step (below) signs it in place before `stage artifacts`
   copies it, and `publish artifacts` refuses an APK `apksigner verify` does not accept.
-- QA (the fold and the sources) never signs: its `assembleDebug` APK carries the debug key Gradle
+- QA (the fold) never signs: its `assembleDebug` APK carries the debug key Gradle
   makes per container, a throwaway. The publish phase, and with it `sign apk`, runs only in the
   release worktree (`KindRelease`).
 
@@ -1614,7 +1631,7 @@ deployed consumers. This service reads them (`internal/deployedpacts`) at qits-m
 `qits artifacts fetch deployed-pacts` does, and needs a token: both admit
 `qits:ci-run`, the role of a step token. A build step runs the repository's code and gets none, so
 the platform step `fetch deployed pacts` (`platform/deployed-pacts.sh`) fetches them first, in the
-dependencies phase of the fold (a source worktree does not build, so it mints no token for it).
+dependencies phase of the fold (no other worktree builds, so none mints a token for it).
 It runs like the checkout:
 
 1. **With the token**, in the container's own `/tmp`: the tools image's

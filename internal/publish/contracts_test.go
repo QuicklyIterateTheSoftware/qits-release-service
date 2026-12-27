@@ -55,7 +55,7 @@ func TestContractsGoldenMastersPactsDocsAndRoutes(t *testing.T) {
 	if err := Bind(&m, func(p string) ([]byte, error) { return os.ReadFile(filepath.Join(wt, p)) }, nil); err != nil {
 		t.Fatal(err)
 	}
-	m.CommitSha = strings.Repeat("b", 40)
+	m.CommitSha = commitAll(t, vol, map[string]string{"routes/index.json": `{"routes":["/"]}`})
 	raw, _ := json.Marshal(m)
 	env := map[string]string{
 		EnvManifest:     string(raw),
@@ -299,7 +299,7 @@ func TestContractSbomNotGeneratedForOrdinaryPackagesAndTamperingRejected(t *test
 		t.Fatal(err)
 	}
 	defer root.Close()
-	if _, err := Check(root, m, t.TempDir()); err == nil || !strings.Contains(err.Error(), "contract SBOM does not match") {
+	if _, err := Check(root, m, nil, t.TempDir()); err == nil || !strings.Contains(err.Error(), "contract SBOM does not match") {
 		t.Fatalf("expected Check to reject tampered contract SBOM, got: %v", err)
 	}
 }

@@ -121,7 +121,7 @@ func (a API) rerunReleaseRequestStep(ctx context.Context, call apigen.RerunRelea
 	if run.Generation < w.Generation {
 		return none, conflict("it belongs to an older move of its worktree; the newer one runs instead")
 	}
-	if w.Kind == apigen.ReleaseWorktreeKindFold.String() || w.Kind == apigen.ReleaseWorktreeKindSource.String() {
+	if w.Kind == apigen.ReleaseWorktreeKindFold.String() {
 		// An automation's step is refused by Regenerate; a release's needs no fold.
 		if err := requests.Foldless(v.QualifiedID, v.State, v.Detail); err != nil {
 			return none, conflict(strings.TrimSuffix(err.Error(), "."))
@@ -154,12 +154,8 @@ func (a API) rerunReleaseRequestStep(ctx context.Context, call apigen.RerunRelea
 			return none, err
 		}
 	case apigen.ReleaseWorktreeKindSource.String():
-		scope, detail = apigen.ReleaseStepRerunDtoScopeSource, "The pipeline of "+w.Name+" runs again; unchanged dependency steps are skipped."
-		if err := a.Checkout.RerunSource(ctx, w); errors.Is(err, checkout.ErrNotRerunnableStep) {
-			return none, conflict(why(err, checkout.ErrNotRerunnableStep))
-		} else if err != nil {
-			return none, err
-		}
+		// A step of a request from before qits-5504.
+		return none, conflict("it ran in a worktree of the branch " + w.Name + ", and a request has none any more; run a step of the fold again instead")
 	default:
 		return none, conflict("its worktree kind " + w.Kind + " has no rerun")
 	}

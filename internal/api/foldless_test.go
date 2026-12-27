@@ -163,8 +163,9 @@ func TestAQARerunInTheOtherStates(t *testing.T) {
 	}
 }
 
-// A step of a fold, a source or an automation is not run again while the
-// sources do not fold: a 409 that says why and changes nothing (qits-5237).
+// A step of a fold or an automation is not run again while the sources do
+// not fold: a 409 that says why and changes nothing (qits-5237). A step of a
+// source's worktree never is (qits-5504).
 // The ask for a memory limit is taken: the next fold owes it a run.
 func TestAStepsRerunIsRefusedWhileTheSourcesDoNotFold(t *testing.T) {
 	env, sys, id := twoSources(t)
@@ -181,12 +182,17 @@ func TestAStepsRerunIsRefusedWhileTheSourcesDoNotFold(t *testing.T) {
 	rerun := func(step int) (int, map[string]any) {
 		return sys.do("POST", fmt.Sprintf("%s/ci-rr-1/steps/%d/rerun", base, step), "")
 	}
+	const ofSource = 2
 	for _, state := range []string{requests.SourceMissing, requests.Conflicted} {
 		exec(t, env, `update release_request set state = $2, detail = 'x' where id = $1`, id, state)
 		before := rowsOf(t, env, id)
 		for step := 1; step <= 3; step++ {
 			code, body := rerun(step)
-			if message, _ := body["message"].(string); code != http.StatusConflict || !strings.Contains(message, "ci-rr-1 is "+state+": its sources do not fold") || strings.HasSuffix(message, "..") {
+			why := "ci-rr-1 is " + state + ": its sources do not fold"
+			if step == ofSource {
+				why = "it ran in a worktree of the branch one"
+			}
+			if message, _ := body["message"].(string); code != http.StatusConflict || !strings.Contains(message, why) || strings.HasSuffix(message, "..") {
 				t.Errorf("%s, step %d: %d %v", state, step, code, body)
 			}
 		}
@@ -199,7 +205,11 @@ func TestAStepsRerunIsRefusedWhileTheSourcesDoNotFold(t *testing.T) {
 	}
 	exec(t, env, `update release_request set state = 'REJECTED' where id = $1`, id)
 	for step := 1; step <= 3; step++ {
-		if code, body := rerun(step); code != http.StatusOK {
+		want := http.StatusOK
+		if step == ofSource {
+			want = http.StatusConflict
+		}
+		if code, body := rerun(step); code != want {
 			t.Errorf("once it folds, step %d: %d %v", step, code, body)
 		}
 	}
