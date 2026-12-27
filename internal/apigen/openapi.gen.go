@@ -2989,7 +2989,9 @@ type SetReleaseRequestDeployHold struct {
 	// releases.
 	Hold *bool `json:"hold,omitempty"`
 	// Why, in one line of at most 120 characters; absent or blank for none. It is stored with who
-	// switched the hold and quoted in the issue qits-deployments files for the held deploy.
+	// switched the hold and quoted in the issue qits-deployments files for the held deploy. The
+	// delivery desk must give one with a hold (hold true): it can be a ticket's id, with the
+	// explanation in a comment on that ticket.
 	Reason string `json:"reason,omitempty"`
 }
 
