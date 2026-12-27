@@ -110,7 +110,7 @@ func (x *exchanging) process() {
 	sys := systemtarget.New(x.specs, leases.LeaseSpec{Image: "tools"})
 	sys.Pin = func(context.Context) (string, error) { return x.image, nil }
 	sys.RefreshEvery, sys.Logger = time.Nanosecond, x.s.Log
-	x.hub = &daemonhost.Hub{DB: x.s.DB, Preparers: sys.Preparers, Log: x.s.Log, Lifetime: x.t.Context(), OnPreparer: x.s.Kick}
+	x.hub = &daemonhost.Hub{DB: x.s.DB, Preparers: sys.Preparers, Log: x.s.Log, Lifetime: x.t.Context(), OnConnected: x.s.Kick}
 	mux := http.NewServeMux()
 	mux.Handle(daemonproto.Path, x.idp.Validator().Middleware()(x.hub))
 	srv := httptest.NewServer(mux)

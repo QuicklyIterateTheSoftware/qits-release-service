@@ -70,6 +70,13 @@ type Downstream interface {
 	Direct(ctx context.Context, repoID string) ([]string, error)
 }
 
+// PactStates is what a Downstream may answer too: whether consumer uses
+// nothing of upstream, both repository names, but its pact states. Those are
+// the packages named …golden-masters.
+type PactStates interface {
+	OnlyPactStates(ctx context.Context, consumer, upstream string) (bool, error)
+}
+
 // ErrClosureUnknown is a downstream closure that cannot be read. An active
 // request whose closure is unknown makes the gate UNKNOWN, which never
 // holds (Java UpstreamRequests.java:188-192).

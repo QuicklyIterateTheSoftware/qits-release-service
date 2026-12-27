@@ -760,6 +760,124 @@
         "references": {
           "qits-call": {
             "app": "qits-maintenance-service",
+            "operationId": "getRepository"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "call": "requests.Service.upstreamGate",
+            "kind": "call"
+          }
+        }
+      },
+      "description": "requests.Service.upstreamGate: getRepository",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a repository whose manifests pin golden masters",
+          "params": {
+            "repoName": "contract-service"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/maintenance/api/repositories/${repoName}",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/maintenance/api/repositories/contract-service"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "pins": [
+              {
+                "ecosystem": "npm",
+                "name": "@qits/contract-service-golden-masters"
+              },
+              {
+                "ecosystem": "npm",
+                "name": "@qits/contract-service-golden-masters"
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.pins": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 2,
+                  "min": 2
+                }
+              ]
+            },
+            "$.pins[*].ecosystem": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.pins[*].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-maintenance-service",
             "operationId": "getRepositoryDownstream"
           },
           "qits-trigger": {

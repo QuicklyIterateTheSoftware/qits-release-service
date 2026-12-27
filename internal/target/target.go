@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -291,4 +292,78 @@ type Target interface {
 	Resize(ctx context.Context, containerID string, mb int) (Container, error)
 	// End ends a request's container; one already gone is no error.
 	End(ctx context.Context, containerID, reason string) error
+}
+
+// SameImage says whether a and b name the same image repository, whichever
+// registry host, tag or digest names it: a step of the tools image pinned
+// by digest is still the tools image.
+func SameImage(a, b string) bool {
+	return a != "" && b != "" && hostless(a) == hostless(b)
+}
+
+// repository is an image's name without its tag or digest.
+func repository(image string) string {
+	image, _, _ = strings.Cut(image, "@")
+	if i := strings.LastIndex(image, ":"); i > strings.LastIndex(image, "/") {
+		image = image[:i]
+	}
+	return image
+}
+
+// hostless is an image's repository without a registry host.
+func hostless(image string) string {
+	r := repository(image)
+	if first, rest, ok := strings.Cut(r, "/"); ok && (strings.ContainsAny(first, ".:") || first == "localhost") {
+		return rest
+	}
+	return r
+}
+
+// DaemonAwayError is an ErrNotReady: the step daemon of the container is not
+// connected, and Key waits for it.
+type DaemonAwayError struct{ ContainerID, Key string }
+
+func (e *DaemonAwayError) Error() string {
+	return fmt.Sprintf("%v: the step daemon of %s is not connected; %s waits for it", ErrNotReady, e.ContainerID, e.Key)
+}
+
+func (e *DaemonAwayError) Unwrap() error { return ErrNotReady }
+
+// Daemon is what is known of a container's step daemon in this process.
+type Daemon struct {
+	Connected bool
+	// Seen is when it was last connected; zero when it never was.
+	Seen time.Time
+	// Refused is why the door refused it last; "" when it knows of no refusal
+	// since the daemon was last connected.
+	Refused string
+}
+
+// OpenStep is a step of a container with no stored end.
+type OpenStep struct {
+	Key string
+	// Offered: it was offered, and its daemon did not say whether it took it.
+	Offered bool
+	// Stopped: its end was asked for (a cancel, its time limit, a newer move)
+	// long enough ago that no offer of it is on its way any more.
+	Stopped bool
+}
+
+// DaemonWatch is a Target whose steps wait for a step daemon (qits-5338).
+type DaemonWatch interface {
+	// Daemon answers for the container of ownerRef.
+	Daemon(containerID, ownerRef string) Daemon
+	// Online answers the targets whose runner is connected, and since when.
+	Online(ctx context.Context) (map[string]time.Time, error)
+	// OpenSteps lists the container's steps with no stored end.
+	OpenSteps(ctx context.Context, containerID string) ([]OpenStep, error)
+	// RunningExec is the id of a command qits-system still runs in the
+	// container; "" when there is none.
+	RunningExec(ctx context.Context, containerID string) (string, error)
+	// GiveUp decides to end a request's container for its daemon: from then on
+	// no step is offered to it. false, and nothing decided, when the daemon is
+	// connected or a step has no end and was not stopped.
+	GiveUp(ctx context.Context, containerID string) (bool, error)
+	// Withdraw asks for the end of a step that was only offered, if it was.
+	Withdraw(ctx context.Context, containerID, key string) error
 }

@@ -35,13 +35,24 @@ select * from release_daemon_step where lease_id = $1 order by key;
 -- name: ListDaemonStepLeases :many
 select distinct lease_id from release_daemon_step order by lease_id;
 
+-- name: DatabaseTime :one
+select clock_timestamp()::timestamptz;
+
 -- name: OfferDaemonStep :one
--- A step offered to a lease's daemon. One already there is kept: nothing is
--- answered.
-insert into release_daemon_step (lease_id, key, state)
-values ($1, $2, 'OFFERED')
-on conflict (lease_id, key) do nothing
+-- An offer of a step to a lease's daemon, stored before it is sent: each has an
+-- id of its own. Nothing is answered for a step that runs or ended.
+insert into release_daemon_step (lease_id, key, state, offer, offered_at)
+values ($1, $2, 'OFFERED', gen_random_uuid()::text, now())
+on conflict (lease_id, key) do update
+set offer = excluded.offer, offered_at = excluded.offered_at, unheld_at = null
+where release_daemon_step.state = 'OFFERED'
 returning *;
+
+-- name: ReviveDaemonStep :exec
+-- A step whose end was asked for is wanted again, under the same key. Only once
+-- its daemon certainly has not the offer that was to end.
+update release_daemon_step set cancel_requested_at = null
+where lease_id = @lease_id and key = @key and state = 'OFFERED' and unheld_at is not null and cancel_requested_at = @cancel_requested_at::timestamptz;
 
 -- name: StartDaemonStep :one
 -- The daemon started the step: an offered step runs. A running one keeps
@@ -66,11 +77,22 @@ set state = excluded.state, exit_code = excluded.exit_code, oom_killed = exclude
 where release_daemon_step.state in ('OFFERED', 'RUNNING')
 returning *;
 
--- name: DeleteOfferedDaemonStep :exec
--- A step the daemon refused, or one whose offer this process lost: it is
--- offered again from the start, under the same key. One that asked for the
--- shared builder keeps its row, OFFERED: its build is still to be ended.
-delete from release_daemon_step where lease_id = $1 and key = $2 and state = 'OFFERED' and build_seq = 0;
+-- name: DeleteUnheldDaemonStep :exec
+-- The daemon certainly has not taken the step's newest offer, nor one before it.
+-- A newer offer than the one named keeps the row. One that asked for the shared
+-- builder keeps it too (UnholdDaemonStep): its build is still to be ended.
+delete from release_daemon_step
+where lease_id = @lease_id and key = @key and state = 'OFFERED' and build_seq = 0 and offer is not distinct from sqlc.narg('offer');
+
+-- name: UnholdDaemonStep :exec
+update release_daemon_step set unheld_at = now()
+where lease_id = @lease_id and key = @key and state = 'OFFERED' and build_seq > 0 and offer is not distinct from sqlc.narg('offer');
+
+-- name: DeleteUnsentDaemonStep :exec
+-- An offer that was stored and is not sent. The row stays when the step was
+-- offered before: that offer may have been taken.
+delete from release_daemon_step
+where lease_id = @lease_id and key = @key and state = 'OFFERED' and build_seq = 0 and offer = @offer::text and offered_at = created_at;
 
 -- name: CancelDaemonStep :one
 update release_daemon_step set cancel_requested_at = coalesce(cancel_requested_at, $3)
@@ -88,8 +110,11 @@ where lease_id = @lease_id
 -- The step is about to ask for the shared builder: its first ask, the same one
 -- again, or a new one after the last ended. Nothing is answered for a step
 -- that is no longer only offered, was cancelled, or whose build is being ended.
-insert into release_daemon_step (lease_id, key, state, build_seq, build_begun_at, build_offered)
-values (@lease_id, @key, 'OFFERED', 1, @begun_at::timestamptz, false)
+-- build_offered stays true, its default: the version before, which may run beside
+-- this one or after a rollback, runs a step without it as an exec (V0071).
+-- A new row is unheld: nothing was offered yet.
+insert into release_daemon_step (lease_id, key, state, build_seq, build_begun_at, unheld_at)
+values (@lease_id, @key, 'OFFERED', 1, @begun_at::timestamptz, now())
 on conflict (lease_id, key) do update
 set build_seq = release_daemon_step.build_seq
         + case when release_daemon_step.build_seq = 0 or release_daemon_step.build_ended_at is not null then 1 else 0 end,
@@ -99,16 +124,13 @@ where release_daemon_step.state = 'OFFERED' and release_daemon_step.cancel_reque
 returning *;
 
 -- name: AnswerDaemonBuild :one
--- The ask was answered, and the step is about to be offered to the daemon: from
--- now on it is no exec. An end tried while the ask was under way may have come
--- before it, so it is owed again.
+-- The ask was answered, and the step is about to be offered to the daemon. An
+-- end tried while the ask was under way may have come before it, so it is owed
+-- again. build_offered is set for a row that the version before began: nothing
+-- here reads the column, which goes in a later release (qits-5338).
 update release_daemon_step set build_offered = true, build_ended_at = null, build_end_tries = 0, build_end_after = null
 where lease_id = @lease_id and key = @key and build_seq = @build_seq
 returning *;
-
--- name: DropDaemonBuild :execrows
--- The step runs as an exec instead: only one never offered to the daemon.
-delete from release_daemon_step where lease_id = $1 and key = $2 and state = 'OFFERED' and not build_offered;
 
 -- name: ListOwedDaemonBuilds :many
 -- The builds whose end is owed and due: their step ended or was cancelled, or
@@ -174,6 +196,28 @@ where id = 1 and mark = @mark;
 -- the last 30 seconds. A lease with a token of its own is a request's.
 select exists (
     select 1 from release_daemon_step s
-    where s.state in ('OFFERED', 'RUNNING') and s.created_at > clock_timestamp() - interval '30 seconds'
+    where s.state in ('OFFERED', 'RUNNING') and coalesce(s.offered_at, s.created_at) > clock_timestamp() - interval '30 seconds'
       and not exists (select 1 from release_daemon_token t where t.lease_id = s.lease_id)
 );
+
+-- name: ContainerGivenUp :one
+-- Whether the container is being ended for its step daemon. The row stays locked
+-- until the transaction ends: LockLiveContainer waits for it, and it for that.
+-- Offers do not wait for one another.
+select (daemon_given_up_at is not null)::boolean from release_container where container_id = $1 for share;
+
+-- name: LockLiveContainer :one
+select * from release_container where container_id = $1 and state = 'LIVE' for update;
+
+-- name: GiveUpContainer :exec
+update release_container set daemon_given_up_at = @given_up_at::timestamptz, updated_at = @given_up_at where id = @id;
+
+-- name: SetContainerDaemonConnected :exec
+update release_container set daemon_connected_at = @connected_at::timestamptz where id = @id and daemon_connected_at is null;
+
+-- name: ListOpenDaemonSteps :many
+-- The steps of a lease with no stored end: each may run, or may have been taken
+-- by its daemon.
+select * from release_daemon_step
+where lease_id = $1 and ended_at is null and not (state = 'OFFERED' and unheld_at is not null)
+order by created_at, key;

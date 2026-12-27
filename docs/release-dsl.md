@@ -109,7 +109,7 @@ jobs and steps"); in a RELEASE lease it is `/workspace`. The layout, under that 
 | `/workspace/rel/<version>` | the release's name for the fold's worktree lent to it, a link; a worktree of its own where the fold's could not be lent |
 | `/workspace/cache/m2` | Maven: `repository/` and the wrapper's distributions |
 | `/workspace/cache/pnpm`, `/workspace/cache/npm` | the pnpm store and the npm cache. pnpm hard-links the store's files into each worktree of the request, so only the first install writes them (qits-5494); it always links and never clones, as a clone on ZFS fails with `ERR_PNPM_EAGAIN`; `npm ci` writes them all each time |
-| `/workspace/cache/go/mod`, `/workspace/cache/go/build` | Go's module and build caches, where the node has no shared one: with `QITS_NODE_GO_CACHE` set by the runner, both are in its directory of the day, shared by all requests on the node (qits-5474) |
+| `/workspace/cache/go/mod`, `/workspace/cache/go/build` | Go's module and build caches, where the node has no shared one: with `QITS_NODE_GO_CACHE` set by the runner, both are in its directory of the day, shared by all requests on the node (qits-5474). pnpm's package details are there too, as `pnpm` |
 | `/workspace/cache/gradle` | Gradle's user home (`GRADLE_USER_HOME`): its dependency cache (qits-4186) |
 | `/workspace/bundle` | the app the fold's `build and test` made, as hard links, with its commit and version, for the image of its release (qits-5522) |
 | `/workspace/state` | kept for the steps; qits-release keeps the dependency keys in its database, the steps their marks (`deps/`) |
@@ -482,9 +482,10 @@ qits-system's API):
 
 - The preparer is the RELEASE lease qits-system keeps on each target from one spec (`PUT
   /release-preparer`: the tools image); a request's container is a RELEASE lease of 0 MB. Both are
-  resized in place (`PUT /leases/{id}/memory`); a step is a command in either (`POST
-  /leases/{id}/execs`), found again after a restart by an environment variable named after the
-  step's attempt.
+  resized in place (`PUT /leases/{id}/memory`); a step is offered to the step daemon of either,
+  under its attempt's key, which the daemon runs at most once (also after a restart of either
+  side). A request's container runs the tools image alone: a step that names another image fails
+  when it is planned, unless it is an image build or runs in the preparer.
   - The root of the volume is the variable `QITS_RELEASE_ROOT`, which the driver sets on every
     step. No script names a root. It is `/workspace` in a RELEASE lease and in the request's
     container, and `<root>/<work key>` in the preparer (qits-system-runner-daemon: `/work`). A
@@ -532,8 +533,8 @@ qits-system's API):
     - when its fold is gone: a new fold (at once when a step of the new fold asks for a container,
       after 2 minutes idle when the new fold waits at a gate), or the request is `CONFLICTED` or
       `SOURCE_MISSING`, for 2 minutes;
-    - for a step that names an `image:` of its own. It gets a container of its own, which costs a
-      container start;
+    - for a step whose `image:` names another tag of the tools image, the only image a step in a
+      request's container may name. It gets a container of its own, which costs a container start;
     - when the request ends, before its volume goes, or its target ends it or is lost;
     - when it idled for the idle cap, `QITS_RELEASE_CONTAINER_IDLE_CAP` (default 60 minutes).
     Everywhere else it idles at the memory floor (128 MB) and the request's next step runs in it:
@@ -593,6 +594,7 @@ itself, with no container; it names the feature that brings it.
 | checkout | `submodule <path>`: one per submodule (see below), right after `checkout` | script with a token, qits-3376 |
 | checkout | `check lockfile origins` (after the archetype's checkout steps, so submodules are checked too) | builtin, qits-3376 |
 | checkout | `check migration versions` (on a release also against main's), `check go module origins` (after the archetype's checkout steps) | scripts |
+| checkout | the three origin checks do not run in a bump's worktree (`dependency-bump`, `estate-pins`): it installs nothing, and the fold checks the commit that ships | |
 | dependencies | `fetch deployed pacts` (first; java-service, go-service; the fold only) | script with a token, qits-3377 |
 | build | `check application consistency` (first) | builtin in the preparer, qits-3377, qits-4252 |
 | build | `check pact parity` (second; drift is reported, never refused, qits-3721) | builtin in the preparer, qits-3377, qits-4252 |

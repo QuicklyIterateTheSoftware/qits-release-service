@@ -273,6 +273,11 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	// onto each new release-tools image automatically.
 	// The registries' addresses are in the spec, so the runner puts its
 	// node's in their place (checkout.Platform.Registries).
+	// The tools image is the one image a release container runs: it alone
+	// carries the step daemon (qits-5338). config.Load defaults it.
+	if cfg.ToolsImage == "" {
+		return errors.New("QITS_RELEASE_TOOLS_IMAGE names no image: the release containers run the tools image, the one that carries the step daemon")
+	}
 	preparerTarget := systemtarget.New(sys.Leases, leases.LeaseSpec{Image: platform.Image(cfg.ToolsImage), User: dsl.DefaultUser,
 		Env: platform.Registries()})
 	preparerTarget.Pin = func(ctx context.Context) (string, error) {
@@ -283,12 +288,12 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		return platform.Image(pinned), nil
 	}
 	preparerTarget.Logger = log
-	// The step daemon (qits-5338): a container of the tools image and every
-	// preparer run it first, and on every target a step goes through a
-	// connected daemon; a container without one stays an exec of qits-system.
-	// A preparer's daemon that connects wakes the commands that wait for its
-	// container (qits-5451).
-	daemons := &daemonhost.Hub{DB: pool, Preparers: preparerTarget.Preparers, Log: log, Lifetime: ctx, OnPreparer: co.Kick}
+	// The step daemon (qits-5338): every request container (of the tools
+	// image) and every preparer runs it first, and every step starts through
+	// it; an exec the version before started is followed to its end. A daemon
+	// that connects wakes the steps that wait for it, and for an exchanged preparer
+	// (qits-5451).
+	daemons := &daemonhost.Hub{DB: pool, Preparers: preparerTarget.Preparers, Log: log, Lifetime: ctx, OnConnected: co.Kick}
 	stepTarget := &daemontarget.Target{Inner: preparerTarget, Hub: daemons, DB: pool, Tokens: credentials, Logger: log,
 		ToolsImage: cfg.ToolsImage, URL: "wss://release.qits." + cfg.Domain + daemonproto.Path}
 	co.UsePipeline(stepTarget, cfg.PreparerExecs)
@@ -338,6 +343,12 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	au.OnSettled = co.Kick
 	rr.Events = &events.Publisher{Bus: checkout.KickingBus{Bus: bus, Checkout: co, Automations: au}, Log: log, Lifetime: ctx}
 	go bus.Run(ctx)
+	// A step's end wakes the checkout at once, as qits-system's lease events
+	// do for the containers.
+	daemons.OnEnded = func(string, string) {
+		co.Kick()
+		au.Kick()
+	}
 	go events.Watch(ctx, events.WatchOptions{
 		Domain:   cfg.Domain,
 		Tokens:   tokens,

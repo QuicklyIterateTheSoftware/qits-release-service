@@ -421,7 +421,9 @@ func holdable(r store.ReleaseRequest) bool { return isOpen(r) }
 
 // SetDeployHold holds or releases the request's deploy (Java
 // ReleaseRequests.setDeployHold): idempotent, and only before the request
-// releases. The reason is one line of at most 120 characters.
+// releases. The reason is one line of at most 120 characters. The delivery
+// desk states one with every hold (qits-5515): a new desk learns from the
+// request why it is held.
 func (s *Service) SetDeployHold(ctx context.Context, repoID, ref string, hold *bool, reason string, c Caller) (View, error) {
 	if hold == nil {
 		return View{}, &Problem{Status: http.StatusBadRequest, Message: "hold is required: true holds the deploy, false releases it."}
@@ -436,6 +438,9 @@ func (s *Service) SetDeployHold(ctx context.Context, repoID, ref string, hold *b
 	}
 	if err := c.admitRequest(ctx, s.queries(), ruleHold, r, ""); err != nil {
 		return View{}, err
+	}
+	if *hold && reason == "" && c.desk() {
+		return View{}, &Problem{Status: http.StatusBadRequest, Message: "The delivery desk states why it holds a deploy: send a reason, such as the id of the ticket that explains it."}
 	}
 	err = s.act(ctx, r, c, func(q *store.Queries) error {
 		r, err := q.GetRequest(ctx, r.ID)

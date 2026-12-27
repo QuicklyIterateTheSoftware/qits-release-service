@@ -617,6 +617,91 @@ components:
         cut:
           type: boolean
           description: "A STORED log had lines left out (qits-3944, qits-4008), each place marked by a line of its own; false for a LEASE page."
+    ReleaseRequestUsageDto:
+      type: object
+      required: [totals, containers, steps]
+      properties:
+        totals:
+          $ref: "#/components/schemas/ReleaseUsageTotalsDto"
+        containers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseUsageContainerDto"
+        steps:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseUsageStepDto"
+    ReleaseUsageTotalsDto:
+      description: "Over all containers of the request, from their first point to their last."
+      type: object
+      required: [seconds, cpuSeconds, readBytes, writtenBytes, peakMemoryBytes]
+      properties:
+        seconds: {type: number, format: double}
+        cpuSeconds: {type: number, format: double}
+        readBytes: {type: [integer, "null"], format: int64}
+        writtenBytes: {type: [integer, "null"], format: int64}
+        peakMemoryBytes: {type: integer, format: int64}
+    ReleaseUsageContainerDto:
+      description: "One container of the request. others are the qualified ids of the other release requests that ran on its node meanwhile."
+      type: object
+      required: [leaseId, targetName, cores, nodeMemoryBytes, diskEstimated, others, points]
+      properties:
+        leaseId: {type: string}
+        targetName: {type: [string, "null"]}
+        cores: {type: integer, format: int32}
+        nodeMemoryBytes: {type: [integer, "null"], format: int64}
+        diskEstimated: {type: boolean}
+        others:
+          type: array
+          items: {type: string}
+        points:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseUsagePointDto"
+    ReleaseUsagePointDto:
+      description: "cores, nodeCores and the wait shares (0 to 1) are averages over the seconds before at. readBytes and writtenBytes are totals since the first point, and so are the node's. The memory is what was in use."
+      type: object
+      required: [at, seconds, cores, nodeCores, readBytes, writtenBytes, nodeReadBytes, nodeWrittenBytes,
+        memoryBytes, nodeMemoryBytes, waitCpu, waitDisk, waitMemory]
+      properties:
+        at: {type: string, format: date-time}
+        seconds: {type: number, format: double}
+        cores: {type: number, format: double}
+        nodeCores: {type: number, format: double}
+        readBytes: {type: [integer, "null"], format: int64}
+        writtenBytes: {type: [integer, "null"], format: int64}
+        nodeReadBytes: {type: [integer, "null"], format: int64}
+        nodeWrittenBytes: {type: [integer, "null"], format: int64}
+        memoryBytes: {type: integer, format: int64}
+        nodeMemoryBytes: {type: [integer, "null"], format: int64}
+        waitCpu: {type: number, format: double}
+        waitDisk: {type: number, format: double}
+        waitMemory: {type: number, format: double}
+    ReleaseUsageStepDto:
+      description: "What one step used. otherCores is what other work on the node used meanwhile. shared: another step ran beside it in the container, so the numbers are of both. shortage says what the node was short of, null for nothing."
+      type: object
+      required: [stepRunId, phase, step, worktree, state, attempt, startedAt, finishedAt, seconds, cores,
+        otherCores, readBytes, writtenBytes, waitCpu, waitDisk, waitMemory, shared, shortage]
+      properties:
+        stepRunId: {type: integer, format: int64}
+        phase: {type: string}
+        step: {type: string}
+        worktree: {type: string}
+        state:
+          $ref: "#/components/schemas/ReleaseStepState"
+        attempt: {type: integer, format: int32}
+        startedAt: {type: string, format: date-time}
+        finishedAt: {type: string, format: date-time}
+        seconds: {type: number, format: double}
+        cores: {type: number, format: double}
+        otherCores: {type: number, format: double}
+        readBytes: {type: [integer, "null"], format: int64}
+        writtenBytes: {type: [integer, "null"], format: int64}
+        waitCpu: {type: number, format: double}
+        waitDisk: {type: number, format: double}
+        waitMemory: {type: number, format: double}
+        shared: {type: boolean}
+        shortage: {type: [string, "null"]}
     ReleaseStepRunsDto:
       type: object
       required: [steps]
@@ -2620,7 +2705,7 @@ components:
         reason:
           type: string
           maxLength: 120
-          description: "Why, in one line of at most 120 characters; absent or blank for none. It is stored with who switched the hold and quoted in the issue qits-deployments files for the held deploy."
+          description: "Why, in one line of at most 120 characters; absent or blank for none. It is stored with who switched the hold and quoted in the issue qits-deployments files for the held deploy. The delivery desk must give one with a hold (hold true): it can be a ticket's id, with the explanation in a comment on that ticket."
     SetReleaseRequestDeployHoldResponse:
       type: object
       required: [request]
@@ -5562,6 +5647,92 @@ paths:
             - qits:desk-admin
             - qits:system
             - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/usage:
+    get:
+      summary: "What the request used of CPU, disk and memory over time, beside its node"
+      description: "Measured every 5 seconds in each container of the request (qits-5539), and thinned out to at most 200 points per container. A point has the averages since the point before it, and the bytes read and written since the container started. node numbers are of the whole machine, the request included. An image build in the node's shared builder runs outside the container: it counts for the node only. A value that cannot be measured is null: on a ZFS node the node's disk and memory, and there the request's own disk use is an estimate (diskEstimated)."
+      operationId: getReleaseRequestUsage
+      x-qits-action:
+        version: 1
+        command: release-request usage
+        summary: "Show what a release request used of CPU, disk and memory, step by step, beside the rest of its node."
+        notes:
+          - "One row per step that ran in the request's container: the average cores it used, the cores other work on the node used meanwhile, the bytes it wrote, and the share of its time it waited for CPU, disk and memory (0 to 1)."
+          - "shared is true for a step that ran beside another one in the container: its numbers are of both. shortage says that the node was short of something while the step ran."
+          - "Image builds run in the node's shared builder and are not measured."
+          - "-o json adds the points over time, the totals, and the other requests that ran on the node."
+        examples:
+          - "qits release-request usage --project qits --request qits-ci-service-rr-12"
+          - "qits release-request usage --project qits --request qits-ci-service-rr-12 -o json"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list", default: "-"}
+          requestId: {option: "--request", completes: "release-request list"}
+        output:
+          rows: steps
+          columns: [stepRunId, phase, step, seconds, cores, otherCores, writtenBytes, waitCpu, waitDisk, waitMemory, shared, shortage]
+      parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
+        - name: repoId
+          in: path
+          description: "The repository: its name or id, or - for the repository of the request."
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseRequestUsageDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
   /release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/cancel:
     post:
       summary: "Cancel a step run"
@@ -6303,7 +6474,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/deploy-hold:
     put:
       summary: "Deploy this request's release by hand (a manual deployment), or by itself again"
-      description: "With hold true, the release is tagged and published as ever, but deploys only when an agent, the desk or a person starts it, to coordinate it with other work: its deployment request at qits-deployments waits until then (qits deployments requests approve --request <id>). It is not a review; that happens on the release request. hold false lifts it. The value is read when the request releases, so it may be switched while the request is PENDING, READY, REJECTED or CONFLICTED, and any other state is a 409. Asking for the value the request already has changes nothing. Nothing is re-folded and no state moves. deployHoldBy and deployHoldAt on the answer name who last switched it and when, off as well as on, and deployHoldReason the reason that switch gave (null for none). The same hold with a different reason records the new reason. A missing hold, or a reason that spans lines or holds more than 120 characters, is a 400, an unknown request a 404. Every person and every agent may switch it, in any project."
+      description: "With hold true, the release is tagged and published as ever, but deploys only when an agent, the desk or a person starts it, to coordinate it with other work: its deployment request at qits-deployments waits until then (qits deployments requests approve --request <id>). It is not a review; that happens on the release request. hold false lifts it. The value is read when the request releases, so it may be switched while the request is PENDING, READY, REJECTED or CONFLICTED, and any other state is a 409. Asking for the value the request already has changes nothing. Nothing is re-folded and no state moves. deployHoldBy and deployHoldAt on the answer name who last switched it and when, off as well as on, and deployHoldReason the reason that switch gave (null for none). The same hold with a different reason records the new reason. The delivery desk must give a reason with every hold, also when the request is held already: the reason can be a ticket's id, with the explanation in a comment there. A missing hold, a hold by the delivery desk without a reason, or a reason that spans lines or holds more than 120 characters, is a 400, an unknown request a 404. Every person and every agent may switch it, in any project."
       operationId: setReleaseRequestDeployHold
       x-qits-action:
         version: 1
@@ -6312,12 +6483,12 @@ paths:
         notes:
           - "Use it to coordinate a deployment with other work. The release is tagged and published as ever, but deploys only when an agent, the desk or a person starts it: `qits deployments requests approve --request <deployment request id>`. It is not a review; that happens on the release request."
           - "The hold is read when the request releases, so it may be switched while the request is PENDING, READY, REJECTED or CONFLICTED. Nothing is folded again and no state moves."
-          - "--reason says why, in one line of at most 120 characters. It is stored with the switch, and qits-deployments quotes it in the issue it files for the held deploy."
+          - "--reason says why, in one line of at most 120 characters. It is stored with the switch, and qits-deployments quotes it in the issue it files for the held deploy. The delivery desk must give one with a hold: it can be a ticket's id, with the explanation in a comment on that ticket."
           - "The first line says whether the deploy is now held; the request follows, its `deploy hold` row naming who switched it last, when, and why."
           - "Without --request it takes the repository's one open request."
           - "Asking for the hold the request already has changes nothing, unless --reason gives a new reason: then that reason is recorded."
           - "Every person and every agent may switch it."
-          - "HTTP 409 means the request is no longer PENDING, READY, REJECTED or CONFLICTED: it has released, or it is done for. HTTP 404 means no such request. HTTP 400 means the reason spans lines or holds more than 120 characters."
+          - "HTTP 409 means the request is no longer PENDING, READY, REJECTED or CONFLICTED: it has released, or it is done for. HTTP 404 means no such request. HTTP 400 means the reason spans lines or holds more than 120 characters, or the delivery desk holds without a reason."
         examples:
           - "qits release-request --project qits --repository qits-ci-service hold-deploy"
           - "qits release-request --project qits --repository qits-ci-service hold-deploy --reason \"The owner tries the new login first.\""

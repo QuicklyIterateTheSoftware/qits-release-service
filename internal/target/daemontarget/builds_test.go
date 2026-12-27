@@ -225,8 +225,7 @@ func TestABuildWithoutAnAddressUsesItsOwnBuilder(t *testing.T) {
 	}
 }
 
-// A refusal waits, and a failed ask is the caller's error, as a failed start of
-// an exec is; the build it may have begun is on record, asked for again under
+// A refusal waits, and a failed ask is the caller's error; the build it may have begun is on record, asked for again under
 // its id, and nothing is offered or run meanwhile.
 func TestAnAskThatFailsWaits(t *testing.T) {
 	e := setupShared(t)
@@ -238,7 +237,7 @@ func TestAnAskThatFailsWaits(t *testing.T) {
 		if _, err := e.dt.Run(t.Context(), c.ID, build()); !errors.Is(err, want) {
 			t.Fatal(err)
 		}
-		if r := e.rows(c.ID); len(r) != 1 || r[0].State != daemonhost.Offered || r[0].BuildBegunAt == nil || r[0].BuildOffered {
+		if r := e.rows(c.ID); len(r) != 1 || r[0].State != daemonhost.Offered || r[0].BuildBegunAt == nil {
 			t.Fatalf("%+v", r)
 		}
 		if _, err := e.dt.State(t.Context(), c.ID, "step-1-1"); !errors.Is(err, target.ErrNotFound) {
@@ -254,38 +253,44 @@ func TestAnAskThatFailsWaits(t *testing.T) {
 	}
 }
 
-// An older runner or qits-system: the build is an exec and stays one. A step
-// already offered to the daemon never becomes one.
-func TestAnOlderQitsSystemRunsTheBuildAsAnExec(t *testing.T) {
+// An older runner or qits-system: the build goes to the daemon without an
+// address, and as none began at the runner, no end is owed. Offered again, it
+// asks under a new id, and gets the builder of a runner updated meanwhile.
+func TestAnOlderQitsSystemLeavesTheBuildItsOwnBuilder(t *testing.T) {
 	e := setupShared(t)
 	e.s.begin = func(string) error { return target.ErrNoSharedBuilder }
+	e.dt.OfferWait = 100 * time.Millisecond
 	c := e.start("a")
 	d := e.connect(c, "a")
-	for range 2 {
-		if _, err := e.dt.Run(t.Context(), c.ID, build()); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := e.dt.Run(t.Context(), c.ID, build()); !errors.Is(err, target.ErrNotReady) {
+		t.Fatal(err)
 	}
-	d.quiet()
-	if ran := e.fake.Ran(); len(ran) != 1 || ran[0].Env[target.EnvSharedBuild] != "img" || len(e.rows(c.ID)) != 0 {
-		t.Fatal(ran, e.rows(c.ID))
+	if r := d.run(); r.Env[target.EnvSharedBuildHost] != "" {
+		t.Fatal(r.Env)
 	}
-	e.want("begin step-1-1 img")
+	e.dt.OfferWait = 2 * time.Second
+	e.started(d, c, "")
+	e.exited(d, daemonproto.StateExited)
+	e.later(time.Hour)
+	e.endBuilds()
+	e.want("begin step-1-1 img", "begin step-1-1.2 img")
+	if !strings.Contains(e.log.String(), target.ErrNoSharedBuilder.Error()) || len(e.fake.Ran()) != 0 {
+		t.Fatal(e.log.String(), e.fake.Ran())
+	}
 
 	b := e.start("b")
 	d = e.connect(b, "b")
-	e.s.set(func() { e.s.begin = nil })
 	e.dt.OfferWait = 100 * time.Millisecond
 	if _, err := e.dt.Run(t.Context(), b.ID, build()); !errors.Is(err, target.ErrNotReady) {
 		t.Fatal(err)
 	}
 	d.run()
 	e.dt.OfferWait = 2 * time.Second
-	e.s.set(func() { e.s.begin = func(string) error { return target.ErrNoSharedBuilder } })
-	e.started(d, b, "")
-	if len(e.fake.Ran()) != 1 {
-		t.Fatal(e.fake.Ran())
-	}
+	e.s.set(func() { e.s.begin = nil })
+	e.started(d, b, sharedAddr)
+	e.exited(d, daemonproto.StateExited)
+	e.endBuilds()
+	e.want("begin step-1-1 img", "begin step-1-1.2 img", "begin step-1-1 img", "begin step-1-1.2 img", "end step-1-1.2")
 }
 
 // A process that ends between the ask and the offer: the next one finds the

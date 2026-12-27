@@ -189,6 +189,10 @@ func (s *Service) CheckedOutputs(ctx context.Context, r store.ReleaseRequest, sh
 // the repository's dependencies step beforehand tries to resolve the OLD
 // un-bumped pins, deadlocking whenever a pinned version was GC'd from the
 // registry (qits-3833).
+//
+// It omits the origin checks too: the bump installs nothing, and the fold
+// checks the commit that ships. One after the other they took longer than most
+// bumps.
 func filterAutomationBaseSteps(kind string, steps []dsl.PlanStep) []dsl.PlanStep {
 	k, ok := automations.KindOf(kind)
 	if !ok || !k.Bump && (k.Script != "" || k.TapesKit) {
@@ -196,7 +200,7 @@ func filterAutomationBaseSteps(kind string, steps []dsl.PlanStep) []dsl.PlanStep
 	}
 	out := make([]dsl.PlanStep, 0, len(steps))
 	for _, st := range steps {
-		if st.Phase == dsl.Dependencies {
+		if st.Phase == dsl.Dependencies || isOriginCheck(string(st.Phase), st.Name) {
 			continue
 		}
 		out = append(out, st)
