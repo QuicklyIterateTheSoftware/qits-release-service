@@ -233,6 +233,12 @@ type Ranker interface {
 	Rerank(ctx context.Context, containerID string, priority int) (found bool, err error)
 }
 
+// EnvSharedBuild asks the runner for the node's shared image builder
+// (qits-5447) and names the image for its clean-up. Only the runner can answer
+// it, with the builder's address in QITS_IMAGE_BUILD_BUILDKIT_HOST: a command
+// that carries it runs as an exec, never through a step daemon.
+const EnvSharedBuild = "QITS_IMAGE_BUILD_SHARED"
+
 type Target interface {
 	// Preparer makes the standing preparer of a target live and answers
 	// it. It reaches every request's volume on that target (each exec sees

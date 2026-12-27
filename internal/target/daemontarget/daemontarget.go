@@ -14,7 +14,9 @@
 //   - A step goes through a daemon on every target, when that daemon is
 //     connected to this process when the step is first run; a container of
 //     another image, or one whose daemon is not connected, runs it as an
-//     exec. A step that has a row of release_daemon_step stays the daemon's;
+//     exec. So does a build that asks for the node's shared builder
+//     (target.EnvSharedBuild), as only the runner can give it one. A step that
+//     has a row of release_daemon_step stays the daemon's;
 //     one the exec target already holds stays an exec. Everything else, and
 //     every other call, is the inner target's.
 //   - A preparer's command starts only in a container of the spec put last
@@ -399,7 +401,7 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 		}
 		return stateOf(r), nil
 	}
-	if t.Hub == nil || !t.Hub.Connected(containerID) {
+	if t.Hub == nil || !t.Hub.Connected(containerID) || e.Env[target.EnvSharedBuild] != "" {
 		return t.Inner.Run(ctx, containerID, e)
 	}
 	// An exec of that id already ran or runs: it stays one.

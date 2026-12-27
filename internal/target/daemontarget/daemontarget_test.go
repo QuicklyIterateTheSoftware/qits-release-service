@@ -618,6 +618,32 @@ func TestAnExecIsNeverOffered(t *testing.T) {
 	}
 }
 
+// qits-5447: only the runner can give a build the node's shared builder, so a
+// build that asks for it is an exec although the daemon is connected; its
+// state is read, and it is cancelled, as one.
+func TestABuildThatAsksForTheSharedBuilderIsAnExec(t *testing.T) {
+	e := setup(t)
+	c := e.start("a")
+	d := e.connect(c, "a")
+	x := target.Exec{ID: "step-1-1", Script: "build", Env: map[string]string{target.EnvSharedBuild: "repo||Dockerfile|"}, Workdir: "/tmp"}
+	for range 2 { // asked for again, it is the same exec
+		if _, err := e.dt.Run(t.Context(), c.ID, x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.quiet()
+	ran := e.fake.Ran()
+	if len(ran) != 1 || ran[0].Env[target.EnvSharedBuild] != "repo||Dockerfile|" || len(e.rows(c.ID)) != 0 {
+		t.Fatal(ran, e.rows(c.ID))
+	}
+	if _, err := e.dt.State(t.Context(), c.ID, x.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.dt.Cancel(t.Context(), c.ID, x.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // End deletes the container's token at idp, its rows and its connection;
 // the sweep does it for a container that went without an End, and deletes
 // an old release-daemon token no row holds.

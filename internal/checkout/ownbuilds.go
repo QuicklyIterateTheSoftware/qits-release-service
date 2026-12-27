@@ -94,10 +94,8 @@ const (
 	// ownKeepTimes is set, to 1, only for an image that keeps its layers'
 	// file times (qits-5243).
 	ownKeepTimes = "QITS_IMAGE_BUILD_KEEP_TIMESTAMPS"
-	// ownShared asks the runner for the node's shared builder (qits-5447),
-	// and names the image for its clean-up. The runner answers with the
-	// builder's address in QITS_IMAGE_BUILD_BUILDKIT_HOST.
-	ownShared = "QITS_IMAGE_BUILD_SHARED"
+	// ownShared asks the runner for the node's shared builder (qits-5447).
+	ownShared = target.EnvSharedBuild
 )
 
 // imageRunRefRule is the command id of a release image's own build: its
