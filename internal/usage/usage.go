@@ -98,7 +98,7 @@ func Store(ctx context.Context, q *store.Queries, lease string, samples []daemon
 }
 
 // StoreStep keeps what a step used on its run, which the step's key names
-// (step-<run>-<attempt>), if it ran in the container of lease; a step of
+// (step-<run>-<attempt>), if it is of the request of lease's container; a step of
 // another name, or not measured, has none.
 func StoreStep(ctx context.Context, q *store.Queries, lease string, s daemonproto.Step) error {
 	if s.Usage == nil {

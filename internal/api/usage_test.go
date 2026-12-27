@@ -51,7 +51,9 @@ func TestTheUsageOfARequestIsServed(t *testing.T) {
 		exec(`insert into release_container (request_id, owner_ref, container_id, image, fold_generation, state, created_at, updated_at)
 			values ($1, $2, $2, 'i', 1, 'ENDED', now(), now())`, id, lease)
 		run := stepRun(t, env, id, "FAILED", "")
-		exec("update release_step_run set lease_id = $2, target_id = 't1', attempt = 1, detail = 'Exit 1.' where id = $1", run, lease)
+		// A step's lease is its command, as a real run stores it: never the container's id.
+		exec(`update release_step_run set lease_id = $2, target_id = 't1', attempt = 1, detail = 'Exit 1.', started_at = $3, finished_at = $4 where id = $1`,
+			run, "step-"+strconv.FormatInt(run, 10)+"-1", from.Add(time.Minute), from.Add(3*time.Minute))
 		if err := usage.Store(ctx, q, lease, []daemonproto.UsageSample{usageSample(from, 0), usageSample(from, 1)}); err != nil {
 			t.Fatal(err)
 		}
@@ -63,8 +65,10 @@ func TestTheUsageOfARequestIsServed(t *testing.T) {
 			Usage: &daemonproto.StepUsage{Start: usageSample(from, 1), End: usageSample(from, 3), Shared: true}}); err != nil {
 			t.Fatal(err)
 		}
-		// Another container's report of the step changes nothing.
-		if err := usage.StoreStep(ctx, q, "another-lease", daemonproto.Step{Key: "step-" + strconv.FormatInt(run, 10) + "-1",
+		// A report of the step by another request's container changes nothing.
+		exec(`insert into release_container (request_id, owner_ref, container_id, image, fold_generation, state, created_at, updated_at)
+			select id, $2, $2, 'i', 1, 'ENDED', now(), now() from release_request where id <> $1 limit 1`, id, "stranger-of-"+lease)
+		if err := usage.StoreStep(ctx, q, "stranger-of-"+lease, daemonproto.Step{Key: "step-" + strconv.FormatInt(run, 10) + "-1",
 			Usage: &daemonproto.StepUsage{Start: usageSample(from, 0), End: usageSample(from, 9)}}); err != nil {
 			t.Fatal(err)
 		}
