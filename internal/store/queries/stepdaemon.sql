@@ -88,8 +88,10 @@ where lease_id = @lease_id
 -- The step is about to ask for the shared builder: its first ask, the same one
 -- again, or a new one after the last ended. Nothing is answered for a step
 -- that is no longer only offered, was cancelled, or whose build is being ended.
-insert into release_daemon_step (lease_id, key, state, build_seq, build_begun_at, build_offered)
-values (@lease_id, @key, 'OFFERED', 1, @begun_at::timestamptz, false)
+-- build_offered stays true, its default: the version before, which may run beside
+-- this one or after a rollback, runs a step without it as an exec (V0071).
+insert into release_daemon_step (lease_id, key, state, build_seq, build_begun_at)
+values (@lease_id, @key, 'OFFERED', 1, @begun_at::timestamptz)
 on conflict (lease_id, key) do update
 set build_seq = release_daemon_step.build_seq
         + case when release_daemon_step.build_seq = 0 or release_daemon_step.build_ended_at is not null then 1 else 0 end,
@@ -99,16 +101,13 @@ where release_daemon_step.state = 'OFFERED' and release_daemon_step.cancel_reque
 returning *;
 
 -- name: AnswerDaemonBuild :one
--- The ask was answered, and the step is about to be offered to the daemon: from
--- now on it is no exec. An end tried while the ask was under way may have come
--- before it, so it is owed again.
+-- The ask was answered, and the step is about to be offered to the daemon. An
+-- end tried while the ask was under way may have come before it, so it is owed
+-- again. build_offered is set for a row that the version before began: nothing
+-- here reads the column, which goes in a later release (qits-5338).
 update release_daemon_step set build_offered = true, build_ended_at = null, build_end_tries = 0, build_end_after = null
 where lease_id = @lease_id and key = @key and build_seq = @build_seq
 returning *;
-
--- name: DropDaemonBuild :execrows
--- The step runs as an exec instead: only one never offered to the daemon.
-delete from release_daemon_step where lease_id = $1 and key = $2 and state = 'OFFERED' and not build_offered;
 
 -- name: ListOwedDaemonBuilds :many
 -- The builds whose end is owed and due: their step ended or was cancelled, or

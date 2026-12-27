@@ -313,34 +313,71 @@ func (e *env) waitRow(lease, key, state string) store.ReleaseDaemonStep {
 	}
 }
 
-// The exec path stays for what the daemon cannot take: a container of
-// another image carries no daemon and no token, and its steps are execs; so
-// are the steps of a tools container whose daemon is not connected.
-func TestTheExecPathWithoutADaemon(t *testing.T) {
+// The daemon is the only way a step runs (qits-5338): a container of
+// another image is never asked for, a step in a container whose daemon is
+// not connected waits for it, and is no exec either.
+func TestNoStepRunsWithoutTheDaemon(t *testing.T) {
 	e := setup(t)
-	other, err := e.dt.Start(t.Context(), target.Spec{OwnerRef: "b", WorkKey: "rel-b", Image: "registry.qits.example.test/qits/build-images/maven:latest",
-		Env: map[string]string{"REG": "r"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec := e.fake.Specs()[0]
-	if len(spec.Env) != 1 || spec.Env["REG"] != "r" || e.tokens.mints() != 0 {
-		t.Fatalf("%v %d", spec.Env, e.tokens.mints())
-	}
-	s, err := e.dt.Run(t.Context(), other.ID, target.Exec{ID: "step-1-1", Script: "true", Workdir: "/tmp"})
-	if err != nil || s.State != target.ExecRunning || len(e.fake.Ran()) != 1 || len(e.rows(other.ID)) != 0 {
-		t.Fatal(s, err, e.fake.Ran(), e.rows(other.ID))
+	_, err := e.dt.Start(t.Context(), target.Spec{OwnerRef: "b", WorkKey: "rel-b", Image: "registry.qits.example.test/qits/build-images/maven:latest"})
+	if err == nil || !strings.Contains(err.Error(), "not the tools image") || len(e.fake.Specs()) != 0 || e.tokens.mints() != 0 {
+		t.Fatal(err, e.fake.Specs(), e.tokens.mints())
 	}
 	c := e.start("a")
-	s, err = e.dt.Run(t.Context(), c.ID, target.Exec{ID: "step-1-1", Script: "true", Workdir: "/tmp"})
-	if err != nil || s.State != target.ExecRunning || len(e.fake.Ran()) != 2 || len(e.rows(c.ID)) != 0 {
-		t.Fatal(s, err, e.fake.Ran(), e.rows(c.ID))
+	_, err = e.dt.Run(t.Context(), c.ID, target.Exec{ID: "step-1-1", Script: "true", Workdir: "/tmp"})
+	if !errors.Is(err, target.ErrNotReady) || !strings.Contains(err.Error(), "the step daemon of "+c.ID+" is not connected; step-1-1 waits for it") {
+		t.Fatal(err)
+	}
+	if len(e.fake.Ran()) != 0 || len(e.rows(c.ID)) != 0 {
+		t.Fatal(e.fake.Ran(), e.rows(c.ID))
+	}
+	if _, err := e.dt.State(t.Context(), c.ID, "step-1-1"); !errors.Is(err, target.ErrNotFound) {
+		t.Fatal(err)
+	}
+	// Without a hub at all, the same.
+	e.dt.Hub = nil
+	if _, err := e.dt.Run(t.Context(), c.ID, target.Exec{ID: "step-1-1", Script: "true"}); !errors.Is(err, target.ErrNotReady) {
+		t.Fatal(err)
+	}
+}
+
+// failing is an idp that mints nothing.
+type failing struct{ *tokens }
+
+func (failing) Commission(context.Context, string, string, map[string]string, []string, time.Duration) (idptokens.Issued, error) {
+	return idptokens.Issued{}, errors.New("qits-idp is down")
+}
+
+// No preparer is asked for without the daemon in its spec: while the
+// preparers' token cannot be had, the preparers wait (target.ErrNotReady),
+// and the spec is put once the token is there.
+func TestThePreparersWaitForTheirToken(t *testing.T) {
+	e := setup(t)
+	now := time.Now()
+	e.dt.Now = func() time.Time { return now }
+	e.dt.Tokens = failing{e.tokens}
+	if _, err := e.dt.Preparer(t.Context(), "target-1"); !errors.Is(err, target.ErrNotReady) || !strings.Contains(err.Error(), "qits-idp is down") {
+		t.Fatal(err)
+	}
+	if _, err := e.dt.Preparers(t.Context()); !errors.Is(err, target.ErrNotReady) {
+		t.Fatal(err)
+	}
+	if err := e.dt.SyncPreparer(t.Context(), false); err != nil && !errors.Is(err, target.ErrNotReady) {
+		t.Fatal(err)
+	}
+	if list, _ := e.fake.Preparers(t.Context()); len(list) != 0 || e.inner.env != nil {
+		t.Fatal(list, e.inner.env)
+	}
+	e.dt.Tokens = e.tokens
+	now = now.Add(31 * time.Second)
+	c, err := e.dt.Preparer(t.Context(), "target-1")
+	if err != nil || c.ID == "" || e.inner.env["QITS_RELEASE_STEP"] != daemontarget.StepCommand {
+		t.Fatal(c, err, e.inner.env)
 	}
 }
 
 // A container of the tools image, by any registry and digest, and the
 // preparers carry the daemon; one token per owner ref, reused; another
-// image carries nothing.
+// image is not started.
 func TestTheDaemonIsInTheSpec(t *testing.T) {
 	e := setup(t)
 	c := e.start("a")
@@ -354,11 +391,9 @@ func TestTheDaemonIsInTheSpec(t *testing.T) {
 		spec.Env[daemonproto.EnvURL] != e.url || spec.Env[daemonproto.EnvToken] != tok.Token || tok.LeaseID == nil || *tok.LeaseID != c.ID {
 		t.Fatalf("%v %+v", spec.Env, tok)
 	}
-	if _, err := e.dt.Start(t.Context(), target.Spec{OwnerRef: "b", WorkKey: "rel-b", Image: "registry.qits.example.test/qits/build-images/maven:latest"}); err != nil {
-		t.Fatal(err)
-	}
-	if other := e.fake.Specs()[1]; len(other.Env) != 0 || e.tokens.mints() != 1 {
-		t.Fatalf("another image: %v %d", other.Env, e.tokens.mints())
+	if _, err := e.dt.Start(t.Context(), target.Spec{OwnerRef: "b", WorkKey: "rel-b", Image: "registry.qits.example.test/qits/build-images/maven:latest"}); err == nil ||
+		len(e.fake.Specs()) != 1 || e.tokens.mints() != 1 {
+		t.Fatalf("another image: %v %d", err, e.tokens.mints())
 	}
 	for range 2 {
 		if _, err := e.dt.Preparer(t.Context(), "target-1"); err != nil {
@@ -600,47 +635,70 @@ func TestAHelloReconciles(t *testing.T) {
 	}
 }
 
-// An exec the inner target holds stays one, once a daemon connects too.
-func TestAnExecIsNeverOffered(t *testing.T) {
+// An exec the version before started (or starts beside this one during a
+// deploy) stays one: it is answered, read, logged and cancelled as an exec,
+// with the daemon away and connected, and never offered.
+func TestAnExecOfTheVersionBeforeStaysOne(t *testing.T) {
 	e := setup(t)
 	c := e.start("a")
-	x := target.Exec{ID: "step-1-1", Script: "sleep 1", Workdir: "/tmp"}
-	if _, err := e.dt.Run(t.Context(), c.ID, x); err != nil {
+	x := target.Exec{ID: "step-1-1", Script: "echo hi; sleep 30", Workdir: "/tmp"}
+	if _, err := e.inner.Run(t.Context(), c.ID, x); err != nil {
 		t.Fatal(err)
 	}
-	d := e.connect(c, "a")
-	if s, err := e.dt.Run(t.Context(), c.ID, x); err != nil || s.State != target.ExecRunning {
-		t.Fatal(s, err)
-	}
-	d.quiet()
-	if len(e.fake.Ran()) != 1 || len(e.rows(c.ID)) != 0 {
-		t.Fatal(e.fake.Ran(), e.rows(c.ID))
-	}
-}
-
-// A target that cannot be asked for the shared builder leaves that to the
-// runner: the build is an exec although the daemon is connected; its state is
-// read, and it is cancelled, as one.
-func TestABuildIsAnExecWhereNobodyCanBeAskedForTheSharedBuilder(t *testing.T) {
-	e := setup(t)
-	c := e.start("a")
-	d := e.connect(c, "a")
-	x := target.Exec{ID: "step-1-1", Script: "build", Env: map[string]string{target.EnvSharedBuild: "repo||Dockerfile|"}, Workdir: "/tmp"}
-	for range 2 { // asked for again, it is the same exec
-		if _, err := e.dt.Run(t.Context(), c.ID, x); err != nil {
-			t.Fatal(err)
+	same := func() {
+		t.Helper()
+		if s, err := e.dt.Run(t.Context(), c.ID, x); err != nil || s.State != target.ExecRunning {
+			t.Fatal(s, err)
+		}
+		if s, err := e.dt.State(t.Context(), c.ID, x.ID); err != nil || s.State != target.ExecRunning {
+			t.Fatal(s, err)
+		}
+		if len(e.fake.Ran()) != 1 || len(e.rows(c.ID)) != 0 {
+			t.Fatal(e.fake.Ran(), e.rows(c.ID))
 		}
 	}
+	same()
+	d := e.connect(c, "a")
+	same()
 	d.quiet()
-	ran := e.fake.Ran()
-	if len(ran) != 1 || ran[0].Env[target.EnvSharedBuild] != "repo||Dockerfile|" || len(e.rows(c.ID)) != 0 {
-		t.Fatal(ran, e.rows(c.ID))
-	}
-	if _, err := e.dt.State(t.Context(), c.ID, x.ID); err != nil {
-		t.Fatal(err)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if p, err := e.dt.Log(t.Context(), c.ID, x.ID, ""); err == nil && strings.Contains(p.Text, "hi") {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatal(p, err)
+		}
 	}
 	if err := e.dt.Cancel(t.Context(), c.ID, x.ID); err != nil {
 		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		s, err := e.dt.Run(t.Context(), c.ID, x)
+		if err == nil && s.State != target.ExecRunning {
+			break // ended: answered, not started again
+		} else if err != nil || time.Now().After(deadline) {
+			t.Fatal(s, err)
+		}
+	}
+	if len(e.fake.Ran()) != 1 {
+		t.Fatal(e.fake.Ran())
+	}
+}
+
+// An inner target that cannot be asked for the shared builder: the build goes
+// to the daemon without an address, never the caller's.
+func TestABuildWhereNobodyCanBeAskedForTheSharedBuilder(t *testing.T) {
+	e := setup(t)
+	c := e.start("a")
+	d := e.connect(c, "a")
+	ch := e.runAsync(c.ID, build())
+	r := d.run()
+	if _, set := r.Env[target.EnvSharedBuildHost]; set || r.Env[target.EnvSharedBuild] != "img" {
+		t.Fatalf("%v", r.Env)
+	}
+	d.send(daemonproto.Started{Type: daemonproto.TypeStarted, Key: r.Key, StartedAt: time.Now()})
+	d.ack(daemonproto.TypeStarted, r.Key)
+	if got := <-ch; got.err != nil || got.s.State != target.ExecRunning || len(e.fake.Ran()) != 0 {
+		t.Fatal(got, e.fake.Ran())
 	}
 }
 

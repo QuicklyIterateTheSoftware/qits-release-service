@@ -73,9 +73,15 @@ type Hub struct {
 	// Lifetime ends every connection when it ends (the service stops): a
 	// hijacked connection outlives the server's shutdown otherwise.
 	Lifetime context.Context
-	// OnPreparer, when set, is called once a preparer's daemon is connected:
-	// commands may wait for it (qits-5451). It must not block.
-	OnPreparer func()
+	// OnEnded, when set, is called once a step's end is stored (an Exited
+	// frame, or a Hello that reports it ended): the checkout follows it at
+	// once, not at its next tick. Called on the connection's goroutine; it
+	// must not block.
+	OnEnded func(lease, key string)
+	// OnConnected, when set, is called once a daemon is connected: the steps of
+	// a container that just started wait for it (qits-5338), and so do commands
+	// for an exchanged preparer (qits-5451). It must not block.
+	OnConnected func()
 
 	mu    sync.Mutex
 	conns map[string]*conn
@@ -401,8 +407,8 @@ func (h *Hub) serve(ctx context.Context, ws *websocket.Conn, row store.ReleaseDa
 		go older.ws.Close(websocket.StatusPolicyViolation, "a newer connection of this lease")
 	}
 	h.log().Info("a step daemon connected", "lease", lease, "version", hello.Version, "steps", len(hello.Steps))
-	if preparer && h.OnPreparer != nil {
-		h.OnPreparer()
+	if h.OnConnected != nil {
+		h.OnConnected()
 	}
 	for {
 		f, err := h.read(ctx, ws)
@@ -553,12 +559,16 @@ func (h *Hub) end(ctx context.Context, lease string, s daemonproto.Step) error {
 		p.EndedAt = &now
 	}
 	_, err := h.q().EndDaemonStep(ctx, p)
+	ended := err == nil
 	if errors.Is(err, pgx.ErrNoRows) {
 		// It ended already: the frame came again.
 		err = nil
 	}
 	if err == nil {
 		h.ForgetOffer(lease, s.Key)
+	}
+	if ended && h.OnEnded != nil {
+		h.OnEnded(lease, s.Key)
 	}
 	return err
 }

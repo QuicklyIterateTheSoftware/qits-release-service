@@ -508,24 +508,27 @@ func TestNoPutWithoutItsRow(t *testing.T) {
 	a.accepted(p)
 }
 
-// The hub wakes whoever waits when a preparer's daemon connects, and not for a
-// request's.
-func TestAPreparersDaemonWakes(t *testing.T) {
+// The hub wakes whoever waits when a daemon connects, a request's or a
+// preparer's: without it a step in a container that just started would wait for
+// the next tick (qits-5338).
+func TestADaemonThatConnectsWakes(t *testing.T) {
 	e := setup(t)
 	woken := make(chan struct{}, 4)
-	e.hub.OnPreparer = func() { woken <- struct{}{} }
+	e.hub.OnConnected = func() { woken <- struct{}{} }
+	wakes := func() {
+		t.Helper()
+		select {
+		case <-woken:
+		case <-time.After(5 * time.Second):
+			t.Fatal("not woken")
+		}
+	}
 	e.connect(e.start("a"), "a")
+	wakes()
 	c, err := e.dt.Preparer(t.Context(), "target-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(woken) != 0 {
-		t.Fatal("woken for a request's daemon")
-	}
 	e.connect(c, daemonhost.PreparerOwnerRef)
-	select {
-	case <-woken:
-	case <-time.After(5 * time.Second):
-		t.Fatal("not woken")
-	}
+	wakes()
 }

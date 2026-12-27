@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -291,4 +292,29 @@ type Target interface {
 	Resize(ctx context.Context, containerID string, mb int) (Container, error)
 	// End ends a request's container; one already gone is no error.
 	End(ctx context.Context, containerID, reason string) error
+}
+
+// SameImage says whether a and b name the same image repository, whichever
+// registry host, tag or digest names it: a step of the tools image pinned
+// by digest is still the tools image.
+func SameImage(a, b string) bool {
+	return a != "" && b != "" && hostless(a) == hostless(b)
+}
+
+// repository is an image's name without its tag or digest.
+func repository(image string) string {
+	image, _, _ = strings.Cut(image, "@")
+	if i := strings.LastIndex(image, ":"); i > strings.LastIndex(image, "/") {
+		image = image[:i]
+	}
+	return image
+}
+
+// hostless is an image's repository without a registry host.
+func hostless(image string) string {
+	r := repository(image)
+	if first, rest, ok := strings.Cut(r, "/"); ok && (strings.ContainsAny(first, ".:") || first == "localhost") {
+		return rest
+	}
+	return r
 }
