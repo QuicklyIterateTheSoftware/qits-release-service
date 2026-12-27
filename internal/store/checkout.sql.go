@@ -1670,6 +1670,48 @@ func (q *Queries) ListPlaceWaiters(ctx context.Context, fullDetail string) ([]Re
 	return items, nil
 }
 
+const listSourceWorktrees = `-- name: ListSourceWorktrees :many
+select id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state, detail, updated_at, replanned_from, asked_generation from release_worktree where kind = 'SOURCE' and state <> 'LEFT' order by id limit 100
+`
+
+// The worktrees of source branches that a version before qits-5504 made and
+// that did not leave yet.
+func (q *Queries) ListSourceWorktrees(ctx context.Context) ([]ReleaseWorktree, error) {
+	rows, err := q.db.Query(ctx, listSourceWorktrees)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseWorktree
+	for rows.Next() {
+		var i ReleaseWorktree
+		if err := rows.Scan(
+			&i.ID,
+			&i.RequestID,
+			&i.Kind,
+			&i.Name,
+			&i.Path,
+			&i.Branch,
+			&i.WantedSha,
+			&i.Generation,
+			&i.Planned,
+			&i.Sha,
+			&i.State,
+			&i.Detail,
+			&i.UpdatedAt,
+			&i.ReplannedFrom,
+			&i.AskedGeneration,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listStalePlanFailures = `-- name: ListStalePlanFailures :many
 select r.id, r.request_id, r.worktree_id, r.generation, r.position, r.phase, r.step, r.owner, r.sha, r.digest, r.state, r.owner_ref, r.lease_id, r.attempt, r.exit_code, r.oom_killed, r.detail, r.created_at, r.started_at, r.finished_at, r.updated_at, r.credential_id, r.failure, r.log_tail, r.memory_mb, r.target_id, r.nonce, r.granted_at, r.start_timeouts, r.timeout_seconds, r.token_expires_at, r.token_renewals, r.exited_at, r.source_digest, r.job_id, r.memory_declared_mb, r.memory_retries, r.failures, r.borrow_retries, r.memory_probe, r.wait_on, r.volume_refused_at, r.test_retries, r.deployed_pacts, r.tests, r.memory_broken_at from release_step_run r
 join release_worktree w on w.id = r.worktree_id and w.generation = r.generation

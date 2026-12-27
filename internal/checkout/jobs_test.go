@@ -17,7 +17,7 @@ import (
 )
 
 // A fold has exactly one pipeline (qits-4251): its fold worktree's move,
-// two sources', three automations', a replan, the release commit's and the
+// two sources' (from before qits-5504), three automations', a replan, the release commit's and the
 // release's each append their jobs to it, in the order they were planned,
 // each job naming its move. A new fold makes a second pipeline; a
 // source moved under it belongs to it.
@@ -145,19 +145,17 @@ func TestAFoldHasOnePipeline(t *testing.T) {
 }
 
 // A move whose planning failed has no job, and is still one of its fold's
-// attempts, with none (GET builds, qits-4251): a source whose branch no
-// step takes, and a fold whose release.yml does not compose.
+// attempts, with none (GET builds, qits-4251): a branch's worktree
+// of a version before qits-5504, and a fold whose release.yml does not compose.
 func TestAMoveWhosePlanFailsIsAnAttemptWithoutJobs(t *testing.T) {
 	f := newFixture(t)
 	f.sys.run = true
-	unsafe := "ticket/$(touch x)"
-	head := f.repo.Commit("ticket/qits-1", "a.go", "1\n")
-	r := f.open(requests.Pending, unsafe)
-	good := f.fold(r, requests.Folded, nil)
-	if err := f.q.SetSourceHead(f.ctx, store.SetSourceHeadParams{RequestID: r.ID, Branch: unsafe, HeadSha: &head}); err != nil {
+	r, good := f.folded()
+	f.until("the fold is built", f.foldIs(r.ID, checkout.Ready))
+	old := f.before5504(f.request(r.ID), "main", checkout.Failed)
+	if _, err := checkout.PlanJobs(f.ctx, f.q, old, f.request(r.ID), nil, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	f.until("the fold is built", f.foldIs(r.ID, checkout.Ready))
 	bad := f.fold(r, requests.Folded, map[string]string{".config/qits/release.yml": "archetype: no-such-kind\n"})
 	f.until("the plan fails", f.foldIs(r.ID, checkout.Failed))
 
@@ -179,14 +177,14 @@ func TestAMoveWhosePlanFailsIsAnAttemptWithoutJobs(t *testing.T) {
 	}
 
 	// Among moves with jobs it stands where it was planned: the fold's
-	// worktree is planned first, then the source's.
+	// worktree is planned first, then the branch's.
 	attempts := pipes[1].Attempts()
-	if len(attempts) != 2 || attempts[0].WorktreeKind.String() != apigen.ReleaseWorktreeKindSource.String() || attempts[0].WorktreeName != unsafe || len(attempts[0].Jobs) != 0 ||
+	if len(attempts) != 2 || attempts[0].WorktreeKind.String() != apigen.ReleaseWorktreeKindSource.String() || attempts[0].WorktreeName != old.Name || len(attempts[0].Jobs) != 0 ||
 		attempts[1].WorktreeKind.String() != apigen.ReleaseWorktreeKindFold.String() || len(attempts[1].Jobs) == 0 || attempts[1].ID != pipes[1].Jobs[0].ID || attempts[0].ID <= attempts[1].ID {
 		t.Fatalf("attempts: %+v", attempts)
 	}
 	// The pipeline's own answer names jobs alone.
-	if raw, _ := json.Marshal(pipes[1]); strings.Contains(string(raw), "jobless") || strings.Contains(string(raw), "touch") {
+	if raw, _ := json.Marshal(pipes[1]); strings.Contains(string(raw), "jobless") || strings.Contains(string(raw), "SOURCE") {
 		t.Fatalf("%s", raw)
 	}
 }

@@ -21,12 +21,12 @@ not the repository has a `release-steps.yml`. A repository's own steps go in `re
 
 | Phase | Runs on | Memory | What it does |
 |---|---|---|---|
-| `checkout` | every source worktree and the fold | none: a 0-MB lease, 1000 MB limit | moves the worktree, materialises submodules, checks origins |
-| `dependencies` | every source worktree and the fold | a 0-MB lease and a 1000 MB limit, or its `memory:` | fetches packages into the volume's shared stores |
+| `checkout` | the fold, each automation and the release | none: a 0-MB lease, 1000 MB limit | moves the worktree, materialises submodules, checks origins |
+| `dependencies` | the fold, the release, and each automation that runs the repository's code | a 0-MB lease and a 1000 MB limit, or its `memory:` | fetches packages into the volume's shared stores |
 | `build` | the fold | the step's `memory:` | QA: compile, test, reports, image build without push |
 | `publish` | the fold at the release tag | the step's `memory:` | builds and pushes what the release ships |
 
-Checkout and dependencies run as soon as a source branch moves, before any memory is free. Build
+Checkout and dependencies run as soon as a new fold lands, before any memory is free. Build
 runs when its memory is leased. Publish runs after the tag, on the same worktree, so nothing is set
 up again.
 
@@ -105,7 +105,6 @@ jobs and steps"); in a RELEASE lease it is `/workspace`. The layout, under that 
 |---|---|
 | `/workspace/git` | the one object store (a bare repository) |
 | `/workspace/fold` | the fold's worktree; the build runs here, then the release (qits-4251) |
-| `/workspace/src/<branch>-<hash>` | one worktree per source branch (`dsl.SourceWorktree`) |
 | `/workspace/auto/<kind>-<hash>` | one worktree per automation |
 | `/workspace/rel/<version>` | the release's name for the fold's worktree lent to it, a link; a worktree of its own where the fold's could not be lent |
 | `/workspace/cache/m2` | Maven: `repository/` and the wrapper's distributions |
@@ -408,7 +407,7 @@ requires: [kvm]
 
 qits-3601. A fold has one **pipeline**, its commit's (qits-4251). A pipeline has **jobs**. A job has
 **steps**. A job is a run of consecutive steps of one worktree's move in one place. Every move of a
-worktree of the fold appends its jobs: the fold's, a source's, an automation's, the release
+worktree of the fold appends its jobs: the fold's, an automation's, the release
 commit's, the release's, a replan's and one on a volume held anew. None makes a pipeline of its own;
 only a new fold does. The request's git store (`git/` on its volume) is
 written only by the platform's code, so the place follows who writes it (qits-3510):
@@ -1244,7 +1243,7 @@ artifacts:
   `app/build/outputs/apk/release/app-release.apk`, the path the apk artifact names. It is
   unsigned: the platform's `sign apk` step (below) signs it in place before `stage artifacts`
   copies it, and `publish artifacts` refuses an APK `apksigner verify` does not accept.
-- QA (the fold and the sources) never signs: its `assembleDebug` APK carries the debug key Gradle
+- QA (the fold) never signs: its `assembleDebug` APK carries the debug key Gradle
   makes per container, a throwaway. The publish phase, and with it `sign apk`, runs only in the
   release worktree (`KindRelease`).
 
@@ -1614,7 +1613,7 @@ deployed consumers. This service reads them (`internal/deployedpacts`) at qits-m
 `qits artifacts fetch deployed-pacts` does, and needs a token: both admit
 `qits:ci-run`, the role of a step token. A build step runs the repository's code and gets none, so
 the platform step `fetch deployed pacts` (`platform/deployed-pacts.sh`) fetches them first, in the
-dependencies phase of the fold (a source worktree does not build, so it mints no token for it).
+dependencies phase of the fold (no other worktree builds, so none mints a token for it).
 It runs like the checkout:
 
 1. **With the token**, in the container's own `/tmp`: the tools image's

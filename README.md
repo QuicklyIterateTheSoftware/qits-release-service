@@ -8,7 +8,7 @@ The goal: a new push builds at once, because the checkout and the dependencies a
 checkout (qits-3376), builds, gates and approval (qits-3377), the automations (qits-3378) and the
 shadow trigger (qits-3380). A request can be opened, joined,
 moved and withdrawn, and the githost folds its sources. Each open request keeps a volume with one
-worktree per fold, source and automation, and runs their checkout and dependency steps at once on
+worktree for the fold and one per automation, and runs their checkout and dependency steps at once on
 0-MB leases. The fold's worktree builds on leases of the memory its steps declare; its gates and
 approval move the request to `READY`. The automations run as steps of the request and fold their
 output in.
@@ -27,7 +27,8 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
 - **New names**, so both flows can share a repository: a request is `<short slug>-rr-<n>`, numbered
   from 1 (for example `qrels-rr-1`), and release branches are under `rel/`, never `release/`.
 - **A standing checkout per request.** A volume on one runner node is kept for the whole life of the
-  request, with one worktree per source branch and one per automation.
+  request, with one worktree for the fold and one per automation. The source branches have none
+  (owner, 2026-12-27, qits-5504): the githost makes the fold, and every check runs on it.
 - **Memory leases.** Checkout and dependency steps run without a lease. Only build steps lease
   memory, in units of 1 MB, as the release DSL declares; qits-system keeps the pool.
 - **Learned memory** (qits-3958, qits-4007). A step asks for what it really needs, not the worst
@@ -316,9 +317,9 @@ once on every request change:
    `NO_ROOM`), unless `force`, which moves it there past that bound (`&force=true` on the hold); force
    with a node named is a person's own sign-in's alone (403 for an agent, the desk or a service).
 2. **Worktrees.** On a new fold, the fold's worktree (`/workspace/fold`) moves to the fold commit,
-   an automation's (`/workspace/auto/<kind>-<hash>`) only when the kind is owed a run, each source's
-   (`/workspace/src/<branch>-<hash>`) to the commit the fold took of it. A source that left leaves its
-   worktree. A branch name a step does not take folds, but its worktree is not checked out. The
+   an automation's (`/workspace/auto/<kind>-<hash>`) only when the kind is owed a run. A
+   source branch has no worktree: a fault of its lockfiles or migrations fails the same check on the
+   fold. One that a version before qits-5504 made is `LEFT` on the next pass, and its steps end. The
    fold's worktree is `LENT` while its release runs in its directory (qits-4251): it stays there
    until a new fold before the tag takes it back.
 3. **Plan.** Each move's checkout and dependency steps come from the repository's
@@ -819,8 +820,8 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
 - **Rerun** (`POST …/steps/{stepRunId}/rerun`) runs the worktree's move that holds the step again,
   at the same commit: a step never runs alone, since the steps before it make what it reads; unchanged
   dependency steps are skipped. A fold's step runs the QA phase again, an automation's step its
-  automation, a release's step its publish phase (when it failed), a source's step that source's
-  move (once it ended). A step of an older move, a queued request and an ended one are 409.
+  automation, a release's step its publish phase (when it failed). A step of a source's worktree
+  (from before qits-5504), a step of an older move, a queued request and an ended one are 409.
 - **Where it runs (qits-3961).** Every request answer carries `placement`, flat so a consumer's
   pact binds each field in every request: the node (the target that holds its work volume, else
   the one its running step or container runs on, by name), its volume's state, its live container

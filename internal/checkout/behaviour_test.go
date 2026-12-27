@@ -575,46 +575,42 @@ func TestALeaseThatCannotBeReadIsReadAgain(t *testing.T) {
 	}
 }
 
-// A newer move of a source supersedes its queued steps at once and ends its
+// A newer move of a worktree supersedes its queued steps at once and ends its
 // running dependency step; a running checkout step finishes first.
 func TestANewerMoveSupersedesTheOlderSteps(t *testing.T) {
 	f := newFixture(t)
-	f.repo.Commit("ticket/qits-1", "a.go", "1\n")
-	r := f.open(requests.Pending, "ticket/qits-1")
-	f.fold(r, requests.Folded, nil)
+	r, _ := f.folded()
 	f.pass()
+	f.automate(r.ID, "openapi", "")
 	f.pass()
-	// The fold's checkout writes the store first; the source's starts after it.
+	// The fold's checkout writes the store first; the automation's starts after it.
 	f.foldCheckedOut(r.ID)
-	// The checkout runs when the source moves: it finishes, the queued ones go.
-	old := f.step(r.ID, apigen.ReleaseWorktreeKindSource.String(), "checkout")
-	f.repo.Commit("ticket/qits-1", "a.go", "2\n")
-	f.fold(f.request(r.ID), requests.Folded, nil)
+	// The checkout runs when the worktree moves: it finishes, the queued ones go.
+	old := f.step(r.ID, apigen.ReleaseWorktreeKindAutomation.String(), "checkout")
+	f.automate(r.ID, "openapi", "")
 	f.pass()
 	if s := f.steps(r.ID); !hasState(s, old.WorktreeID, 1, "fetch", apigen.ReleaseStepStateSuperseded.String()) {
 		t.Fatalf("the queued fetch was not superseded:%s", f.describe())
 	}
-	if s := f.step(r.ID, apigen.ReleaseWorktreeKindSource.String(), "checkout"); s.Generation != 2 || s.State.String() != apigen.ReleaseStepStateQueued.String() {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindAutomation.String(), "checkout"); s.Generation != 2 || s.State.String() != apigen.ReleaseStepStateQueued.String() {
 		t.Fatalf("the new checkout started beside the old: %+v", s)
 	}
 	f.sys.set(*old.LeaseID, system.Exited, code(0), false)
 	f.pass()
-	if s := f.step(r.ID, apigen.ReleaseWorktreeKindSource.String(), "checkout"); s.Generation != 2 || s.State.String() != apigen.ReleaseStepStateLeased.String() {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindAutomation.String(), "checkout"); s.Generation != 2 || s.State.String() != apigen.ReleaseStepStateLeased.String() {
 		t.Fatalf("%+v", s)
 	}
-	// Through the move's checks to its dependency step.
-	for _, name := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins"} {
-		f.exit(r.ID, apigen.ReleaseWorktreeKindSource.String(), name, 0, false)
-	}
-	dep := f.step(r.ID, apigen.ReleaseWorktreeKindSource.String(), "fetch")
+	// Through the checkout to the move's dependency step: the fold passed the
+	// checks at this commit.
+	f.exit(r.ID, apigen.ReleaseWorktreeKindAutomation.String(), "checkout", 0, false)
+	dep := f.step(r.ID, apigen.ReleaseWorktreeKindAutomation.String(), "fetch")
 	if dep.State.String() != apigen.ReleaseStepStateLeased.String() || dep.Generation != 2 {
 		t.Fatalf("%+v", dep)
 	}
 	f.sys.set(*dep.LeaseID, system.Running, nil, false)
 	f.pass()
 	f.sys.endErr = system.Unreachable("endLease")
-	f.repo.Commit("ticket/qits-1", "a.go", "3\n")
-	f.fold(f.request(r.ID), requests.Folded, nil)
+	f.automate(r.ID, "openapi", "")
 	f.pass()
 	if s := stepAt(f.steps(r.ID), dep.ID); s.State.String() != apigen.ReleaseStepStateEnding.String() {
 		t.Fatalf("%+v", s)
@@ -624,7 +620,7 @@ func TestANewerMoveSupersedesTheOlderSteps(t *testing.T) {
 	if f.sys.ended[*dep.LeaseID] != checkout.ReasonSuperseded {
 		t.Fatalf("the running dependency step's lease was not ended: %v", f.sys.ended)
 	}
-	if s := f.step(r.ID, apigen.ReleaseWorktreeKindSource.String(), "checkout"); s.Generation != 3 || s.State.String() != apigen.ReleaseStepStateQueued.String() {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindAutomation.String(), "checkout"); s.Generation != 3 || s.State.String() != apigen.ReleaseStepStateQueued.String() {
 		t.Fatalf("the newer move started before the old lease ended: %+v", s)
 	}
 	f.sys.set(*dep.LeaseID, system.Ended, nil, false)
@@ -632,7 +628,7 @@ func TestANewerMoveSupersedesTheOlderSteps(t *testing.T) {
 	if s := stepAt(f.steps(r.ID), dep.ID); s.State.String() != apigen.ReleaseStepStateSuperseded.String() {
 		t.Fatalf("%+v", s)
 	}
-	if s := f.step(r.ID, apigen.ReleaseWorktreeKindSource.String(), "checkout"); s.Generation != 3 || s.State.String() != apigen.ReleaseStepStateLeased.String() {
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindAutomation.String(), "checkout"); s.Generation != 3 || s.State.String() != apigen.ReleaseStepStateLeased.String() {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -666,69 +662,171 @@ func stepAt(steps []checkout.StepView, id int64) checkout.StepView {
 	return checkout.StepView{}
 }
 
-// A source that leaves the request leaves its worktree; its steps end.
-func TestASourceThatLeavesEndsItsSteps(t *testing.T) {
+// A request has a worktree for its fold and none for a branch (qits-5504),
+// also for one whose name a step does not take: it folds like any other.
+func TestABranchHasNoWorktree(t *testing.T) {
 	f := newFixture(t)
 	f.repo.Commit("ticket/qits-1", "a.go", "1\n")
-	f.repo.Commit("ticket/qits-2", "b.go", "1\n")
-	r := f.open(requests.Pending, "ticket/qits-1", "ticket/qits-2")
-	f.fold(r, requests.Folded, nil)
+	r := f.open(requests.Pending, "ticket/qits-1", "ticket/$(touch x)")
+	sha := f.fold(r, requests.Folded, nil)
 	f.pass()
 	f.pass()
-	if _, err := f.s.DB.Exec(f.ctx, "delete from release_request_source where request_id = $1 and branch = 'ticket/qits-2'", r.ID); err != nil {
-		t.Fatal(err)
+	f.through(r.ID, beforeBuild...)
+	f.through(r.ID, buildChecks...)
+	f.built(r.ID)
+	v := f.view(r.ID)
+	if len(v.Worktrees) != 1 || v.Worktrees[0].Kind.String() != apigen.ReleaseWorktreeKindFold.String() || text(v.Volume.SyncedSha) != sha {
+		t.Fatalf("%+v of %+v", v.Worktrees, v.Volume)
 	}
-	f.fold(f.request(r.ID), requests.Folded, nil)
-	f.pass()
-	var left checkout.WorktreeView
-	for _, w := range f.view(r.ID).Worktrees {
-		if w.Name == "ticket/qits-2" {
-			left = w
-		}
-	}
-	if left.State.String() != checkout.Left || !strings.Contains(detail(left.Detail), "left the request") {
-		t.Fatalf("%+v", left)
-	}
-	for _, s := range f.steps(r.ID) {
-		if s.WorktreeID == left.ID && s.State.String() != apigen.ReleaseStepStateSuperseded.String() && s.State.String() != apigen.ReleaseStepStateEnding.String() {
-			t.Fatalf("%+v", s)
-		}
+	if got := f.verdictOf(r.ID, sha); got.State != requests.VerdictGreen {
+		t.Fatalf("%+v", got)
 	}
 }
 
-// A branch the githost takes but a step does not folds; only its own
-// worktree is not checked out, and says why.
-func TestAnUnsafeBranchIsNotCheckedOut(t *testing.T) {
+// A lockfile, migration or Go module fault that a branch brings fails its
+// check on the fold, and the fold's verdict is red (qits-5504).
+func TestAFaultOfABranchFailsTheFold(t *testing.T) {
+	for _, check := range []string{"check lockfile origins", "check migration versions", "check go module origins"} {
+		t.Run(check, func(t *testing.T) {
+			f := newFixture(t)
+			f.repo.Commit("ticket/qits-1", "a.go", "1\n")
+			r := f.open(requests.Pending, "ticket/qits-1")
+			sha := f.fold(r, requests.Folded, nil)
+			f.pass()
+			f.pass()
+			for _, name := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins"} {
+				if name == check {
+					f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), name, 1, false)
+					break
+				}
+				f.through(r.ID, name)
+			}
+			if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed || !strings.HasPrefix(text(v.Detail), "checkout/"+check+" failed: ") {
+				t.Fatalf("%+v", v)
+			}
+		})
+	}
+}
+
+// before5504 gives r the worktree of a branch as a version before qits-5504
+// left it: in state, with one step in each of the steps' states, the leased
+// and the running one with a lease.
+func (f *fixture) before5504(r store.ReleaseRequest, branch, state string, steps ...string) store.ReleaseWorktree {
+	f.t.Helper()
+	head, at := f.repo.Head(branch), time.Now().UTC()
+	w, err := f.q.InsertWorktree(f.ctx, store.InsertWorktreeParams{RequestID: r.ID, Kind: apigen.ReleaseWorktreeKindSource.String(),
+		Name: branch, Path: "/workspace/src/" + strings.ReplaceAll(branch, "/", "-"), Branch: branch, UpdatedAt: at})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if w, err = f.q.MoveWorktree(f.ctx, store.MoveWorktreeParams{ID: w.ID, WantedSha: &head, UpdatedAt: at}); err != nil {
+		f.t.Fatal(err)
+	}
+	f.sqlExec("update release_worktree set state = $2, planned = generation where id = $1", w.ID, state)
+	for i, st := range steps {
+		run, err := f.q.InsertStepRun(f.ctx, store.InsertStepRunParams{RequestID: r.ID, WorktreeID: w.ID, Generation: w.Generation, Position: int32(i),
+			Phase: string(dsl.Dependencies), Step: fmt.Sprintf("npm packages %d", i), Owner: "archetype", Sha: head, Digest: "d", State: st, CreatedAt: at})
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		if st != apigen.ReleaseStepStateLeased.String() && st != apigen.ReleaseStepStateRunning.String() {
+			continue
+		}
+		lease, ref := fmt.Sprintf("old-%d", run.ID), fmt.Sprintf("step-%d-1", run.ID)
+		f.sys.add(system.Lease{ID: lease, OwnerRef: ref, State: system.Running, WorkKey: f.view(r.ID).Volume.WorkKey, SlotType: "RELEASE"})
+		f.sqlExec("update release_step_run set lease_id = $2, owner_ref = $3, attempt = 1 where id = $1", run.ID, lease, ref)
+	}
+	return w
+}
+
+// The branch worktrees of a request opened before qits-5504 leave on the
+// next pass, though no new fold comes: their queued steps are superseded,
+// their running ones ended, a failed one decides nothing, and the request
+// builds and lets its volume go as any other.
+func TestTheBranchWorktreesOfAnOlderVersionLeave(t *testing.T) {
 	f := newFixture(t)
-	head := f.repo.Commit("ticket/qits-1", "a.go", "1\n")
-	r := f.open(requests.Pending, "ticket/$(touch x)")
-	f.fold(r, requests.Folded, nil)
-	if err := f.q.SetSourceHead(f.ctx, store.SetSourceHeadParams{RequestID: r.ID, Branch: "ticket/$(touch x)", HeadSha: &head}); err != nil {
-		t.Fatal(err)
+	f.clock()
+	for _, b := range []string{"ticket/qits-1", "ticket/qits-2"} {
+		f.repo.Commit(b, "a.go", b)
 	}
+	r := f.open(requests.Pending, "ticket/qits-1", "ticket/qits-2")
+	sha := f.fold(r, requests.Folded, nil)
 	f.pass()
-	w := f.worktree(r.ID, apigen.ReleaseWorktreeKindSource.String())
-	if w.State.String() != checkout.Failed || !strings.Contains(detail(w.Detail), "characters a step does not take") || !strings.HasPrefix(w.Path, "/workspace/src/") {
-		t.Fatalf("%+v", w)
+	f.pass()
+	if text(f.view(r.ID).Volume.SyncedSha) != sha {
+		t.Fatalf("%+v", f.view(r.ID).Volume)
 	}
-	for _, l := range f.sys.leaseList() {
-		if l.Env["QITS_WORKTREE"] == w.Path {
-			t.Fatal("the unsafe branch got a lease")
+	queued, running, failed := apigen.ReleaseStepStateQueued.String(), apigen.ReleaseStepStateRunning.String(), apigen.ReleaseStepStateFailed.String()
+	f.before5504(r, "main", checkout.Failed, failed)
+	f.before5504(r, "ticket/qits-1", checkout.InDependencies, running, queued)
+	f.before5504(r, "ticket/qits-2", checkout.InDependencies, queued)
+
+	f.pass()
+	old := func() (steps map[string]int, leases []string) {
+		steps = map[string]int{}
+		for _, w := range f.view(r.ID).Worktrees {
+			if w.Kind.String() != apigen.ReleaseWorktreeKindSource.String() {
+				continue
+			}
+			if w.State.String() != checkout.Left || !strings.Contains(detail(w.Detail), "no worktree for a branch") {
+				t.Fatalf("%+v", w)
+			}
+			for _, s := range f.steps(r.ID) {
+				if s.WorktreeID == w.ID {
+					steps[s.State.String()]++
+					if s.LeaseID != nil {
+						leases = append(leases, *s.LeaseID)
+					}
+				}
+			}
 		}
+		return steps, leases
 	}
+	steps, leases := old()
+	if len(leases) != 1 || f.sys.ended[leases[0]] != checkout.ReasonSuperseded || steps[queued] != 0 || steps[running] != 0 || steps[failed] != 1 {
+		t.Fatalf("steps %v, leases %v, ended %v", steps, leases, f.sys.ended)
+	}
+	f.sys.set(leases[0], system.Ended, nil, false)
+	f.pass()
+	if steps, _ = old(); steps[apigen.ReleaseStepStateSuperseded.String()] != 3 || steps[failed] != 1 {
+		t.Fatalf("steps %v", steps)
+	}
+
+	f.through(r.ID, beforeBuild...)
+	f.through(r.ID, buildChecks...)
+	f.built(r.ID)
+	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictGreen {
+		t.Fatalf("%+v", v)
+	}
+	f.setState(r.ID, requests.Withdrawn, nil)
+	f.until("the volume goes", func() bool {
+		return f.view(r.ID).Volume.State.String() == apigen.ReleaseVolumeStateReleased.String()
+	})
 }
 
-// A githost that does not answer holds the plan and a source's head until
-// it does; a commit without release.yml fails its worktree with the reason.
+// A REJECTED request whose volume waits for a branch's worktree of an older
+// version lets it go: nothing of that worktree runs any more.
+func TestARejectedRequestDoesNotWaitForAnOldBranchWorktree(t *testing.T) {
+	f := newFixture(t)
+	f.clock()
+	r, _ := f.folded()
+	f.pass()
+	f.pass()
+	f.before5504(r, "main", checkout.InDependencies, apigen.ReleaseStepStateQueued.String())
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout", 1, false)
+	f.setState(r.ID, requests.Rejected, nil)
+	f.until("the volume goes", func() bool {
+		return f.view(r.ID).Volume.State.String() == apigen.ReleaseVolumeStateReleased.String()
+	})
+}
+
+// A githost that does not answer holds the plan until it does; a commit without release.yml fails its worktree with the reason.
 func TestAGithostThatIsDown(t *testing.T) {
 	f := newFixture(t)
 	f.repo.Commit("ticket/qits-1", "a.go", "1\n")
 	r := f.open(requests.Pending, "ticket/qits-1")
 	f.gh.setDown(true)
 	f.fold(r, requests.Folded, nil)
-	if _, err := f.s.DB.Exec(f.ctx, "update release_request_source set head_sha = null where request_id = $1", r.ID); err != nil {
-		t.Fatal(err)
-	}
 	f.pass()
 	// qits-4173: the volume is not placed before what release.yml requires
 	// is read, so no worktree is made yet.
@@ -741,9 +839,6 @@ func TestAGithostThatIsDown(t *testing.T) {
 	f.gh.setDown(false)
 	f.clock().add(time.Minute)
 	f.pass()
-	if src := f.worktree(r.ID, apigen.ReleaseWorktreeKindSource.String()); src.WantedSha == nil || *src.WantedSha != f.repo.Head("ticket/qits-1") {
-		t.Fatalf("%+v", src)
-	}
 	if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()); w.State.String() != checkout.InCheckout {
 		t.Fatalf("%+v", w)
 	}

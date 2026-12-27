@@ -1,7 +1,7 @@
 // Package checkout is a request's standing checkout (feature qits-3376): the
 // volume qits-system holds for the request's whole life, its one object
-// store, and one worktree for the fold, each source branch and each
-// automation, so they move and run at the same time without touching each
+// store, and one worktree for the fold and each automation, so they
+// move and run at the same time without touching each
 // other's files. A moved worktree runs its checkout and dependency steps at
 // once, each as a RELEASE lease of 0 MB: no step here waits for build
 // memory.
@@ -46,7 +46,6 @@ import (
 // Githost is what the checkout asks the githost. *githost.Client is one.
 type Githost interface {
 	File(ctx context.Context, repoID, rev, path string) (string, error)
-	Branch(ctx context.Context, repoID, name string) (githost.Branch, error)
 	Changes(ctx context.Context, repoID, commit, base string) (githost.Changes, error)
 	// ChangesFrom is Changes from its offset-th file on (qits-4002).
 	ChangesFrom(ctx context.Context, repoID, commit, base string, offset int) (githost.Changes, error)

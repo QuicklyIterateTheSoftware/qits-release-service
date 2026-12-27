@@ -290,7 +290,7 @@ components:
     ReleaseWorktreeKind:
       type: string
       enum: [FOLD, SOURCE, AUTOMATION, RELEASE, RELEASE_COMMIT]
-      description: "What a worktree of the request is for."
+      description: "What a worktree of the request is for. SOURCE, a source branch's, is only on requests from before qits-5504: a request has no worktree for a branch any more."
     ReleaseWorktreeDto:
       type: object
       required: [id, kind, name, path, branch, generation, wantedSha, sha, state, detail, updatedAt]
@@ -458,7 +458,7 @@ components:
         scope:
           type: string
           enum: [QA, AUTOMATION, PUBLISH, SOURCE]
-          description: "What runs again: a step never runs alone, since the steps before it make what it reads. QA: the fold's pipeline; AUTOMATION: the automation's run; PUBLISH: the release's publish phase; SOURCE: the source branch's pipeline. Unchanged dependency steps are skipped."
+          description: "What runs again: a step never runs alone, since the steps before it make what it reads. QA: the fold's pipeline; AUTOMATION: the automation's run; PUBLISH: the release's publish phase; SOURCE: not answered any more (qits-5504). Unchanged dependency steps are skipped."
         detail: {type: string}
     RelocateReleaseRequest:
       type: object
@@ -691,7 +691,7 @@ components:
           items:
             $ref: "#/components/schemas/ReleaseFoldPipelineDto"
     ReleaseFoldPipelineDto:
-      description: "The pipeline of one fold of the request (qits-4251): every move of every worktree of that fold (the fold, its sources, its automations, its release commit and release, a replan, a volume held anew) appended its jobs to it, in order. A new fold has a pipeline of its own."
+      description: "The pipeline of one fold of the request (qits-4251): every move of every worktree of that fold (the fold, its automations, its release commit and release, a replan, a volume held anew) appended its jobs to it, in order. A new fold has a pipeline of its own."
       type: object
       required: [id, foldSha, cliVersion, createdAt, jobs]
       properties:
@@ -5280,7 +5280,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/checkout:
     get:
       summary: The request's standing checkout
-      description: "The volume qits-system holds for the request (its work key, state, and the fold commit its worktrees were last lined up with) and every worktree on it: the fold's, one per source branch and one per automation, each with the commit it is asked to be at, the commit its checkout reached, and its state (WAITING, CHECKOUT, DEPENDENCIES, READY, FAILED, LEFT, or LENT: the fold's worktree while its release runs in it). The volume is null until the request is owed one. New with qits-3376; the Java flow has no such read."
+      description: "The volume qits-system holds for the request (its work key, state, and the fold commit its worktrees were last lined up with) and every worktree on it: the fold's and one per automation, each with the commit it is asked to be at, the commit its checkout reached, and its state (WAITING, CHECKOUT, DEPENDENCIES, READY, FAILED, LEFT, or LENT: the fold's worktree while its release runs in it). The volume is null until the request is owed one. New with qits-3376; the Java flow has no such read."
       operationId: getReleaseRequestCheckout
       parameters:
         - name: project
@@ -5668,17 +5668,17 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/rerun:
     post:
       summary: "Run a step again"
-      description: "Runs again the pipeline that holds the step (qits-3953), at the same commit: a step never runs alone, since the steps before it make what it reads, but every dependency step whose key files did not change is skipped. A fold's step runs the QA phase again, an automation's step its automation, a release's step its publish phase (a release commit step of a FAILED request that has not released tries its release again, and one of a release whose artifacts are missing in qits-artifacts publishes them again, as the PUBLISH phase rerun does), a source's step that source's pipeline. 409 while the step's pipeline still runs, for a step of an older move of its worktree, when the request is queued or ended, and for a step of a fold, of a source or of an automation while the request is SOURCE_MISSING or CONFLICTED (qits-5237): nothing of it runs before a push folds it again. Only the memory limit's automation is taken then, as the ask is kept for the next fold."
+      description: "Runs again the pipeline that holds the step (qits-3953), at the same commit: a step never runs alone, since the steps before it make what it reads, but every dependency step whose key files did not change is skipped. A fold's step runs the QA phase again, an automation's step its automation, a release's step its publish phase (a release commit step of a FAILED request that has not released tries its release again, and one of a release whose artifacts are missing in qits-artifacts publishes them again, as the PUBLISH phase rerun does). 409 while the step's pipeline still runs, for a step of an older move of its worktree, for a step of a source branch's worktree (a request has none any more, qits-5504), when the request is queued or ended, and for a step of a fold or of an automation while the request is SOURCE_MISSING or CONFLICTED (qits-5237): nothing of it runs before a push folds it again. Only the memory limit's automation is taken then, as the ask is kept for the next fold."
       operationId: rerunReleaseRequestStep
       x-qits-action:
         version: 1
         command: release-request rerun-step
         summary: "Run a release step again, at the same commit, then show it."
         notes:
-          - "A step never runs alone, since the steps before it make what it reads: the pipeline that holds it runs again, and every dependency step whose key files did not change is skipped. A fold's step runs the QA phase again (scope QA), an automation's step its automation (AUTOMATION), a release's step its publish phase (PUBLISH), a source branch's step that branch's pipeline (SOURCE). The answer names the scope."
+          - "A step never runs alone, since the steps before it make what it reads: the pipeline that holds it runs again, and every dependency step whose key files did not change is skipped. A fold's step runs the QA phase again (scope QA), an automation's step its automation (AUTOMATION), a release's step its publish phase (PUBLISH). The answer names the scope."
           - "For a red step that was the platform's fault, not the code's: a flaked container, a registry that was down, a target that ran out of memory. To fix the code, push the branch instead: the request folds again and builds the new commit."
           - "On a FAILED request that has not released, its failed `checkout/release commit` step tries the release again at the same fold, as `rerun --phase PUBLISH` does: the request goes back to READY, and no version is stamped twice."
-          - "HTTP 409 means the step's pipeline still runs, the step is of an older move of its worktree, or the request is queued or has ended."
+          - "HTTP 409 means the step's pipeline still runs, the step is of an older move of its worktree or of a source branch's worktree, or the request is queued or has ended."
           - "So is a step of a request that is SOURCE_MISSING or CONFLICTED: push the missing branch again or take it out of the request, or solve the conflict and push. The push builds it; no rerun is needed."
           - "The rerun's steps are new steps: `steps --request <id>` lists them."
         examples:
