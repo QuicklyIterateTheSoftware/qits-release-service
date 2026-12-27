@@ -9,19 +9,20 @@ import (
 )
 
 type BranchDelivery struct {
-	ProjectID   string
-	ProjectSlug *string
-	RepoID      string
-	RepoName    string
-	Branch      string
-	Step        string
-	RequestID   *string
-	QualifiedID *string
-	FoldSha     *string
-	FoldAttempt *string
-	RunID       *string
-	Version     *string
-	ChangedAt   time.Time
+	ProjectID     string
+	ProjectSlug   *string
+	RepoID        string
+	RepoName      string
+	Branch        string
+	Step          string
+	RequestID     *string
+	QualifiedID   *string
+	FoldSha       *string
+	FoldAttempt   *string
+	RunID         *string
+	Version       *string
+	ChangedAt     time.Time
+	GivenUpCommit *string
 }
 
 type ReleaseApproval struct {

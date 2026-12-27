@@ -790,6 +790,19 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 				return expect(err, githost.ErrNotFound)
 			},
 		},
+		contracts.GoldenRow{
+			// Whether a deleted branch was given up: its last commit is kept. The
+			// recording asks about main, this service about the ref that keeps it.
+			Trigger: contracts.OnEvent(requests.NameDeleteBranch), State: "a repository whose main contains a commit",
+			OperationID: "containsCommit", Client: client, Consumes: []string{"contains"}, Exact: []string{"contains"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				kept, err := on(base).Contains(ctx, op.Params["repositoryId"], op.Params["commit"], op.Params["in"])
+				if err == nil && !kept {
+					err = errors.New("the commit does not read as kept")
+				}
+				return err
+			},
+		},
 		mergeRow("a repository with a branch to fold", []string{"outcome", "sha", "parents", "skipped"}, []string{"outcome"},
 			func(r githost.MergeResult, err error) error {
 				if err == nil && r.Outcome != githost.Merged {

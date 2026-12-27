@@ -273,6 +273,9 @@ func (reqGithost) Submodule(context.Context, string, string, string, string) (gi
 func (reqGithost) SubmoduleDiff(context.Context, string, string, string, string, string) (githost.FileDiff, error) {
 	return githost.FileDiff{}, errNotHere
 }
+func (reqGithost) KeepsGivenUp(context.Context, string, string, string) (bool, error) {
+	return false, errNotHere
+}
 func (reqGithost) DeleteBranch(context.Context, string, string, string, string) error {
 	return errNotHere
 }
