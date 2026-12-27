@@ -264,7 +264,8 @@ type ReleaseVolumeDto struct {
 	UpdatedAt  time.Time `json:"updatedAt"`
 }
 
-// ReleaseWorktreeKind: What a worktree of the request is for.
+// ReleaseWorktreeKind: What a worktree of the request is for. SOURCE, a source branch's, is
+// only on requests from before qits-5504: a request has no worktree for a branch any more.
 type ReleaseWorktreeKind struct{ isReleaseWorktreeKind string }
 
 // The values of ReleaseWorktreeKind. There are no others: the zero ReleaseWorktreeKind is no value, and is not written.
@@ -656,8 +657,8 @@ type ReleaseProjectStepRunAnswerDto struct {
 
 // ReleaseStepRerunDtoScope: What runs again: a step never runs alone, since the steps before
 // it make what it reads. QA: the fold's pipeline; AUTOMATION: the automation's run; PUBLISH:
-// the release's publish phase; SOURCE: the source branch's pipeline. Unchanged dependency
-// steps are skipped.
+// the release's publish phase; SOURCE: not answered any more (qits-5504). Unchanged
+// dependency steps are skipped.
 type ReleaseStepRerunDtoScope struct{ isReleaseStepRerunDtoScope string }
 
 // The values of ReleaseStepRerunDtoScope. There are no others: the zero ReleaseStepRerunDtoScope is no value, and is not written.
@@ -708,7 +709,7 @@ type ReleaseStepRerunDto struct {
 	Step ReleaseProjectStepRunDto `json:"step"`
 	// What runs again: a step never runs alone, since the steps before it make what it reads. QA:
 	// the fold's pipeline; AUTOMATION: the automation's run; PUBLISH: the release's publish
-	// phase; SOURCE: the source branch's pipeline. Unchanged dependency steps are skipped.
+	// phase; SOURCE: not answered any more (qits-5504). Unchanged dependency steps are skipped.
 	Scope  ReleaseStepRerunDtoScope `json:"scope"`
 	Detail string                   `json:"detail"`
 }
@@ -1151,9 +1152,9 @@ type ReleaseCheckoutPipelinesDto struct {
 }
 
 // ReleaseFoldPipelineDto: The pipeline of one fold of the request (qits-4251): every move of
-// every worktree of that fold (the fold, its sources, its automations, its release commit and
-// release, a replan, a volume held anew) appended its jobs to it, in order. A new fold has a
-// pipeline of its own.
+// every worktree of that fold (the fold, its automations, its release commit and release, a
+// replan, a volume held anew) appended its jobs to it, in order. A new fold has a pipeline of
+// its own.
 type ReleaseFoldPipelineDto struct {
 	ID int64 `json:"id"`
 	// The fold commit the pipeline is of.

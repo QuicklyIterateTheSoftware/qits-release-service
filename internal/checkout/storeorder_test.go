@@ -8,18 +8,17 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
-	"qits.wohlben.eu/qits-release-service/internal/requests"
 )
 
-// checkouts are the fold's and the source's checkout steps, the one that
+// checkouts are the fold's and the automation's checkout steps, the one that
 // holds a lease first.
 func (f *fixture) checkouts(id string) (first, second checkout.StepView, firstKind, secondKind string) {
 	f.t.Helper()
-	fold, source := f.step(id, apigen.ReleaseWorktreeKindFold.String(), "checkout"), f.step(id, apigen.ReleaseWorktreeKindSource.String(), "checkout")
-	if source.State.String() != apigen.ReleaseStepStateQueued.String() {
-		return source, fold, apigen.ReleaseWorktreeKindSource.String(), apigen.ReleaseWorktreeKindFold.String()
+	fold, automation := f.step(id, apigen.ReleaseWorktreeKindFold.String(), "checkout"), f.step(id, apigen.ReleaseWorktreeKindAutomation.String(), "checkout")
+	if automation.State.String() != apigen.ReleaseStepStateQueued.String() {
+		return automation, fold, apigen.ReleaseWorktreeKindAutomation.String(), apigen.ReleaseWorktreeKindFold.String()
 	}
-	return fold, source, apigen.ReleaseWorktreeKindFold.String(), apigen.ReleaseWorktreeKindSource.String()
+	return fold, automation, apigen.ReleaseWorktreeKindFold.String(), apigen.ReleaseWorktreeKindAutomation.String()
 }
 
 // A request runs one step that writes its object store at a time
@@ -29,9 +28,8 @@ func (f *fixture) checkouts(id string) (first, second checkout.StepView, firstKi
 // back by it.
 func TestOneStepOfARequestWritesItsStoreAtATime(t *testing.T) {
 	f := newFixture(t)
-	f.repo.Commit("ticket/qits-1", "a.go", "1\n")
-	r := f.open(requests.Pending, "ticket/qits-1")
-	f.fold(r, requests.Folded, nil)
+	r, _ := f.folded()
+	f.automate(r.ID, "openapi", "")
 	f.pass()
 	f.pass()
 	first, second, firstKind, secondKind := f.checkouts(r.ID)
@@ -62,9 +60,8 @@ func TestOneStepOfARequestWritesItsStoreAtATime(t *testing.T) {
 // makes the store itself.
 func TestTheNextCheckoutTakesOverWhenTheFirstFails(t *testing.T) {
 	f := newFixture(t)
-	f.repo.Commit("ticket/qits-1", "a.go", "1\n")
-	r := f.open(requests.Pending, "ticket/qits-1")
-	f.fold(r, requests.Folded, nil)
+	r, _ := f.folded()
+	f.automate(r.ID, "openapi", "")
 	f.pass()
 	f.pass()
 	_, _, firstKind, secondKind := f.checkouts(r.ID)
@@ -87,10 +84,9 @@ func TestTheServiceOrdersTheCheckoutsOfARequest(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(f.sys.volume, ".store.lock"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	f.repo.Commit("ticket/qits-1", "a.go", "package a\n")
-	f.repo.Commit("ticket/qits-2", "b.go", "package b\n")
-	r := f.open(requests.Pending, "ticket/qits-1", "ticket/qits-2")
-	f.fold(r, requests.Folded, nil)
+	r, _ := f.folded()
+	f.automate(r.ID, "openapi", "")
+	f.automate(r.ID, "entity-map", "")
 	f.until("every worktree is ready", f.all(r.ID, checkout.Ready))
 	if f.sys.storesMost != 1 {
 		t.Fatalf("%d checkout steps of one request ran at once", f.sys.storesMost)

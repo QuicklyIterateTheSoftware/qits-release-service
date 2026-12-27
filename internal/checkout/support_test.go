@@ -23,6 +23,7 @@ import (
 
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/holdings"
@@ -1522,6 +1523,20 @@ func (f *fixture) fold(r store.ReleaseRequest, state string, files map[string]st
 	}
 	f.setState(r.ID, state, &sha)
 	return sha
+}
+
+// automate runs the automation kind of r's fold at sha, "" for the fold's
+// commit: a worktree beside the fold's that runs the checkout, the
+// dependencies and nothing more.
+func (f *fixture) automate(id, kind, sha string) {
+	f.t.Helper()
+	f.s.AutomationSteps = func(string) ([]dsl.PlanStep, bool) { return nil, true }
+	if sha == "" {
+		sha = f.mergedSha(id)
+	}
+	if _, err := f.s.RunAutomation(f.ctx, id, kind, sha); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 func (f *fixture) setState(id, state string, merged *string) {

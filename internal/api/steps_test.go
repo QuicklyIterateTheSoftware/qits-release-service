@@ -34,8 +34,8 @@ func TestStepAPIs(t *testing.T) {
 			t.Fatalf("%v\n%s", err, sql)
 		}
 	}
-	// The fold builds; the source's pipeline ended; one step of an older
-	// move of the source.
+	// The fold builds; a source's pipeline, from before qits-5504, ended; one
+	// step of an older move of the source.
 	exec(`insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, state, updated_at)
 		values (901, $1, 'FOLD', 'rel/ci-rr-1/fold', '/workspace/fold', 'rel/ci-rr-1/fold', 'sha', 1, 1, 'BUILD', $2),
 		       (902, $1, 'SOURCE', 'ticket/qits-1', '/workspace/src/t', 'ticket/qits-1', 'sha', 2, 2, 'READY', $2)`, id, at)
@@ -97,23 +97,20 @@ func TestStepAPIs(t *testing.T) {
 		t.Fatalf("cancel of no step: %d %v", code, body)
 	}
 
-	// Rerun: an older move is refused; the source's ended pipeline runs again.
+	// Rerun: an older move is refused, and so is a source's step: a request has
+	// no worktree for a branch any more (qits-5504).
 	code, body = sys.do("POST", fmt.Sprintf(path, 3)+"rerun", "")
 	if msg, _ := body["message"].(string); code != http.StatusConflict || !strings.Contains(msg, "older move") {
 		t.Fatalf("rerun of an older move: %d %v", code, body)
 	}
 	code, body = sys.do("POST", fmt.Sprintf(path, 2)+"rerun", "")
-	if code != http.StatusOK || body["scope"] != "SOURCE" {
+	if msg, _ := body["message"].(string); code != http.StatusConflict || body["code"] != "STEP_NOT_RERUNNABLE" ||
+		!strings.Contains(msg, "it ran in a worktree of the branch ticket/qits-1") {
 		t.Fatalf("rerun of a source's step: %d %v", code, body)
 	}
 	var generation int
-	if err := env.Deps.DB.QueryRow(ctx, `select generation from release_worktree where id = 902`).Scan(&generation); err != nil || generation != 3 {
+	if err := env.Deps.DB.QueryRow(ctx, `select generation from release_worktree where id = 902`).Scan(&generation); err != nil || generation != 2 {
 		t.Fatalf("the source's worktree moved to %d: %v", generation, err)
-	}
-	// Moved, it runs: a second rerun is refused.
-	code, body = sys.do("POST", fmt.Sprintf(path, 2)+"rerun", "")
-	if code != http.StatusConflict {
-		t.Fatalf("rerun of an older move after the rerun: %d %v", code, body)
 	}
 
 	// A caller of another project is refused before anything is read.

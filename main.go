@@ -4,7 +4,7 @@
 // It starts, migrates its databases and checks every caller's roles as the
 // Java release APIs do. It opens, joins, moves, withdraws and folds release
 // requests (qits-3375), and keeps each open request's standing checkout:
-// its volume, one worktree per fold, source and automation, and their
+// its volume, one worktree for the fold and one per automation, and their
 // checkout and dependency steps (qits-3376). Every other route answers 501
 // until its feature lands.
 package main

@@ -785,17 +785,16 @@ func TestThePactParityCheckIsToldItsCounterpart(t *testing.T) {
 
 // A pact provider's fold fetches the deployed pacts in its dependencies
 // phase, with a token of the step's own that is deleted when the lease
-// ends; a source worktree does not fetch them and mints no token for it.
+// ends; an automation's worktree does not fetch them and mints no token for it.
 // The build steps after it get none.
 func TestTheDeployedPactsFetchHasATokenOfItsOwn(t *testing.T) {
 	f := newFixture(t)
 	f.repo.Commit("main", ".config/qits/release.yml", "archetype: go-service\nartifacts: []\n"+
 		"contracts:\n  provider: qits-x-goservice\n  former-providers: [qits-x-service, qits-y-service]\n")
 	f.repo.Commit("main", ".config/qits/release-steps.yml", "memory: { build/build and test: 6000 }\n")
-	f.repo.Commit("feature/a", "a.txt", "a\n")
-	r := f.open(requests.Pending, "feature/a")
-	f.fold(r, requests.Folded, nil)
+	r, _ := f.folded()
 	f.pass()
+	f.automate(r.ID, "openapi", "")
 	f.pass()
 	f.through(r.ID, "checkout", "check lockfile origins", "check migration versions", "check go module origins")
 	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), dsl.DeployedPactsStep)
@@ -807,7 +806,7 @@ func TestTheDeployedPactsFetchHasATokenOfItsOwn(t *testing.T) {
 	if l.Env["QITS_PACT_PROVIDER"] != "qits-x-goservice" || l.Env["QITS_PACT_FORMER_PROVIDERS"] != "qits-x-service qits-y-service" {
 		t.Fatalf("provider %q, former %q", l.Env["QITS_PACT_PROVIDER"], l.Env["QITS_PACT_FORMER_PROVIDERS"])
 	}
-	// The source's checkout, let go once the fold's checkout phase ended,
+	// The automation's checkout, let go once the fold's checkout phase ended,
 	// may have asked for its token since; the pacts fetch asked for one.
 	if !slices.ContainsFunc(f.creds.asked, func(a map[string]any) bool {
 		// A registry read: ci-run, not repo-read, whose one role is git read.
@@ -822,7 +821,7 @@ func TestTheDeployedPactsFetchHasATokenOfItsOwn(t *testing.T) {
 	}
 	for _, st := range f.steps(r.ID) {
 		if st.Step == dsl.DeployedPactsStep && st.WorktreeID != s.WorktreeID {
-			t.Fatalf("a source fetches the deployed pacts: %+v", st)
+			t.Fatalf("an automation fetches the deployed pacts: %+v", st)
 		}
 	}
 	for _, l := range f.sys.leaseList() {

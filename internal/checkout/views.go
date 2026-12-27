@@ -111,7 +111,7 @@ func (s *Service) Watch(ctx context.Context, requestID string) (Watch, error) {
 }
 
 // PipelineView is the pipeline of one fold of a request (qits-4251): every
-// move of every worktree of that fold (the fold, its sources, automations,
+// move of every worktree of that fold (the fold, its automations,
 // release commit and release, a replan, a volume held anew) appended its
 // jobs to it, in order.
 type PipelineView struct {
