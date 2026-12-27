@@ -123,7 +123,7 @@ func TestFlattenMavenPom_LocalParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	staged, err := stage(root, m, time.Now().UTC())
+	staged, err := stage(root, m, nil, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("stage: %v", err)
 	}
@@ -139,7 +139,7 @@ func TestFlattenMavenPom_LocalParent(t *testing.T) {
 	}
 	defer relRoot.Close()
 	outDir := t.TempDir()
-	if _, err := Check(relRoot, m, outDir); err != nil {
+	if _, err := Check(relRoot, m, nil, outDir); err != nil {
 		t.Fatalf("Check failed on flattened POM: %v", err)
 	}
 }
@@ -382,7 +382,7 @@ func TestBind_CarriesThePublishedPom(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	staged, err := stage(root, m, time.Now().UTC())
+	staged, err := stage(root, m, nil, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("stage: %v", err)
 	}
@@ -400,7 +400,7 @@ func TestBind_CarriesThePublishedPom(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer relRoot.Close()
-	if _, err := Check(relRoot, m, t.TempDir()); err != nil {
+	if _, err := Check(relRoot, m, nil, t.TempDir()); err != nil {
 		t.Fatalf("Check: %v", err)
 	}
 	// A manifest whose pom is not the bound one is no manifest a step takes.

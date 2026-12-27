@@ -1023,7 +1023,8 @@ The release then runs:
    `<path>/target/<artifactId>-<version>.aar` and the pom the service made), `aN.tgz` (npm:
    `<path>/<name without @, / as ->-<version>.tgz`), `aN.zip`/`aN.mod`/`aN.info` (Go: the module
    zip it builds from the files the manifest lists), `aN.apk` (apk: the file `path` names), and
-   `aN.sbom.json`.
+   `aN.sbom.json`. It writes nothing for a `contracts.routes` site whose pages are baseline
+   references ("A site from stored files" below).
 3. **`publish artifacts`** (internal/publish, a `qits:ci-run` token with the request's repository
    claim and a lifetime, in the target's preparer, qits-4249; it opens the volume from the request's
    directory, so neither a staged file nor the worktree can lead out of it by a link): in this order, so the token is never beside anything read from the volume:
@@ -1047,6 +1048,23 @@ The release then runs:
      service lists the tags for the step (the manifest's `tags`), and the step waits while the
      githost does not. A store that does not answer exits 3.
    - it prints one summary line, which the service keeps with the step run.
+
+**A site from stored files** (qits-5507, `internal/publish/refs.go`). A frontend keeps its frozen
+pages out of git: git holds `.baselines/<path>.ref`, one line `sha256:<hex> <bytes>`, and
+qits-artifacts holds the files in `ci-baselines`. The `@routes/<application>` site of such an app is
+published by naming those files, so none is downloaded, packed or sent:
+
+- The check, with no token, reads the references below `contracts.routes`' `from:` at the release
+  commit, from the request's git store and not from the worktree. It writes the list to
+  `aN.refs.json` in the container's `/tmp` and computes the content hash, the same one the packed
+  files have (`DocsHash`). The stage step reads the references too, so a wrong one fails there.
+- A site whose newest version has that hash is unchanged and nothing is sent. Otherwise the step sends
+  the list: `PUT /artifacts/docs/docs/<site>/-/<version>` as `application/json`,
+  `{"files":[{"path","sha256","size"}]}`.
+- The store answers 422 when `ci-baselines` lacks a file. The step fails and names the first ones;
+  `qits release-request regenerate --kind screenshot-baselines` uploads them.
+- A malformed reference is refused, and so is a commit that holds both references and files of the
+  site. A site whose files are all in git is packed and sent as before.
 
 An exit code of 0 does not say what was published. When the publish step exited 0 and its log cannot
 be read (its runner is away, or restarted and withholds the log), the service reads the log again for
