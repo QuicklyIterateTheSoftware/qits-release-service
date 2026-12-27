@@ -1211,6 +1211,9 @@ type brokenTarget struct {
 	// refuses, when set and it answers an error, fails the start of a
 	// command with it (qits-4386).
 	refuses func(e target.Exec) error
+	// lost, when set, answers a command that ended with that exit code as
+	// lost, with that detail, its container alive (qits-5518).
+	lost map[int]string
 	// before and after, when set, are called around the start of a command
 	// (qits-4732); an error of after is the answer, the command started.
 	before func()
@@ -1329,7 +1332,13 @@ func (b *brokenTarget) State(ctx context.Context, id, exec string) (target.ExecS
 	if err := b.err("State"); err != nil {
 		return target.ExecState{}, err
 	}
-	return b.Target.State(ctx, id, exec)
+	st, err := b.Target.State(ctx, id, exec)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err == nil && st.State == target.ExecExited && st.ExitCode != nil && b.lost[*st.ExitCode] != "" {
+		st.State, st.Detail, st.ExitCode = target.ExecLost, b.lost[*st.ExitCode], nil
+	}
+	return st, err
 }
 
 func (b *brokenTarget) Log(ctx context.Context, id, exec, after string) (target.LogPage, error) {

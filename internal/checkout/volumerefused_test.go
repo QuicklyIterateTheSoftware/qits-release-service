@@ -190,12 +190,16 @@ func TestOnlyARefusalForTheVolumeCounts(t *testing.T) {
 			": qits-system refused to start a command: 409 EXEC_REFUSED: the work volume of rel-qsygs-rr-66 is not held on this target": true,
 		"Waiting: the target cannot start the command yet; it waits: " + target.ErrNotReady.Error() +
 			": the step daemon refused step-1-1: " + fmt.Sprintf(daemonproto.VolumeNotHeld, "rel-a"): true,
-		"the node mirror does not serve its artifacts yet; a release command reads through it only, so it waits": false,
-		"the work volume of rel-a is still being purged":                                                         false,
-		"the runner cannot hand secrets as files":                                                                false,
-		"its container waits for 640 MB of release memory":                                                       false,
-		"no running RELEASE lease l-1 on this target":                                                            false,
-		"the preparer runs another command of this request; this one waits":                                      false,
+		// The step daemon's refusal for the node mirror (qits-5518), also when
+		// the runner's reason names the volume.
+		"the step daemon refused step-1-1: " + daemonproto.MirrorWaits(mirrorOff):                                       false,
+		"the step daemon refused step-1-1: " + daemonproto.MirrorWaits(fmt.Sprintf(daemonproto.VolumeNotHeld, "rel-a")): false,
+		"the node mirror does not serve its artifacts yet; a release command reads through it only, so it waits":        false,
+		"the work volume of rel-a is still being purged":                                                                false,
+		"the runner cannot hand secrets as files":                                                                       false,
+		"its container waits for 640 MB of release memory":                                                              false,
+		"no running RELEASE lease l-1 on this target":                                                                   false,
+		"the preparer runs another command of this request; this one waits":                                             false,
 	} {
 		if got := checkout.VolumeRefusal(text); got != want {
 			t.Errorf("%q: %v", text, got)

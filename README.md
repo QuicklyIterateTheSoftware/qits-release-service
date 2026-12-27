@@ -1077,12 +1077,24 @@ is missing leaves the container held open, and the old exec path still serves it
   folder is missing is refused with "the work volume of <key> is not held on this target" and not
   remembered, so the same key is offered again; a workdir missing otherwise ends the step 126 with
   a line in its log. `accepted` (the Run without a secret's value) is written before it
-  starts, `pid` when it starts and `exit` (`<code|-> <oom 0|1> <ended> <state>`) when it ends,
-  each by a rename. With `secretFiles`, each secret variable (`IsSecret`, the runner's) goes to
+  starts, `pid` when it starts and `exit` (`<code|-> <oom 0|1> <ended> <state>`, then `mirror` for a
+  step lost to the node mirror) when it ends, each by a rename. With `secretFiles`, each secret variable (`IsSecret`, the runner's) goes to
   `/dev/shm/qits-step.<key>/<KEY>` (0400 in 0700) as `<KEY>_FILE`; a `/dev/shm` that is no tmpfs
   refuses the step. A log page ends on a whole UTF-8 character and names `next`, where the next one starts (`next == size`: nothing more now); every secret of six
   characters or more read as `***`, also across a page's edge. Cancel is TERM to the group, KILL
   after 10 s. SIGTERM stops every running step the same way and exits 0.
+- **The node mirror** (qits-5518, `internal/stepdaemon/mirror.go`). The node's runner waits for the
+  running steps before it replaces the mirror, and says so in two files under `/run/qits-node-mirror`,
+  mounted read-only.
+  - While `release-waits` (`{"reason", "until"}`) names a reason and `until` is ahead, a Run is refused,
+    not Busy, with that reason and not remembered: the step waits, uses up no attempt and is offered
+    again. A build with `QITS_IMAGE_BUILD_BUILDKIT_HOST` starts all the same, as the runner let it in
+    already and waits for its end.
+  - A step that ends with another code than 0 is LOST, "the node mirror was replaced while it ran", when
+    `mirror-stopped` (a time) lies between its acceptance and its end, so that it runs again. One that
+    was cancelled, killed for memory or could not start ends as ever. The code is in the daemon's log.
+  - Without the directory (an older runner) or with a file that cannot be read, steps run as if the
+    mirror stayed; the log says so once per cause.
 - **Restart.** At start it reads the state directory: an ended step keeps its state; one with no
   exit whose process is gone (or is another process, by its start time) is LOST, with a sticky
   Exited. The log of a step started with a secret before the restart is withheld: the secrets are
