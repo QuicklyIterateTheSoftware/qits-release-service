@@ -303,11 +303,12 @@ Automation commits and, on the pipeline runner, the release commit are made in t
 pushed from there (below, `publish <kind>` and "The release commit").
 
 qits-release runs one step that writes a request's object store at a time: every step of the
-checkout phase, the release worktree's and the release commit's included. The first checkout makes
-the store and fetches the history; the other worktrees' checkout steps stay `QUEUED` ("Waiting for
-… which writes the request's object store") until its checkout phase ended, then fetch only what
-the store lacks. If it fails, the next one starts and makes the store. The checkout takes no lock
-on the volume.
+checkout phase, the release worktree's and the release commit's included, and an automation's
+`publish <kind>` (qits-5503). The three origin checks only read the store and are not held back. The
+first checkout makes the store and fetches the history; the other worktrees' steps that write the
+store stay `QUEUED` ("Waiting for … which writes the request's object store") until that step ended,
+then fetch only what the store lacks. If the first one fails, the next one starts and makes the
+store. No step takes a lock on the volume.
 
 `dsl.Render` gives the text a container runs: the prologue, then the script.
 

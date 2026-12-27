@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
@@ -727,9 +728,13 @@ func (f *fakeSystem) stop() {
 }
 
 // writesStore says whether l runs a store-mutating step of the checkout phase
-// (excluding the three read-only origin checks).
+// (excluding the three read-only origin checks), or an automation's publish
+// step.
 func writesStore(l system.StepLease) bool {
 	s := l.Env["QITS_RELEASE_STEP"]
+	if strings.Contains(s, "prologue: automation/"+automations.PublishStep("")) {
+		return true
+	}
 	if !strings.Contains(s, "prologue: checkout/") {
 		return false
 	}

@@ -210,8 +210,15 @@ const migrationCheck = "check migration versions"
 // writesStore says whether a step writes the request's object store on
 // the volume: checkout itself and any declared submodule checkout steps
 // mutate the shared git store, whereas the platform's three read-only
-// origin checks do not and may run concurrently across worktrees.
+// origin checks do not and may run concurrently across worktrees. An
+// automation's publish step fetches the fold into the store and commits
+// there. Beside another worktree's checkout its fetch failed: git reads
+// every worktree's HEAD, and a new one names no commit for a moment
+// (qits-5503).
 func writesStore(run store.ReleaseStepRun) bool {
+	if run.Phase == string(dsl.Automation) {
+		return publishes(run)
+	}
 	return run.Phase == string(dsl.Checkout) && !isOriginCheck(run.Phase, run.Step)
 }
 
