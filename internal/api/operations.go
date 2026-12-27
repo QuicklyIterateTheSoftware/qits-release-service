@@ -194,6 +194,11 @@ func (a API) GetReleaseRequestSteps(ctx context.Context, call apigen.GetReleaseR
 	return calls.Refusals[apigen.GetReleaseRequestStepsAnswer]{400: apigen.GetReleaseRequestSteps400, 404: apigen.GetReleaseRequestSteps404, 409: apigen.GetReleaseRequestSteps409, 503: apigen.GetReleaseRequestSteps503}.In(ctx, a.Log)(a.getReleaseRequestSteps(ctx, call))
 }
 
+// GetReleaseRequestUsage answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/usage.
+func (a API) GetReleaseRequestUsage(ctx context.Context, call apigen.GetReleaseRequestUsageCall) (apigen.GetReleaseRequestUsageAnswer, error) {
+	return calls.Refusals[apigen.GetReleaseRequestUsageAnswer]{400: apigen.GetReleaseRequestUsage400, 404: apigen.GetReleaseRequestUsage404, 409: apigen.GetReleaseRequestUsage409, 503: apigen.GetReleaseRequestUsage503}.In(ctx, a.Log)(a.getReleaseRequestUsage(ctx, call))
+}
+
 // CancelReleaseRequestStep answers POST /release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/cancel.
 func (a API) CancelReleaseRequestStep(ctx context.Context, call apigen.CancelReleaseRequestStepCall) (apigen.CancelReleaseRequestStepAnswer, error) {
 	return calls.Refusals[apigen.CancelReleaseRequestStepAnswer]{400: apigen.CancelReleaseRequestStep400, 403: apigen.CancelReleaseRequestStep403, 404: apigen.CancelReleaseRequestStep404, 409: apigen.CancelReleaseRequestStep409, 503: apigen.CancelReleaseRequestStep503}.In(ctx, a.Log)(a.cancelReleaseRequestStep(ctx, call))

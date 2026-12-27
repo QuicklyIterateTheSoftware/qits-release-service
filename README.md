@@ -1230,6 +1230,7 @@ operation's own words.
 | `GET /release/api/branch-deliveries/family` (new: the ledger's rows of a work item's branch and of every `<branch>-<suffix>`, in every project; qits-projects finds by it what is left of an item to release. So a push that cannot be recorded now is offered again) | 1 | qits-5428, served |
 | `GET /release/api/shadow/requests`, `GET /release/api/shadow/summary` (new: the shadow run's comparison) | 2 | qits-3380, served |
 | `…/{requestId}/threads` (list, start), `…/threads/{threadId}/comments` (reply), `…/comments/{commentId}` (edit), `…/threads/{threadId}/resolved` (new: review threads, no Java equivalent; approve's roles) | 5 | qits-3639, served |
+| `GET …/{requestId}/usage` (new: CPU, disk and memory over time, beside the node's) | 1 | qits-5539, served |
 | `GET …/projects/{projectId}/steps`, `…/projects/{projectId}/steps/{stepRunId}`, `POST …/{requestId}/steps/{stepRunId}/cancel`, `…/rerun` (new: the project's steps in execution order, a step's cancel and rerun) | 4 | qits-3953, served |
 | `GET /release/api/preparers` (new: each target's release preparer and what it runs) | 1 | qits-4253, served |
 | `GET …/projects/{projectId}/last-releases` (new: each repository's newest open request, else its newest released one) | 1 | qits-4011, served |

@@ -537,6 +537,7 @@ type ReleaseStepRun struct {
 	DeployedPacts    *string
 	Tests            []byte
 	MemoryBrokenAt   *time.Time
+	Usage            []byte
 }
 
 type ReleaseTestFailure struct {
@@ -615,6 +616,15 @@ type ReleaseUpstreamOverride struct {
 	DecidedAt         time.Time
 	Note              *string
 	DecidedByAgentID  *string
+}
+
+type ReleaseUsage struct {
+	LeaseID      string
+	RequestID    string
+	EverySeconds int32
+	Points       []byte
+	StartedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 type ReleaseVolume struct {

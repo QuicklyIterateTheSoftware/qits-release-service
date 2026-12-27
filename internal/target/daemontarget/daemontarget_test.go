@@ -25,6 +25,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/target/daemontarget"
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
+	"qits.wohlben.eu/qits-release-service/internal/usage"
 )
 
 func TestMain(m *testing.M) { testkit.Main(m) }
@@ -521,6 +522,46 @@ func TestAStepRunsThroughTheDaemon(t *testing.T) {
 		t.Fatal(s, err)
 	}
 	d.quiet()
+}
+
+// The samples a daemon sends are stored by the half minute, and the rest when
+// its connection ends.
+func TestTheUsageADaemonSendsIsStored(t *testing.T) {
+	e := setup(t)
+	c := e.start("a")
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := e.pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`insert into release_request (id, repo_id, project_id, short_slug, number, qualified_id, fold_branch, main_branch, state, created_at, updated_at)
+		values ('rq', 'r', 'p', 'a', 1, 'a-rr-1', 'f', 'main', 'FOLDED', now(), now())`)
+	exec(`insert into release_container (request_id, owner_ref, container_id, image, fold_generation, state, created_at, updated_at)
+		values ('rq', 'a', $1, 'i', 1, 'LIVE', now(), now())`, c.ID)
+	d := e.connect(c, "a")
+	points := func(want int) {
+		t.Helper()
+		var n int
+		for range 100 {
+			_ = e.pool.QueryRow(t.Context(), "select jsonb_array_length(points) from release_usage where lease_id = $1", c.ID).Scan(&n)
+			if n == want {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("%d points, want %d", n, want)
+	}
+	send := func(from, to int) {
+		for i := from; i < to; i++ {
+			d.send(daemonproto.Usage{Type: daemonproto.TypeUsage, Samples: []daemonproto.UsageSample{{At: time.Unix(int64(1000+5*i), 0), Cores: 2}}})
+		}
+	}
+	send(0, usage.Batch)
+	points(usage.Batch)
+	send(usage.Batch, usage.Batch+2)
+	_ = d.c.CloseNow()
+	points(usage.Batch + 2)
 }
 
 // A busy daemon is target.ErrBusy, another refusal target.ErrNotReady, both
