@@ -216,7 +216,7 @@ func testDaemon(t *testing.T, url string) *Daemon {
 	d.MemoryEvents = filepath.Join(t.TempDir(), "memory.events")
 	d.Grace = time.Second
 	d.BackoffBase, d.BackoffCap = 10*time.Millisecond, 100*time.Millisecond
-	d.Heartbeat = time.Hour
+	d.Heartbeat, d.Silence = time.Hour, time.Hour
 	d.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	if testing.Verbose() {
 		d.Log = slog.New(slog.NewTextHandler(os.Stderr, nil))
