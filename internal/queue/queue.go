@@ -105,8 +105,10 @@ type Durations map[Key]time.Duration
 
 // Expected is the expected run time of r, or 0 when none is known.
 func (d Durations) Expected(r Row) time.Duration {
-	return d[Key{r.RepoID, r.Step.Phase, r.Step.Step}]
+	return d[keyOf(r)]
 }
+
+func keyOf(r Row) Key { return Key{r.RepoID, r.Step.Phase, r.Step.Step} }
 
 // GroupOf is the group of a step run.
 func GroupOf(s store.ReleaseStepRun) Group {
@@ -397,6 +399,66 @@ func LiveOfProject(ctx context.Context, q *store.Queries, project string) ([]Row
 			Priority: int(g.Priority), RunStart: g.AttemptStartedAt})
 	}
 	return rows, nil
+}
+
+// expectedFor is how long Reader.Plan keeps an expected run time: reading them
+// is by far the dearest part of a plan (qits-5566), and a median of five runs
+// hardly moves.
+const expectedFor = time.Minute
+
+// expectation is one kept run time, 0 when none is known.
+type expectation struct {
+	run time.Duration
+	at  time.Time
+}
+
+// Plan is OfProject with run times that are up to expectedFor old, for the
+// reads that come again with every change of the queue: one statement, and
+// another one for the steps it has no run time of.
+func (r *Reader) Plan(ctx context.Context, q *store.Queries, project string) (Plan, error) {
+	rows, err := LiveOfProject(ctx, q, project)
+	if err != nil {
+		return Plan{}, err
+	}
+	d, err := r.durations(ctx, q, rows)
+	if err != nil {
+		return Plan{}, err
+	}
+	return Compute(rows, d, r.now()), nil
+}
+
+func (r *Reader) durations(ctx context.Context, q *store.Queries, rows []Row) (Durations, error) {
+	r.expectedMu.Lock()
+	defer r.expectedMu.Unlock()
+	now := r.now()
+	var missing []Row
+	for _, row := range rows {
+		if e, ok := r.expected[keyOf(row)]; !ok || now.Sub(e.at) >= expectedFor {
+			missing = append(missing, row)
+		}
+	}
+	if len(missing) > 0 {
+		read, err := Load(ctx, q, missing)
+		if err != nil {
+			return nil, err
+		}
+		for k, e := range r.expected {
+			if now.Sub(e.at) >= expectedFor {
+				delete(r.expected, k)
+			}
+		}
+		if r.expected == nil {
+			r.expected = map[Key]expectation{}
+		}
+		for _, row := range missing {
+			r.expected[keyOf(row)] = expectation{run: read[keyOf(row)], at: now}
+		}
+	}
+	d := Durations{}
+	for _, row := range rows {
+		d[keyOf(row)] = r.expected[keyOf(row)].run
+	}
+	return d, nil
 }
 
 // OfProject is the plan of a project's live steps.

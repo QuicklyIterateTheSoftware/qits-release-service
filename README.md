@@ -833,6 +833,12 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   code, failure and the path of its log; and its job (`jobId`, `place`, qits-4253): `PREPARER` or
   `CONTAINER` as stored when the job was planned, so a changed rule of places rewrites no history,
   both null for a step older than jobs.
+- **`GET …/projects/{projectId}/release-requests/places?requests=<qualified ids>`** (qits-5566)
+  answers `queue` and `placement` alone, of at most 200 requests, as the list answers them: for a page
+  that reads them again when the order moved. One statement reads the live steps, one the requests, one
+  their volumes and containers, and one more for each request that waits for a gate or its release
+  (seven at most). The expected step times are the dearest statement of the lists; this read keeps
+  them for a minute.
 - **`GET /release/api/preparers`** (qits-4253, the step reads' roles) answers each target's standing
   release preparer: its lease's state, detail, start and memory at qits-system (held, waited for, the
   container's limit), the steps that run (`RUNNING`) and wait (`WAITING`) there, of every project,
@@ -1285,6 +1291,7 @@ operation's own words.
 | `GET …/{requestId}/usage` (new: CPU, disk and memory over time, beside the node's) | 1 | qits-5539, served |
 | `GET …/projects/{projectId}/steps`, `…/projects/{projectId}/steps/{stepRunId}`, `POST …/{requestId}/steps/{stepRunId}/cancel`, `…/rerun` (new: the project's steps in execution order, a step's cancel and rerun) | 4 | qits-3953, served |
 | `GET /release/api/preparers` (new: each target's release preparer and what it runs) | 1 | qits-4253, served |
+| `GET …/projects/{projectId}/release-requests/places` (new: the queue and placement of some requests alone) | 1 | qits-5566, served |
 | `GET …/projects/{projectId}/last-releases` (new: each repository's newest open request, else its newest released one) | 1 | qits-4011, served |
 | `GET …/{requestId}/reports` (new: the fold's pact parity report, with what it adds to and closes of the newest release's), `GET …/projects/{projectId}/parity` (new: each repository's parity at its newest release, its own operations only, each with its actions); stored from the parity check's log in `release_request_report`, never a gate. `POST …/projects/{projectId}/parity/tickets` and `…/parity/ignores` (new: the parity view's actions, see "Parity actions") | 4 | qits-3721, served |
 | `GET …/{requestId}/test-report`, `…/test-report/tests`, `…/test-report/tests/{position}`, `…/test-report/details`, `…/test-report/changed-coverage` (new: the full test report of the newest build, see "The full report") | 5 | qits-5225, qits-5227, served |

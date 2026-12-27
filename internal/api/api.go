@@ -143,6 +143,8 @@ var Routes = []Route{
 	// the project list's roles.
 	op(apigen.OpListReleaseRequests, callers...),
 	op(apigen.OpGetProjectReleaseRequest, callers...),
+	// Where some of them stand (new with qits-5566): the project list's roles.
+	op(apigen.OpListReleaseRequestPlaces, callers...),
 	// Each repository's last release request (new with qits-4011): what a
 	// repository's card shows, without the project's whole history.
 	op(apigen.OpListProjectLastReleases, callers...),

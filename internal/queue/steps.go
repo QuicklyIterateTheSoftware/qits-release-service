@@ -55,6 +55,9 @@ type Reader struct {
 	names   map[string]string
 	namedAt time.Time
 
+	expectedMu sync.Mutex
+	expected   map[Key]expectation
+
 	usesMu   sync.Mutex
 	usesRead []system.Use
 	usesAt   time.Time

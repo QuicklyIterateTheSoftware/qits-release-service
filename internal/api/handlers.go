@@ -579,6 +579,20 @@ func (a API) listProjectReleaseRequests(ctx context.Context, call apigen.ListPro
 	return apigen.ListProjectReleaseRequests200(many(v)), nil
 }
 
+func (a API) listReleaseRequestPlaces(ctx context.Context, call apigen.ListReleaseRequestPlacesCall) (none apigen.ListReleaseRequestPlacesAnswer, _ error) {
+	var ids []string
+	for id := range strings.SplitSeq(call.Requests(), ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	places, err := a.Requests.Places(ctx, call.ProjectID(), ids)
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListReleaseRequestPlaces200(apigen.ReleaseRequestPlacesDto{Requests: places}), nil
+}
+
 // limit is the query's limit, 0 without one.
 func limit(ctx context.Context) (int, error) {
 	raw := calls.QueryText(ctx, "limit")

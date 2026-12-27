@@ -3254,6 +3254,22 @@
               }
             }
           ]
+        },
+        {
+          "operationId": "listReleaseRequestPlaces",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/places?requests=csa-rr-2,csa-rr-3,csa-rr-4",
+          "status": 200,
+          "file": "a-project-with-steps-running-next-and-waiting/listReleaseRequestPlaces.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.requests[*].queue.predictedStartAt",
+              "$.requests[*].queue.predictedFinishAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },

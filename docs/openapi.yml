@@ -380,6 +380,24 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ReleaseRequestAutomationDto"
+    ReleaseRequestPlaceDto:
+      description: "Where one release request stands and runs: its queue and placement alone, as the request's own reads answer them."
+      type: object
+      required: [qualifiedId, queue, placement]
+      properties:
+        qualifiedId: {type: string}
+        queue:
+          $ref: "#/components/schemas/ReleaseQueueDto"
+        placement:
+          $ref: "#/components/schemas/ReleasePlacementDto"
+    ReleaseRequestPlacesDto:
+      type: object
+      required: [requests]
+      properties:
+        requests:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseRequestPlaceDto"
     ReleaseQueueDto:
       description: "Where a release request or a step stands in the order the platform runs work (qits-3953). group: RUNNING (a step of it runs now), NEXT (a step waits at qits-system for a target or release memory, or for its turn on the target), WAITING (it waits for something else: its pipeline's earlier step, the object store, a request ahead of it, approval), STOPPED (it does not move by itself: a request that is REJECTED, CONFLICTED, SOURCE_MISSING or FAILED and not tried again, qits-4976; or a step, qits-3973, that has not started, whose request does not move by itself — REJECTED, CONFLICTED, SOURCE_MISSING, FAILED or ended — and before which nothing of its pipeline runs or asks for its lease; reason names the request's state and detail. A push folds the request again and makes new steps; a QA rerun or an approval moves it on), FINISHED (ended). The list reads answer in this order: RUNNING, then NEXT in the scheduler's order (qits-system grants release leases by the request's priority, then the run that started first, then the oldest ask: qits-3950, qits-3961), then WAITING, then STOPPED, then FINISHED newest first. position counts from 1 in NEXT across the whole answer, else null. predictedStartAt and predictedFinishAt come from the median duration of the last five good runs of the same step of the same repository; null when there is no such run."
       type: object
@@ -3706,6 +3724,68 @@ paths:
       security:
         - SecurityScheme:
             - qits:admin
+  /release/api/projects/{projectId}/release-requests/places:
+    get:
+      summary: "Where some of the project's release requests stand and run"
+      description: "The queue and the placement of the named requests alone (qits-5566), as the project's list answers them: what a page reads again when the order moved, without reading the list. In the order asked. A request that is not one of the project is left out. The predicted times use expected step times that are up to a minute old, so they may differ by a little from the list's."
+      operationId: listReleaseRequestPlaces
+      parameters:
+        - name: projectId
+          in: path
+          description: "The project: its slug, name or id."
+          required: true
+          schema:
+            type: string
+        - name: requests
+          in: query
+          description: "The requests' qualified ids, separated by commas, at most 200."
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseRequestPlacesDto"
+        "400":
+          description: "No request is named, or more than 200"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Project Release Requests Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
   /release/api/projects/{projectId}/release-requests/{ref}:
     get:
       summary: "One of the project's release requests, by its id or qualified id"
