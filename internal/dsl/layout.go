@@ -135,6 +135,22 @@ const nodeGoCache = "if [ -n \"${" + NodeGoCacheEnv + ":-}\" ]; then\n" +
 	"  fi\n" +
 	"fi\n"
 
+// GoTmpEnv is set by the runner to a directory in memory of a release
+// container (qits-5474), named like the runner's slots.GoTmpEnv.
+const GoTmpEnv = "QITS_GO_TMP"
+
+// goTmp lets go build in memory: it writes every result and every test program
+// there first and deletes it right after. Only go's own files go there
+// (GOTMPDIR), not what the tests make. The directory is named by the step's
+// shell, so what a killed step left is found, and no longer takes memory, once
+// that process is gone; a step that ends removes its own.
+const goTmp = "if [ -n \"${" + GoTmpEnv + ":-}\" ] && [ -w \"$" + GoTmpEnv + "\" ]; then\n" +
+	"  for qits_go_left in \"$" + GoTmpEnv + "\"/step.*; do\n" +
+	"    [ ! -d \"$qits_go_left\" ] || kill -0 \"${qits_go_left##*.}\" 2>/dev/null || rm -rf -- \"$qits_go_left\"\n" +
+	"  done\n" +
+	"  if mkdir -p -- \"$" + GoTmpEnv + "/step.$$\"; then export GOTMPDIR=\"$" + GoTmpEnv + "/step.$$\"; fi\n" +
+	"fi\n"
+
 // GoModulePrefixEnv is the prefix of the platform's own Go modules, for a step
 // of a platform where it is not qits.$QITS_DOMAIN (qits-4823).
 const GoModulePrefixEnv = "QITS_GO_MODULE_PREFIX"
