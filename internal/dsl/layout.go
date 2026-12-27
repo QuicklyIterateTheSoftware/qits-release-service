@@ -101,7 +101,17 @@ var StoreEnv = []EnvVar{
 	{"MAVEN_USER_HOME", Shell(CacheDir) + "/m2"},
 	{"MAVEN_OPTS", "-Dmaven.repo.local=" + Shell(CacheDir) + "/m2/repository${MAVEN_OPTS:+ $MAVEN_OPTS}"},
 	{"npm_config_cache", Shell(CacheDir) + "/npm"},
+	// pnpm 10 reads npm_config_*, pnpm 11 and newer pnpm_config_* (qits-5494).
+	// It links from its store, never clones: on ZFS a clone fails with
+	// ERR_PNPM_EAGAIN (qits-618) and takes twice as long.
 	{"npm_config_store_dir", Shell(CacheDir) + "/pnpm"},
+	{"pnpm_config_store_dir", Shell(CacheDir) + "/pnpm"},
+	{"npm_config_package_import_method", "hardlink"},
+	{"pnpm_config_package_import_method", "hardlink"},
+	// pnpm 12 looks up the age of every package a lockfile names, 232 MB per
+	// install. A committed lockfile is reviewed; the check stays for what a
+	// bump resolves anew (qits-5494).
+	{"pnpm_config_trust_lockfile", "true"},
 	{"GOMODCACHE", Shell(CacheDir) + "/go/mod"},
 	{"GOCACHE", Shell(CacheDir) + "/go/build"},
 	// Every other tool's cache (os.UserCacheDir): pgtest keeps its Postgres

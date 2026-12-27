@@ -546,12 +546,13 @@ while IFS="$us" read -r ecosystem name from to manifest location <&3; do
           m[section][process.env.BUMP_NAME] = process.env.BUMP_SPEC;
           const indent = (text.match(/^[{[]\r?\n([ \t]+)/) || [null, "  "])[1];
           fs.writeFileSync(file, JSON.stringify(m, null, indent) + (text.endsWith("\n") ? "\n" : ""));'
-        # The same two registries, by the same environment: pnpm reads `npm_config_*` too
-        # (measured on the estate's pnpm@10.33.0, the `packageManager` both pnpm repositories pin).
+        # The same two registries: pnpm 10 reads npm_config_*, newer ones pnpm_config_*, and a
+        # scope's registry only a flag gives both (qits-5494). A repository on pnpm 12 lists @qits/*
+        # in minimumReleaseAgeExclude, as a bump takes a release of minutes ago.
         ( cd "$dir" \
-          && env npm_config_registry="$npm_read_proxy" \
-                 "npm_config_@qits:registry=$npm_read_registry" \
-                 pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile )
+          && env npm_config_registry="$npm_read_proxy" pnpm_config_registry="$npm_read_proxy" \
+                 pnpm "--config.@qits:registry=$npm_read_registry" \
+                   install --lockfile-only --ignore-scripts --no-frozen-lockfile )
         # The same refusal as npm's, over what a v9 lock records of an origin: usually nothing,
         # since a package from the configured registry carries only its integrity, and a
         # `tarball:` for anything fetched from somewhere else. The platform's registry only: pnpm

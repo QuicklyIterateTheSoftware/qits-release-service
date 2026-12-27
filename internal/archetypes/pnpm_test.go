@@ -91,7 +91,7 @@ func TestAPnpmAppInstallsThroughTheRequestsStore(t *testing.T) {
 			n.asked, n.other = nil, nil
 			n.mu.Unlock()
 			store := t.TempDir()
-			env = slices.Concat(n.env, []string{"npm_config_store_dir=" + store, "npm_config_cache=" + t.TempDir()}, env)
+			env = slices.Concat(n.env, []string{"npm_config_store_dir=" + store, "pnpm_config_store_dir=" + store, "npm_config_cache=" + t.TempDir()}, env)
 			for range 2 {
 				tree := pnpmTree(t)
 				out, _, err := tryStep(t, in.step, tree, bin, env...)

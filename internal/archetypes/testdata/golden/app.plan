@@ -69,13 +69,15 @@ script:
   # worktrees share one pnpm store and hard-link its files, so only the first install writes them.
   # node_modules goes first, as npm ci does: pnpm trusts one it made, even with files missing.
   if [ -f pnpm-lock.yaml ] && [ ! -f package-lock.json ]; then
+    # pnpm 10 reads npm_config_*, newer ones pnpm_config_*; a scope's registry only a flag gives both.
+    pnpm_registry=${QITS_NPM_PROXY_URL:-$npm_proxy_origin/artifacts/npm/npmjs/}
     rm -rf ./node_modules
     _attempt=1
     while :; do
       _status=0
-      env CI=true npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/artifacts/npm/npmjs/}" \
-          "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
-          pnpm install --frozen-lockfile --ignore-scripts > "$QITS_STEP_TMP/pnpm-install.log" 2>&1 || _status=$?
+      env CI=true npm_config_registry="$pnpm_registry" pnpm_config_registry="$pnpm_registry" \
+          pnpm "--config.@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
+            install --frozen-lockfile --ignore-scripts > "$QITS_STEP_TMP/pnpm-install.log" 2>&1 || _status=$?
       cat "$QITS_STEP_TMP/pnpm-install.log"
       [ "$_status" != 0 ] || break
       if [ "$_attempt" -ge 3 ] || ! grep -q ERR_PNPM_EAGAIN "$QITS_STEP_TMP/pnpm-install.log"; then

@@ -36,21 +36,22 @@ esac
 # A PNPM REPOSITORY INSTALLS AND TESTS WITH PNPM (qits-1914): a root pnpm-lock.yaml and no
 # package-lock.json is one whose `packageManager` is pnpm, and `npm ci` refuses it for want of
 # a package-lock.json. The npm-library archetype's own install - the lockfile as committed,
-# under the same two registries, which pnpm reads from `npm_config_*` as npm does - with its
+# under the same two registries - with its
 # retry of a copy that raced the filesystem, and only that (ERR_PNPM_EAGAIN, qits-618: read
 # the rationale there).
 if [ -f pnpm-lock.yaml ] && [ ! -f package-lock.json ]; then
   # A log of its own: other commands may share this /tmp.
   _log=$(mktemp /tmp/qits-pnpm-install.XXXXXX)
   trap 'rm -f -- "$_log"' EXIT
+  # pnpm 10 reads npm_config_*, newer ones pnpm_config_*; a scope's registry only a flag gives both.
+  pnpm_registry=${QITS_NPM_PROXY_URL:-$npm_proxy_origin/artifacts/npm/npmjs/}
   pnpm_install() {
     _attempt=1
     while :; do
       _status=0
-      env npm_config_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/artifacts/npm/npmjs/}" \
-          "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
-          npm_config_replace_registry_host="$npm_replace_host" \
-          pnpm install --frozen-lockfile --ignore-scripts > "$_log" 2>&1 || _status=$?
+      env CI=true npm_config_registry="$pnpm_registry" pnpm_config_registry="$pnpm_registry" \
+          pnpm "--config.@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
+            install --frozen-lockfile --ignore-scripts > "$_log" 2>&1 || _status=$?
       cat "$_log"
       [ "$_status" = 0 ] && return 0
       if [ "$_attempt" -ge 3 ] || ! grep -q ERR_PNPM_EAGAIN "$_log"; then
