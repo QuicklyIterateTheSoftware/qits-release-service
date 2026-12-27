@@ -14,7 +14,7 @@ import (
 // Usage is what the request used over time, by container, and by step in the
 // order they started (qits-5539).
 func (s *Service) Usage(ctx context.Context, requestID string) (apigen.ReleaseRequestUsageDto, error) {
-	out := apigen.ReleaseRequestUsageDto{Containers: []apigen.ReleaseUsageContainerDto{}, Steps: []apigen.ReleaseUsageStepDto{}}
+	out := apigen.ReleaseRequestUsageDto{Totals: (&usage.Total{}).View(), Containers: []apigen.ReleaseUsageContainerDto{}, Steps: []apigen.ReleaseUsageStepDto{}}
 	q := s.queries()
 	rows, err := q.ListUsage(ctx, requestID)
 	if err != nil {
