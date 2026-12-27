@@ -422,8 +422,20 @@ func maintenancePact(t *testing.T) contracts.ConsumerPact {
 				return err
 			}}
 	}
+	// The packages a repository pins (getRepository): the upstream gate asks
+	// whether it uses only another one's pact states (qits-5532).
+	pins := contracts.GoldenRow{Trigger: contracts.OnCall("requests.Service.upstreamGate"), State: "a repository whose manifests pin golden masters",
+		OperationID: "getRepository", Client: client, Consumes: []string{"pins[].ecosystem", "pins[].name"},
+		Call: func(ctx context.Context, base string, op contracts.Operation) error {
+			got, err := (&maintenance.Client{BaseURL: base, HTTP: http.DefaultClient}).Pins(ctx, op.Params["repoName"])
+			if err == nil && len(got) != 2 {
+				err = fmt.Errorf("want 2 pins, got %+v", got)
+			}
+			return err
+		}}
 	return gm.Pact(t, "qits-release-service", nil,
 		deployed,
+		pins,
 		artifacts("released artifacts, some behind", 5),
 		artifacts("no released artifacts", 0),
 		row(contracts.OnCall("requests.Service.readRequirements"), "a repository with downstream components", "repositoryId", 2),

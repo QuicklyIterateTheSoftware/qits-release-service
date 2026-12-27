@@ -4,13 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"path"
 	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"qits.wohlben.eu/qits-release-service/internal/dsl"
-	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -34,9 +31,9 @@ import (
 //     through Downstream; an unknown one never holds (UNKNOWN; UR:188-192).
 //     Two requests directly upstream of each other hold neither
 //     (UR:197-225).
-//   - It changes something the other repositories build against (qits-5532).
-//     Of a service or an app they use only the contracts: the golden masters
-//     and the routes. A fold that leaves those as they are holds nobody.
+//   - This request's repository uses more of it than its pact states
+//     (qits-5532). Changed pact states are an ordinary owed bump: they never
+//     delay a build. When that cannot be read, the request waits.
 //   - It applies only while the fold's build has not started (UG:76-90).
 //   - A person or the delivery desk overrides it per upstream request; an
 //     override never expires (C:1143-1146).
@@ -79,7 +76,7 @@ func (s *Service) upstreamGate(ctx context.Context, r store.ReleaseRequest, v *s
 		case !up:
 			continue
 		}
-		if s.contractsKept(ctx, c) {
+		if s.onlyPactStates(ctx, r, c) {
 			continue
 		}
 		// A cycle holds neither side.
@@ -102,77 +99,6 @@ func (s *Service) upstreamGate(ctx context.Context, r store.ReleaseRequest, v *s
 		return Gate{State: GatePassed, Detail: "Overridden: " + strings.Join(overriders, ", ") + ".", Checks: overridden}, nil
 	}
 	return Gate{State: GatePassed, Detail: "No upstream release is in flight."}, nil
-}
-
-// contractOnly are the archetypes of which other repositories use nothing but
-// the contracts: their other artifacts are the image that deploys and its docs.
-var contractOnly = []string{"go-service", "java-service", "app"}
-
-// contractsKept says whether c is of a service or an app and its fold leaves
-// the contracts as they are on main, so that its release changes nothing
-// another repository builds against. What cannot be read counts as changed.
-// The answer for a fold is kept: the gate asks on every pass.
-func (s *Service) contractsKept(ctx context.Context, c store.ReleaseRequest) bool {
-	if c.MergedSha == nil || s.Githost == nil {
-		return false
-	}
-	key := c.RepoID + "@" + *c.MergedSha
-	if kept, ok := s.keptContracts.Load(key); ok {
-		return kept.(bool)
-	}
-	kept, err := s.readContractsKept(ctx, c.RepoID, *c.MergedSha, c.MainBranch)
-	if err != nil {
-		if s.Log != nil && ctx.Err() == nil {
-			s.Log.WarnContext(ctx, "whether a release changes its contracts is not known, so it holds its consumers",
-				"request", c.QualifiedID, "error", err)
-		}
-		return false
-	}
-	s.keptContracts.Store(key, kept)
-	return kept
-}
-
-func (s *Service) readContractsKept(ctx context.Context, repoID, sha, main string) (bool, error) {
-	content, err := s.Githost.File(ctx, repoID, sha, dsl.ReleasePath)
-	if errors.Is(err, githost.ErrNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	facts, err := dsl.ReadRelease([]byte(content))
-	if err != nil || !slices.Contains(contractOnly, strings.TrimSpace(facts.Archetype)) {
-		return false, err
-	}
-	var dirs []string
-	for _, d := range []string{facts.GoldenMastersFrom, facts.RoutesFrom} {
-		if d = strings.TrimSpace(d); d != "" {
-			dirs = append(dirs, path.Clean(d))
-		}
-	}
-	if facts.GoldenMasters && facts.GoldenMastersFrom == "" {
-		dirs = append(dirs, "golden-masters")
-	}
-	if len(dirs) == 0 {
-		return true, nil
-	}
-	b, err := s.Githost.Branch(ctx, repoID, main)
-	if err != nil {
-		return false, err
-	}
-	changes, err := githost.AllChanges(ctx, s.Githost, repoID, sha, b.SHA)
-	if err != nil || changes.Truncated {
-		return false, err
-	}
-	// release.yml says what the contracts are, so a change of it counts.
-	for _, f := range changes.Files {
-		if f.Path == dsl.ReleasePath || slices.ContainsFunc(dirs, func(d string) bool {
-			return d == "." || f.Path == d || strings.HasPrefix(f.Path, d+"/")
-		}) {
-			return false, nil
-		}
-	}
-	return true, nil
 }
 
 // inFlight says whether c is in flight: READY, or its build runs.
@@ -199,6 +125,21 @@ func (s *Service) upstreamOf(ctx context.Context, c store.ReleaseRequest, names 
 		return false, false
 	}
 	return slices.ContainsFunc(closure, func(n string) bool { return slices.Contains(names, n) }), true
+}
+
+// onlyPactStates says whether r's repository uses nothing of c's but its
+// pact states; false when that cannot be read.
+func (s *Service) onlyPactStates(ctx context.Context, r, c store.ReleaseRequest) bool {
+	p, ok := s.downstream().(PactStates)
+	if !ok || repoName(r) == "" || repoName(c) == "" {
+		return false
+	}
+	only, err := p.OnlyPactStates(ctx, repoName(r), repoName(c))
+	if err != nil && ctx.Err() == nil {
+		s.log().WarnContext(ctx, "what a repository uses of an upstream one cannot be read, so its request waits",
+			"request", r.QualifiedID, "upstream", c.QualifiedID, "error", err)
+	}
+	return err == nil && only
 }
 
 func repoNames(r store.ReleaseRequest) []string {
