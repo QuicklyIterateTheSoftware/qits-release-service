@@ -12,12 +12,11 @@ import (
 	"github.com/coder/websocket"
 )
 
-// The qits-system events that wake the release service's step and automation
-// loops immediately instead of waiting for the next polling tick.
-const (
-	NameTargetLeaseChanged = "TargetLeaseChanged"
-	NameTargetExecChanged  = "TargetExecChanged"
-)
+// The qits-system event that wakes the release service's step and automation
+// loops immediately instead of waiting for the next polling tick: a lease's
+// change. A step's end is not qits-system's: the step daemon reports it to
+// this service (internal/daemonhost, Hub.OnEnded), which wakes the loops.
+const NameTargetLeaseChanged = "TargetLeaseChanged"
 
 // TokenSource mints the service's bearer token for the event stream upgrade.
 type TokenSource interface {
@@ -35,7 +34,7 @@ type WatchOptions struct {
 	// "qits-release-service"). Empty wakes on every matching event name.
 	OwnerApp string
 	// Names is the list of event names to subscribe to. Defaults to
-	// TargetLeaseChanged and TargetExecChanged.
+	// TargetLeaseChanged.
 	Names []string
 	// OnWake is called whenever a matching event arrives.
 	OnWake func()
@@ -63,7 +62,7 @@ type wakePayload struct {
 }
 
 // Watch keeps a live WebSocket open to qits-events' /events/stream and invokes
-// OnWake whenever a matching TargetLeaseChanged or TargetExecChanged arrives.
+// OnWake whenever a matching TargetLeaseChanged arrives.
 // Returns immediately when QITS_EVENTSTREAM_ENABLED=false or OnWake is nil.
 // Any drop is logged and redialled until ctx ends; the periodic step ticker
 // stays as the safety fallback across disconnects.
@@ -84,7 +83,7 @@ func Watch(ctx context.Context, opts WatchOptions) {
 	wsURL := streamURL(base)
 	names := opts.Names
 	if len(names) == 0 {
-		names = []string{NameTargetLeaseChanged, NameTargetExecChanged}
+		names = []string{NameTargetLeaseChanged}
 	}
 	log := opts.Logger
 	if log == nil {

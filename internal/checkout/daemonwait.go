@@ -28,9 +28,8 @@ import (
 // deploy, ends nothing.
 //
 // A container in which a step may still run is left: one with a step whose end
-// is not stored, unless that end was asked for, or with a command that
-// qits-system runs. The decision and the offers exclude one another in the
-// database (daemonhost.GiveUp).
+// is not stored, unless that end was asked for. The decision and the offers
+// exclude one another in the database (daemonhost.GiveUp).
 //
 // A preparer is left too: it is qits-system's, one for each node, and runs the
 // commands of many requests. Its steps wait, and say so.
@@ -286,7 +285,7 @@ func (p *pipeline) daemonAway(ctx context.Context, w target.DaemonWatch, c daemo
 	if now.Sub(away) < daemonPatience {
 		return nil
 	}
-	left, err := p.leaves(ctx, w, c, open)
+	left, err := p.leaves(ctx, c, open)
 	if err != nil {
 		return err
 	}
@@ -340,7 +339,7 @@ type leftFor struct{ request, step, ref, why, out string }
 
 // leaves answers why a container is not ended for its daemon; nil when nothing
 // may run in it.
-func (p *pipeline) leaves(ctx context.Context, w target.DaemonWatch, c daemonless, open []target.OpenStep) (*leftFor, error) {
+func (p *pipeline) leaves(ctx context.Context, c daemonless, open []target.OpenStep) (*leftFor, error) {
 	for _, s := range open {
 		if s.Stopped {
 			continue
@@ -356,23 +355,7 @@ func (p *pipeline) leaves(ctx context.Context, w target.DaemonWatch, c daemonles
 		l.why = fmt.Sprintf("%s %s: %s", name, how, l.out)
 		return l, nil
 	}
-	if c.row == nil || len(c.waiting) == 0 {
-		return nil, nil
-	}
-	ref, err := w.RunningExec(ctx, c.id)
-	if err != nil {
-		return &leftFor{step: "unknown", why: clip("qits-system does not say whether a command runs in it: " + err.Error()),
-			out: "qits-system answers which commands run in the container"}, nil
-	}
-	if ref == "" {
-		return nil, nil
-	}
-	l, name, err := p.leftForCommand(ctx, c, ref, false)
-	if err != nil {
-		return nil, err
-	}
-	l.why = fmt.Sprintf("%s still runs in it as a command of qits-system: %s", name, l.out)
-	return l, nil
+	return nil, nil
 }
 
 // leftForCommand names the command ref of c, its request and its way out.

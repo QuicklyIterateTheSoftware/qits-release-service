@@ -17,11 +17,10 @@ import (
 
 var _ target.DaemonWatch = (*Target)(nil)
 
-// online is an inner target that knows which nodes are connected, and which
-// commands of the version before still run (systemtarget.Target).
+// online is an inner target that knows which nodes are connected
+// (systemtarget.Target).
 type online interface {
 	Online(ctx context.Context) (map[string]time.Time, error)
-	RunningExec(ctx context.Context, containerID string) (string, error)
 }
 
 // offering is daemonhost.Offering for the step key: a container that is being
@@ -49,15 +48,6 @@ func (t *Target) Online(ctx context.Context) (map[string]time.Time, error) {
 		return nil, errors.New("this target does not say which nodes are connected")
 	}
 	return o.Online(ctx)
-}
-
-// RunningExec is the inner target's.
-func (t *Target) RunningExec(ctx context.Context, containerID string) (string, error) {
-	o, ok := t.Inner.(online)
-	if !ok {
-		return "", errors.New("this target does not say which commands run")
-	}
-	return o.RunningExec(ctx, containerID)
 }
 
 // OpenSteps lists the container's steps with no stored end.

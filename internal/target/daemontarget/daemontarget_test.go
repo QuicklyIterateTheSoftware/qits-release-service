@@ -334,7 +334,8 @@ func (e *env) waitRow(lease, key, state string) store.ReleaseDaemonStep {
 
 // The daemon is the only way a step runs (qits-5338): a container of
 // another image is never asked for, a step in a container whose daemon is
-// not connected waits for it, and is no exec either.
+// not connected waits for it, and a step with no row of the daemon's is
+// none.
 func TestNoStepRunsWithoutTheDaemon(t *testing.T) {
 	e := setup(t)
 	_, err := e.dt.Start(t.Context(), target.Spec{OwnerRef: "b", WorkKey: "rel-b", Image: "registry.qits.example.test/qits/build-images/maven:latest"})
@@ -350,6 +351,12 @@ func TestNoStepRunsWithoutTheDaemon(t *testing.T) {
 		t.Fatal(e.fake.Ran(), e.rows(c.ID))
 	}
 	if _, err := e.dt.State(t.Context(), c.ID, "step-1-1"); !errors.Is(err, target.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := e.dt.Log(t.Context(), c.ID, "step-1-1", ""); !errors.Is(err, target.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := e.dt.Cancel(t.Context(), c.ID, "step-1-1"); err != nil {
 		t.Fatal(err)
 	}
 	// Without a hub at all, the same.
@@ -395,8 +402,8 @@ func TestThePreparersWaitForTheirToken(t *testing.T) {
 }
 
 // A container of the tools image, by any registry and digest, and the
-// preparers carry the daemon; one token per owner ref, reused; another
-// image is not started.
+// preparers carry the daemon, exec'd as their first process; one token per
+// owner ref, reused; another image is not started.
 func TestTheDaemonIsInTheSpec(t *testing.T) {
 	e := setup(t)
 	c := e.start("a")
@@ -406,7 +413,7 @@ func TestTheDaemonIsInTheSpec(t *testing.T) {
 	}
 	spec := e.fake.Specs()[0]
 	tok := e.token("a")
-	if spec.Env["REG"] != "r" || spec.Env["QITS_RELEASE_STEP"] != "/usr/local/bin/qits-release-service step-daemon; exec tail -f /dev/null" ||
+	if spec.Env["REG"] != "r" || spec.Env["QITS_RELEASE_STEP"] != "exec /usr/local/bin/qits-release-service step-daemon" ||
 		spec.Env[daemonproto.EnvURL] != e.url || spec.Env[daemonproto.EnvToken] != tok.Token || tok.LeaseID == nil || *tok.LeaseID != c.ID {
 		t.Fatalf("%v %+v", spec.Env, tok)
 	}
@@ -435,6 +442,13 @@ func TestTheDaemonIsInTheSpec(t *testing.T) {
 // it is answered from its row and never offered again.
 func TestAStepRunsThroughTheDaemon(t *testing.T) {
 	e := setup(t)
+	var endsMu sync.Mutex
+	var ends []string
+	e.hub.OnEnded = func(lease, key string) {
+		endsMu.Lock()
+		defer endsMu.Unlock()
+		ends = append(ends, lease+"/"+key)
+	}
 	c := e.start("a")
 	d := e.connect(c, "a")
 	x := target.Exec{ID: "step-1-1", Script: "echo hi", Env: map[string]string{"A": "b"}, Workdir: "/work/rel-a", WorkKey: "rel-a", SecretFiles: true}
@@ -458,7 +472,7 @@ func TestAStepRunsThroughTheDaemon(t *testing.T) {
 	}
 	d.quiet()
 	if len(e.fake.Ran()) != 0 {
-		t.Fatal("the exec path ran it", e.fake.Ran())
+		t.Fatal("the inner target ran it", e.fake.Ran())
 	}
 
 	// The log, by byte offsets.
@@ -504,8 +518,16 @@ func TestAStepRunsThroughTheDaemon(t *testing.T) {
 	}
 	lc = read("0")
 	rl = d.next().(*daemonproto.ReadLog)
-	d.send(daemonproto.LogPage{Type: daemonproto.TypeLogPage, RequestID: rl.RequestID, Key: x.ID, Error: "withheld"})
-	if p := <-lc; p.err == nil || errors.Is(p.err, target.ErrNotFound) {
+	d.send(daemonproto.LogPage{Type: daemonproto.TypeLogPage, RequestID: rl.RequestID, Key: x.ID, Error: "the disk is gone"})
+	if p := <-lc; p.err == nil || errors.Is(p.err, target.ErrNotFound) || errors.Is(p.err, target.ErrLogWithheld) {
+		t.Fatal(p)
+	}
+	// A daemon that restarted withholds the log of a step started with a
+	// secret, for good: target.ErrLogWithheld (qits-4763).
+	lc = read("0")
+	rl = d.next().(*daemonproto.ReadLog)
+	d.send(daemonproto.LogPage{Type: daemonproto.TypeLogPage, RequestID: rl.RequestID, Key: x.ID, Error: daemonproto.Withheld})
+	if p := <-lc; !errors.Is(p.err, target.ErrLogWithheld) || errors.Is(p.err, target.ErrNotFound) {
 		t.Fatal(p)
 	}
 
@@ -520,6 +542,12 @@ func TestAStepRunsThroughTheDaemon(t *testing.T) {
 	if err != nil || s.State != target.ExecExited || s.ExitCode == nil || *s.ExitCode != 3 {
 		t.Fatal(s, err)
 	}
+	// The end wakes the checkout once (Hub.OnEnded).
+	endsMu.Lock()
+	if len(ends) != 1 || ends[0] != c.ID+"/"+x.ID {
+		t.Fatal(ends)
+	}
+	endsMu.Unlock()
 	if s, err := e.dt.Run(t.Context(), c.ID, x); err != nil || s.State != target.ExecExited {
 		t.Fatal(s, err)
 	}
@@ -694,55 +722,6 @@ func TestAHelloReconciles(t *testing.T) {
 		if r.Key == "step-2-1" {
 			t.Fatal("the lost offer stays", r)
 		}
-	}
-}
-
-// An exec the version before started (or starts beside this one during a
-// deploy) stays one: it is answered, read, logged and cancelled as an exec,
-// with the daemon away and connected, and never offered.
-func TestAnExecOfTheVersionBeforeStaysOne(t *testing.T) {
-	e := setup(t)
-	c := e.start("a")
-	x := target.Exec{ID: "step-1-1", Script: "echo hi; sleep 30", Workdir: "/tmp"}
-	if _, err := e.inner.Run(t.Context(), c.ID, x); err != nil {
-		t.Fatal(err)
-	}
-	same := func() {
-		t.Helper()
-		if s, err := e.dt.Run(t.Context(), c.ID, x); err != nil || s.State != target.ExecRunning {
-			t.Fatal(s, err)
-		}
-		if s, err := e.dt.State(t.Context(), c.ID, x.ID); err != nil || s.State != target.ExecRunning {
-			t.Fatal(s, err)
-		}
-		if len(e.fake.Ran()) != 1 || len(e.rows(c.ID)) != 0 {
-			t.Fatal(e.fake.Ran(), e.rows(c.ID))
-		}
-	}
-	same()
-	d := e.connect(c, "a")
-	same()
-	d.quiet()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if p, err := e.dt.Log(t.Context(), c.ID, x.ID, ""); err == nil && strings.Contains(p.Text, "hi") {
-			break
-		} else if time.Now().After(deadline) {
-			t.Fatal(p, err)
-		}
-	}
-	if err := e.dt.Cancel(t.Context(), c.ID, x.ID); err != nil {
-		t.Fatal(err)
-	}
-	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		s, err := e.dt.Run(t.Context(), c.ID, x)
-		if err == nil && s.State != target.ExecRunning {
-			break // ended: answered, not started again
-		} else if err != nil || time.Now().After(deadline) {
-			t.Fatal(s, err)
-		}
-	}
-	if len(e.fake.Ran()) != 1 {
-		t.Fatal(e.fake.Ran())
 	}
 }
 

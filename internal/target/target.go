@@ -1,12 +1,14 @@
 // Package target is what qits-release needs of a release target to run a
 // fold's pipeline (ticket qits-3601): one standing preparer per target,
-// one container per request, commands run in either, and the memory of a
+// one container per request, steps run in either, and the memory of a
 // request's container resized in place.
 //
-// internal/target/systemtarget implements it on qits-system's leases API
-// (qits-system-golib); internal/target/targettest is a fake. Every call here
-// is assumed to be idempotent by the key the caller gives (an exec id, an
-// owner ref), so a pass that lost an answer asks again and finds what it
+// internal/target/systemtarget implements its containers (Containers) on
+// qits-system's leases API (qits-system-golib); internal/target/daemontarget
+// runs its steps (Steps) through the step daemon of each container
+// (qits-5338); internal/target/targettest is a fake of both. Every call
+// here is assumed to be idempotent by the key the caller gives (a step id,
+// an owner ref), so a pass that lost an answer asks again and finds what it
 // made.
 package target
 
@@ -31,7 +33,7 @@ const (
 	Ended = "ENDED"
 )
 
-// The states of an exec.
+// The states of a step (an Exec).
 const (
 	ExecRunning   = "RUNNING"
 	ExecExited    = "EXITED"
@@ -40,8 +42,14 @@ const (
 	ExecLost = "LOST"
 )
 
-// ErrNotFound: no such container or exec of this service.
-var ErrNotFound = errors.New("target: no such container or exec")
+// ErrNotFound: no such container or step of this service.
+var ErrNotFound = errors.New("target: no such container or step")
+
+// ErrLogWithheld: the step's log is held and not shown, for good: the step
+// was started with a secret and its step daemon restarted since, so the log
+// can no longer be redacted (qits-4763, qits-5338). Asking again never
+// helps, not after the step ended either.
+var ErrLogWithheld = errors.New("target: the step's log is withheld")
 
 // ErrBadCursor: a log page asked after a cursor that is not this log's kind
 // (a command's log pages by byte offset, qits-3990).
@@ -62,9 +70,9 @@ type NeverFitsError struct{ Detail string }
 
 func (e *NeverFitsError) Error() string { return "target: " + e.Detail }
 
-// ErrNotReady: the target refused to start the command for now (a
-// preparer whose runner has not made the request's directory yet, which its
-// step daemon refuses too); the command waits and is run again later.
+// ErrNotReady: the target did not start the command for now (its container's
+// step daemon is not connected, or refused it, as a preparer's does before the
+// request's directory is there); the command waits and is run again later.
 var ErrNotReady = errors.New("target: the command cannot start yet")
 
 // ReplacingDetail is what a command reads that waits for its preparer's
@@ -175,9 +183,9 @@ type Spec struct {
 	Requires []string
 }
 
-// Exec runs one command in a running container.
+// Exec is one step, a command run in a running container.
 type Exec struct {
-	// ID is the caller's: running an exec of the same id again answers the
+	// ID is the caller's: running a step of the same id again answers the
 	// one already started.
 	ID string
 	// Script is run as bash -c with Env added to the container's own
@@ -199,7 +207,7 @@ type Exec struct {
 	// preparer also has its own /tmp and HOME.
 	WorkKey string
 	// SecretFiles hands the command its secrets (QITS_TOKEN and
-	// QITS_TOKEN_SUBJECT) as files the runner writes to a tmpfs, each named
+	// QITS_TOKEN_SUBJECT) as files the step daemon writes to a tmpfs, each named
 	// by <KEY>_FILE, never as variables of its environment (qits-3510).
 	SecretFiles bool
 }
@@ -217,7 +225,7 @@ type ExecState struct {
 	EndedAt   *time.Time
 }
 
-// LogPage is one page of an exec's log.
+// LogPage is one page of a step's log.
 type LogPage struct {
 	Text string
 	// Next is where the next page starts; "" when there is no more now.
@@ -234,8 +242,8 @@ type Ranker interface {
 }
 
 // EnvSharedBuild asks for the node's shared image builder (qits-5447) and
-// names the image for its clean-up. A step of a step daemon asks SharedBuilder
-// for the address (daemontarget); for an exec its runner puts it in.
+// names the image for its clean-up: SharedBuilder is asked for the address
+// before the step is offered (daemontarget).
 const EnvSharedBuild = "QITS_IMAGE_BUILD_SHARED"
 
 // EnvSharedBuildHost is the shared builder's address as the build reads it.
@@ -243,11 +251,11 @@ const EnvSharedBuild = "QITS_IMAGE_BUILD_SHARED"
 const EnvSharedBuildHost = "QITS_IMAGE_BUILD_BUILDKIT_HOST"
 
 // ErrNoSharedBuilder: the target cannot be asked for its node's shared builder
-// (an older runner or qits-system); a runner may still give it to an exec.
+// (an older runner or qits-system); the build uses its request's own.
 var ErrNoSharedBuilder = errors.New("target: the node's shared builder cannot be asked for")
 
-// SharedBuilder is a Target that is asked for its node's shared image builder
-// (qits-5338).
+// SharedBuilder is a release target that is asked for its node's shared image
+// builder (qits-5338).
 type SharedBuilder interface {
 	// BeginImageBuild answers the shared builder's address for build buildID
 	// of image in a running container; "" and why when the build uses its
@@ -259,10 +267,12 @@ type SharedBuilder interface {
 	EndImageBuild(ctx context.Context, containerID, buildID string) error
 }
 
-// Target is a release target as qits-release drives it.
-type Target interface {
+// Containers is the container part of a release target: the standing
+// preparers and a request's containers, their memory, their end.
+// internal/target/systemtarget implements it on qits-system's leases.
+type Containers interface {
 	// Preparer makes the standing preparer of a target live and answers
-	// it. It reaches every request's volume on that target (each exec sees
+	// it. It reaches every request's volume on that target (each step sees
 	// one, Exec.WorkKey) and is the only container a platform credential
 	// enters. Its memory is resized for its commands like a request
 	// container's (qits-3950).
@@ -275,15 +285,6 @@ type Target interface {
 	Start(ctx context.Context, s Spec) (Container, error)
 	// Get reads a container; ErrNotFound when there is none.
 	Get(ctx context.Context, id string) (Container, error)
-	// Run starts an exec in a running container.
-	Run(ctx context.Context, containerID string, e Exec) (ExecState, error)
-	// State reads an exec.
-	State(ctx context.Context, containerID, execID string) (ExecState, error)
-	// Log reads one page of an exec's log after after ("" from its start).
-	Log(ctx context.Context, containerID, execID, after string) (LogPage, error)
-	// Cancel stops an exec (its process group); one already done is no
-	// error.
-	Cancel(ctx context.Context, containerID, execID string) error
 	// Resize asks for mb of release memory for a container, a request's
 	// or a preparer, in place: the container keeps running. The answer
 	// says what is granted now; a grant that waits for memory comes later
@@ -292,6 +293,28 @@ type Target interface {
 	Resize(ctx context.Context, containerID string, mb int) (Container, error)
 	// End ends a request's container; one already gone is no error.
 	End(ctx context.Context, containerID, reason string) error
+}
+
+// Steps is the step part of a release target: the commands run in a
+// container, by the step daemon that is the container's first process
+// (internal/target/daemontarget, qits-5338).
+type Steps interface {
+	// Run starts a step in a running container.
+	Run(ctx context.Context, containerID string, e Exec) (ExecState, error)
+	// State reads a step.
+	State(ctx context.Context, containerID, execID string) (ExecState, error)
+	// Log reads one page of a step's log after after ("" from its start).
+	Log(ctx context.Context, containerID, execID, after string) (LogPage, error)
+	// Cancel stops a step (its process group); one already done is no
+	// error.
+	Cancel(ctx context.Context, containerID, execID string) error
+}
+
+// Target is a release target as qits-release drives it: its containers
+// and the steps run in them.
+type Target interface {
+	Containers
+	Steps
 }
 
 // SameImage says whether a and b name the same image repository, whichever
@@ -357,9 +380,6 @@ type DaemonWatch interface {
 	Online(ctx context.Context) (map[string]time.Time, error)
 	// OpenSteps lists the container's steps with no stored end.
 	OpenSteps(ctx context.Context, containerID string) ([]OpenStep, error)
-	// RunningExec is the id of a command qits-system still runs in the
-	// container; "" when there is none.
-	RunningExec(ctx context.Context, containerID string) (string, error)
 	// GiveUp decides to end a request's container for its daemon: from then on
 	// no step is offered to it. false, and nothing decided, when the daemon is
 	// connected or a step has no end and was not stopped.

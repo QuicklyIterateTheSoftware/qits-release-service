@@ -499,12 +499,12 @@ const badCursor = "after is the next of the page before, as it answered it: a by
 
 // logWithheld answers a log withheld from a step that has not ended
 // (qits-4763). It promises no log for later: the read at the step's end asks
-// the same runner.
-const logWithheld = "The step's log is withheld: the step was started with a secret and the runner of its node restarted since, so the log can no longer be masked. " +
+// the same step daemon.
+const logWithheld = "The step's log is withheld: the step was started with a secret and its step daemon restarted since, so the log can no longer be masked. " +
 	"Asking again while the step runs does not help. Once the step has ended, this read answers what was kept of its log, or says that none could be."
 
 // logLost answers a log withheld from a step that ended with none kept.
-const logLost = "The step's log cannot be read any more: the step was started with a secret and the runner of its node restarted since, so the log can no longer be masked and is withheld, " +
+const logLost = "The step's log cannot be read any more: the step was started with a secret and its step daemon restarted since, so the log can no longer be masked and is withheld, " +
 	"and none of it was kept when the step ended."
 
 // badWait refuses a wait out of its range.

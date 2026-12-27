@@ -96,7 +96,7 @@ type BeginDaemonBuildParams struct {
 // The step is about to ask for the shared builder: its first ask, the same one
 // again, or a new one after the last ended. Nothing is answered for a step
 // that is no longer only offered, was cancelled, or whose build is being ended.
-// build_offered stays true, its default: the version before, which may run beside
+// build_offered stays true, its default: an older version, which may run beside
 // this one or after a rollback, runs a step without it as an exec (V0071).
 // A new row is unheld: nothing was offered yet.
 func (q *Queries) BeginDaemonBuild(ctx context.Context, arg BeginDaemonBuildParams) (ReleaseDaemonStep, error) {

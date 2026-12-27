@@ -324,8 +324,8 @@ func (p *pipeline) digestFromLog(ctx context.Context, cid, ref string) (digest, 
 // pushedDigest answers the digest the preparer's push ref, which exited 0
 // in container cid, pushed: the one its log names. The push exits 0 only
 // once every name it pushed answered the digest its build made, so a log
-// that cannot be read, as qits-system withholds a command's log that took a
-// secret once its runner restarted (EXEC_LOG_WITHHELD, qits-4267), answers
+// that cannot be read, as the step daemon withholds the log of a step that
+// took a secret once it restarted (target.ErrLogWithheld, qits-4267), answers
 // the build's digest, stored with the push. Otherwise "" and why.
 func (p *pipeline) pushedDigest(ctx context.Context, cid, ref string) (digest, why string) {
 	digest, _, err := p.digestFromLog(ctx, cid, ref)
@@ -802,8 +802,8 @@ func (p *pipeline) tryPendingImages(ctx context.Context) error {
 // request at a time holds that state (flock); a second waits for it.
 //
 // On a target with a shared builder (Service.SharedBuilders, qits-5447) the
-// build gets its address in QITS_IMAGE_BUILD_BUILDKIT_HOST (daemontarget, or
-// for an exec the runner), and runs there: its base images are unpacked once
+// build gets its address in QITS_IMAGE_BUILD_BUILDKIT_HOST (daemontarget),
+// and runs there: its base images are unpacked once
 // for the node, and the runner deletes what nothing needs. The script waits
 // for a builder that went away and builds again, once; one that does not
 // answer or stays away leaves the build to the request's own.

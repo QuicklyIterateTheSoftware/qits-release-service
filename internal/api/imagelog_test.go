@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/api"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 )
 
@@ -72,10 +74,13 @@ func TestTheLogOfAnImageBuildIsReadAtTheWaitingStep(t *testing.T) {
 		t.Fatalf("held for %v", took)
 	}
 	// qits-system away, and a log withheld: never an error.
-	for _, code := range []string{"TARGET_UNAVAILABLE", "EXEC_LOG_WITHHELD"} {
-		l.set(system.LogPage{}, system.Refusal("read", http.StatusConflict, code))
+	for code, err := range map[string]error{"TARGET_UNAVAILABLE": system.Refusal("read", http.StatusConflict, "TARGET_UNAVAILABLE"),
+		"withheld": fmt.Errorf("%w: the step daemon of c1", target.ErrLogWithheld)} {
+		l.set(system.LogPage{}, err)
 		for _, query := range []string{"", "?after=image:" + command + ":7"} {
-			if status, body := sys.do("GET", path+query, ""); status != http.StatusOK || body["source"] != "LEASE" {
+			status, body := sys.do("GET", path+query, "")
+			if text, _ := body["text"].(string); status != http.StatusOK || body["source"] != "LEASE" ||
+				code == "withheld" && !strings.Contains(text, "is withheld") {
 				t.Fatalf("%s %s: %d %v", code, query, status, body)
 			}
 		}

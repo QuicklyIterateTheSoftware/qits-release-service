@@ -639,7 +639,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		l.CredentialID = issued.TokenID
 		l.Env["QITS_TOKEN"], l.Env["QITS_TOKEN_SUBJECT"] = issued.Token, issued.Subject
 		// The token reaches the step only as files (qits-3510): a 0400 file
-		// the runner writes, named by QITS_TOKEN_FILE, never a variable of its
+		// the step daemon writes, named by QITS_TOKEN_FILE, never a variable of its
 		// environment (qits-4249). The tools image's binary reads the file
 		// (tool.Secret) from qits-release 2026.1216.153451 on, which
 		// release-tools pins.
@@ -1283,7 +1283,7 @@ func unreadLogTail(ref string, err error) string {
 // nothing read, nothing is stored.
 func (s *Service) keepLog(ctx context.Context, runID int64, ref, whole string, readErr error) error {
 	if whole == "" && readErr != nil {
-		if !system.LogWithheld(readErr) {
+		if !errors.Is(readErr, target.ErrLogWithheld) {
 			return nil
 		}
 		whole = unreadLogTail(ref, readErr)

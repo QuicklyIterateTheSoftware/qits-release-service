@@ -177,12 +177,12 @@ func TestAFailedStepWhoseLogIsGoneStoresWhy(t *testing.T) {
 	f := newFixture(t)
 	r, _ := f.building()
 	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
-	f.sys.logErr = fmt.Errorf("%w: command %s in lease c1: EXEC_LOG_GONE", system.ErrNoLog, *s.LeaseID)
+	f.sys.logErr = fmt.Errorf("%w: command %s in lease c1: the step daemon of c1 holds no log of it", system.ErrNoLog, *s.LeaseID)
 	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 2, false)
 	run := f.run(s)
 	tail := text(run.LogTail)
 	if run.State != apigen.ReleaseStepStateFailed.String() || !strings.HasPrefix(tail, checkout.UnreadLogPrefix) ||
-		!strings.Contains(tail, *s.LeaseID) || !strings.Contains(tail, "EXEC_LOG_GONE") {
+		!strings.Contains(tail, *s.LeaseID) || !strings.Contains(tail, "holds no log of it") {
 		t.Fatalf("%+v %q", run, tail)
 	}
 	p, err := f.s.StepLog(f.ctx, r.ID, s.ID, "")
@@ -197,7 +197,7 @@ func TestAFailedStepWhoseLogIsGoneStoresWhy(t *testing.T) {
 // at the commit the last run names. A log that was read and holds no summary
 // is no reason to run it again.
 func TestAnAutomationsPublishStepWhoseLogIsGoneRunsAgain(t *testing.T) {
-	gone := fmt.Errorf("%w: EXEC_LOG_GONE", system.ErrNoLog)
+	gone := fmt.Errorf("%w: the step daemon of c1 holds no log of it", system.ErrNoLog)
 	for _, c := range []struct {
 		name     string
 		lost     int // how many of its runs lose their log

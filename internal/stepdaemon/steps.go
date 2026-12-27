@@ -40,7 +40,7 @@ const Redacted = "***"
 const LostDetail = "the step's process is gone with no exit code: the container or its step daemon restarted under it"
 
 // Withheld is the error of a log page the daemon cannot redact.
-const Withheld = "withheld: started with a secret this daemon no longer holds"
+const Withheld = daemonproto.Withheld
 
 // The files of a step's directory, <state>/<key>/.
 const (

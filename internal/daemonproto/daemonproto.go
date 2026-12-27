@@ -61,14 +61,19 @@ const DefaultState = "/tmp/qits-step-daemon"
 const Command = "step-daemon"
 
 // MaxRunning is how many steps a daemon runs at once; a Run beyond it is
-// refused Busy, as qits-system refused EXEC_BUSY (protocol.MaxRunningExecs).
+// refused Busy.
 const MaxRunning = 4
+
+// Withheld is the Error of a LogPage the daemon cannot redact: the step was
+// started with a secret this daemon, restarted since, no longer holds. It is
+// for good.
+const Withheld = "withheld: started with a secret this daemon no longer holds"
 
 // PageBytes is the most a LogPage carries.
 const PageBytes = 256 * 1024
 
 // MinSecret is the shortest secret value, in characters, that a log page
-// redacts, as qits-system's runner (execs.MinSecret).
+// redacts.
 const MinSecret = 6
 
 // CancelGrace is how long a cancelled step has after TERM before KILL.
@@ -78,7 +83,7 @@ const CancelGrace = 10 * time.Second
 const HeartbeatEvery = 20 * time.Second
 
 // VolumeNotHeld is why a Run whose WorkKey folder is missing is refused, formatted with that
-// key. These are the runner's words, which internal/checkout reads (volumeRefused).
+// key. internal/checkout reads the words (volumeRefused).
 const VolumeNotHeld = "the work volume of %s is not held on this target"
 
 // What the node's runner says of the node mirror (qits-5518): two files in

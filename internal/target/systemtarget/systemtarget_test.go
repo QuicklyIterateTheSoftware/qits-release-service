@@ -19,24 +19,21 @@ import (
 
 // fake is qits-system's leases API, as far as the target calls it.
 type fake struct {
-	asked     []string // the shared builder's calls
-	buildErr  error
-	mu        sync.Mutex
-	n         int
-	leases    map[string]*leases.Lease
-	execs     map[string][]leases.Exec
-	preparer  *leases.ReleasePreparer
-	targets   []leases.Target
-	puts      int
-	started   []leases.StartExec
-	err       map[string]error
-	logCursor int64
-	ended     []string
-	created   []leases.CreateLease
+	asked    []string // the shared builder's calls
+	buildErr error
+	mu       sync.Mutex
+	n        int
+	leases   map[string]*leases.Lease
+	preparer *leases.ReleasePreparer
+	targets  []leases.Target
+	puts     int
+	err      map[string]error
+	ended    []string
+	created  []leases.CreateLease
 }
 
 func newFake() *fake {
-	return &fake{leases: map[string]*leases.Lease{}, execs: map[string][]leases.Exec{}, err: map[string]error{}}
+	return &fake{leases: map[string]*leases.Lease{}, err: map[string]error{}}
 }
 
 func (f *fake) fail(op string) error {
@@ -120,90 +117,6 @@ func (f *fake) ResizeLeaseMemory(_ context.Context, id string, mb int) (leases.L
 	return *l, nil
 }
 
-func (f *fake) StartExec(_ context.Context, id string, req leases.StartExec) (leases.Exec, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.fail("StartExec"); err != nil {
-		return leases.Exec{}, err
-	}
-	f.started = append(f.started, req)
-	keys := []string{}
-	for k := range req.Env {
-		keys = append(keys, k)
-	}
-	f.n++
-	// Started: qits-system answers a start its runner took with its time.
-	now := time.Now()
-	x := leases.Exec{ID: fmt.Sprintf("x-%d", f.n), LeaseID: id, EnvKeys: keys, Key: req.Key, State: leases.ExecRunning, StartedAt: &now}
-	f.execs[id] = append(f.execs[id], x)
-	return x, nil
-}
-
-func (f *fake) ListExecs(_ context.Context, id string) ([]leases.Exec, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.fail("ListExecs"); err != nil {
-		return nil, err
-	}
-	return slices.Clone(f.execs[id]), nil
-}
-
-func (f *fake) FindExecs(_ context.Context, id, key string) ([]leases.Exec, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.fail("FindExecs"); err != nil {
-		return nil, err
-	}
-	var found []leases.Exec
-	for _, x := range f.execs[id] {
-		if x.Key == key {
-			found = append(found, x)
-		}
-	}
-	return found, nil
-}
-
-func (f *fake) GetExec(_ context.Context, id, execID string) (leases.Exec, bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, x := range f.execs[id] {
-		if x.ID == execID {
-			return x, true, nil
-		}
-	}
-	return leases.Exec{}, false, nil
-}
-
-func (f *fake) set(id, execID string, state leases.ExecState, code int, oom bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for i, x := range f.execs[id] {
-		if x.ID == execID {
-			f.execs[id][i].State, f.execs[id][i].ExitCode, f.execs[id][i].OOMKilled = state, &code, &oom
-		}
-	}
-}
-
-func (f *fake) CancelExec(_ context.Context, id, execID string) (leases.Exec, error) {
-	if err := f.fail("CancelExec"); err != nil {
-		return leases.Exec{}, err
-	}
-	f.set(id, execID, leases.ExecCancelled, 143, false)
-	x, _, _ := f.GetExec(context.Background(), id, execID)
-	return x, nil
-}
-
-func (f *fake) ExecLogPage(_ context.Context, id, execID string, cursor int64) (leases.ExecLogPage, error) {
-	if err := f.fail("ExecLogPage"); err != nil {
-		return leases.ExecLogPage{}, err
-	}
-	if cursor == 0 {
-		return leases.ExecLogPage{ExecID: execID, Text: "one\n", Cursor: 4, Truncated: true}, nil
-	}
-	f.logCursor = cursor
-	return leases.ExecLogPage{ExecID: execID, Text: "two\n", Cursor: cursor + 4}, nil
-}
-
 func (f *fake) GetReleasePreparer(context.Context) (leases.ReleasePreparer, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -279,8 +192,7 @@ func TestAPreparerThatWaitsIsFoundByItsTargetsName(t *testing.T) {
 	}
 }
 
-// The preparer is put once, then read; a target with none is queued; its
-// commands name their request and are found again by the caller's id.
+// The preparer is put once, then read; a target with none is queued.
 func TestThePreparer(t *testing.T) {
 	ctx := t.Context()
 	f := newFake()
@@ -301,26 +213,10 @@ func TestThePreparer(t *testing.T) {
 	if _, err := tg.Preparer(ctx, "t-1"); err == nil {
 		t.Fatal("no error")
 	}
-	e := target.Exec{ID: "step-1-1", Script: "true", Env: map[string]string{"A": "b"}, Workdir: "/work/rel-a", WorkKey: "rel-a", User: "1000"}
-	s, err := tg.Run(ctx, "prep-1", e)
-	if err != nil || s.ID != "step-1-1" || s.State != target.ExecRunning {
-		t.Fatal(s, err)
-	}
-	if got := f.started[0]; got.WorkKey != "rel-a" || got.Workdir != "/work/rel-a" || got.Key != "step-1-1" || got.Env["A"] != "b" {
-		t.Fatalf("%+v", got)
-	}
-	// Asked again, after a restart too: the command already started.
-	fresh := New(f, leases.LeaseSpec{})
-	if _, err := fresh.Preparer(ctx, "t-1"); err != nil {
-		t.Fatal(err)
-	}
-	if s, err := fresh.Run(ctx, "prep-1", e); err != nil || s.State != target.ExecRunning || len(f.started) != 1 {
-		t.Fatal(s, err, len(f.started))
-	}
 }
 
 // A request's lease: made at 0 MB, found by its owner ref when it exists,
-// resized in place, its commands followed to their verdicts, ended.
+// resized in place, ended.
 func TestARequestLease(t *testing.T) {
 	ctx := t.Context()
 	f := newFake()
@@ -358,28 +254,6 @@ func TestARequestLease(t *testing.T) {
 	if got, err := tg.Resize(ctx, c.ID, 300); err != nil || got.RequestedMB != 300 || got.GrantedMB != 0 {
 		t.Fatal(got, err)
 	}
-	s, err := tg.Run(ctx, c.ID, target.Exec{ID: "step-2-1", Script: "x", WorkKey: "rel-a"})
-	if err != nil || f.started[0].WorkKey != "" {
-		t.Fatal(s, err, f.started[0])
-	}
-	pg, err := tg.Log(ctx, c.ID, "step-2-1", "")
-	if err != nil || pg.Text != "one\n" || pg.Next != "4" {
-		t.Fatal(pg, err)
-	}
-	if pg, err = tg.Log(ctx, c.ID, "step-2-1", pg.Next); err != nil || pg.Text != "two\n" || pg.Next != "" || f.logCursor != 4 {
-		t.Fatal(pg, err)
-	}
-	execID := f.execs[c.ID][0].ID
-	for state, want := range map[leases.ExecState]string{leases.ExecExited: target.ExecExited, leases.ExecFailed: target.ExecLost,
-		leases.ExecCancelled: target.ExecCancelled} {
-		f.set(c.ID, execID, state, 137, true)
-		if s, err := tg.State(ctx, c.ID, "step-2-1"); err != nil || s.State != want || *s.ExitCode != 137 || !s.OOMKilled {
-			t.Fatal(state, s, err)
-		}
-	}
-	if err := tg.Cancel(ctx, c.ID, "step-2-1"); err != nil {
-		t.Fatal(err)
-	}
 	if err := tg.End(ctx, c.ID, " done "); err != nil || f.ended[0] != c.ID+": done" {
 		t.Fatal(err, f.ended)
 	}
@@ -400,81 +274,7 @@ func TestRefusals(t *testing.T) {
 	if _, err := tg.Resize(ctx, "none", 1); !errors.Is(err, target.ErrNotFound) {
 		t.Fatal(err)
 	}
-	for _, call := range []func() error{
-		func() error { _, err := tg.State(ctx, "none", "x"); return err },
-		func() error { _, err := tg.Log(ctx, "none", "x", ""); return err },
-		func() error { return tg.Cancel(ctx, "none", "x") },
-	} {
-		if err := call(); !errors.Is(err, target.ErrNotFound) {
-			t.Fatal(err)
-		}
-	}
-	if _, err := tg.Log(ctx, "none", "x", "-1"); err == nil {
-		t.Fatal("a bad cursor")
-	}
 	c, _ := tg.Start(ctx, target.Spec{OwnerRef: "o", WorkKey: "rel-a"})
-	for _, busy := range []error{leases.ErrExecBusy, leases.ErrExecLimit} {
-		f.err["StartExec"] = busy
-		if _, err := tg.Run(ctx, c.ID, target.Exec{ID: "e", Script: "x"}); !errors.Is(err, target.ErrBusy) {
-			t.Fatal(err)
-		}
-	}
-	f.err["StartExec"] = errors.New("down")
-	if _, err := tg.Run(ctx, c.ID, target.Exec{ID: "e", Script: "x"}); err == nil || errors.Is(err, target.ErrBusy) {
-		t.Fatal(err)
-	}
-	// qits-3601: the runner refuses a preparer command until it made the
-	// request's directory: the command waits.
-	f.err["StartExec"] = &leases.Refused{Op: "start", Status: 409, Code: leases.CodeExecRefused,
-		Message: "the work volume of rel-a is not held on this target"}
-	if _, err := tg.Run(ctx, c.ID, target.Exec{ID: "e", Script: "x"}); !errors.Is(err, target.ErrNotReady) ||
-		!strings.Contains(err.Error(), "not held") {
-		t.Fatal(err)
-	}
-	for _, op := range []string{"FindExecs"} {
-		f.err[op] = errors.New("down")
-		if _, err := tg.Run(ctx, c.ID, target.Exec{ID: "e", Script: "x"}); err == nil {
-			t.Fatal(op)
-		}
-		f.err[op] = errors.New("down")
-		if _, err := tg.State(ctx, c.ID, "e"); err == nil {
-			t.Fatal(op)
-		}
-		f.err[op] = errors.New("down")
-		if _, err := tg.Log(ctx, c.ID, "e", ""); err == nil {
-			t.Fatal(op)
-		}
-		f.err[op] = errors.New("down")
-		if err := tg.Cancel(ctx, c.ID, "e"); err == nil {
-			t.Fatal(op)
-		}
-	}
-	if _, err := tg.Run(ctx, c.ID, target.Exec{ID: "e", Script: "x"}); err != nil {
-		t.Fatal(err)
-	}
-	f.err["ExecLogPage"] = &leases.Refused{Status: 404}
-	if _, err := tg.Log(ctx, c.ID, "e", ""); !errors.Is(err, target.ErrNotFound) {
-		t.Fatal(err)
-	}
-	// qits-3969: a command whose runner holds no log for it is gone, with
-	// qits-system's answer; a runner that cannot answer now is not.
-	f.err["ExecLogPage"] = &leases.Refused{Status: 409, Code: CodeExecLogGone, Message: "no exec e"}
-	if _, err := tg.Log(ctx, c.ID, "e", ""); !errors.Is(err, target.ErrNotFound) || !strings.Contains(err.Error(), "no exec e") {
-		t.Fatal(err)
-	}
-	// qits-4763: a withheld log keeps its code; the command is not gone.
-	f.err["ExecLogPage"] = &leases.Refused{Status: 409, Code: leases.CodeExecLogWithheld}
-	if _, err := tg.Log(ctx, c.ID, "e", ""); !leases.HasCode(err, leases.CodeExecLogWithheld) || errors.Is(err, target.ErrNotFound) {
-		t.Fatal(err)
-	}
-	f.err["ExecLogPage"] = &leases.Refused{Status: 409, Code: leases.CodeTargetUnavailable}
-	if _, err := tg.Log(ctx, c.ID, "e", ""); err == nil || errors.Is(err, target.ErrNotFound) {
-		t.Fatal(err)
-	}
-	f.err["CancelExec"] = errors.New("down")
-	if err := tg.Cancel(ctx, c.ID, "e"); err == nil {
-		t.Fatal("cancel")
-	}
 	f.err["GetLease"] = errors.New("down")
 	if _, err := tg.Get(ctx, c.ID); err == nil {
 		t.Fatal("get")
@@ -510,35 +310,6 @@ func TestAStartOnAFullNodeIsTargetFull(t *testing.T) {
 	f.err["CreateLease"] = &leases.Refused{Status: 409, Code: leases.CodeWorkVolumeInUse}
 	if _, err := tg.Start(t.Context(), target.Spec{OwnerRef: "o", WorkKey: "rel-a"}); err == nil || errors.Is(err, target.ErrTargetFull) {
 		t.Fatalf("%v", err)
-	}
-}
-
-// qits-3601: qits-system keeps a refused start as a FAILED command with no
-// start time and gives its key to the next start. It ran nothing: it is no
-// command of the caller's id, so it is neither read as lost nor kept.
-func TestARefusedStartIsNoCommand(t *testing.T) {
-	ctx := t.Context()
-	f := newFake()
-	tg := New(f, leases.LeaseSpec{})
-	c, _ := tg.Start(ctx, target.Spec{OwnerRef: "o", WorkKey: "rel-a"})
-	f.leases[c.ID].State = leases.StateRunning
-	refused := leases.Exec{ID: "x-refused", LeaseID: c.ID, Key: execKey("step-1-1"), State: leases.ExecFailed,
-		Detail: "the work volume of rel-a is not held on this target"}
-	f.execs[c.ID] = append(f.execs[c.ID], refused)
-	if _, err := tg.State(ctx, c.ID, "step-1-1"); !errors.Is(err, target.ErrNotFound) {
-		t.Fatalf("a refused start read as a command: %v", err)
-	}
-	s, err := tg.Run(ctx, c.ID, target.Exec{ID: "step-1-1", Script: "x"})
-	if err != nil || s.State != target.ExecRunning || len(f.started) != 1 {
-		t.Fatalf("not started again: %+v %v %d", s, err, len(f.started))
-	}
-	// Remembered, then refused again on a later read: still no command.
-	f.mu.Lock()
-	list := f.execs[c.ID]
-	list[len(list)-1].State, list[len(list)-1].StartedAt = leases.ExecFailed, nil
-	f.mu.Unlock()
-	if _, err := tg.State(ctx, c.ID, "step-1-1"); !errors.Is(err, target.ErrNotFound) {
-		t.Fatalf("a remembered refused start read as a command: %v", err)
 	}
 }
 
@@ -927,35 +698,18 @@ func TestThePreparersAreListedAndResized(t *testing.T) {
 }
 
 // qits-3510: a request's lease asked with GitReadOnly mounts its git store
-// read-only (spec.mountPolicy GIT_READ_ONLY); without it, none. A command
-// that carries a token takes it as files (secretFiles), and only such a
-// command; a runner that cannot leaves it waiting, never run with the
-// token in its environment.
+// read-only (spec.mountPolicy GIT_READ_ONLY); without it, none. (A step
+// that carries a token takes it as files: the step daemon's, qits-5338.)
 func TestARequestLeaseIsIsolated(t *testing.T) {
 	ctx := t.Context()
 	f := newFake()
 	tg := New(f, leases.LeaseSpec{})
-	c, err := tg.Start(ctx, target.Spec{OwnerRef: "rel-a-c1", WorkKey: "rel-a", Image: "img", GitReadOnly: true})
+	_, err := tg.Start(ctx, target.Spec{OwnerRef: "rel-a-c1", WorkKey: "rel-a", Image: "img", GitReadOnly: true})
 	if err != nil || f.created[0].Spec.MountPolicy != leases.MountPolicyGitReadOnly {
 		t.Fatalf("%+v %v", f.created, err)
 	}
 	if _, err := tg.Start(ctx, target.Spec{OwnerRef: "rel-b-c1", WorkKey: "rel-b", Image: "img"}); err != nil || f.created[1].Spec.MountPolicy != "" {
 		t.Fatalf("%+v %v", f.created[1], err)
-	}
-	f.leases[c.ID].State = leases.StateRunning
-	if _, err := tg.Run(ctx, c.ID, target.Exec{ID: "step-1-1", Script: "x", Env: map[string]string{"QITS_TOKEN": "t"}, SecretFiles: true}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tg.Run(ctx, c.ID, target.Exec{ID: "step-2-1", Script: "x"}); err != nil {
-		t.Fatal(err)
-	}
-	if len(f.started) != 2 || !f.started[0].SecretFiles || f.started[1].SecretFiles {
-		t.Fatalf("started %+v", f.started)
-	}
-	f.err["StartExec"] = &leases.Refused{Op: "start", Status: 409, Code: leases.CodeReleaseIsolationUnsupported,
-		Message: "the lease's runner does not report releaseIsolation"}
-	if _, err := tg.Run(ctx, c.ID, target.Exec{ID: "step-3-1", Script: "x", SecretFiles: true}); !errors.Is(err, target.ErrNotReady) {
-		t.Fatalf("an unsupported runner: %v", err)
 	}
 }
 
@@ -1089,7 +843,7 @@ func (f *fake) EndImageBuild(_ context.Context, leaseID, buildID string) error {
 	return f.buildErr
 }
 
-// qits-5338: the shared builder's refusal waits as EXEC_REFUSED does; a runner
+// qits-5338: the shared builder's refusal waits; a runner
 // or a qits-system without the calls is told apart from a lease that is gone,
 // and any other failure stays what it is.
 func TestTheSharedBuilderIsAskedFor(t *testing.T) {
@@ -1132,9 +886,8 @@ func TestTheSharedBuilderIsAskedFor(t *testing.T) {
 	}
 }
 
-// A command with no end counts as running, whatever its state is called; the
-// nodes are those whose runner is connected (qits-5338).
-func TestWhatRunsAndWhoIsOnline(t *testing.T) {
+// The nodes that are online are those whose runner is connected (qits-5338).
+func TestWhoIsOnline(t *testing.T) {
 	ctx := t.Context()
 	f := newFake()
 	tg := New(f, leases.LeaseSpec{Image: "tools"})
@@ -1144,18 +897,7 @@ func TestWhatRunsAndWhoIsOnline(t *testing.T) {
 	if err != nil || len(up) != 2 || !up["t-1"].Equal(at) || !up["t-3"].IsZero() {
 		t.Fatal(up, err)
 	}
-	f.execs["l"] = []leases.Exec{{ID: "x1", Key: "step-1-1", State: leases.ExecExited}}
-	if ref, err := tg.RunningExec(ctx, "l"); err != nil || ref != "" {
-		t.Fatal(ref, err)
-	}
-	f.execs["l"] = append(f.execs["l"], leases.Exec{ID: "x2", Key: "step-2-1", State: "ANOTHER"})
-	if ref, err := tg.RunningExec(ctx, "l"); err != nil || ref != "step-2-1" {
-		t.Fatal(ref, err)
-	}
-	f.err["ListExecs"], f.err["ListTargets"] = errors.New("down"), errors.New("down")
-	if _, err := tg.RunningExec(ctx, "l"); err == nil {
-		t.Fatal("no error")
-	}
+	f.err["ListTargets"] = errors.New("down")
 	if _, err := tg.Online(ctx); err == nil {
 		t.Fatal("no error")
 	}

@@ -178,8 +178,7 @@ func (e *env) serveDaemon(c target.Container, p *proxy, set ...func(*stepdaemon.
 	return d.State
 }
 
-// offered makes x the daemon's step, so that it is never an exec, also when
-// the daemon is away at the moment.
+// offered stores the offer of x, whose daemon may be away at the moment.
 func (e *env) offered(c target.Container, x target.Exec) {
 	e.t.Helper()
 	if _, err := store.Open(e.pool).OfferDaemonStep(e.t.Context(), store.OfferDaemonStepParams{LeaseID: c.ID, Key: x.ID}); err != nil {
@@ -219,7 +218,7 @@ func (e *env) ranOnce(c target.Container, x target.Exec, ran string) {
 		t.Fatalf("ran: %q", b)
 	}
 	if n := len(e.fake.Ran()); n != 0 {
-		t.Fatalf("%d execs", n)
+		t.Fatalf("%d commands ran on the inner target", n)
 	}
 }
 

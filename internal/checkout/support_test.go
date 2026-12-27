@@ -1313,7 +1313,7 @@ func (b *brokenTarget) Run(ctx context.Context, id string, e target.Exec) (targe
 		cs, _ := b.Target.Preparers(ctx)
 		for _, c := range cs {
 			if c.ID == id {
-				return target.ExecState{}, fmt.Errorf("%w: the work volume of %s is not held on this target", target.ErrNotReady, e.WorkKey)
+				return target.ExecState{}, volumeRefusedBy(e.WorkKey)
 			}
 		}
 	}

@@ -1,27 +1,28 @@
 // Package daemontarget is target.Target with the step daemon (qits-5338):
-// it wraps the exec target (systemtarget) and runs every step through the
-// daemon of its container (internal/daemonhost). No step starts as an exec
-// any more; one that the version before started is still followed, read and
-// cancelled as an exec. internal/checkout does not tell the two apart.
+// the containers are the inner target's (systemtarget, on qits-system's
+// leases), and every step runs through the step daemon that is its
+// container's first process and has dialled this service's door
+// (internal/daemonhost). There is no other way to run a step: qits-system
+// runs no command in a release container.
 //
-//   - A request container of the tools image, and every standing
-//     preparer, starts the daemon as its first process: its spec carries
-//     QITS_RELEASE_STEP (the daemon, then the hold), the door's URL and a
-//     token of its own (kind release-daemon at qits-idp, no platform role).
-//     A request container's token is its owner ref's, minted once and
-//     reused, so the same spec is asked for again; the preparers share one
-//     (owner ref `preparer`), kept across restarts.
-//   - A request container is of the tools image, the one that carries the
-//     daemon: internal/checkout fails a step of any other image when it plans
-//     it, and Start refuses one. A preparer is not asked for until its token
-//     exists (target.ErrNotReady).
+//   - Every request container, and every standing preparer, starts the
+//     daemon as its first process: its spec carries QITS_RELEASE_STEP (the
+//     daemon, exec'd, so the container lives as long as the daemon does),
+//     the door's URL and a token of its own (kind release-daemon at
+//     qits-idp, no platform role). A request container's token is its owner
+//     ref's, minted once and reused, so the same spec is asked for again;
+//     the preparers share one (owner ref `preparer`), kept across restarts.
+//     A preparer is not asked for until that token exists (target.ErrNotReady).
+//   - A request container is of the tools image, which carries the daemon:
+//     internal/checkout refuses a step of any other image when it plans it,
+//     and Start refuses one that reaches it all the same.
 //   - Run offers a step to its container's daemon; one whose daemon is not
-//     connected waits (target.ErrNotReady). A build that asks for the node's
-//     shared builder (target.EnvSharedBuild) gets its address first
-//     (builds.go), and uses its request's own builder where the target cannot
-//     be asked for it. A step that has a row of release_daemon_step is the
-//     daemon's; one the exec target holds stays an exec. Every other call is
-//     the inner target's.
+//     connected waits (target.ErrNotReady). State, Log and Cancel read the
+//     step's row of release_daemon_step; a step with none is
+//     target.ErrNotFound.
+//   - A build that asks for the node's shared builder (target.EnvSharedBuild)
+//     gets its address first (builds.go), and uses its request's own builder
+//     where the target cannot be asked for it.
 //   - A preparer's command starts only in a container of the spec put last
 //     (qits-5451, spec.go).
 //   - End deletes the container's token and rows; Sweep deletes those of
@@ -58,9 +59,12 @@ const Binary = "/usr/local/bin/qits-release-service"
 // process (qits-system-golib protocol.EnvReleaseStep).
 const StepEnv = "QITS_RELEASE_STEP"
 
-// StepCommand is what a container with the daemon runs first: the daemon,
-// and the hold when it ends, so the container stays for the exec path.
-const StepCommand = Binary + " " + daemonproto.Command + "; exec tail -f /dev/null"
+// StepCommand is what a container runs first: the daemon, exec'd, so the
+// container lives as long as the daemon does. The daemon ends, and the
+// container with it, when it is stopped (SIGTERM, as at the container's end)
+// or its environment names no door or token; a door that refuses its token
+// it keeps dialling (internal/stepdaemon).
+const StepCommand = "exec " + Binary + " " + daemonproto.Command
 
 // OfferWait is how long Run waits for the daemon to take a step.
 const OfferWait = 10 * time.Second
@@ -90,9 +94,10 @@ type preparerSyncer interface {
 	PreparerPendingUpdate() bool
 }
 
-// Target is the exec target with the step daemon.
+// Target is a release target whose steps run through the step daemon.
 type Target struct {
-	Inner  target.Target
+	// Inner holds the containers (systemtarget).
+	Inner  target.Containers
 	Hub    *daemonhost.Hub
 	DB     store.DBTX
 	Tokens Tokens
@@ -395,13 +400,6 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 	if found && r.State != daemonhost.Offered {
 		return t.settled(r), nil
 	}
-	// An exec of that id, which the version before started (or starts beside
-	// this one during a deploy), stays one. None is started here.
-	if !found {
-		if s, err := t.Inner.State(ctx, containerID, e.ID); err == nil || !errors.Is(err, target.ErrNotFound) {
-			return s, err
-		}
-	}
 	conn := t.conn(containerID)
 	if conn == nil {
 		return target.ExecState{}, notConnected(containerID, e.ID)
@@ -496,7 +494,7 @@ func (t *Target) State(ctx context.Context, containerID, execID string) (target.
 		return target.ExecState{}, err
 	}
 	if !found {
-		return t.Inner.State(ctx, containerID, execID)
+		return target.ExecState{}, target.ErrNotFound
 	}
 	switch r.State {
 	case daemonhost.Offered:
@@ -540,7 +538,7 @@ func (t *Target) Log(ctx context.Context, containerID, execID, after string) (ta
 		return target.LogPage{}, err
 	}
 	if !found {
-		return t.Inner.Log(ctx, containerID, execID, after)
+		return target.LogPage{}, fmt.Errorf("%w: the step daemon of %s holds no step %s", target.ErrNotFound, containerID, execID)
 	}
 	var offset int64
 	if after != "" {
@@ -553,6 +551,9 @@ func (t *Target) Log(ctx context.Context, containerID, execID, after string) (ta
 	if r.State == daemonhost.Offered {
 		return target.LogPage{}, fmt.Errorf("%w: the step daemon of %s has not started %s", target.ErrNotFound, containerID, execID)
 	}
+	if t.Hub == nil {
+		return target.LogPage{}, notConnected(containerID, execID)
+	}
 	p, err := t.Hub.ReadLog(ctx, containerID, execID, offset, daemonproto.PageBytes)
 	if err != nil {
 		return target.LogPage{}, fmt.Errorf("the log of %s in %s: %w", execID, containerID, err)
@@ -560,6 +561,10 @@ func (t *Target) Log(ctx context.Context, containerID, execID, after string) (ta
 	switch {
 	case p.Missing:
 		return target.LogPage{}, fmt.Errorf("%w: the step daemon of %s holds no log of %s", target.ErrNotFound, containerID, execID)
+	case p.Error == daemonproto.Withheld:
+		// Started with a secret its daemon, restarted since, no longer
+		// holds: the log cannot be redacted, for good.
+		return target.LogPage{}, fmt.Errorf("%w: the step daemon of %s: %s", target.ErrLogWithheld, containerID, p.Error)
 	case p.Error != "":
 		return target.LogPage{}, fmt.Errorf("the step daemon of %s cannot read the log of %s: %s", containerID, execID, p.Error)
 	}
@@ -573,14 +578,12 @@ func (t *Target) Log(ctx context.Context, containerID, execID, after string) (ta
 	return out, nil
 }
 
-// Cancel stops a step; one ended is no error.
+// Cancel stops a step; one ended, or one the daemon never had, is no
+// error.
 func (t *Target) Cancel(ctx context.Context, containerID, execID string) error {
 	r, found, err := t.step(ctx, containerID, execID)
-	if err != nil {
+	if err != nil || !found {
 		return err
-	}
-	if !found {
-		return t.Inner.Cancel(ctx, containerID, execID)
 	}
 	if _, err := t.q().CancelDaemonStep(ctx, store.CancelDaemonStepParams{LeaseID: containerID, Key: execID, CancelRequestedAt: ptr(t.now())}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err

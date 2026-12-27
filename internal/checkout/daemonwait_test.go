@@ -47,12 +47,10 @@ func (e *eachToken) Commission(context.Context, string, string, map[string]strin
 // nodeStates is the fixture's target with what qits-system says of its nodes.
 type nodeStates struct {
 	*brokenTarget
-	mu     sync.Mutex
-	since  time.Time
-	off    bool
-	down   error
-	exec   string
-	noExec error
+	mu    sync.Mutex
+	since time.Time
+	off   bool
+	down  error
 }
 
 func (n *nodeStates) set(f func()) { n.mu.Lock(); defer n.mu.Unlock(); f() }
@@ -68,12 +66,6 @@ func (n *nodeStates) Online(ctx context.Context) (map[string]time.Time, error) {
 		up[id] = n.since
 	}
 	return up, nil
-}
-
-func (n *nodeStates) RunningExec(context.Context, string) (string, error) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return n.exec, n.noExec
 }
 
 // requestsOnly runs the preparers' commands on the fake.
@@ -441,28 +433,6 @@ func TestAStoppedPublishStepDoesNotRunAgainWithItsContainerEnded(t *testing.T) {
 	x.passes(5 * time.Minute)
 	if run := x.run(s); run.State != apigen.ReleaseStepStateFailed.String() || run.Attempt != 1 {
 		t.Fatalf("%+v", run)
-	}
-}
-
-// A command of the version before that still runs keeps the container, and so
-// does a question that is not answered.
-func TestAContainerWithARunningExecIsLeft(t *testing.T) {
-	x := newWaiting(t)
-	c := x.box()
-	w := x.warnings()
-	x.nodes.set(func() { x.nodes.noExec = errors.New("503") })
-	x.passes(20 * time.Minute)
-	x.kept(c, "qits-system does not answer")
-	if w.count("the container is not ended") != 1 {
-		t.Fatal("no warning")
-	}
-	x.nodes.set(func() { x.nodes.noExec, x.nodes.exec = nil, "step-999-1" })
-	x.passes(5 * time.Minute)
-	x.kept(c, "an exec runs")
-	x.nodes.set(func() { x.nodes.exec = "" })
-	x.passes(2 * time.Minute)
-	if got, err := x.q.LiveContainer(x.ctx, x.id); err == nil && got.ID == c.ID {
-		t.Fatal("still there")
 	}
 }
 

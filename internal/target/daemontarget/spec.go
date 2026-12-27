@@ -96,7 +96,7 @@ func speaks(row store.ReleasePreparerSpec, hash string) bool {
 
 // held says whether the preparer lease's container is still to be exchanged;
 // hash is the hash of the spec qits-system holds. Without a connected daemon
-// it is not known, and an exec is guarded by the node's runner.
+// it is not known, and nothing starts there: mayStart looks again.
 func (t *Target) held(ctx context.Context, lease, hash string) (bool, error) {
 	if t.Hub == nil {
 		return false, nil

@@ -4,10 +4,11 @@
 // life of its container, and reports what they do. It starts none while the
 // node's runner waits to replace the node mirror (mirror.go).
 //
-// The container's first process (`sh -c "$QITS_RELEASE_STEP"`) starts it as
-// `qits-release-service step-daemon; exec tail -f /dev/null`: a daemon that
-// stops or never starts leaves the container held open for the old
-// `docker exec` path.
+// The container's first process (`sh -c "$QITS_RELEASE_STEP"`) execs it as
+// `exec qits-release-service step-daemon`, so the container lives as long as
+// the daemon does: it ends, and the container with it, only when it is
+// stopped (SIGTERM, as at the container's end). A door that refuses its token
+// it keeps dialling.
 package stepdaemon
 
 import (

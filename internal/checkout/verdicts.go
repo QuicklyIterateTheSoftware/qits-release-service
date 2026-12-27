@@ -329,8 +329,8 @@ var ErrNoLogYet = errors.New("the step has no log yet")
 // instant. Each page's Next is its source's own cursor (qits-3990).
 var ErrBadCursor = errors.New("after is not a cursor of the step's log")
 
-// ErrLogWithheld says a step that has not ended has a log qits-system
-// withholds for good (system.LogWithheld, qits-4763).
+// ErrLogWithheld says a step that has not ended has a log its step daemon
+// withholds for good (target.ErrLogWithheld, qits-4763).
 var ErrLogWithheld = errors.New("the step's log is withheld")
 
 // ErrLogLost says a step ended, its log is withheld for good and none was
@@ -430,7 +430,7 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 	}
 	lease := *run.LeaseID
 	p, err := s.System.LogPage(ctx, lease, after)
-	if system.LogWithheld(err) {
+	if errors.Is(err, target.ErrLogWithheld) {
 		// The step may have ended, or run again, since it was read.
 		if run, err = s.queries().GetStepRun(ctx, stepRunID); err != nil {
 			return LogPage{}, err
@@ -461,9 +461,9 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 		return LogPage{}, err
 	}
 	if !p.Truncated && p.Next == "" && s.seekable(lease) {
-		// The end of a command's log so far: its runner names no next
+		// The end of a command's log so far: its step daemon names no next
 		// page, but a reader that follows the log asks from here
-		// (qits-4008). The offset counts the bytes the runner wrote,
+		// (qits-4008). The offset counts the bytes the command wrote,
 		// before redaction.
 		from, ok := byteCursor(after)
 		if after == "" || ok {

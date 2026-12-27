@@ -222,7 +222,7 @@ var credentialEnv = append([]string{"QITS_TOKEN", "QITS_TOKEN_SUBJECT", Registry
 // credentialInContainer refuses, CREDENTIAL_IN_CONTAINER, a command bound
 // for a request's container (any place but the preparer) that carries a
 // platform credential (qits-4249, owner decision (a) on qits-3601): one of
-// credentialEnv in its environment, or secret files the runner would
+// credentialEnv in its environment, or secret files the step daemon would
 // write.
 func credentialInContainer(l system.StepLease) error {
 	if l.Place == apigen.ReleaseStepPlacePreparer.String() {
@@ -770,7 +770,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		// qits-3958: the command reports the most memory it used.
 		script = Measured(script)
 	}
-	// A command with a token takes it as a file the runner writes, which
+	// A command with a token takes it as a file the step daemon writes, which
 	// every platform script reads ($QITS_TOKEN_FILE): never in a process's
 	// environment (qits-3510).
 	e := target.Exec{ID: l.OwnerRef, Script: script, Env: env,
@@ -802,8 +802,9 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		return out, nil
 	}
 	if errors.Is(err, target.ErrNotReady) {
-		// The runner has not made the request's directory yet: this one
-		// waits, and is not counted as lost.
+		// Its container's step daemon is not connected, has not taken it
+		// yet, or refused it, as in the preparer while the request's
+		// directory is not there: this one waits, and is not counted as lost.
 		out.Detail, out.OnNode = clip(notReadyWait+err.Error()), true
 		if l.Place == apigen.ReleaseStepPlacePreparer.String() && volumeRefusal(out.Detail) {
 			p.refuse(c.ID, out)
@@ -811,6 +812,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		return out, nil
 	}
 	if system.Lost(err) || system.Permanent(err) || ctx.Err() != nil {
+		// qits-system's, asked for the node's shared builder (qits-5338).
 		return out, err
 	}
 	if err != nil {

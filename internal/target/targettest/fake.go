@@ -89,8 +89,8 @@ type Fake struct {
 	PageBytes int
 	// LogHook, when set, is given each log page read of command execID
 	// before it is answered, and answers it instead: an error stands for
-	// qits-system refusing the read, as it withholds the log of a command
-	// that took a secret once its runner restarted (EXEC_LOG_WITHHELD,
+	// the target refusing the read, as the step daemon withholds the log of
+	// a step that took a secret once it restarted (target.ErrLogWithheld,
 	// qits-4267). It is called with the fake's lock held.
 	LogHook  func(execID string, page target.LogPage) (target.LogPage, error)
 	logReads int
