@@ -942,8 +942,8 @@ func TestAConflictedRequestGivesItsContainerBack(t *testing.T) {
 	}
 }
 
-// A target that runs as many commands as it may (EXEC_BUSY, EXEC_LIMIT)
-// keeps the command waiting; it runs later, in the same attempt.
+// A target that runs as many commands as it may keeps the command waiting; it
+// runs later, in the same attempt.
 func TestABusyTargetKeepsTheCommandWaiting(t *testing.T) {
 	f, _, id := pipelined(t, 2, "true")
 	f.broken.breakNext("RunBusy", 3)

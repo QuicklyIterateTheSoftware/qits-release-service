@@ -843,7 +843,7 @@ func (f *fake) EndImageBuild(_ context.Context, leaseID, buildID string) error {
 	return f.buildErr
 }
 
-// qits-5338: the shared builder's refusal waits as EXEC_REFUSED does; a runner
+// qits-5338: the shared builder's refusal waits; a runner
 // or a qits-system without the calls is told apart from a lease that is gone,
 // and any other failure stays what it is.
 func TestTheSharedBuilderIsAskedFor(t *testing.T) {
