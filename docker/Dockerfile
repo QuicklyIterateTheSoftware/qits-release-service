@@ -9,8 +9,8 @@
 # registry's hosted modules, then qits-mirror's cache of proxy.golang.org, then off. The go-service
 # recipe passes GOPROXY and GONOSUMDB as build args; without them both are derived from
 # QITS_DOMAIN. Both hosts are gated: the RUN that downloads turns the two secrets into a netrc
-# (login = id, password = secret). go.mod and go.sum are copied first, so the download is a cached
-# layer until they change, and the build runs with GOPROXY=off.
+# (login = id, password = secret). The modules lie in a cache mount all
+# Go images share, never in a layer, and the same RUN builds, with GOPROXY=off.
 
 ARG QITS_DOMAIN=wohlben.eu
 
@@ -22,8 +22,10 @@ ARG GONOSUMDB
 ARG QITS_VERSION=dev
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 WORKDIR /src
-COPY go.mod go.sum ./
-RUN --mount=type=secret,id=qits-client-id \
+COPY . .
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=secret,id=qits-client-id \
     --mount=type=secret,id=qits-client-secret \
     set -eu; \
     GOPROXY="${GOPROXY:-https://registry.qits.$QITS_DOMAIN/artifacts/go/go,https://registry.qits.$QITS_DOMAIN/artifacts/go/golang,off}"; \
@@ -39,9 +41,7 @@ RUN --mount=type=secret,id=qits-client-id \
     status=0; \
     go mod download || status=$?; \
     rm -f /tmp/qits-netrc; \
-    exit "$status"
-COPY . .
-RUN --mount=type=cache,target=/root/.cache/go-build \
+    [ "$status" = 0 ] || exit "$status"; \
     GOPROXY=off go build -trimpath -ldflags "-s -w -X qits.wohlben.eu/qits-release-service/internal/buildinfo.Version=${QITS_VERSION}" -o /out/qits-release-service .
 
 # --- runtime ------------------------------------------------------------------------------------
