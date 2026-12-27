@@ -75,8 +75,9 @@ func pnpmTree(t *testing.T) string {
 	return tree
 }
 
-// With pnpm itself: each package comes from where the step is told, a second
-// worktree of the request fetches nothing, and both hold the store's files.
+// With pnpm itself: each package comes from where the step is told, and a
+// second worktree of the request fetches nothing. Whether pnpm links or clones
+// from the store is the filesystem's: on ZFS it clones.
 func TestAPnpmAppInstallsThroughTheRequestsStore(t *testing.T) {
 	if _, err := exec.LookPath("pnpm"); err != nil {
 		t.Fatal("pnpm is not on PATH; the ci-slot image has it")
@@ -91,21 +92,15 @@ func TestAPnpmAppInstallsThroughTheRequestsStore(t *testing.T) {
 			n.mu.Unlock()
 			store := t.TempDir()
 			env = slices.Concat(n.env, []string{"npm_config_store_dir=" + store, "npm_config_cache=" + t.TempDir()}, env)
-			var files []os.FileInfo
 			for range 2 {
 				tree := pnpmTree(t)
 				out, _, err := tryStep(t, in.step, tree, bin, env...)
 				if err != nil {
 					t.Fatalf("%s from %s: %v\n%s", in.name, host, err, out)
 				}
-				f, err := os.Stat(filepath.Join(tree, "node_modules", "plain", "package.json"))
-				if err != nil {
+				if _, err := os.Stat(filepath.Join(tree, "node_modules", "plain", "package.json")); err != nil {
 					t.Fatalf("%s from %s: %v\n%s", in.name, host, err, out)
 				}
-				files = append(files, f)
-			}
-			if !os.SameFile(files[0], files[1]) {
-				t.Errorf("%s from %s: the second worktree has files of its own", in.name, host)
 			}
 			var want []string
 			for name := range npmPackages {
