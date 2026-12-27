@@ -41,7 +41,8 @@ RUN --mount=type=secret,id=qits-client-id \
     rm -f /tmp/qits-netrc; \
     exit "$status"
 COPY . .
-RUN GOPROXY=off go build -trimpath -ldflags "-s -w -X qits.wohlben.eu/qits-release-service/internal/buildinfo.Version=${QITS_VERSION}" -o /out/qits-release-service .
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    GOPROXY=off go build -trimpath -ldflags "-s -w -X qits.wohlben.eu/qits-release-service/internal/buildinfo.Version=${QITS_VERSION}" -o /out/qits-release-service .
 
 # --- runtime ------------------------------------------------------------------------------------
 FROM registry.qits.${QITS_DOMAIN}/redhat/ubi9/ubi-minimal:9.6
