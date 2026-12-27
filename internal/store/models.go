@@ -618,6 +618,7 @@ type ReleaseUsage struct {
 	RequestID    string
 	EverySeconds int32
 	Points       []byte
+	StartedAt    time.Time
 	UpdatedAt    time.Time
 }
 

@@ -638,7 +638,7 @@ func (h *Hub) end(ctx context.Context, lease string, s daemonproto.Step) error {
 		now := h.now()
 		p.EndedAt = &now
 	}
-	if err := usage.StoreStep(ctx, h.q(), s); err != nil {
+	if err := usage.StoreStep(ctx, h.q(), lease, s); err != nil {
 		h.log().Warn("the usage of a step was not stored", "lease", lease, "key", s.Key, "error", err)
 	}
 	_, err := h.q().EndDaemonStep(ctx, p)

@@ -26,8 +26,8 @@ func (s *states) usageStates() map[string]func() params {
 		}
 		points := "[" + sample(0) + "," + sample(30) + "," + sample(60) + "]"
 		for lease, id := range map[string]string{"rl-usage-1": requestID, "rl-usage-0": otherRequestID} {
-			s.exec(`insert into release_usage (lease_id, request_id, every_seconds, points, updated_at) values ($1, $2, 30, $3, $4)`,
-				lease, id, points, instant(60))
+			s.exec(`insert into release_usage (lease_id, request_id, every_seconds, points, started_at, updated_at) values ($1, $2, 30, $3, $5, $4)`,
+				lease, id, points, instant(60), instant(0))
 		}
 		s.exec(`update release_step_run set lease_id = 'rl-usage-1', target_id = $1, usage = $2 where id = $3`,
 			targetID, `{"start": `+sample(0)+`, "end": `+sample(60)+`}`, failedStep)

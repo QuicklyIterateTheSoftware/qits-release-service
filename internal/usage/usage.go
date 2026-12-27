@@ -98,8 +98,9 @@ func Store(ctx context.Context, q *store.Queries, lease string, samples []daemon
 }
 
 // StoreStep keeps what a step used on its run, which the step's key names
-// (step-<run>-<attempt>); a step of another name, or not measured, has none.
-func StoreStep(ctx context.Context, q *store.Queries, s daemonproto.Step) error {
+// (step-<run>-<attempt>), if it ran in the container of lease; a step of
+// another name, or not measured, has none.
+func StoreStep(ctx context.Context, q *store.Queries, lease string, s daemonproto.Step) error {
 	if s.Usage == nil {
 		return nil
 	}
@@ -114,7 +115,7 @@ func StoreStep(ctx context.Context, q *store.Queries, s daemonproto.Step) error 
 	if err != nil {
 		return err
 	}
-	return q.SetStepUsage(ctx, store.SetStepUsageParams{Usage: b, ID: id, Attempt: int32(n)})
+	return q.SetStepUsage(ctx, store.SetStepUsageParams{Usage: b, ID: id, Attempt: int32(n), LeaseID: lease})
 }
 
 // Interval is what happened between two samples.

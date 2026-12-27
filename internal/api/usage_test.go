@@ -58,8 +58,14 @@ func TestTheUsageOfARequestIsServed(t *testing.T) {
 		if err := usage.Store(ctx, q, lease, []daemonproto.UsageSample{usageSample(from, 3)}); err != nil {
 			t.Fatal(err)
 		}
-		if err := usage.StoreStep(ctx, q, daemonproto.Step{Key: "step-" + strconv.FormatInt(run, 10) + "-1",
+		exec("update release_usage set started_at = $2, updated_at = $3 where lease_id = $1", lease, from, from.Add(3*time.Minute))
+		if err := usage.StoreStep(ctx, q, lease, daemonproto.Step{Key: "step-" + strconv.FormatInt(run, 10) + "-1",
 			Usage: &daemonproto.StepUsage{Start: usageSample(from, 1), End: usageSample(from, 3), Shared: true}}); err != nil {
+			t.Fatal(err)
+		}
+		// Another container's report of the step changes nothing.
+		if err := usage.StoreStep(ctx, q, "another-lease", daemonproto.Step{Key: "step-" + strconv.FormatInt(run, 10) + "-1",
+			Usage: &daemonproto.StepUsage{Start: usageSample(from, 0), End: usageSample(from, 9)}}); err != nil {
 			t.Fatal(err)
 		}
 		return field(body, "request", "qualifiedId").(string)

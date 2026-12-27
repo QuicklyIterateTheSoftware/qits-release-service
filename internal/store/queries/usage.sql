@@ -11,7 +11,8 @@ on conflict (lease_id) do update
 set every_seconds = excluded.every_seconds, points = excluded.points, updated_at = now();
 
 -- name: SetStepUsage :exec
-update release_step_run set usage = @usage::jsonb where id = @id and attempt = @attempt;
+-- Only for a step that ran in the reporting container.
+update release_step_run set usage = @usage::jsonb where id = @id and attempt = @attempt and lease_id = @lease_id::text;
 
 -- name: ListUsage :many
 -- The containers of a request with their points, oldest first, each with the
@@ -21,7 +22,7 @@ select u.lease_id, u.every_seconds, u.points,
         where s.request_id = u.request_id and s.lease_id = u.lease_id and s.target_id is not null
         order by s.id limit 1) as target_id
 from release_usage u where u.request_id = $1
-order by u.points -> 0 ->> 'at', u.lease_id;
+order by u.started_at, u.lease_id;
 
 -- name: ListNeighbours :many
 -- The other requests with a step on the target in that time, by the
@@ -31,7 +32,7 @@ from release_usage u
 join release_request r on r.id = u.request_id
 where u.request_id <> @request_id::varchar
   and u.updated_at >= @since::timestamptz
-  and (u.points -> 0 ->> 'at')::timestamptz <= @until::timestamptz
+  and u.started_at <= @until::timestamptz
   and exists (select 1 from release_step_run s
               where s.request_id = u.request_id and s.lease_id = u.lease_id and s.target_id = @target_id::text)
 order by r.qualified_id

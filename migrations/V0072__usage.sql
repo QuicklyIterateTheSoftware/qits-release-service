@@ -1,7 +1,8 @@
 -- qits-5539: what a request's container and its node used over time.
 --   release_usage     one row per container: at most 200 points, each with the
 --                     running totals of the container and the node, and
---                     every_seconds, their distance (usage.Series)
+--                     every_seconds, their distance (usage.Series);
+--                     started_at and updated_at are this service's own clock
 --   release_step_run.usage
 --                     the totals at the start and the end of the step
 --                     (daemonproto.StepUsage)
@@ -15,6 +16,7 @@ create table release_usage (
     request_id    varchar(36) not null references release_request (id) on delete cascade,
     every_seconds int         not null,
     points        jsonb       not null,
+    started_at    timestamptz not null default now(),
     updated_at    timestamptz not null default now()
 );
 

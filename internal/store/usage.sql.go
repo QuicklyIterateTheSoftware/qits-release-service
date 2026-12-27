@@ -16,7 +16,7 @@ from release_usage u
 join release_request r on r.id = u.request_id
 where u.request_id <> $1::varchar
   and u.updated_at >= $2::timestamptz
-  and (u.points -> 0 ->> 'at')::timestamptz <= $3::timestamptz
+  and u.started_at <= $3::timestamptz
   and exists (select 1 from release_step_run s
               where s.request_id = u.request_id and s.lease_id = u.lease_id and s.target_id = $4::text)
 order by r.qualified_id
@@ -63,7 +63,7 @@ select u.lease_id, u.every_seconds, u.points,
         where s.request_id = u.request_id and s.lease_id = u.lease_id and s.target_id is not null
         order by s.id limit 1) as target_id
 from release_usage u where u.request_id = $1
-order by u.points -> 0 ->> 'at', u.lease_id
+order by u.started_at, u.lease_id
 `
 
 type ListUsageRow struct {
@@ -141,16 +141,23 @@ func (q *Queries) SaveUsage(ctx context.Context, arg SaveUsageParams) (int64, er
 }
 
 const setStepUsage = `-- name: SetStepUsage :exec
-update release_step_run set usage = $1::jsonb where id = $2 and attempt = $3
+update release_step_run set usage = $1::jsonb where id = $2 and attempt = $3 and lease_id = $4::text
 `
 
 type SetStepUsageParams struct {
 	Usage   []byte
 	ID      int64
 	Attempt int32
+	LeaseID string
 }
 
+// Only for a step that ran in the reporting container.
 func (q *Queries) SetStepUsage(ctx context.Context, arg SetStepUsageParams) error {
-	_, err := q.db.Exec(ctx, setStepUsage, arg.Usage, arg.ID, arg.Attempt)
+	_, err := q.db.Exec(ctx, setStepUsage,
+		arg.Usage,
+		arg.ID,
+		arg.Attempt,
+		arg.LeaseID,
+	)
 	return err
 }
