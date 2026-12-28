@@ -4,12 +4,16 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
@@ -158,8 +162,11 @@ func roundUp(mb int) int {
 // under a learned figure asks for its declared one. probe says whether the
 // plan of run's commit probes downward (qits-4007): a run that asks a
 // probe figure says so on itself (memory_probe), so learn records its
-// command as a probe whatever the history holds by then.
-func (s *Service) sized(ctx context.Context, r store.ReleaseRequest, run *store.ReleaseStepRun, declared int, probe bool) (int, error) {
+// command as a probe whatever the history holds by then. For `publish/app
+// bundle` (qits-5664), learned memory applies only when a kept bundle of
+// appFold is known to sit on volume v; otherwise the step builds the app
+// itself and asks its declared figure.
+func (s *Service) sized(ctx context.Context, r store.ReleaseRequest, v store.ReleaseVolume, run *store.ReleaseStepRun, declared int, probe bool, appFold string) (int, error) {
 	if run.MemoryDeclaredMb == nil || int(*run.MemoryDeclaredMb) != declared {
 		n := int32(declared)
 		if err := s.queries().SetStepMemorySizing(ctx, store.SetStepMemorySizingParams{
@@ -176,6 +183,15 @@ func (s *Service) sized(ctx context.Context, r store.ReleaseRequest, run *store.
 		// same memory (qits-5647).
 		return commandMB(int(*run.MemoryMb)), nil
 	}
+	if isAppBundle(*run) {
+		kept, err := s.keptAppBundle(ctx, r, v, appFold)
+		if err != nil {
+			return 0, err
+		}
+		if !kept {
+			return declared, s.probing(ctx, run, false)
+		}
+	}
 	history, err := s.queries().ListStepMemory(ctx, store.ListStepMemoryParams{
 		RepoID: r.RepoID, Phase: run.Phase, Step: run.Step, Owner: run.Owner, Limit: LearnWindow})
 	if err != nil {
@@ -183,6 +199,78 @@ func (s *Service) sized(ctx context.Context, r store.ReleaseRequest, run *store.
 	}
 	mb, probing := LearnedWith(declared, history, probe)
 	return mb, s.probing(ctx, run, probing)
+}
+
+// isAppBundle says whether run is the platform's `publish/app bundle` step.
+func isAppBundle(run store.ReleaseStepRun) bool {
+	return run.Phase == string(dsl.Publish) && run.Step == dsl.AppBundleStep && run.Owner == string(dsl.OwnerPlatform)
+}
+
+// keptAppBundle says whether volume v is known to hold a kept bundle of
+// fold (qits-5664): QITS_APP_FOLD names fold, v was held at a known time on
+// a known target, the newest `build/keep app bundle` step that ran for r
+// ran on v since it was held, succeeded for that very fold, and its stored
+// log says it kept the app (not that dist/ was missing). Anything unknown
+// answers false, so `publish/app bundle` asks its declared memory.
+func (s *Service) keptAppBundle(ctx context.Context, r store.ReleaseRequest, v store.ReleaseVolume, fold string) (bool, error) {
+	if fold == "" || v.HeldAt == nil || v.TargetID == nil {
+		return false, nil
+	}
+	runs, err := s.queries().ListStepRuns(ctx, r.ID)
+	if err != nil {
+		return false, err
+	}
+	for _, o := range runs {
+		if o.Phase != string(dsl.Build) || o.Step != dsl.AppKeepStep || o.Owner != string(dsl.OwnerPlatform) {
+			continue
+		}
+		if o.OwnerRef == nil && o.LeaseID == nil {
+			// Never ran (queued, skipped, or kept by a replan from an earlier run).
+			continue
+		}
+		// The newest run of `keep app bundle` that touched the volume
+		// (app-keep.sh removes $QITS_RELEASE_ROOT/bundle first).
+		if o.State != apigen.ReleaseStepStateSucceeded.String() || o.Sha != fold {
+			return false, nil
+		}
+		done := o.UpdatedAt
+		if o.FinishedAt != nil {
+			done = *o.FinishedAt
+		}
+		if done.Before(*v.HeldAt) || o.StartedAt != nil && o.StartedAt.Before(*v.HeldAt) {
+			return false, nil
+		}
+		if o.TargetID == nil || *o.TargetID != *v.TargetID {
+			return false, nil
+		}
+		log, err := s.queries().GetStepLog(ctx, o.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if log.Attempt != nil && *log.Attempt != o.Attempt {
+			return false, nil
+		}
+		return strings.Contains(log.Text, "qits-release: kept the app built from "+fold+" for its release"), nil
+	}
+	return false, nil
+}
+
+// appBundleBuiltUnkept says whether run is `publish/app bundle` that built
+// the app because no kept bundle of the fold could be used (another volume,
+// an older fold, or changes beyond the version). Such a run asks its
+// declared figure (sized), so its build peak is no figure for a run that
+// only copies a kept bundle (qits-5664). A build whose kept bundle held its
+// old version still teaches: sized cannot tell that before the step runs.
+func appBundleBuiltUnkept(run store.ReleaseStepRun, log string) bool {
+	if !isAppBundle(run) {
+		return false
+	}
+	const prefix = "qits-release: building the app from the release commit: "
+	_, rest, ok := strings.Cut(log, prefix)
+	return ok && !strings.HasPrefix(rest, "the app holds the version it was built with")
 }
 
 // probing records on run whether it asks a probe figure (qits-4007).

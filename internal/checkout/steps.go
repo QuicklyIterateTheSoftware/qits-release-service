@@ -614,7 +614,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		// like any other. One known to take the shared builder asks its
 		// declared figure, as nothing measures it there.
 		declared := commandMB(l.MemoryMB)
-		mb, err := s.sized(ctx, r, &run, declared, s.memoryProbe(ctx, r, run.Sha))
+		mb, err := s.sized(ctx, r, v, &run, declared, s.memoryProbe(ctx, r, run.Sha), l.Env[dsl.AppFoldEnv])
 		if err != nil {
 			return err
 		}
@@ -1102,7 +1102,7 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		raise := *l.ExitCode == 0 && run.MemoryRetries > 0 && !killed
 		// qits-5647: nor is one that ran again for node's heap with the same
 		// memory, which changes nothing in what the step asks.
-		if *l.ExitCode == 0 && run.MemoryRetries == 0 && run.HeapRetries == 0 || killed || raise {
+		if (*l.ExitCode == 0 && run.MemoryRetries == 0 && run.HeapRetries == 0 || killed || raise) && !appBundleBuiltUnkept(run, whole) {
 			if err := s.learn(ctx, r, run, peakLog, killed, raise); err != nil {
 				s.log().Warn("a step's memory peak was not recorded", "step run", run.ID, "error", err)
 			}

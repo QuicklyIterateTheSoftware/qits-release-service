@@ -48,12 +48,12 @@ func (d *Daemon) readLog(r *daemonproto.ReadLog) daemonproto.LogPage {
 		return page
 	}
 	defer f.Close()
-	fi, err := f.Stat()
+	size, err := d.logSize(f)
 	if err != nil {
 		page.Error = "the log cannot be read: " + err.Error()
 		return page
 	}
-	page.Size = fi.Size()
+	page.Size = size
 	if withheld {
 		page.Error = Withheld
 		return page
@@ -69,6 +69,17 @@ func (d *Daemon) readLog(r *daemonproto.ReadLog) daemonproto.LogPage {
 	}
 	page.Text, page.Next = text, next
 	return page
+}
+
+func (d *Daemon) logSize(f *os.File) (int64, error) {
+	if d.statLog != nil {
+		return d.statLog(f)
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	return fi.Size(), nil
 }
 
 // Page is the redacted text of the bytes [offset, next) of log, and next:

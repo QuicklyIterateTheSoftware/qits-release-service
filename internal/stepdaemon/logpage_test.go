@@ -219,6 +219,111 @@ func TestAHeldBackEndComesOnceTheStepEnded(t *testing.T) {
 	}
 }
 
+// qits-5665: readLog reads the step's state before the log's size. If the step
+// finishes writing and exits right as the log is statted, the page built from
+// the pre-final size still treats the log as growing so neither a partial
+// secret under MinSecret runes nor a split multi-byte UTF-8 character leaks.
+func TestReadLogTakesStepStateBeforeLogSize(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		initial, rest string
+		secrets       [][]byte
+		offset        int64
+		firstText     string
+		firstNext     int64
+		followText    string
+	}{
+		{
+			name:       "partial secret",
+			initial:    "x tok-s",
+			rest:       "ecret-1",
+			secrets:    [][]byte{[]byte("tok-secret-1")},
+			offset:     0,
+			firstText:  "x ",
+			firstNext:  2,
+			followText: Redacted,
+		},
+		{
+			name:       "split rune",
+			initial:    "ab\xe2\x82",
+			rest:       "\xac",
+			offset:     2,
+			firstText:  "",
+			firstNext:  2,
+			followText: "€",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			logPath := filepath.Join(dir, fileLog)
+			if err := os.WriteFile(logPath, []byte(tc.initial), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			const key = "step-5665"
+			s := &step{
+				key:     key,
+				dir:     dir,
+				state:   dp.StateRunning,
+				secrets: tc.secrets,
+			}
+			d := New("", "")
+			d.steps[key] = s
+			hooked := false
+			d.statLog = func(f *os.File) (int64, error) {
+				fi, err := f.Stat()
+				if err != nil {
+					return 0, err
+				}
+				size := fi.Size()
+				if !hooked {
+					hooked = true
+					af, err := os.OpenFile(logPath, os.O_WRONLY|os.O_APPEND, 0)
+					if err != nil {
+						return 0, err
+					}
+					_, werr := af.WriteString(tc.rest)
+					cerr := af.Close()
+					if werr != nil {
+						return 0, werr
+					}
+					if cerr != nil {
+						return 0, cerr
+					}
+					d.mu.Lock()
+					s.state = dp.StateExited
+					d.mu.Unlock()
+				}
+				return size, nil
+			}
+
+			req := readLog(key, tc.offset)
+			first := d.readLog(&req)
+			if first.Error != "" || first.Missing {
+				t.Fatalf("first page failed: %#v", first)
+			}
+			if !hooked {
+				t.Fatal("statLog hook did not run")
+			}
+			wantPreSize := int64(len(tc.initial))
+			if first.Text != tc.firstText || first.Next != tc.firstNext || first.Size != wantPreSize {
+				t.Fatalf("first page: text=%q next=%d size=%d; want text=%q next=%d size=%d",
+					first.Text, first.Next, first.Size, tc.firstText, tc.firstNext, wantPreSize)
+			}
+
+			req = readLog(key, first.Next)
+			follow := d.readLog(&req)
+			if follow.Error != "" || follow.Missing {
+				t.Fatalf("follow-up page failed: %#v", follow)
+			}
+			wantFinalSize := int64(len(tc.initial) + len(tc.rest))
+			if follow.Text != tc.followText || follow.Next != wantFinalSize || follow.Size != wantFinalSize {
+				t.Fatalf("follow-up page: text=%q next=%d size=%d; want text=%q next=%d size=%d",
+					follow.Text, follow.Next, follow.Size, tc.followText, wantFinalSize, wantFinalSize)
+			}
+		})
+	}
+}
+
 // A page of a large log with many long secrets, the worst ones for a search:
 // all alike, and the log full of their first bytes.
 func BenchmarkPage(b *testing.B) {
