@@ -16,7 +16,6 @@ import (
 //
 //	/workspace/git              the one object store, a bare repository
 //	/workspace/fold             the fold's worktree; the build runs here, then the release (qits-4251)
-//	/workspace/src/<branch>     one worktree per source branch
 //	/workspace/auto/<kind>      one worktree per automation
 //	/workspace/rel/<version>    the release's name for the fold's worktree lent to it, a link; a worktree of its own where the fold's could not be lent
 //	/workspace/cache/m2         Maven's local repository (m2/repository) and wrapper (m2/wrapper)
@@ -24,11 +23,14 @@ import (
 //	/workspace/cache/npm        npm's cache
 //	/workspace/cache/go/mod     Go's module cache, where the node has none for all requests (qits-5474)
 //	/workspace/cache/go/build   Go's build cache, likewise
+//	/workspace/bundle           the app the fold built, for its release's image (qits-5522)
 //	/workspace/state            kept for the steps (qits-release keeps the dependency keys in its database)
 const (
-	VolumeRoot     = "/workspace"
-	GitDir         = VolumeRoot + "/git"
-	FoldWorktree   = VolumeRoot + "/fold"
+	VolumeRoot   = "/workspace"
+	GitDir       = VolumeRoot + "/git"
+	FoldWorktree = VolumeRoot + "/fold"
+	// SourcesDir held one worktree per source branch before qits-5504; a
+	// request from then may still have them.
 	SourcesDir     = VolumeRoot + "/src"
 	AutomationsDir = VolumeRoot + "/auto"
 	// ReleasesDir holds one name per release (ReleaseWorktree), and the
@@ -59,13 +61,6 @@ func AtRoot(root, path string) string {
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
-// SourceWorktree is the worktree of a source branch. The branch name is
-// made safe for a path and a hash keeps two names apart that come out the
-// same (ticket/a-b and ticket-a/b).
-func SourceWorktree(branch string) string {
-	return SourcesDir + "/" + safeName(branch)
-}
-
 // ReleaseWorktree is the worktree of a release, named by its version
 // (digits and dots only: the stamp's rule), which the publish steps hold
 // to the version they are told. A release runs in its fold's worktree
@@ -80,7 +75,8 @@ func ReleaseCommitWorktree(version string) string {
 	return ReleasesDir + "/" + version + "-commit"
 }
 
-// AutomationWorktree is the worktree of an automation kind.
+// AutomationWorktree is the worktree of an automation kind. The name is made
+// safe for a path, and a hash keeps two names apart that come out the same.
 func AutomationWorktree(kind string) string {
 	return AutomationsDir + "/" + safeName(kind)
 }
@@ -136,12 +132,19 @@ const NodeGoCacheEnv = "QITS_NODE_GO_CACHE"
 // compiled per request all the same: their path is in the cache's key, which is
 // also why no test result of another request counts. Without the cache, or when
 // this step's user cannot write there, the request's own stores stay.
+//
+// pnpm keeps its package details there too: a bump of qits-landing-app fetches
+// 211 MB of them, 8 s, and 0.3 s with the cache. It asks the registry again
+// for a version the cache does not name.
 const nodeGoCache = "if [ -n \"${" + NodeGoCacheEnv + ":-}\" ]; then\n" +
 	"  qits_go_day=\"$" + NodeGoCacheEnv + "/$(date -u +%Y%m%d)\"\n" +
 	"  if mkdir -p -- \"$qits_go_day/mod\" \"$qits_go_day/build\" 2>/dev/null && [ -w \"$qits_go_day/mod\" ] && [ -w \"$qits_go_day/build\" ]; then\n" +
 	"    export GOMODCACHE=\"$qits_go_day/mod\" GOCACHE=\"$qits_go_day/build\"\n" +
 	"  else\n" +
 	"    echo \"qits-release: the node's Go cache cannot be written; this step uses the request's own\" >&2\n" +
+	"  fi\n" +
+	"  if mkdir -p -- \"$qits_go_day/pnpm\" 2>/dev/null && [ -w \"$qits_go_day/pnpm\" ]; then\n" +
+	"    export npm_config_cache_dir=\"$qits_go_day/pnpm\" pnpm_config_cache_dir=\"$qits_go_day/pnpm\"\n" +
 	"  fi\n" +
 	"fi\n"
 
@@ -150,15 +153,24 @@ const nodeGoCache = "if [ -n \"${" + NodeGoCacheEnv + ":-}\" ]; then\n" +
 const GoTmpEnv = "QITS_GO_TMP"
 
 // goTmp lets go build in memory: it writes every result and every test program
-// there first and deletes it right after. Only go's own files go there
-// (GOTMPDIR), not what the tests make. The directory is named by the step's
-// shell, so what a killed step left is found, and no longer takes memory, once
-// that process is gone; a step that ends removes its own.
+// there first and deletes it right after. The go command reads the directory
+// from its own settings file (GOENV), so the tests do not get it: t.TempDir
+// follows a GOTMPDIR in the environment, and what the tests make belongs on
+// the disk (qits-5514). The directory is named by the step's shell, so what a
+// killed step left is found, and no longer takes memory, once that process is
+// gone; a step that ends removes its own.
 const goTmp = "if [ -n \"${" + GoTmpEnv + ":-}\" ] && [ -w \"$" + GoTmpEnv + "\" ]; then\n" +
 	"  for qits_go_left in \"$" + GoTmpEnv + "\"/step.*; do\n" +
 	"    [ ! -d \"$qits_go_left\" ] || kill -0 \"${qits_go_left##*.}\" 2>/dev/null || rm -rf -- \"$qits_go_left\"\n" +
 	"  done\n" +
-	"  if mkdir -p -- \"$" + GoTmpEnv + "/step.$$\"; then export GOTMPDIR=\"$" + GoTmpEnv + "/step.$$\"; fi\n" +
+	"  qits_go_tmp=\"$" + GoTmpEnv + "/step.$$\"\n" +
+	"  if mkdir -p -- \"$qits_go_tmp\"; then\n" +
+	"    {\n" +
+	"      cat -- \"${GOENV:-${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/go/env}\" 2>/dev/null || true\n" +
+	"      printf '\\nGOTMPDIR=%s\\n' \"$qits_go_tmp\"\n" +
+	"    } > \"$qits_go_tmp/env\"\n" +
+	"    export GOENV=\"$qits_go_tmp/env\"\n" +
+	"  fi\n" +
 	"fi\n"
 
 // GoModulePrefixEnv is the prefix of the platform's own Go modules, for a step

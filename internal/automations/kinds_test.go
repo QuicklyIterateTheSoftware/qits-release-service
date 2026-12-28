@@ -2,6 +2,7 @@ package automations
 
 import (
 	"context"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -198,4 +199,37 @@ func mustKind(t *testing.T, name string) Kind {
 		t.Fatal(name)
 	}
 	return k
+}
+
+// Only the npm recordings' run step takes the CPU last (qits-5541), and its
+// planned step, whose digest names it, stays as it is.
+func TestTheNpmRecordingsTakeTheCPULast(t *testing.T) {
+	for _, k := range Kinds {
+		for _, step := range Steps(k, "tools:1") {
+			got := Prioritised(step)
+			want := step.Script
+			if step.Name == "run golden-recordings-npm" {
+				want = backgroundPriority + want
+			}
+			if got.Script != want || strings.Contains(step.Script, "renice") {
+				t.Errorf("%s: the script starts %.80q", step.Name, got.Script)
+			}
+		}
+	}
+	// A repository's own step of that name is not the platform's.
+	own := dsl.PlanStep{Phase: dsl.Build, Name: "run golden-recordings-npm", Owner: "repository", Script: "true\n"}
+	if got := Prioritised(own); got.Script != own.Script {
+		t.Errorf("a build step: %q", got.Script)
+	}
+}
+
+// A container without renice, or one that refuses it, runs the step at the
+// normal priority and says so.
+func TestAStepRunsWithoutItsPriority(t *testing.T) {
+	for name, renice := range map[string]string{"missing": "PATH=/nowhere\n", "refused": "renice() { return 1; }\n"} {
+		out, err := exec.Command("/bin/sh", "-c", "set -eu\n"+renice+backgroundPriority+"echo ran\n").CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "normal CPU priority") || !strings.HasSuffix(string(out), "ran\n") {
+			t.Errorf("%s: %v: %s", name, err, out)
+		}
+	}
 }

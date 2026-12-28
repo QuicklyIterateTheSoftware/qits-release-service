@@ -67,7 +67,7 @@ echo "${QITS_STEP_NONCE:-} qits-release-deployed-pacts-set: $set_digest"
 qits_drop_token
 
 # --- 2. Without the token: check what was written, then copy it to the volume. ---
-stage2=$(declare -f qits_refuse qits_into qits_into_link)'
+stage2=$(declare -f qits_refuse qits_into qits_into_link qits_copy)'
 max_files=1000
 max_bytes=33554432
 files=0
@@ -127,7 +127,7 @@ while IFS= read -r entry; do
   else
     qits_into "$volume" "$pacts/${p%/*}" || qits_refuse "$dest/${p%/*} cannot be written"
     # A name that is a link by now is replaced, never followed.
-    cp -T --remove-destination -- "$out/$p" "./${p##*/}" || qits_refuse "$p cannot be copied to the volume"
+    qits_copy "$out/$p" "./${p##*/}" || qits_refuse "$p cannot be copied to the volume"
   fi
 done <<EOF
 $entries

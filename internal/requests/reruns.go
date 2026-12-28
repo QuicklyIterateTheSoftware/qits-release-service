@@ -13,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
-	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/pglock"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -421,7 +420,9 @@ func holdable(r store.ReleaseRequest) bool { return isOpen(r) }
 
 // SetDeployHold holds or releases the request's deploy (Java
 // ReleaseRequests.setDeployHold): idempotent, and only before the request
-// releases. The reason is one line of at most 120 characters.
+// releases. The reason is one line of at most 120 characters. The delivery
+// desk states one with every hold (qits-5515): a new desk learns from the
+// request why it is held.
 func (s *Service) SetDeployHold(ctx context.Context, repoID, ref string, hold *bool, reason string, c Caller) (View, error) {
 	if hold == nil {
 		return View{}, &Problem{Status: http.StatusBadRequest, Message: "hold is required: true holds the deploy, false releases it."}
@@ -436,6 +437,9 @@ func (s *Service) SetDeployHold(ctx context.Context, repoID, ref string, hold *b
 	}
 	if err := c.admitRequest(ctx, s.queries(), ruleHold, r, ""); err != nil {
 		return View{}, err
+	}
+	if *hold && reason == "" && c.desk() {
+		return View{}, &Problem{Status: http.StatusBadRequest, Message: "The delivery desk states why it holds a deploy: send a reason, such as the id of the ticket that explains it."}
 	}
 	err = s.act(ctx, r, c, func(q *store.Queries) error {
 		r, err := q.GetRequest(ctx, r.ID)
@@ -513,7 +517,7 @@ func (s *Service) Artifacts(ctx context.Context, repoID, ref string) (ArtifactsV
 // kind refused before any step ran (a dependency bump whose change list the
 // service refuses) left no build to run again, and is asked again here. A
 // row whose run step was owed a BuildKit builder (qits-3750) stays FAILED:
-// running it again cannot help, a person waives it. A fold a person waived
+// running it again cannot help, the fold is waived instead. A waived fold
 // is left as it is. The rows are written under the repository's lock; the
 // gates are read again at once, so a REJECTED request waits for the
 // automations again. It answers how many rows it asked again: none when no
@@ -561,9 +565,6 @@ func (s *Service) RerunAutomations(ctx context.Context, repoID, ref string, c Ca
 	})
 	if err != nil || len(again) == 0 {
 		return 0, err
-	}
-	for _, row := range again {
-		_ = s.Events.Publish(ctx, events.NameAutomationChanged, row.UpdatedAt, automations.AutomationEvent(row, r.QualifiedID))
 	}
 	if s.KickAutomations != nil {
 		s.KickAutomations()

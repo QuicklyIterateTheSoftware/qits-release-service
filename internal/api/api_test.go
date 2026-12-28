@@ -147,13 +147,14 @@ func TestNarrowRoutes(t *testing.T) {
 		{"POST", "/release/api/repositories/r/release-requests", api.Desk, http.StatusForbidden},
 		{"GET", "/release/api/repositories/r/release-requests/1", api.CIRun, http.StatusForbidden},
 		// The parity view's actions (qits-3721): a ticket is every person's
-		// and agent's, an ignore a person's alone.
+		// and agent's, an ignore a person's or an admin agent's (qits-5558).
 		{"POST", "/release/api/projects/p/parity/tickets", api.Desk, implemented},
 		{"POST", "/release/api/projects/p/parity/tickets", api.Agent, implemented},
 		{"POST", "/release/api/projects/p/parity/ignores", api.Admin, implemented},
 		{"POST", "/release/api/projects/p/parity/ignores", api.Agent, http.StatusForbidden},
-		{"POST", "/release/api/projects/p/parity/ignores", api.AdminAgent, http.StatusForbidden},
+		{"POST", "/release/api/projects/p/parity/ignores", api.AdminAgent, implemented},
 		{"POST", "/release/api/projects/p/parity/ignores", api.Desk, http.StatusForbidden},
+		{"POST", "/release/api/projects/p/parity/ignores", api.DeskAdmin, http.StatusForbidden},
 	} {
 		req, _ := http.NewRequest(c.method, srv.URL+c.path, nil)
 		req.Header.Set("Authorization", "Bearer "+idp.Mint(t, c.role))

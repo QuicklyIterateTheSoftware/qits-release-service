@@ -181,7 +181,7 @@ func waitOf(v View) queue.Wait {
 	}
 	// FOLDED: the first gate that has not passed.
 	if v.ApprovalRequired && (v.ApprovalState == nil || *v.ApprovalState != ApprovalApproved) {
-		return w(apigen.ReleasePlacementDtoWaitApproval.String(), "Waits for approval by a person.")
+		return w(apigen.ReleasePlacementDtoWaitApproval.String(), "Waits for approval.")
 	}
 	for _, g := range v.QualityGates {
 		kind := apigen.ReleasePlacementDtoWaitGate.String()

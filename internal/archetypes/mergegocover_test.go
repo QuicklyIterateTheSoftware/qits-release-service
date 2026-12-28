@@ -11,16 +11,19 @@ import (
 func TestTheCoverProfileKeepsEachBlockOnce(t *testing.T) {
 	merge := func(profile string) string {
 		t.Helper()
-		file := filepath.Join(t.TempDir(), "go-cover.out")
-		if err := os.WriteFile(file, []byte(profile), 0o644); err != nil {
+		file, raw := filepath.Join(t.TempDir(), "go-cover.out"), filepath.Join(t.TempDir(), "go-cover.out")
+		if err := os.WriteFile(raw, []byte(profile), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if out, err := exec.Command("sh", "-c", "set -eu\n"+mergeGoCover+`merge_go_cover "$1"; merge_go_cover "$1.absent"`, "sh", file).CombinedOutput(); err != nil || len(out) > 0 {
+		if out, err := exec.Command("sh", "-c", "set -eu\n"+mergeGoCover+`merge_go_cover "$1" "$2"; merge_go_cover "$1.absent" "$2"; merge_go_cover "$2" "$2"`, "sh", raw, file).CombinedOutput(); err != nil || len(out) > 0 {
 			t.Fatalf("%v: %s", err, out)
 		}
 		got, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if _, err := os.Stat(raw); !os.IsNotExist(err) {
+			t.Errorf("go's profile is still there: %v", err)
 		}
 		if left, _ := filepath.Glob(file + ".*"); len(left) > 0 {
 			t.Errorf("it leaves %v", left)

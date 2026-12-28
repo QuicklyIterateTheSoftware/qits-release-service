@@ -3,6 +3,7 @@ package checkout
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"qits.wohlben.eu/qits-release-service/internal/failures"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -12,25 +13,53 @@ import (
 // clip bounds at 1000 characters; the stored failures keep longer lines.
 const failureWidth = 160
 
+// endWidth is how many bytes of a log's last lines stand in a detail beside
+// the words before them, so that clip does not cut the very last ones.
+const endWidth = 800
+
 // failureNote is how a failed step's detail ends: what failed, read from its
-// log (qits-4026), else the log's last 20 lines. sum is nil when the log names
-// no failure. Every line is redacted, as clip redacts the detail.
-func failureNote(log string) (note string, sum *failures.Summary) {
-	found := failures.Summarize(log)
+// log (qits-4026), else the log's last 20 lines (logEnd). sum is nil when the log names
+// no failure. marked are the failed assertions go test marked in it.
+// Summarize redacts what it keeps, before it cuts it.
+func failureNote(log string, marked failures.GoErrors) (note string, sum *failures.Summary) {
+	found := failures.SummarizeWith(log, marked)
 	if found.Empty() {
-		if tail := lastLines(log, 20); tail != "" {
-			return "; its log ends:\n" + tail, nil
-		}
-		return "", nil
+		return logEnd(log), nil
 	}
 	for i := range found.Failures {
 		f := &found.Failures[i]
-		f.Name = store.Text(redact(f.Name))
+		f.Name, f.Output = store.Text(f.Name), store.Text(f.Output)
 		for j := range f.Lines {
-			f.Lines[j] = store.Text(redact(f.Lines[j]))
+			f.Lines[j] = store.Text(f.Lines[j])
 		}
 	}
 	return "; " + found.Text(failureWidth), &found
+}
+
+// logEnd quotes the last 20 lines of a log that names no failure. Passed tests
+// are no reason (qits-5543): where the log ends with them, its last lines
+// without them, as many as a detail holds, and the words say so.
+func logEnd(log string) string {
+	tail := lastLines(log, 20)
+	if tail == "" {
+		return ""
+	}
+	if _, passed := failures.WithoutPassed(tail); passed == 0 {
+		return "; its log ends:\n" + tail
+	}
+	rest, _ := failures.WithoutPassed(log)
+	tail = redact(lastLines(rest, 20))
+	if tail == "" {
+		return "; its log names no failed test or check, only passed tests"
+	}
+	for len(tail) > endWidth {
+		i := strings.IndexByte(tail, '\n')
+		if i < 0 {
+			break
+		}
+		tail = tail[i+1:]
+	}
+	return "; its log names no failed test or check; its last lines, without those of passed tests:\n" + tail
 }
 
 // saveFailures stores what failed in the step run (nothing when sum is nil).

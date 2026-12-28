@@ -637,7 +637,7 @@ func TestAnOwnBuildkitdStartsWithTheNodesRegistryConfigWhenTheRunnerGivesOne(t *
 }
 
 // When an own-container release image build (imgr-*) exits, checkout's
-// readStates notices it on the TargetExecChanged pass and fires
+// readStates notices it on the pass its step daemon's Exited wakes and fires
 // OnReleaseProgress so ReleasePass advances to the next image or publish step
 // immediately instead of waiting for FoldInterval.
 func TestOnReleaseProgressFiresWhenOwnImageBuildExits(t *testing.T) {

@@ -475,8 +475,8 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 			PreviousQualifiedID: ptr(r.QualifiedID), At: at,
 		}, &box)
 		moved := events.SourceMoved{
-			ProjectID: r.ProjectID, ProjectSlug: text(r.ProjectSlug), RepoID: r.RepoID, RepoName: r.RepoName, Branch: branch,
-			FromRequestID: r.ID, FromQualifiedID: r.QualifiedID, ToRequestID: next.ID, ToQualifiedID: next.QualifiedID,
+			ProjectID: events.IDUnnamed(r.ProjectID, text(r.ProjectSlug)), ProjectSlug: text(r.ProjectSlug), RepoName: r.RepoName, Branch: branch,
+			FromQualifiedID: r.QualifiedID, ToQualifiedID: next.QualifiedID,
 			Minted: minted, MovedBy: c.Principal, Reason: reason, MovedAt: events.Instant(at),
 		}
 		box.add(func(ctx context.Context) { _ = s.Events.Publish(ctx, events.NameSourceMoved, at, moved) })
@@ -495,7 +495,7 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 	return Moved{from, next}, err
 }
 
-// Withdraw ends an open request, or (for a person) a RELEASED request whose
+// Withdraw ends an open request, or (for a person or an admin agent) a RELEASED request whose
 // deployment is not settled (deploymentSettled). The request queued behind
 // it, if any, becomes the active one and folds, and any waiting release is
 // kicked.
@@ -526,7 +526,7 @@ func (s *Service) Withdraw(ctx context.Context, repoID, ref, reason string, c Ca
 		}
 		switch {
 		case isOpen(r):
-		case (r.State == Released || taggedFailed(r)) && c.person():
+		case (r.State == Released || taggedFailed(r)) && c.Admin():
 			rel, err := currentRelease(ctx, q, r)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
@@ -558,6 +558,8 @@ func (s *Service) Withdraw(ctx context.Context, repoID, ref, reason string, c Ca
 		s.foldUntilSettled(ctx, id)
 	}
 	if kick {
+		// A given reason is all the request keeps, and this one was tagged.
+		s.log().Info("a tagged release was withdrawn", "request", r.QualifiedID, "by", c.AdminName())
 		s.Kick()
 	}
 	return s.view(ctx, r.ID)
@@ -855,7 +857,7 @@ func (s *Service) announceState(ctx context.Context, q *store.Queries, r store.R
 	}
 	at := r.UpdatedAt
 	e := events.StateChanged{
-		ReleaseRequestQualifiedID: r.QualifiedID, ProjectID: events.IDWithoutSlug(r.ProjectID, text(r.ProjectSlug)),
+		ReleaseRequestQualifiedID: r.QualifiedID, ProjectID: events.IDUnnamed(r.ProjectID, text(r.ProjectSlug)),
 		ProjectSlug: text(r.ProjectSlug), RepoName: r.RepoName, BackingBranch: r.FoldBranch, State: r.State,
 		PreviousState: previous, ChangedAt: events.Instant(at), MergedSha: r.MergedSha, Detail: r.Detail,
 		Branches: branchesOf(sources, r.MainBranch), Version: r.Version,

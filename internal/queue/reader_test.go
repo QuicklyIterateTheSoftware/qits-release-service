@@ -148,7 +148,7 @@ func TestSteps(t *testing.T) {
 	run, next := all.Steps[0], all.Steps[1]
 	if run.Repository != "app-one" || run.RequestQualifiedID != "x-rr-1" || run.TargetName == nil || *run.TargetName != "workstation" ||
 		run.MemoryHeldMb != 6000 || *run.DurationSeconds != 100 || *run.ExpectedSeconds != 200 ||
-		run.LogPath != "/release/api/repositories/r1/release-requests/a/steps/3/log" {
+		run.LogPath != "/release/api/repositories/-/release-requests/x-rr-1/steps/3/log" {
 		t.Errorf("running step %+v", run)
 	}
 	// The median of 100 s and 300 s, from 500 s: ends at 700 s.
@@ -229,10 +229,10 @@ func TestSteps(t *testing.T) {
 		t.Errorf("one stopped step %+v, %v", one.Queue, err)
 	}
 
-	// A target qits-system does not name is answered by its id alone.
+	// A target qits-system does not name is answered without a name.
 	blind := &queue.Reader{DB: f.pool, Targets: noNames{}, Now: func() time.Time { return at(600) }}
 	got, err := blind.Steps(ctx, "p", queue.Filter{Limit: 1})
-	if err != nil || got.Steps[0].TargetName != nil || *got.Steps[0].TargetID != "t1" {
+	if err != nil || got.Steps[0].TargetName != nil {
 		t.Errorf("without names: %+v, %v", got.Steps[0], err)
 	}
 }

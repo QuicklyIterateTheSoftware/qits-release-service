@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -240,10 +241,9 @@ func TestParityIgnore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rp := range v.Repositories {
-		if rp.RepoID == repo && (rp.Unmatched != 1 || rp.Ignored != 1) {
-			t.Fatalf("%+v", rp)
-		}
+	if i := slices.IndexFunc(v.Repositories, func(rp apigen.RepositoryParityDto) bool { return text(rp.RepoName) == "qits-ci-service" }); i < 0 ||
+		v.Repositories[i].Unmatched != 1 || v.Repositories[i].Ignored != 1 {
+		t.Fatalf("%+v", v.Repositories)
 	}
 	if e := entryOf(t, s, "getRun"); e.Status.String() != apigen.ParityStatusIgnored.String() || e.Reason != "the CLI has no runs view" {
 		t.Fatalf("after the release: %+v", e)
@@ -251,6 +251,15 @@ func TestParityIgnore(t *testing.T) {
 	// An ignored entry answers its ignore.
 	if got, err := s.IgnoreParityEntry(ctx, "qits", ref("getRun"), "x", person); err != nil || got.Created || got.Commit == nil || *got.Commit != *a.Commit || got.RepoName == nil || *got.RepoName != *a.RepoName {
 		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// An admin agent ignores an entry of any project, and is named (qits-5558).
+func TestAnAdminAgentIgnoresAParityEntry(t *testing.T) {
+	_, s, _, _ := paritySetup(t)
+	a, err := s.IgnoreParityEntry(ctx, "qits", ref("getRun"), "the CLI has no runs view", fox)
+	if err != nil || !a.Created || a.Actor != fox.Principal {
+		t.Fatalf("%+v %v", a, err)
 	}
 }
 
@@ -291,14 +300,14 @@ func cliEntry(op string) parity.Entry {
 		Status: apigen.ParityStatusUnmatched.String(), Pact: "pacts/qits-platform-access-monorepo_qits-ci-service.json"}
 }
 
-func unmatchedOf(t *testing.T, s *requests.Service, repoID string) []string {
+func unmatchedOf(t *testing.T, s *requests.Service, repository string) []string {
 	t.Helper()
 	v, err := s.ProjectParity(ctx, "qits", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, rp := range v.Repositories {
-		if rp.RepoID != repoID {
+		if text(rp.RepoName) != repository {
 			continue
 		}
 		var ops []string
@@ -312,7 +321,7 @@ func unmatchedOf(t *testing.T, s *requests.Service, repoID string) []string {
 		}
 		return ops
 	}
-	t.Fatalf("no repository %s in %+v", repoID, v)
+	t.Fatalf("no repository %s in %+v", repository, v)
 	return nil
 }
 
@@ -335,10 +344,10 @@ func TestProjectParityMatchesWhatBothNewestReleasesMake(t *testing.T) {
 	released(t, env, c, "2.0.0", 20*time.Second, parity.Report{Repository: "qits-platform-access-monorepo", Counterpart: "qits-ci-service",
 		CounterpartAt: "release 1.0.0", Entries: []parity.Entry{entry("getRun", apigen.ParityStatusUnmatched.String()), ignored, cliEntry("newOp"), cliEntry("cliOnly")}})
 
-	if got := unmatchedOf(t, s, repo); strings.Join(got, ",") != "getRun,watchRun" {
+	if got := unmatchedOf(t, s, "qits-ci-service"); strings.Join(got, ",") != "getRun,watchRun" {
 		t.Fatalf("the app's unmatched: %v", got)
 	}
-	if got := unmatchedOf(t, s, cliRepo); strings.Join(got, ",") != "cliOnly" {
+	if got := unmatchedOf(t, s, "qits-platform-access-monorepo"); strings.Join(got, ",") != "cliOnly" {
 		t.Fatalf("the CLI's unmatched: %v", got)
 	}
 	// An ignored entry stays as it is.
@@ -355,10 +364,10 @@ func TestProjectParityMatchesWhatBothNewestReleasesMake(t *testing.T) {
 	c2 := openCLI(t, s, gh, "ticket/qits-4")
 	released(t, env, c2, "2.1.0", 10*time.Second, parity.Report{Repository: "qits-platform-access-monorepo", Counterpart: "qits-ci-service",
 		CounterpartAt: "release 1.1.0", Entries: []parity.Entry{entry("getRun", apigen.ParityStatusUnmatched.String()), ignored, cliEntry("cliOnly")}})
-	if got := unmatchedOf(t, s, repo); strings.Join(got, ",") != "getRun" {
+	if got := unmatchedOf(t, s, "qits-ci-service"); strings.Join(got, ",") != "getRun" {
 		t.Fatalf("the app's unmatched after the CLI's 2.1.0: %v", got)
 	}
-	if got := unmatchedOf(t, s, cliRepo); strings.Join(got, ",") != "cliOnly" {
+	if got := unmatchedOf(t, s, "qits-platform-access-monorepo"); strings.Join(got, ",") != "cliOnly" {
 		t.Fatalf("the CLI's unmatched after its 2.1.0: %v", got)
 	}
 }

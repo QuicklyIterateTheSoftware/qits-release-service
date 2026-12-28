@@ -96,7 +96,7 @@ func speaks(row store.ReleasePreparerSpec, hash string) bool {
 
 // held says whether the preparer lease's container is still to be exchanged;
 // hash is the hash of the spec qits-system holds. Without a connected daemon
-// it is not known, and an exec is guarded by the node's runner.
+// it is not known, and nothing starts there: mayStart looks again.
 func (t *Target) held(ctx context.Context, lease, hash string) (bool, error) {
 	if t.Hub == nil {
 		return false, nil
@@ -113,15 +113,16 @@ func (t *Target) held(ctx context.Context, lease, hash string) (bool, error) {
 }
 
 // mayStart is nil when the command key, whose row is stored, may be offered to
-// the container's daemon now. It takes the row back when the container is to
-// be exchanged.
-func (t *Target) mayStart(ctx context.Context, containerID, key string) error {
+// the container's daemon now. When the container is to be exchanged, it takes
+// back offer, which was stored and is not sent. When the step was offered before,
+// its daemon is asked whether it has it: the row holds up the exchange (Write).
+func (t *Target) mayStart(ctx context.Context, conn *daemonhost.Conn, containerID, key string, offer *string) error {
 	if !t.isPreparer(containerID) {
 		return nil
 	}
 	p, connected := t.Hub.Peer(containerID)
 	if !connected {
-		return fmt.Errorf("%w: the step daemon of %s is not connected; %s waits for it", target.ErrNotReady, containerID, key)
+		return notConnected(containerID, key)
 	}
 	row, found, err := t.specRow(ctx)
 	if err != nil || !found {
@@ -137,9 +138,11 @@ func (t *Target) mayStart(ctx context.Context, containerID, key string) error {
 	if !speaks(row, t.heldHash()) || onSpec(row, p) {
 		return nil
 	}
-	t.Hub.ForgetOffer(containerID, key)
-	if err := t.q().DeleteOfferedDaemonStep(ctx, store.DeleteOfferedDaemonStepParams{LeaseID: containerID, Key: key}); err != nil {
-		return err
+	if offer != nil {
+		if err := t.q().DeleteUnsentDaemonStep(ctx, store.DeleteUnsentDaemonStepParams{LeaseID: containerID, Key: key, Offer: *offer}); err != nil {
+			return err
+		}
+		go t.Hub.Settle(context.WithoutCancel(ctx), conn, key, *offer)
 	}
 	return target.ErrReplacing
 }

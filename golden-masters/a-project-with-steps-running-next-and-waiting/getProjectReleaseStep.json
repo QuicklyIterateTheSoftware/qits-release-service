@@ -1,11 +1,9 @@
 {
   "step": {
     "id": 322,
-    "requestId": "00000000-0000-4000-8000-000000000023",
     "requestQualifiedId": "csa-rr-3",
     "requestState": "FOLDED",
     "projectSlug": "contract",
-    "repoId": "00000000-0000-4000-8000-000000000002",
     "repository": "contract-suite-app",
     "worktreeId": 33,
     "worktreeKind": "FOLD",
@@ -27,7 +25,6 @@
       "predictedStartAt": "2026-01-01T00:00:00Z",
       "predictedFinishAt": "2026-01-01T00:00:00Z"
     },
-    "targetId": "00000000-0000-4000-8000-000000000001",
     "targetName": "lab",
     "memoryMb": 6000,
     "memoryHeldMb": 0,
@@ -42,6 +39,6 @@
     "finishedAt": null,
     "durationSeconds": null,
     "expectedSeconds": 300,
-    "logPath": "/release/api/repositories/00000000-0000-4000-8000-000000000002/release-requests/00000000-0000-4000-8000-000000000023/steps/322/log"
+    "logPath": "/release/api/repositories/-/release-requests/csa-rr-3/steps/322/log"
   }
 }

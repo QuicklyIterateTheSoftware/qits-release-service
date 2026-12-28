@@ -146,7 +146,8 @@ build:
       fetched=$QITS_RELEASE_ROOT/state/deployed-pacts/${QITS_CI_SHA:?this step was told no QITS_CI_SHA}
       if [ -d "$fetched" ] && [ ! -L "$fetched" ]; then
         echo "deployed pacts: $provider verified against deployed consumer pacts from $fetched"
-        cp -R -- "$fetched/." "$deployed_pacts_dir/"
+        # Not cp: it can wait for all the node's disks (it asks ZFS for holes, qits-5574).
+        (set -o pipefail && tar -C "$fetched" -cf - . | tar -C "$deployed_pacts_dir" --no-same-owner -xmf -)
         case "$declared_consumers" in
           *[!\ ]*)
             for consumer_dir in "$deployed_pacts_dir"/*/; do
@@ -228,6 +229,7 @@ build:
       fi
 
       @count-go-tests@
+      @print-go-errors@
       @merge-go-cover@
       for dir in $modules; do
         if [ "$dir" = . ]; then
@@ -238,7 +240,9 @@ build:
           cover=go-cover-$tag.out
         fi
         echo "go vet and go test in $dir"
-        (cd "$dir" && go vet ./...) || status=1
+        # go test runs all of go vet too (qits-5474): alone, go vet compiles the module once more,
+        # without the coverage counters.
+        raw="${qits_go_tmp:-$reports}/$cover"
         # -timeout: go test's own default is 10m per package, which a database-heavy package
         # (qits-release-service's internal/checkout, about 8m30s) overran on a slow node
         # (qits-4044). 30m leaves headroom and still ends inside this step's 2400s.
@@ -247,10 +251,11 @@ build:
         counter=$!
         (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" \
           --jsonfile "$reports/go-$tag.json" -- \
-          -timeout 30m -skip "$skip" -coverpkg=./... -coverprofile="$reports/$cover" ./...) || status=1
-        merge_go_cover "$reports/$cover"
+          -timeout 30m -skip "$skip" -vet=all -coverpkg=./... -coverprofile="$raw" ./...) || status=1
+        merge_go_cover "$raw" "$reports/$cover"
         kill "$counter" 2>/dev/null || :
         wait "$counter" 2>/dev/null || :
+        print_go_errors "$reports/go-$tag.json"
       done
       # Not a bare exit: the pacts-go check (check-outputs) runs after this script, on green only.
       [ "$status" = 0 ] || exit "$status"

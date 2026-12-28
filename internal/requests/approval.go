@@ -57,7 +57,7 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 	a, ok := c.approverOf()
 	if !ok {
 		return View{}, refuse(http.StatusForbidden, "Only a verified approver may make this decision: a person's own sign-in, "+
-			"the delivery desk's token or a workspace agent's token. This bearer proves none of them.")
+			"an admin agent's token, the delivery desk's token or a workspace agent's token. This bearer proves none of them.")
 	}
 	mergedSha = strings.TrimSpace(mergedSha)
 	if mergedSha == "" {
@@ -238,7 +238,7 @@ func mayNot(verb string, r store.ReleaseRequest, sha string, reqs []Requirement,
 	}
 	msg := fmt.Sprintf("You may not %s release request %s at %s: its open approval requirements are %s. You hold %s",
 		verb, r.QualifiedID, short(sha), strings.Join(parts, "; "), holds)
-	if !slices.Contains(held, rolePerson) && slices.ContainsFunc(names, func(n string) bool { return slices.Contains(authors, n) }) {
+	if !adminHeld(held) && slices.ContainsFunc(names, func(n string) bool { return slices.Contains(authors, n) }) {
 		msg += ", and you are one of the request's authors"
 	}
 	return msg + "."

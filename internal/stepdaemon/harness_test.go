@@ -204,8 +204,10 @@ func readLog(key string, offset int64) daemonproto.ReadLog {
 func testDaemon(t *testing.T, url string) *Daemon {
 	t.Helper()
 	d := New(url, testToken)
+	d.Meter = nil // the tests read every frame that comes
 	d.State = filepath.Join(t.TempDir(), "state")
 	d.WorkRoot = t.TempDir()
+	d.MirrorDir = t.TempDir()
 	shm, err := os.MkdirTemp("/dev/shm", "stepdaemon-test-")
 	if err != nil {
 		t.Fatal(err)
@@ -216,7 +218,7 @@ func testDaemon(t *testing.T, url string) *Daemon {
 	d.MemoryEvents = filepath.Join(t.TempDir(), "memory.events")
 	d.Grace = time.Second
 	d.BackoffBase, d.BackoffCap = 10*time.Millisecond, 100*time.Millisecond
-	d.Heartbeat = time.Hour
+	d.Heartbeat, d.Silence = time.Hour, time.Hour
 	d.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	if testing.Verbose() {
 		d.Log = slog.New(slog.NewTextHandler(os.Stderr, nil))

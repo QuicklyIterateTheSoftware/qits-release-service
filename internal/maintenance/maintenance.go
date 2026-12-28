@@ -46,6 +46,27 @@ type Client struct {
 
 	mu    sync.Mutex
 	cache map[string]cached
+	// pins are the packages each repository pins, owners the repository that
+	// releases each package; both only for OnlyPactStates, cached as long as
+	// a closure.
+	pins   map[string]cachedPins
+	owners cachedOwners
+}
+
+// Package names a package within its ecosystem (go, npm, maven, docker, ...).
+type Package struct {
+	Ecosystem string `json:"ecosystem"`
+	Name      string `json:"name"`
+}
+
+type cachedPins struct {
+	pins      []Package
+	expiresAt time.Time
+}
+
+type cachedOwners struct {
+	of        map[Package]string
+	expiresAt time.Time
 }
 
 // New returns a client for qits-maintenance at base, sending the bearer of tokens.
@@ -201,6 +222,88 @@ func (c *Client) Artifacts(ctx context.Context) ([]Artifact, error) {
 		return nil, fmt.Errorf("maintenance: the artifacts answer is no JSON array")
 	}
 	return artifacts, nil
+}
+
+// OnlyPactStates says whether the repository consumer pins at least one
+// package of the repository upstream, and only ones that carry its pact
+// states (named …golden-masters). Both are repository names.
+func (c *Client) OnlyPactStates(ctx context.Context, consumer, upstream string) (bool, error) {
+	owners, err := c.packageOwners(ctx)
+	if err != nil {
+		return false, err
+	}
+	pins, err := c.Pins(ctx, consumer)
+	if err != nil {
+		return false, err
+	}
+	found := false
+	for _, p := range pins {
+		if owners[p] != upstream {
+			continue
+		}
+		if !strings.HasSuffix(p.Name, "golden-masters") {
+			return false, nil
+		}
+		found = true
+	}
+	return found, nil
+}
+
+func (c *Client) packageOwners(ctx context.Context) (map[Package]string, error) {
+	if c == nil {
+		return nil, fmt.Errorf("maintenance: no client to read the artifacts with")
+	}
+	now := c.now()
+	c.mu.Lock()
+	hit := c.owners
+	c.mu.Unlock()
+	if hit.of != nil && now.Before(hit.expiresAt) {
+		return hit.of, nil
+	}
+	artifacts, err := c.Artifacts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	of := make(map[Package]string, len(artifacts))
+	for _, a := range artifacts {
+		of[Package{Ecosystem: a.Ecosystem, Name: a.Name}] = a.Repository
+	}
+	c.mu.Lock()
+	c.owners = cachedOwners{of: of, expiresAt: now.Add(c.ttl())}
+	c.mu.Unlock()
+	return of, nil
+}
+
+// Pins reads the packages a repository pins
+// (GET /maintenance/api/repositories/{name}, getRepository).
+func (c *Client) Pins(ctx context.Context, repository string) ([]Package, error) {
+	now := c.now()
+	c.mu.Lock()
+	hit, ok := c.pins[repository]
+	c.mu.Unlock()
+	if ok && now.Before(hit.expiresAt) {
+		return hit.pins, nil
+	}
+	status, raw, err := c.do(ctx, http.MethodGet, "/maintenance/api/repositories/"+url.PathEscape(repository))
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, fmt.Errorf("maintenance: the pins of %s answered %d", repository, status)
+	}
+	var payload struct {
+		Pins []Package `json:"pins"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil || payload.Pins == nil {
+		return nil, fmt.Errorf("maintenance: the answer on %s carried no pins array", repository)
+	}
+	c.mu.Lock()
+	if c.pins == nil {
+		c.pins = map[string]cachedPins{}
+	}
+	c.pins[repository] = cachedPins{pins: payload.Pins, expiresAt: now.Add(c.ttl())}
+	c.mu.Unlock()
+	return payload.Pins, nil
 }
 
 // MemoryLimits reads qits-maintenance's memory-limit decisions of one

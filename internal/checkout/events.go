@@ -7,39 +7,54 @@ import (
 	"time"
 
 	eventstream "qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
 // The events go out after the row is stored. A failed publish is logged by
-// the publisher; the row stays, and the read APIs show it.
+// the publisher; the row stays, and the read APIs show it. The volume and
+// the worktrees are not told: they are this service's own work (qits-5566).
 
-func (s *Service) volumeChanged(ctx context.Context, v store.ReleaseVolume) {
-	_ = s.Events.Publish(ctx, events.NameCheckoutChanged, v.UpdatedAt, events.CheckoutChanged{
-		ReleaseRequestID: v.RequestID, ReleaseRequestQualifiedID: s.requestKeys(ctx, v.RequestID).QualifiedID,
-		WorkKey: v.WorkKey, State: v.State, Detail: v.Detail, ChangedAt: events.Instant(v.UpdatedAt),
-	})
-}
-
-func (s *Service) worktreeChanged(ctx context.Context, w store.ReleaseWorktree) {
-	at := s.now()
-	_ = s.Events.Publish(ctx, events.NameCheckoutChanged, at, events.CheckoutChanged{
-		ReleaseRequestID: w.RequestID, ReleaseRequestQualifiedID: s.requestKeys(ctx, w.RequestID).QualifiedID,
-		Worktree: w.Path, Kind: w.Kind, Branch: w.Branch, Generation: w.Generation,
-		WantedSha: w.WantedSha, Sha: w.Sha, State: w.State, Detail: w.Detail, ChangedAt: events.Instant(at),
-	})
-}
-
+// stepChanged tells a step run's new state: the live streams always, and
+// qits-events if it is an event (stepIsTold).
 func (s *Service) stepChanged(ctx context.Context, run store.ReleaseStepRun) {
-	k := s.requestKeys(ctx, run.RequestID)
-	_ = s.Events.Publish(ctx, events.NameStepChanged, run.UpdatedAt, events.StepChanged{
-		ReleaseRequestID: run.RequestID, ReleaseRequestQualifiedID: k.QualifiedID, ProjectID: k.ProjectID,
-		ProjectSlug: k.ProjectSlug, RepoID: k.RepoID, RepoName: k.RepoName,
-		TargetID: run.TargetID, TargetName: s.knownTarget(run.TargetID), MemoryMB: run.MemoryMb, StepRunID: run.ID, PipelineID: s.pipelineOfJob(ctx, run.JobID), JobID: run.JobID,
+	s.changed()
+	if !stepIsTold(run) {
+		return
+	}
+	_ = s.Events.Publish(ctx, events.NameStepChanged, run.UpdatedAt, s.stepEvent(ctx, run))
+}
+
+// stepEvent is the event of run as it stands.
+func (s *Service) stepEvent(ctx context.Context, run store.ReleaseStepRun) events.StepChanged {
+	k, target := s.requestKeys(ctx, run.RequestID), s.knownTarget(run.TargetID)
+	return events.StepChanged{
+		ReleaseRequestID: events.IDUnnamed(run.RequestID, k.QualifiedID), ReleaseRequestQualifiedID: k.QualifiedID,
+		ProjectID: events.IDUnnamed(k.ProjectID, k.ProjectSlug), ProjectSlug: k.ProjectSlug,
+		RepoID: events.IDUnnamed(k.RepoID, k.RepoName), RepoName: k.RepoName,
+		TargetID: events.IDUnnamed(text(run.TargetID), target), TargetName: target, MemoryMB: run.MemoryMb, StepRunID: run.ID, PipelineID: s.pipelineOfJob(ctx, run.JobID), JobID: run.JobID,
 		WorktreeID: run.WorktreeID, Generation: run.Generation,
 		Phase: run.Phase, Step: run.Step, Sha: run.Sha, State: run.State, Attempt: run.Attempt, LeaseID: run.LeaseID,
 		ExitCode: run.ExitCode, OOMKilled: run.OomKilled, Detail: run.Detail, ChangedAt: events.Instant(run.UpdatedAt),
-	})
+	}
+}
+
+// stepIsTold says whether run, as just stored, is an event (qits-5566): it
+// failed (a cancelled step did too), or `build and test` succeeded, which
+// people and agents wait for by its name. The success of any other step is in
+// its phase's end (ReleaseRequestPhaseEnded). What a step does or waits for
+// before its end, and that it was skipped, superseded or is owed, is on the
+// live API (internal/feed), which every change reaches.
+func stepIsTold(run store.ReleaseStepRun) bool {
+	switch run.State {
+	case apigen.ReleaseStepStateFailed.String():
+		return true
+	case apigen.ReleaseStepStateSucceeded.String():
+		return run.Step == dsl.BuildAndTestStep
+	}
+	return false
 }
 
 // KickingBus passes every event on to Bus and, after a request's state or
@@ -67,7 +82,7 @@ func (b KickingBus) Publish(ctx context.Context, e eventstream.Event) (string, e
 type requestKey struct{ QualifiedID, ProjectID, ProjectSlug, RepoID, RepoName string }
 
 // requestKeys answers the key of a request; empty when it cannot be read
-// (the event goes out without it). It is read for every event: the
+// (the event then has the id alone). It is read for every event: the
 // repository's name can change (qits-5157), and another replica may be the
 // one that hears it.
 func (s *Service) requestKeys(ctx context.Context, requestID string) requestKey {
@@ -112,7 +127,7 @@ func (s *Service) refreshTargetNames(ctx context.Context) {
 }
 
 // knownTarget is the name of the target id as last read; "" when there is
-// no target or its name is not known (the event goes out without it).
+// no target or its name is not known (the event then has the id).
 func (s *Service) knownTarget(id *string) string {
 	s.known.mu.Lock()
 	defer s.known.mu.Unlock()

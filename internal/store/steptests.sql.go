@@ -40,7 +40,7 @@ func (q *Queries) LastStepTests(ctx context.Context, arg LastStepTestsParams) (i
 
 const listTestSteps = `-- name: ListTestSteps :many
 
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest, job_id, memory_declared_mb, memory_retries, failures, borrow_retries, memory_probe, wait_on, volume_refused_at, test_retries, deployed_pacts, tests, memory_broken_at from release_step_run
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest, job_id, memory_declared_mb, memory_retries, failures, borrow_retries, memory_probe, wait_on, volume_refused_at, test_retries, deployed_pacts, tests, memory_broken_at, usage from release_step_run
 where state = 'RUNNING' and lease_id is not null and phase = any($1::text[])
 order by id
 limit 200
@@ -104,6 +104,7 @@ func (q *Queries) ListTestSteps(ctx context.Context, phases []string) ([]Release
 			&i.DeployedPacts,
 			&i.Tests,
 			&i.MemoryBrokenAt,
+			&i.Usage,
 		); err != nil {
 			return nil, err
 		}

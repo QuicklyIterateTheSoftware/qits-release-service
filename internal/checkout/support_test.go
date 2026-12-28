@@ -22,7 +22,9 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/holdings"
@@ -34,6 +36,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
+	"qits.wohlben.eu/qits-release-service/internal/testkit/memtmp"
 )
 
 // TestMain removes the service binary binDir built: it is 37 MB, and
@@ -46,8 +49,9 @@ func TestMain(m *testing.M) {
 	if !given {
 		_ = flag.Set("test.parallel", strconv.Itoa(min(fixturesAtOnce, runtime.GOMAXPROCS(0))))
 	}
+	remove := memtmp.Use()
 	buildBin()
-	testkit.Main(m, func() {
+	testkit.Main(m, remove, func() {
 		if bin != "" {
 			_ = os.RemoveAll(bin)
 		}
@@ -726,9 +730,13 @@ func (f *fakeSystem) stop() {
 }
 
 // writesStore says whether l runs a store-mutating step of the checkout phase
-// (excluding the three read-only origin checks).
+// (excluding the three read-only origin checks), or an automation's publish
+// step.
 func writesStore(l system.StepLease) bool {
 	s := l.Env["QITS_RELEASE_STEP"]
+	if strings.Contains(s, "prologue: automation/"+automations.PublishStep("")) {
+		return true
+	}
 	if !strings.Contains(s, "prologue: checkout/") {
 		return false
 	}
@@ -1210,6 +1218,9 @@ type brokenTarget struct {
 	// refuses, when set and it answers an error, fails the start of a
 	// command with it (qits-4386).
 	refuses func(e target.Exec) error
+	// lost, when set, answers a command that ended with that exit code as
+	// lost, with that detail, its container alive (qits-5518).
+	lost map[int]string
 	// before and after, when set, are called around the start of a command
 	// (qits-4732); an error of after is the answer, the command started.
 	before func()
@@ -1304,7 +1315,7 @@ func (b *brokenTarget) Run(ctx context.Context, id string, e target.Exec) (targe
 		cs, _ := b.Target.Preparers(ctx)
 		for _, c := range cs {
 			if c.ID == id {
-				return target.ExecState{}, fmt.Errorf("%w: the work volume of %s is not held on this target", target.ErrNotReady, e.WorkKey)
+				return target.ExecState{}, volumeRefusedBy(e.WorkKey)
 			}
 		}
 	}
@@ -1328,7 +1339,13 @@ func (b *brokenTarget) State(ctx context.Context, id, exec string) (target.ExecS
 	if err := b.err("State"); err != nil {
 		return target.ExecState{}, err
 	}
-	return b.Target.State(ctx, id, exec)
+	st, err := b.Target.State(ctx, id, exec)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err == nil && st.State == target.ExecExited && st.ExitCode != nil && b.lost[*st.ExitCode] != "" {
+		st.State, st.Detail, st.ExitCode = target.ExecLost, b.lost[*st.ExitCode], nil
+	}
+	return st, err
 }
 
 func (b *brokenTarget) Log(ctx context.Context, id, exec, after string) (target.LogPage, error) {
@@ -1522,6 +1539,20 @@ func (f *fixture) fold(r store.ReleaseRequest, state string, files map[string]st
 	}
 	f.setState(r.ID, state, &sha)
 	return sha
+}
+
+// automate runs the automation kind of r's fold at sha, "" for the fold's
+// commit: a worktree beside the fold's that runs the checkout, the
+// dependencies and nothing more.
+func (f *fixture) automate(id, kind, sha string) {
+	f.t.Helper()
+	f.s.AutomationSteps = func(string) ([]dsl.PlanStep, bool) { return nil, true }
+	if sha == "" {
+		sha = f.mergedSha(id)
+	}
+	if _, err := f.s.RunAutomation(f.ctx, id, kind, sha); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 func (f *fixture) setState(id, state string, merged *string) {

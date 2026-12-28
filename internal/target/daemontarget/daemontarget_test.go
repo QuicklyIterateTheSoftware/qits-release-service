@@ -25,6 +25,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/target/daemontarget"
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
+	"qits.wohlben.eu/qits-release-service/internal/usage"
 )
 
 func TestMain(m *testing.M) { testkit.Main(m) }
@@ -112,6 +113,12 @@ type env struct {
 	hub    *daemonhost.Hub
 	dt     *daemontarget.Target
 	url    string
+	// mirror is where a real step daemon reads what the node mirror does.
+	mirror string
+	// asked says whether the daemon holds a step of which it is asked for one
+	// byte of the log (daemonhost settleRefused), and whether it answers; nil:
+	// it holds none. Set before the daemon dials.
+	asked func(key string) (held, answer bool)
 }
 
 func setup(t *testing.T) *env {
@@ -130,7 +137,7 @@ func setup(t *testing.T) *env {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	tk := &tokens{t: t, idp: idp, live: map[string]idptokens.Live{}, minted: map[string]string{}}
-	e := &env{t: t, pool: pool, idp: idp, tokens: tk, fake: f, inner: in, hub: hub,
+	e := &env{t: t, pool: pool, idp: idp, tokens: tk, fake: f, inner: in, hub: hub, mirror: t.TempDir(),
 		url: "ws" + strings.TrimPrefix(srv.URL, "http") + daemonproto.Path}
 	e.dt = &daemontarget.Target{Inner: in, Hub: hub, DB: pool, Tokens: tk, Logger: log,
 		ToolsImage: "qits/build-images/release-tools:latest", URL: e.url, OfferWait: 2 * time.Second}
@@ -183,9 +190,21 @@ func (e *env) dial(bearer string, hello daemonproto.Hello) (*daemon, *http.Respo
 				return
 			}
 			f, err := daemonproto.Decode(b)
-			if err == nil {
-				d.frames <- f
+			if err != nil {
+				continue
 			}
+			if r, ok := f.(*daemonproto.ReadLog); ok && r.Max == 1 {
+				held, answer := false, true
+				if e.asked != nil {
+					held, answer = e.asked(r.Key)
+				}
+				if answer {
+					b, _ := daemonproto.Encode(daemonproto.LogPage{Type: daemonproto.TypeLogPage, RequestID: r.RequestID, Key: r.Key, Missing: !held})
+					_ = c.Write(context.Background(), websocket.MessageText, b)
+				}
+				continue
+			}
+			d.frames <- f
 		}
 	}()
 	e.t.Cleanup(func() { _ = c.CloseNow() })
@@ -313,34 +332,78 @@ func (e *env) waitRow(lease, key, state string) store.ReleaseDaemonStep {
 	}
 }
 
-// The exec path stays for what the daemon cannot take: a container of
-// another image carries no daemon and no token, and its steps are execs; so
-// are the steps of a tools container whose daemon is not connected.
-func TestTheExecPathWithoutADaemon(t *testing.T) {
+// The daemon is the only way a step runs (qits-5338): a container of
+// another image is never asked for, a step in a container whose daemon is
+// not connected waits for it, and a step with no row of the daemon's is
+// none.
+func TestNoStepRunsWithoutTheDaemon(t *testing.T) {
 	e := setup(t)
-	other, err := e.dt.Start(t.Context(), target.Spec{OwnerRef: "b", WorkKey: "rel-b", Image: "registry.qits.example.test/qits/build-images/maven:latest",
-		Env: map[string]string{"REG": "r"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec := e.fake.Specs()[0]
-	if len(spec.Env) != 1 || spec.Env["REG"] != "r" || e.tokens.mints() != 0 {
-		t.Fatalf("%v %d", spec.Env, e.tokens.mints())
-	}
-	s, err := e.dt.Run(t.Context(), other.ID, target.Exec{ID: "step-1-1", Script: "true", Workdir: "/tmp"})
-	if err != nil || s.State != target.ExecRunning || len(e.fake.Ran()) != 1 || len(e.rows(other.ID)) != 0 {
-		t.Fatal(s, err, e.fake.Ran(), e.rows(other.ID))
+	_, err := e.dt.Start(t.Context(), target.Spec{OwnerRef: "b", WorkKey: "rel-b", Image: "registry.qits.example.test/qits/build-images/maven:latest"})
+	if err == nil || !strings.Contains(err.Error(), "not the tools image") || len(e.fake.Specs()) != 0 || e.tokens.mints() != 0 {
+		t.Fatal(err, e.fake.Specs(), e.tokens.mints())
 	}
 	c := e.start("a")
-	s, err = e.dt.Run(t.Context(), c.ID, target.Exec{ID: "step-1-1", Script: "true", Workdir: "/tmp"})
-	if err != nil || s.State != target.ExecRunning || len(e.fake.Ran()) != 2 || len(e.rows(c.ID)) != 0 {
-		t.Fatal(s, err, e.fake.Ran(), e.rows(c.ID))
+	_, err = e.dt.Run(t.Context(), c.ID, target.Exec{ID: "step-1-1", Script: "true", Workdir: "/tmp"})
+	if !errors.Is(err, target.ErrNotReady) || !strings.Contains(err.Error(), "the step daemon of "+c.ID+" is not connected; step-1-1 waits for it") {
+		t.Fatal(err)
+	}
+	if len(e.fake.Ran()) != 0 || len(e.rows(c.ID)) != 0 {
+		t.Fatal(e.fake.Ran(), e.rows(c.ID))
+	}
+	if _, err := e.dt.State(t.Context(), c.ID, "step-1-1"); !errors.Is(err, target.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := e.dt.Log(t.Context(), c.ID, "step-1-1", ""); !errors.Is(err, target.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := e.dt.Cancel(t.Context(), c.ID, "step-1-1"); err != nil {
+		t.Fatal(err)
+	}
+	// Without a hub at all, the same.
+	e.dt.Hub = nil
+	if _, err := e.dt.Run(t.Context(), c.ID, target.Exec{ID: "step-1-1", Script: "true"}); !errors.Is(err, target.ErrNotReady) {
+		t.Fatal(err)
+	}
+}
+
+// failing is an idp that mints nothing.
+type failing struct{ *tokens }
+
+func (failing) Commission(context.Context, string, string, map[string]string, []string, time.Duration) (idptokens.Issued, error) {
+	return idptokens.Issued{}, errors.New("qits-idp is down")
+}
+
+// No preparer is asked for without the daemon in its spec: while the
+// preparers' token cannot be had, the preparers wait (target.ErrNotReady),
+// and the spec is put once the token is there.
+func TestThePreparersWaitForTheirToken(t *testing.T) {
+	e := setup(t)
+	now := time.Now()
+	e.dt.Now = func() time.Time { return now }
+	e.dt.Tokens = failing{e.tokens}
+	if _, err := e.dt.Preparer(t.Context(), "target-1"); !errors.Is(err, target.ErrNotReady) || !strings.Contains(err.Error(), "qits-idp is down") {
+		t.Fatal(err)
+	}
+	if _, err := e.dt.Preparers(t.Context()); !errors.Is(err, target.ErrNotReady) {
+		t.Fatal(err)
+	}
+	if err := e.dt.SyncPreparer(t.Context(), false); err != nil && !errors.Is(err, target.ErrNotReady) {
+		t.Fatal(err)
+	}
+	if list, _ := e.fake.Preparers(t.Context()); len(list) != 0 || e.inner.env != nil {
+		t.Fatal(list, e.inner.env)
+	}
+	e.dt.Tokens = e.tokens
+	now = now.Add(31 * time.Second)
+	c, err := e.dt.Preparer(t.Context(), "target-1")
+	if err != nil || c.ID == "" || e.inner.env["QITS_RELEASE_STEP"] != daemontarget.StepCommand {
+		t.Fatal(c, err, e.inner.env)
 	}
 }
 
 // A container of the tools image, by any registry and digest, and the
-// preparers carry the daemon; one token per owner ref, reused; another
-// image carries nothing.
+// preparers carry the daemon, exec'd as their first process; one token per
+// owner ref, reused; another image is not started.
 func TestTheDaemonIsInTheSpec(t *testing.T) {
 	e := setup(t)
 	c := e.start("a")
@@ -350,15 +413,13 @@ func TestTheDaemonIsInTheSpec(t *testing.T) {
 	}
 	spec := e.fake.Specs()[0]
 	tok := e.token("a")
-	if spec.Env["REG"] != "r" || spec.Env["QITS_RELEASE_STEP"] != "/usr/local/bin/qits-release-service step-daemon; exec tail -f /dev/null" ||
+	if spec.Env["REG"] != "r" || spec.Env["QITS_RELEASE_STEP"] != "exec /usr/local/bin/qits-release-service step-daemon" ||
 		spec.Env[daemonproto.EnvURL] != e.url || spec.Env[daemonproto.EnvToken] != tok.Token || tok.LeaseID == nil || *tok.LeaseID != c.ID {
 		t.Fatalf("%v %+v", spec.Env, tok)
 	}
-	if _, err := e.dt.Start(t.Context(), target.Spec{OwnerRef: "b", WorkKey: "rel-b", Image: "registry.qits.example.test/qits/build-images/maven:latest"}); err != nil {
-		t.Fatal(err)
-	}
-	if other := e.fake.Specs()[1]; len(other.Env) != 0 || e.tokens.mints() != 1 {
-		t.Fatalf("another image: %v %d", other.Env, e.tokens.mints())
+	if _, err := e.dt.Start(t.Context(), target.Spec{OwnerRef: "b", WorkKey: "rel-b", Image: "registry.qits.example.test/qits/build-images/maven:latest"}); err == nil ||
+		len(e.fake.Specs()) != 1 || e.tokens.mints() != 1 {
+		t.Fatalf("another image: %v %d", err, e.tokens.mints())
 	}
 	for range 2 {
 		if _, err := e.dt.Preparer(t.Context(), "target-1"); err != nil {
@@ -381,6 +442,13 @@ func TestTheDaemonIsInTheSpec(t *testing.T) {
 // it is answered from its row and never offered again.
 func TestAStepRunsThroughTheDaemon(t *testing.T) {
 	e := setup(t)
+	var endsMu sync.Mutex
+	var ends []string
+	e.hub.OnEnded = func(lease, key string) {
+		endsMu.Lock()
+		defer endsMu.Unlock()
+		ends = append(ends, lease+"/"+key)
+	}
 	c := e.start("a")
 	d := e.connect(c, "a")
 	x := target.Exec{ID: "step-1-1", Script: "echo hi", Env: map[string]string{"A": "b"}, Workdir: "/work/rel-a", WorkKey: "rel-a", SecretFiles: true}
@@ -404,7 +472,7 @@ func TestAStepRunsThroughTheDaemon(t *testing.T) {
 	}
 	d.quiet()
 	if len(e.fake.Ran()) != 0 {
-		t.Fatal("the exec path ran it", e.fake.Ran())
+		t.Fatal("the inner target ran it", e.fake.Ran())
 	}
 
 	// The log, by byte offsets.
@@ -427,7 +495,7 @@ func TestAStepRunsThroughTheDaemon(t *testing.T) {
 	}
 	d.send(daemonproto.LogPage{Type: daemonproto.TypeLogPage, RequestID: rl.RequestID, Key: x.ID, Offset: 0, Text: "hi ***\n",
 		Next: 3, Size: daemonproto.PageBytes + 10})
-	if p := <-lc; p.err != nil || p.p.Text != "hi ***\n" || p.p.Next != "3" {
+	if p := <-lc; p.err != nil || p.p.Text != "hi ***\n" || p.p.Next != "3" || p.p.End != "3" {
 		t.Fatal(p)
 	}
 	lc = read("3")
@@ -435,8 +503,8 @@ func TestAStepRunsThroughTheDaemon(t *testing.T) {
 	if rl.Offset != 3 {
 		t.Fatal(rl.Offset)
 	}
-	d.send(daemonproto.LogPage{Type: daemonproto.TypeLogPage, RequestID: rl.RequestID, Key: x.ID, Offset: 3, Text: "", Next: 3, Size: 3})
-	if p := <-lc; p.err != nil || p.p.Next != "" {
+	d.send(daemonproto.LogPage{Type: daemonproto.TypeLogPage, RequestID: rl.RequestID, Key: x.ID, Offset: 3, Text: "***\n", Next: 20, Size: 20})
+	if p := <-lc; p.err != nil || p.p.Next != "" || p.p.End != "20" {
 		t.Fatal(p)
 	}
 	if _, err := e.dt.Log(t.Context(), c.ID, x.ID, "x"); !errors.Is(err, target.ErrBadCursor) {
@@ -450,8 +518,16 @@ func TestAStepRunsThroughTheDaemon(t *testing.T) {
 	}
 	lc = read("0")
 	rl = d.next().(*daemonproto.ReadLog)
-	d.send(daemonproto.LogPage{Type: daemonproto.TypeLogPage, RequestID: rl.RequestID, Key: x.ID, Error: "withheld"})
-	if p := <-lc; p.err == nil || errors.Is(p.err, target.ErrNotFound) {
+	d.send(daemonproto.LogPage{Type: daemonproto.TypeLogPage, RequestID: rl.RequestID, Key: x.ID, Error: "the disk is gone"})
+	if p := <-lc; p.err == nil || errors.Is(p.err, target.ErrNotFound) || errors.Is(p.err, target.ErrLogWithheld) {
+		t.Fatal(p)
+	}
+	// A daemon that restarted withholds the log of a step started with a
+	// secret, for good: target.ErrLogWithheld (qits-4763).
+	lc = read("0")
+	rl = d.next().(*daemonproto.ReadLog)
+	d.send(daemonproto.LogPage{Type: daemonproto.TypeLogPage, RequestID: rl.RequestID, Key: x.ID, Error: daemonproto.Withheld})
+	if p := <-lc; !errors.Is(p.err, target.ErrLogWithheld) || errors.Is(p.err, target.ErrNotFound) {
 		t.Fatal(p)
 	}
 
@@ -466,10 +542,56 @@ func TestAStepRunsThroughTheDaemon(t *testing.T) {
 	if err != nil || s.State != target.ExecExited || s.ExitCode == nil || *s.ExitCode != 3 {
 		t.Fatal(s, err)
 	}
+	// The end wakes the checkout once (Hub.OnEnded).
+	endsMu.Lock()
+	if len(ends) != 1 || ends[0] != c.ID+"/"+x.ID {
+		t.Fatal(ends)
+	}
+	endsMu.Unlock()
 	if s, err := e.dt.Run(t.Context(), c.ID, x); err != nil || s.State != target.ExecExited {
 		t.Fatal(s, err)
 	}
 	d.quiet()
+}
+
+// The samples a daemon sends are stored by the half minute, and the rest when
+// its connection ends.
+func TestTheUsageADaemonSendsIsStored(t *testing.T) {
+	e := setup(t)
+	c := e.start("a")
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := e.pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`insert into release_request (id, repo_id, project_id, short_slug, number, qualified_id, fold_branch, main_branch, state, created_at, updated_at)
+		values ('rq', 'r', 'p', 'a', 1, 'a-rr-1', 'f', 'main', 'FOLDED', now(), now())`)
+	exec(`insert into release_container (request_id, owner_ref, container_id, image, fold_generation, state, created_at, updated_at)
+		values ('rq', 'a', $1, 'i', 1, 'LIVE', now(), now())`, c.ID)
+	d := e.connect(c, "a")
+	points := func(want int) {
+		t.Helper()
+		var n int
+		for range 100 {
+			_ = e.pool.QueryRow(t.Context(), "select jsonb_array_length(points) from release_usage where lease_id = $1", c.ID).Scan(&n)
+			if n == want {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("%d points, want %d", n, want)
+	}
+	send := func(from, to int) {
+		for i := from; i < to; i++ {
+			d.send(daemonproto.Usage{Type: daemonproto.TypeUsage, Samples: []daemonproto.UsageSample{{At: time.Unix(int64(1000+5*i), 0), Cores: 2}}})
+		}
+	}
+	send(0, usage.Batch)
+	points(usage.Batch)
+	send(usage.Batch, usage.Batch+2)
+	_ = d.c.CloseNow()
+	points(usage.Batch + 2)
 }
 
 // A busy daemon is target.ErrBusy, another refusal target.ErrNotReady, both
@@ -495,9 +617,7 @@ func TestRefusalsAndTimeouts(t *testing.T) {
 	if got := <-ch; !errors.Is(got.err, target.ErrNotReady) || !strings.Contains(got.err.Error(), "relative") {
 		t.Fatal(got)
 	}
-	if rows := e.rows(c.ID); len(rows) != 0 {
-		t.Fatal(rows)
-	}
+	eventually(t, "the refused step's row goes", func() bool { return len(e.rows(c.ID)) == 0 })
 	e.dt.OfferWait = 200 * time.Millisecond
 	if _, err := e.dt.Run(t.Context(), c.ID, target.Exec{ID: "step-2-1", Script: "true", Workdir: "/tmp"}); !errors.Is(err, target.ErrNotReady) {
 		t.Fatal(err)
@@ -546,8 +666,8 @@ func TestCancelIsSentAgainAfterAReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	d = e.connect(c, "a", daemonproto.Step{Key: "step-1-1", State: daemonproto.StateRunning})
-	if x, ok := d.next().(*daemonproto.Cancel); !ok || x.Key != "step-1-1" {
-		t.Fatalf("%+v", x)
+	if n := d.cancels("step-1-1"); n != 1 {
+		t.Fatalf("%d cancels after the reconnect", n)
 	}
 	d.send(daemonproto.Exited{Type: daemonproto.TypeExited, Step: daemonproto.Step{Key: "step-1-1", State: daemonproto.StateCancelled}})
 	d.ack(daemonproto.TypeExited, "step-1-1")
@@ -556,9 +676,8 @@ func TestCancelIsSentAgainAfterAReconnect(t *testing.T) {
 	}
 }
 
-// A Hello reconciles: a running step it lacks is LOST, an offered one it
-// lacks is offered again; one this process lost the offer of is deleted,
-// so the checkout offers it from the start.
+// A Hello reconciles: a running step it lacks is LOST, the row of an offered one
+// it lacks goes, and the checkout offers it again; so after a restart.
 func TestAHelloReconciles(t *testing.T) {
 	e := setup(t)
 	e.dt.OfferWait = 200 * time.Millisecond
@@ -575,10 +694,16 @@ func TestAHelloReconciles(t *testing.T) {
 	d.run()
 	_ = d.c.Close(websocket.StatusNormalClosure, "")
 	d = e.connect(c, "a")
+	e.waitRow(c.ID, "step-1-1", daemonhost.Lost)
+	if rows := e.rows(c.ID); len(rows) != 1 {
+		t.Fatal(rows)
+	}
+	if _, err := e.dt.Run(t.Context(), c.ID, target.Exec{ID: "step-2-1", Script: "true", Workdir: "/tmp"}); !errors.Is(err, target.ErrNotReady) {
+		t.Fatal(err)
+	}
 	if r := d.run(); r.Key != "step-2-1" {
 		t.Fatal(r.Key)
 	}
-	e.waitRow(c.ID, "step-1-1", daemonhost.Lost)
 	if s, err := e.dt.State(t.Context(), c.ID, "step-1-1"); err != nil || s.State != target.ExecLost {
 		t.Fatal(s, err)
 	}
@@ -600,47 +725,21 @@ func TestAHelloReconciles(t *testing.T) {
 	}
 }
 
-// An exec the inner target holds stays one, once a daemon connects too.
-func TestAnExecIsNeverOffered(t *testing.T) {
-	e := setup(t)
-	c := e.start("a")
-	x := target.Exec{ID: "step-1-1", Script: "sleep 1", Workdir: "/tmp"}
-	if _, err := e.dt.Run(t.Context(), c.ID, x); err != nil {
-		t.Fatal(err)
-	}
-	d := e.connect(c, "a")
-	if s, err := e.dt.Run(t.Context(), c.ID, x); err != nil || s.State != target.ExecRunning {
-		t.Fatal(s, err)
-	}
-	d.quiet()
-	if len(e.fake.Ran()) != 1 || len(e.rows(c.ID)) != 0 {
-		t.Fatal(e.fake.Ran(), e.rows(c.ID))
-	}
-}
-
-// qits-5447: only the runner can give a build the node's shared builder, so a
-// build that asks for it is an exec although the daemon is connected; its
-// state is read, and it is cancelled, as one.
-func TestABuildThatAsksForTheSharedBuilderIsAnExec(t *testing.T) {
+// An inner target that cannot be asked for the shared builder: the build goes
+// to the daemon without an address, never the caller's.
+func TestABuildWhereNobodyCanBeAskedForTheSharedBuilder(t *testing.T) {
 	e := setup(t)
 	c := e.start("a")
 	d := e.connect(c, "a")
-	x := target.Exec{ID: "step-1-1", Script: "build", Env: map[string]string{target.EnvSharedBuild: "repo||Dockerfile|"}, Workdir: "/tmp"}
-	for range 2 { // asked for again, it is the same exec
-		if _, err := e.dt.Run(t.Context(), c.ID, x); err != nil {
-			t.Fatal(err)
-		}
+	ch := e.runAsync(c.ID, build())
+	r := d.run()
+	if _, set := r.Env[target.EnvSharedBuildHost]; set || r.Env[target.EnvSharedBuild] != "img" {
+		t.Fatalf("%v", r.Env)
 	}
-	d.quiet()
-	ran := e.fake.Ran()
-	if len(ran) != 1 || ran[0].Env[target.EnvSharedBuild] != "repo||Dockerfile|" || len(e.rows(c.ID)) != 0 {
-		t.Fatal(ran, e.rows(c.ID))
-	}
-	if _, err := e.dt.State(t.Context(), c.ID, x.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.dt.Cancel(t.Context(), c.ID, x.ID); err != nil {
-		t.Fatal(err)
+	d.send(daemonproto.Started{Type: daemonproto.TypeStarted, Key: r.Key, StartedAt: time.Now()})
+	d.ack(daemonproto.TypeStarted, r.Key)
+	if got := <-ch; got.err != nil || got.s.State != target.ExecRunning || len(e.fake.Ran()) != 0 {
+		t.Fatal(got, e.fake.Ran())
 	}
 }
 
@@ -724,9 +823,7 @@ func TestAStepRefusedForItsVolumeIsOfferedAgain(t *testing.T) {
 	if got := <-ch; !errors.Is(got.err, target.ErrNotReady) || !strings.Contains(got.err.Error(), words) {
 		t.Fatal(got)
 	}
-	if rows := e.rows(p.ID); len(rows) != 0 {
-		t.Fatal(rows)
-	}
+	eventually(t, "the refused step's row goes", func() bool { return len(e.rows(p.ID)) == 0 })
 	ch = e.runAsync(p.ID, x)
 	if r := d.run(); r.Key != "step-1-1" || r.WorkKey != "rel-a" {
 		t.Fatal(r)

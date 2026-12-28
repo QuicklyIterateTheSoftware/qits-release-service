@@ -134,7 +134,7 @@ func (s *Service) overran(ctx context.Context, w *store.ReleaseWorktree, run sto
 		if read.Whole != "" {
 			log = read.Whole
 		}
-		note, sum := failureNote(log)
+		note, sum := failureNote(log, read.GoErrors)
 		tail = note
 		if err := s.saveFailures(ctx, run.ID, sum); err != nil {
 			return err

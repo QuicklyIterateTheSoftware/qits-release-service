@@ -19,6 +19,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/consistency"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/failures"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/imagepins"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
@@ -26,6 +27,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/testcount"
 	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
@@ -188,7 +190,7 @@ func (s *Service) advance(ctx context.Context, runs []store.ReleaseStepRun) erro
 
 // isOriginCheck reports whether (phase, step) is one of the platform's
 // three read-only checkout origin checks. They inspect committed files and
-// do not mutate the shared git object store on fold/source/automation
+// do not mutate the shared git object store on fold/automation
 // worktrees, so they never need the store lock and can be skipped when
 // another worktree of the same request already passed them at the same SHA.
 func isOriginCheck(phase, step string) bool {
@@ -209,8 +211,15 @@ const migrationCheck = "check migration versions"
 // writesStore says whether a step writes the request's object store on
 // the volume: checkout itself and any declared submodule checkout steps
 // mutate the shared git store, whereas the platform's three read-only
-// origin checks do not and may run concurrently across worktrees.
+// origin checks do not and may run concurrently across worktrees. An
+// automation's publish step fetches the fold into the store and commits
+// there. Beside another worktree's checkout its fetch failed: git reads
+// every worktree's HEAD, and a new one names no commit for a moment
+// (qits-5503).
 func writesStore(run store.ReleaseStepRun) bool {
+	if run.Phase == string(dsl.Automation) {
+		return publishes(run)
+	}
 	return run.Phase == string(dsl.Checkout) && !isOriginCheck(run.Phase, run.Step)
 }
 
@@ -500,13 +509,16 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	if err != nil {
 		return s.fail(ctx, w, run, FailPlan, err.Error())
 	}
-	if s.pipe != nil && s.ToolsImage != "" && step.Image == dsl.DefaultImage {
+	if s.pipe != nil && s.ToolsImage == "" {
+		return s.fail(ctx, w, run, FailPlan, "the step cannot run: no image carries the step daemon (QITS_RELEASE_TOOLS_IMAGE is not set)")
+	}
+	if s.pipe != nil && step.Image == dsl.DefaultImage {
 		// One image per request container: the tools image is ci-slot with
 		// this service's binary, so every step that names no image of its
-		// own runs in it, pinned once per request (s.pin). Only an image a
-		// step names costs a container of its own (pipeline.container).
+		// own runs in it, pinned once per request (s.pin).
 		step.Image = s.ToolsImage
 	}
+	named := step.Image
 	if step.Image, err = s.pin(ctx, r, step.Image); errors.Is(err, imagepins.ErrNoImage) {
 		// A tag that is gone (a pin in the settings the registry no longer
 		// keeps) never comes back by waiting: the step fails, loud.
@@ -523,6 +535,13 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	l, err := s.lease(r, v, *w, run, step, ownerRef, at.of(run))
 	if err != nil {
 		return s.fail(ctx, w, run, FailPlan, err.Error())
+	}
+	if s.pipe != nil && l.ImageBuild == nil && at.of(run) != apigen.ReleaseStepPlacePreparer.String() && !target.SameImage(named, s.ToolsImage) {
+		// A request container runs the tools image alone: its first process
+		// is the step daemon, which runs every step (qits-5338), and no
+		// other image carries it.
+		return s.fail(ctx, w, run, FailPlan, fmt.Sprintf("the step names the image %s, and a release step runs in the tools image %s alone: "+
+			"only it carries the step daemon that runs the steps. Run the step in the tools image (name no image), or as an image build.", named, s.ToolsImage))
 	}
 	if l.ImageBuild != nil && step.Name == "build image" && l.ImageBuild.CacheFrom == "" && s.Platform.Domain != "" {
 		l.ImageBuild.CacheFrom = s.qaImageCacheFrom(ctx, r, run.Sha)
@@ -621,7 +640,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		l.CredentialID = issued.TokenID
 		l.Env["QITS_TOKEN"], l.Env["QITS_TOKEN_SUBJECT"] = issued.Token, issued.Subject
 		// The token reaches the step only as files (qits-3510): a 0400 file
-		// the runner writes, named by QITS_TOKEN_FILE, never a variable of its
+		// the step daemon writes, named by QITS_TOKEN_FILE, never a variable of its
 		// environment (qits-4249). The tools image's binary reads the file
 		// (tool.Secret) from qits-release 2026.1216.153451 on, which
 		// release-tools pins.
@@ -791,14 +810,19 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 	}
 	if !found {
 		if s.pipe != nil && run.StartedAt == nil {
-			// A command the pipeline held in a process that restarted never
-			// ran: it is asked again under the same owner ref, and costs no
-			// attempt. Only a command that started counts (the store's
-			// started_at).
+			// A command held by a process that restarted, or by the other
+			// process of a deployment, never ran: it is asked again under
+			// the same owner ref, and costs no attempt. Only a command that
+			// started counts (the store's started_at). It is asked in this
+			// pass: the wake that led here may be the last one, and the
+			// step would wait for the ticker (qits-5591).
 			run.VolumeRefusedAt = s.volumeRefusedSince(run, run.Detail)
 			run.State, run.LeaseID = apigen.ReleaseStepStateStarting.String(), nil
 			run.Detail = ptr("The service restarted before the step's command started; it is asked again.")
-			return true, s.saveStep(ctx, run)
+			if err := s.saveStep(ctx, run); err != nil {
+				return true, err
+			}
+			return s.follow(ctx, r, v, w, run)
 		}
 		return s.lost(ctx, w, run, "qits-system holds its lease no more")
 	}
@@ -864,6 +888,10 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 		if brokenByKill(run) && mayEndBroken(run) {
 			return true, s.endBroken(ctx, run)
 		}
+		if away := daemonAwayDetail(r, run, l); !sameText(run.Detail, away) && (away != nil || strings.HasPrefix(text(run.Detail), awayNote)) {
+			run.Detail = away
+			return true, s.saveStep(ctx, run)
+		}
 		return true, nil
 	case system.Exited:
 		if l.ExitCode != nil {
@@ -927,30 +955,37 @@ func (s *Service) ending(ctx context.Context, run store.ReleaseStepRun) (bool, e
 // the worktree's newest move fails the worktree and skips the rest (fail).
 // requeued says the step runs again.
 func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.ReleaseWorktree, run store.ReleaseStepRun, l system.Lease) (requeued bool, err error) {
-	// The log is read before the lease ends: ending it removes the
-	// container, and the log with it. A read that fails for a while (a
-	// slow runner, a 5xx, a runner that dropped and answers 409
-	// TARGET_UNAVAILABLE until it is back) is tried again on the next
-	// passes, the lease held; past logPatience (exitedLogPatience for a
-	// step that exited 0, whose summary is worth the wait) the lease ends
-	// all the same.
-	var read stepLog
-	var logErr error
-	if needsLog(run, *l.ExitCode) {
-		read, logErr = s.readLog(ctx, l.ID)
-		if logErr != nil && !errors.Is(logErr, system.ErrNoLog) {
-			if run.ExitedAt == nil {
-				run.ExitedAt = ptr(s.now())
-			}
-			patience := logPatience
-			if *l.ExitCode == 0 {
-				patience = exitedLogPatience
-			}
-			if s.now().Sub(*run.ExitedAt) < patience {
-				run.Detail = ptr(clip("It exited; its log is read again before its lease ends: " + logErr.Error()))
-				return true, s.saveStep(ctx, run)
-			}
+	// Every step keeps its log (qits-4008), and it is read before the lease
+	// ends: ending it removes the container, and the log with it. A read
+	// that fails for a while (a step daemon whose connection died, a slow
+	// runner, a 5xx) is tried again on the next passes, the lease held; past
+	// logPatience (exitedLogPatience for a step that exited 0, whose summary
+	// is worth the wait) the lease ends all the same. So does a step whose
+	// verdict needs no log wait for it (qits-5578): the read failed, not the
+	// step, and its next one mostly needs the same daemon. A log withheld for
+	// good holds no such step.
+	need := needsLog(run, *l.ExitCode)
+	read, logErr := s.readLog(ctx, l.ID)
+	if logErr != nil && !errors.Is(logErr, system.ErrNoLog) && (need || !errors.Is(logErr, target.ErrLogWithheld)) {
+		if run.ExitedAt == nil {
+			run.ExitedAt = ptr(s.now())
 		}
+		patience := logPatience
+		if need && *l.ExitCode == 0 {
+			patience = exitedLogPatience
+		}
+		if s.now().Sub(*run.ExitedAt) < patience {
+			run.Detail = ptr(clip("It exited; its log is read again before its lease ends: " + logErr.Error()))
+			return true, s.saveStep(ctx, run)
+		}
+	}
+	// extra is the log of a step whose verdict needs none; read and logErr
+	// are then empty, so nothing below judges the step by it.
+	var extra stepLog
+	var extraErr error
+	if !need {
+		extra, extraErr = read, logErr
+		read, logErr = stepLog{}, nil
 	}
 	// The exit code of a publish step does not say what it published
 	// (qits-5285): without its log, qits-artifacts is asked.
@@ -967,18 +1002,13 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 			return true, s.saveStep(ctx, run)
 		}
 	}
-	// Every step keeps its log (qits-4008). A step that needs none for its
-	// verdict reads it once, here, and a read that fails keeps what it read
-	// and holds nothing: the verdict never waits for it.
 	whole := read.Whole
-	var extra stepLog
-	var extraErr error
-	if !needsLog(run, *l.ExitCode) {
-		extra, extraErr = s.readLog(ctx, l.ID)
-		if extraErr != nil && !errors.Is(extraErr, system.ErrNoLog) {
-			s.log().Warn("a step's log could not be read whole before its lease ends", "step run", run.ID, "error", extraErr)
-		}
+	if !need {
 		whole = extra.Whole
+	}
+	unreadExtra := extraErr != nil && !errors.Is(extraErr, system.ErrNoLog) && !errors.Is(extraErr, target.ErrLogWithheld)
+	if extraErr != nil && !errors.Is(extraErr, system.ErrNoLog) {
+		s.log().Warn("a step's log could not be read whole before its lease ends", "step run", run.ID, "error", extraErr)
 	}
 	if run.Phase == string(dsl.Build) && run.Step == dsl.PactParityStep && run.Owner == string(dsl.OwnerPlatform) {
 		// The parity report (qits-3721), whatever the verdict; it never
@@ -996,7 +1026,7 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 	if s.pipe != nil && l.SlotType != "IMAGE_BUILD" && stepOwnerRef.MatchString(l.ID) {
 		// qits-3958: what the command used, for what the step asks next.
 		peakLog := log
-		if !needsLog(run, *l.ExitCode) {
+		if !need {
 			peakLog = extra.Tail
 			if extraErr != nil {
 				peakLog = s.lastPage(ctx, l.ID)
@@ -1038,10 +1068,15 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		run.StartedAt = ptr(s.now())
 	}
 	defer s.end(ctx, l.ID, ReasonExited)
-	if err := s.keepLog(ctx, run.ID, l.ID, whole, errors.Join(logErr, extraErr)); err != nil {
+	keep := whole
+	if unreadExtra && keep == "" {
+		// Never an empty log: the step may have printed something (qits-5578).
+		keep = unreadLogTail(l.ID, extraErr)
+	}
+	if err := s.keepLog(ctx, run.ID, l.ID, keep, errors.Join(logErr, extraErr)); err != nil {
 		return false, err
 	}
-	if needsLog(run, *l.ExitCode) {
+	if need {
 		s.keepTests(ctx, run, read)
 	} else {
 		s.keepTests(ctx, run, extra)
@@ -1058,8 +1093,11 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		// loses what it printed, never its verdict (qits-3937). The note
 		// says so on the run.
 		detail := ""
-		if logErr != nil && needsLog(run, 0) {
+		switch {
+		case logErr != nil:
 			detail = unreadLog(logErr)
+		case unreadExtra:
+			detail = unreadLog(extraErr)
 		}
 		if isReport(run) {
 			own := tool.BoundLines(log, text(run.Nonce))
@@ -1161,7 +1199,8 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		if note, err := s.testsPassed(ctx, r, run); err != nil {
 			return false, err
 		} else if note != "" {
-			detail = note
+			// After the note on an unread log, which starts a detail.
+			detail = strings.TrimPrefix(detail+"\n"+note, "\n")
 		}
 		if err := s.finish(ctx, run, apigen.ReleaseStepStateSucceeded.String(), detail); err != nil {
 			return false, err
@@ -1197,11 +1236,11 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 	} else {
 		// What failed, from the whole log where it was read: a runner's
 		// summary may sit above a report that fills the log's last lines.
-		read := log
+		from := log
 		if whole != "" {
-			read = whole
+			from = whole
 		}
-		note, sum := failureNote(read)
+		note, sum := failureNote(from, read.GoErrors)
 		why += note
 		if err := s.saveFailures(ctx, run.ID, sum); err != nil {
 			return false, err
@@ -1225,7 +1264,8 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 }
 
 // logPatience is how long after a step exited its log may fail to be read
-// before its lease is ended all the same.
+// before its lease is ended all the same. A step daemon whose connection died
+// is back within 90 s (README, "A dead connection").
 const logPatience = 2 * time.Minute
 
 // exitedLogPatience is logPatience for a step that exited 0 and prints a
@@ -1261,7 +1301,7 @@ func unreadLogTail(ref string, err error) string {
 // nothing read, nothing is stored.
 func (s *Service) keepLog(ctx context.Context, runID int64, ref, whole string, readErr error) error {
 	if whole == "" && readErr != nil {
-		if !system.LogWithheld(readErr) {
+		if !errors.Is(readErr, target.ErrLogWithheld) {
 			return nil
 		}
 		whole = unreadLogTail(ref, readErr)
@@ -1406,7 +1446,11 @@ func (s *Service) fail(ctx context.Context, w *store.ReleaseWorktree, run store.
 		s.stepChanged(ctx, sk)
 	}
 	w.State, w.Detail = Failed, ptr(clip(run.Phase+"/"+run.Step+" failed: "+why))
-	return s.setWorktree(ctx, *w)
+	if err := s.setWorktree(ctx, *w); err != nil {
+		return err
+	}
+	s.phasesEnded(*w, run.Generation)
+	return nil
 }
 
 // BootstrapSkipNote starts the detail of a bootstrap release's stage or
@@ -1468,10 +1512,18 @@ func (s *Service) finish(ctx context.Context, run store.ReleaseStepRun, state, d
 	if detail != "" {
 		run.Detail = ptr(clip(detail))
 	}
-	return s.saveStep(ctx, run)
+	if err := s.saveStep(ctx, run); err != nil {
+		return err
+	}
+	if isReport(run) {
+		// It may be the last step of a build that failed before it.
+		s.reportEnded(ctx, run)
+	}
+	return nil
 }
 
-// saveStep stores a step run and announces it.
+// saveStep stores a step run and tells it: the live API always, qits-events if
+// it is an event (stepIsTold).
 func (s *Service) saveStep(ctx context.Context, run store.ReleaseStepRun) error {
 	run.UpdatedAt, run.Detail = s.now(), safe(run.Detail)
 	if !waitsForLease(run) {
@@ -1520,7 +1572,13 @@ func (s *Service) settle(ctx context.Context, w store.ReleaseWorktree) error {
 		return nil
 	}
 	w.State, w.Detail = state, nil
-	return s.setWorktree(ctx, w)
+	if err := s.setWorktree(ctx, w); err != nil {
+		return err
+	}
+	if state == Ready {
+		s.phasesEnded(w, w.Generation)
+	}
+	return nil
 }
 
 // unchanged says whether a step can be skipped:
@@ -1662,15 +1720,16 @@ const buildkitDetail = "Owed: this step builds an image through BuildKit (buildc
 // exists (qits-3750).
 const automationBuildkitDetail = "Owed: this automation builds through BuildKit (buildctl). It needs BUILDKIT_HOST and a " +
 	"credential, and a step that runs the repository's code is given neither. It is owed to the platform until a tapes " +
-	"kit exists (qits-3750); a person waives the fold's automations."
+	"kit exists (qits-3750); a person, an admin agent or the delivery desk waives the fold's automations."
 
 // runnable is the step as a container runs it: a builtin that reads the
 // worktree (the lockfile origin check, the consistency check) becomes a
 // 0-MB platform step that runs this service's binary in ToolsImage. It gets
-// no token: getsToken names no builtin.
+// no token: getsToken names no builtin. The run step of a background
+// automation gets its lower CPU priority here (qits-5541).
 func (s *Service) runnable(step dsl.PlanStep, fresh map[string]bool) (dsl.PlanStep, error) {
 	if _, ok := dsl.ToolCommand(step.Builtin); !ok {
-		return s.withOutputs(step, fresh), nil
+		return automations.Prioritised(s.withOutputs(step, fresh)), nil
 	}
 	if s.ToolsImage == "" {
 		return step, fmt.Errorf("the step %q cannot run: no image carries it (QITS_RELEASE_TOOLS_IMAGE is not set), "+
@@ -1770,8 +1829,10 @@ func (s *Service) readLog(ctx context.Context, leaseID string) (stepLog, error) 
 		}
 		raw := b.String()
 		all := whole.text()
-		return stepLog{Tail: testcount.Drop(logTail(raw)), Cut: cut || len(raw) > maxLogTail, Kept: testcount.Drop(k.text()),
-			Whole: testcount.Drop(all), Tests: testcount.Of(all)}, err
+		// The lines the archetypes print for this service alone are read, then left out.
+		drop := func(log string) string { return failures.DropGoErrors(testcount.Drop(log)) }
+		return stepLog{Tail: drop(logTail(raw)), Cut: cut || len(raw) > maxLogTail, Kept: drop(k.text()),
+			Whole: drop(all), Tests: testcount.Of(all), GoErrors: failures.ReadGoErrors(all)}, err
 	}
 	after := ""
 	for range maxLogPages {
@@ -1823,12 +1884,8 @@ func (s *Service) readLog(ctx context.Context, leaseID string) (stepLog, error) 
 		}
 		text := p.Text
 		if i == 0 && start > from {
-			// It starts inside a line: the line goes with the middle.
-			if nl := strings.IndexByte(text, '\n'); nl >= 0 {
-				text = text[nl+1:]
-			} else {
-				text = ""
-			}
+			// It starts inside a line: a line that ends on this page goes with the middle.
+			text = fromLine(text)
 		}
 		b.WriteString(text)
 		k.write(text)
@@ -1904,9 +1961,10 @@ func logEndOf(ctx context.Context, sys system.System, leaseID string, from int64
 }
 
 // logTail is the newest whole lines of log, at most maxLogTail bytes,
-// every bearer redacted, with no NUL byte and nothing that is not UTF-8
-// (store.Text): a step's output is whatever its commands printed.
-func logTail(log string) string { return store.Text(rawTail(redact(log), maxLogTail)) }
+// every bearer redacted, one that log ends inside too, with no NUL byte and
+// nothing that is not UTF-8 (store.Text): a step's output is whatever its
+// commands printed.
+func logTail(log string) string { return store.Text(rawTail(tool.RedactCut(log), maxLogTail)) }
 
 // summaryTail is what a summary step that succeeded keeps of its log
 // (qits-3939): its output's tail, with every line that carries prefix
@@ -1958,11 +2016,17 @@ func rawTail(log string, limit int) string {
 	if len(log) <= limit {
 		return log
 	}
-	log = log[len(log)-limit:]
-	if i := strings.IndexByte(log, '\n'); i >= 0 {
-		log = log[i+1:]
+	return fromLine(log[len(log)-limit:])
+}
+
+// fromLine is text, which may start inside a line, from its first whole line
+// on. Without one it starts behind what may be the rest of a bearer, which
+// nothing would recognise as one (qits-5561).
+func fromLine(text string) string {
+	if _, rest, ok := strings.Cut(text, "\n"); ok {
+		return rest
 	}
-	return log
+	return strings.TrimLeftFunc(text, tool.InBearer)
 }
 
 // tokenQueue is the part of a step token's life kept for its lease's wait

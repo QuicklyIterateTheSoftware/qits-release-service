@@ -54,6 +54,7 @@ build:
 
       status=0
       @count-go-tests@
+      @print-go-errors@
       @merge-go-cover@
       for dir in $modules; do
         if [ "$dir" = . ]; then
@@ -64,7 +65,9 @@ build:
           cover=go-cover-$tag.out
         fi
         echo "go vet and go test in $dir"
-        (cd "$dir" && go vet ./...) || status=1
+        # go test runs all of go vet too (qits-5474): alone, go vet compiles the module once more,
+        # without the coverage counters.
+        raw="${qits_go_tmp:-$reports}/$cover"
         # -timeout: go test's own default is 10m per package (qits-4044); 25m leaves headroom
         # and still ends inside this step's 1800s.
         rm -f "$reports/go-$tag.json" || :
@@ -72,10 +75,11 @@ build:
         counter=$!
         (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" \
           --jsonfile "$reports/go-$tag.json" -- \
-          -timeout 25m -coverpkg=./... -coverprofile="$reports/$cover" ./...) || status=1
-        merge_go_cover "$reports/$cover"
+          -timeout 25m -vet=all -coverpkg=./... -coverprofile="$raw" ./...) || status=1
+        merge_go_cover "$raw" "$reports/$cover"
         kill "$counter" 2>/dev/null || :
         wait "$counter" 2>/dev/null || :
+        print_go_errors "$reports/go-$tag.json"
       done
       exit "$status"
 

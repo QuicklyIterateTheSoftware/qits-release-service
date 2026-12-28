@@ -78,6 +78,11 @@ var PactProviderArchetypes = []string{"java-service", "go-service"}
 // DeployedPactsStep is the name of that step.
 const DeployedPactsStep = "fetch deployed pacts"
 
+// BuildAndTestStep is the archetypes' step that builds a repository and runs
+// its tests. Its success is an event of its own (ReleaseRequestStepChanged,
+// qits-5566): people and agents wait for it by this name.
+const BuildAndTestStep = "build and test"
+
 // CoverageArchetypes are the archetypes whose build ends with the
 // golden-master coverage check (qits-1940). android-library (qits-4185)
 // has no docs/openapi.yml of its own, so its check says it does not apply,
@@ -745,7 +750,7 @@ const StepTmpEnv = "QITS_STEP_TMP"
 const stepTmpPrologue = "find /tmp -maxdepth 1 -type d -name 'qits-step.*' -mmin +1440 -exec rm -rf -- {} + 2>/dev/null || true\n" +
 	"qits_step_tmp=$(mktemp -d /tmp/qits-step.XXXXXX)\n" +
 	"export " + StepTmpEnv + "=\"$qits_step_tmp\"\n" +
-	"trap 'rm -rf -- \"$" + StepTmpEnv + "\" ${GOTMPDIR:+\"$GOTMPDIR\"}' EXIT\n"
+	"trap 'rm -rf -- \"$" + StepTmpEnv + "\" ${qits_go_tmp:+\"$qits_go_tmp\"}' EXIT\n"
 
 // MavenSettings is where the prologue writes the global Maven settings.
 const MavenSettings = "$" + StepTmpEnv + "/maven-settings.xml"

@@ -1,6 +1,7 @@
 package checkout_test
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -11,7 +12,6 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
-	"qits.wohlben.eu/qits-system-golib/leases"
 )
 
 const mirrorOff = "the node mirror does not serve its artifacts, git yet; a release command reads through it only, so it waits"
@@ -45,23 +45,21 @@ func (f *fixture) waitOn(id int64) string {
 // A step waited for release memory, got it, and its node then does not start
 // its command (qits-4386). The step says so instead of the memory it no
 // longer waits for, and its request stays on its node although others have
-// room and its own reports none: with the qits-system that answers a refusal
-// 409 EXEC_REFUSED, and with the older one that answers it 502 EXEC_FAILED.
-// A failure's own words never make it a wait for room.
+// room and its own reports none: a refusal of its step daemon, an offer it
+// has not taken, and any other failure. A failure's own words never make it
+// a wait for room.
 func TestAStepItsNodeDoesNotStartSaysSoAndNeverMoves(t *testing.T) {
-	refusal := func(status int, code, message string) error {
-		return &leases.Refused{Op: "start a command in lease c", Status: status, Code: code, Message: message}
-	}
 	cases := []struct {
 		name, starts, says string
 		err                error
 	}{
-		{"the new qits-system's refusal", "the target cannot start the command yet; it waits: ", mirrorOff,
-			fmt.Errorf("%w: %v", target.ErrNotReady, refusal(409, leases.CodeExecRefused, mirrorOff))},
-		{"the old qits-system's refusal", "its node did not start the command: ", mirrorOff, refusal(502, "EXEC_FAILED", mirrorOff)},
+		{"its step daemon refuses it", "the target cannot start the command yet; it waits: ", mirrorOff,
+			fmt.Errorf("%w: the step daemon refused step-1-1: %s", target.ErrNotReady, mirrorOff)},
+		{"its step daemon has not taken it", "the target cannot start the command yet; it waits: ", "has not taken",
+			fmt.Errorf("%w: the step daemon of c has not taken step-1-1 yet", target.ErrNotReady)},
+		{"another failure", "its node did not start the command: ", mirrorOff, errors.New("the step daemon of c: " + mirrorOff)},
 		{"a failure that names memory and a builder", "its node did not start the command: ", "cannot allocate memory",
-			refusal(502, "EXEC_FAILED", "cannot allocate memory for the builder")},
-		{"no answer of the runner", "its node did not start the command: ", "may run", refusal(504, "EXEC_TIMEOUT", "command x may run: read it")},
+			errors.New("cannot allocate memory for the builder")},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -120,7 +118,8 @@ func TestAStepItsNodeDoesNotStartSaysSoAndNeverMoves(t *testing.T) {
 	}
 }
 
-// A start refused for good fails its step, and one refused because the
+// The ask for the shared builder is qits-system's (qits-5338). A start it
+// refuses for good fails its step, and one refused because the
 // request's volume is lost with its node moves the request, as before
 // (qits-4386): neither is a wait on the node.
 func TestAStartRefusedForGoodOrLostIsNoWaitOnTheNode(t *testing.T) {

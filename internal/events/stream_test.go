@@ -36,10 +36,10 @@ func TestWatchWakesOnlyForMatchingOwnerApp(t *testing.T) {
 		}
 		subscribed.Store(string(msg))
 		// Other app's event (both string-encoded payload as qits-events sends and object payload) should be ignored.
-		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"name":"TargetExecChanged","payload":"{\"ownerApp\":\"qits-ci\"}"}`))
-		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"name":"TargetExecChanged","payload":{"ownerApp":"qits-workspaces"}}`))
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"name":"TargetLeaseChanged","payload":"{\"ownerApp\":\"qits-ci\"}"}`))
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"name":"TargetLeaseChanged","payload":{"ownerApp":"qits-workspaces"}}`))
 		// Release service's event (string-encoded payload) should wake.
-		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"name":"TargetExecChanged","payload":"{\"ownerApp\":\"qits-release\"}"}`))
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"name":"TargetLeaseChanged","payload":"{\"ownerApp\":\"qits-release\"}"}`))
 		<-r.Context().Done()
 	}))
 	defer srv.Close()
@@ -62,7 +62,7 @@ func TestWatchWakesOnlyForMatchingOwnerApp(t *testing.T) {
 	select {
 	case <-woke:
 	case <-time.After(5 * time.Second):
-		t.Fatal("Watch did not wake on matching TargetExecChanged")
+		t.Fatal("Watch did not wake on matching TargetLeaseChanged")
 	}
 	select {
 	case <-woke:
@@ -81,7 +81,9 @@ func TestWatchWakesOnlyForMatchingOwnerApp(t *testing.T) {
 	if err := json.Unmarshal([]byte(subscribed.Load().(string)), &sub); err != nil {
 		t.Fatalf("bad subscribe frame: %v", err)
 	}
-	if len(sub.Subscribe) != 2 || sub.Subscribe[0] != NameTargetLeaseChanged || sub.Subscribe[1] != NameTargetExecChanged {
+	// A step's end is the step daemon's to report, not qits-system's
+	// (qits-5338): qits-system's exec events are not subscribed to.
+	if len(sub.Subscribe) != 1 || sub.Subscribe[0] != NameTargetLeaseChanged {
 		t.Fatalf("subscribe = %v", sub.Subscribe)
 	}
 }
@@ -97,7 +99,6 @@ func TestWatchReleaseWakeFiltersRelevantLeaseEvents(t *testing.T) {
 			return
 		}
 		// Should wake OnWake only, not OnReleaseWake.
-		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"name":"TargetExecChanged","payload":{"ownerApp":"qits-release","state":"EXITED"}}`))
 		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"name":"TargetLeaseChanged","payload":{"ownerApp":"qits-release","slotType":"RELEASE","state":"RUNNING"}}`))
 		// Should wake both OnWake and OnReleaseWake.
 		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"name":"TargetLeaseChanged","payload":{"ownerApp":"qits-release","slotType":"IMAGE_BUILD","state":"EXITED"}}`))
@@ -123,11 +124,11 @@ func TestWatchReleaseWakeFiltersRelevantLeaseEvents(t *testing.T) {
 		})
 	}()
 
-	for range 4 {
+	for range 3 {
 		select {
 		case <-woke:
 		case <-time.After(5 * time.Second):
-			t.Fatal("OnWake did not fire for all 4 events")
+			t.Fatal("OnWake did not fire for all 3 events")
 		}
 	}
 	for range 2 {

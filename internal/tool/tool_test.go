@@ -3,6 +3,7 @@ package tool
 import (
 	"bytes"
 	"errors"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,4 +119,74 @@ func TestWorktreeOpensNoLinkOutOfTheVolume(t *testing.T) {
 		t.Fatalf("a link in the volume: %d", code)
 	}
 	root.Close()
+}
+
+// The start of a text is redacted before it is cut, a bearer at the bound too,
+// and a huge text costs no more than its start.
+func TestRedactStart(t *testing.T) {
+	jwt := "eyJ" + strings.Repeat("aB3", 12) + "." + strings.Repeat("Pay1", 60) + "." + strings.Repeat("Sg", 20)
+	if got := RedactStart("a " + jwt + " b"); got != "a <redacted> b" {
+		t.Fatalf("%q", got)
+	}
+	for _, before := range []int{20, 100, len(jwt) - 10} {
+		start := strings.Repeat("é", (maxStart-before)/2-1) + "  "
+		if got := RedactStart(start + jwt + strings.Repeat(" x", 1<<20)); got != start+"<redacted>…" {
+			t.Fatalf("cut %d bytes into the bearer: it ends %q", before, got[len(start):])
+		}
+	}
+}
+
+// A bearer that lost its end with the end of the text goes; a word that only
+// looks like the start of one stays (qits-5561).
+func TestRedactCut(t *testing.T) {
+	jwt := "eyJ" + strings.Repeat("aB3", 12) + "." + strings.Repeat("Pay1", 60) + "." + strings.Repeat("Sg", 20)
+	for n := len("eyJ"); n <= len(jwt); n++ {
+		for _, before := range []string{"", "é ", "a/", "token=", "a.b-", jwt + " "} {
+			if got, want := RedactCut(before+jwt[:n]), Redact(before)+"<redacted>"; got != want {
+				t.Fatalf("%d bytes of it after %q: %q", n, before, got)
+			}
+		}
+	}
+	real := "eyJ" + "hbGciOiJIUzI1NiJ9.eyJzdWIi"
+	if got := RedactCut("\x1b[31m" + real); got != "\x1b[31m<redacted>" {
+		t.Errorf("behind a colour: %q", got)
+	}
+	for _, s := range []string{"", "a line\n", "TestKeyJson", "TestMonkeyJ", "p TestA/KeyJar.go", "eyJ of a word", strings.Repeat("x", 300)} {
+		if got := RedactCut(s); got != s {
+			t.Errorf("%q became %q", s, got)
+		}
+	}
+}
+
+// Cut where Unfinished says, a text and what follows it are redacted as the
+// whole is, wherever the edge is (qits-5606).
+func TestUnfinishedCutsNoBearer(t *testing.T) {
+	parts := []string{"eyJ", "e", "y", "J", "qits_tok_", "qits_", "q", "tok_", ".", ".", ".", "abcd", "a", "-", "_", " ", "\n", "é"}
+	rnd := rand.New(rand.NewPCG(5606, 1))
+	bearers := 0
+	for range 20000 {
+		var b strings.Builder
+		for range 1 + rnd.IntN(14) {
+			b.WriteString(parts[rnd.IntN(len(parts))])
+		}
+		s := b.String()
+		if Redact(s) != s {
+			bearers++
+		}
+		for edge := range len(s) + 1 {
+			cut := Unfinished(s[:edge])
+			if got, want := Redact(s[:cut])+Redact(s[cut:]), Redact(s); got != want {
+				t.Fatalf("%q at %d, cut at %d: %q, want %q", s, edge, cut, got, want)
+			}
+		}
+	}
+	if bearers < 1000 {
+		t.Fatalf("only %d texts had a bearer", bearers)
+	}
+	// What cannot be the start of one is not held back.
+	for _, s := range []string{"", "a line\n", "50.", "......", "ok pkg/a", "eyJ of a word", "eyJab.x", "eyJabcd.abcd.abcd.x"} {
+		if got := Unfinished(s); got != len(s) {
+			t.Errorf("%q is cut at %d", s, got)
+		}
+	}
 }

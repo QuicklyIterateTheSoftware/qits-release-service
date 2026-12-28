@@ -6,7 +6,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 )
 
-// qits-5447: a build on a target named in SharedBuilders asks its runner for
+// qits-5447: a build on a target named in SharedBuilders asks for
 // the node's shared builder; one on any other target does not.
 func TestABuildAsksForTheSharedBuilderOnItsTargetsOnly(t *testing.T) {
 	for name, want := range map[string]bool{"target-1": true, "elsewhere": false} {

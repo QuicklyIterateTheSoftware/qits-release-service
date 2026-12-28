@@ -264,7 +264,8 @@ type ReleaseVolumeDto struct {
 	UpdatedAt  time.Time `json:"updatedAt"`
 }
 
-// ReleaseWorktreeKind: What a worktree of the request is for.
+// ReleaseWorktreeKind: What a worktree of the request is for. SOURCE, a source branch's, is
+// only on requests from before qits-5504: a request has no worktree for a branch any more.
 type ReleaseWorktreeKind struct{ isReleaseWorktreeKind string }
 
 // The values of ReleaseWorktreeKind. There are no others: the zero ReleaseWorktreeKind is no value, and is not written.
@@ -425,6 +426,19 @@ type ReleaseAutomationsDto struct {
 	RequestQualifiedID string                        `json:"requestQualifiedId"`
 	FoldSha            *string                       `json:"foldSha"`
 	Automations        []ReleaseRequestAutomationDto `json:"automations"`
+}
+
+// ReleaseRequestPlaceDto: Where one release request stands and runs: its queue and placement
+// alone, as the request's own reads answer them.
+type ReleaseRequestPlaceDto struct {
+	QualifiedID string              `json:"qualifiedId"`
+	Queue       ReleaseQueueDto     `json:"queue"`
+	Placement   ReleasePlacementDto `json:"placement"`
+}
+
+// ReleaseRequestPlacesDto is the document's schema.
+type ReleaseRequestPlacesDto struct {
+	Requests []ReleaseRequestPlaceDto `json:"requests"`
 }
 
 // ReleaseQueueDtoGroup is the document's schema.
@@ -604,7 +618,6 @@ func (e *ReleasePlacementDtoWait) UnmarshalText(text []byte) (err error) {
 // RELEASE, DEPLOY, PUSH (a push or rerun after a failure), RETRY (a failed release tried
 // again).
 type ReleasePlacementDto struct {
-	TargetID *string `json:"targetId"`
 	// The target's name at qits-system; null when not placed or not known.
 	Node *string `json:"node"`
 	// Its work volume's state; null while it has none.
@@ -656,8 +669,8 @@ type ReleaseProjectStepRunAnswerDto struct {
 
 // ReleaseStepRerunDtoScope: What runs again: a step never runs alone, since the steps before
 // it make what it reads. QA: the fold's pipeline; AUTOMATION: the automation's run; PUBLISH:
-// the release's publish phase; SOURCE: the source branch's pipeline. Unchanged dependency
-// steps are skipped.
+// the release's publish phase; SOURCE: not answered any more (qits-5504). Unchanged
+// dependency steps are skipped.
 type ReleaseStepRerunDtoScope struct{ isReleaseStepRerunDtoScope string }
 
 // The values of ReleaseStepRerunDtoScope. There are no others: the zero ReleaseStepRerunDtoScope is no value, and is not written.
@@ -708,7 +721,7 @@ type ReleaseStepRerunDto struct {
 	Step ReleaseProjectStepRunDto `json:"step"`
 	// What runs again: a step never runs alone, since the steps before it make what it reads. QA:
 	// the fold's pipeline; AUTOMATION: the automation's run; PUBLISH: the release's publish
-	// phase; SOURCE: the source branch's pipeline. Unchanged dependency steps are skipped.
+	// phase; SOURCE: not answered any more (qits-5504). Unchanged dependency steps are skipped.
 	Scope  ReleaseStepRerunDtoScope `json:"scope"`
 	Detail string                   `json:"detail"`
 }
@@ -719,7 +732,7 @@ type RelocateReleaseRequest struct {
 	Target string `json:"target,omitempty"`
 	// Wait for a step that runs to end, instead of refusing; with target, also move there when
 	// that node holds as many requests as it builds at once (qits-4022), which only a person's
-	// own sign-in may ask (403 otherwise).
+	// own sign-in or an admin agent may ask (403 otherwise).
 	Force *bool `json:"force,omitempty"`
 }
 
@@ -748,14 +761,12 @@ type CancelReleaseStep struct {
 // the same repository.
 type ReleaseProjectStepRunDto struct {
 	ID                 int64  `json:"id"`
-	RequestID          string `json:"requestId"`
 	RequestQualifiedID string `json:"requestQualifiedId"`
 	// The request's state: a STOPPED step's request is one that does not move by itself
 	// (qits-3973).
 	RequestState ReleaseRequestState `json:"requestState"`
 	// The project's slug; null when it is not known.
 	ProjectSlug *string `json:"projectSlug"`
-	RepoID      string  `json:"repoId"`
 	// The repository's name as its request has it; empty when it had none at the githost.
 	Repository   string              `json:"repository"`
 	WorktreeID   int64               `json:"worktreeId"`
@@ -779,7 +790,6 @@ type ReleaseProjectStepRunDto struct {
 	State      ReleaseStepState  `json:"state"`
 	Attempt    int32             `json:"attempt"`
 	Queue      ReleaseQueueDto   `json:"queue"`
-	TargetID   *string           `json:"targetId"`
 	// The target's name as qits-system names it; null when not placed or not known.
 	TargetName   *string `json:"targetName"`
 	MemoryMb     *int32  `json:"memoryMb"`
@@ -801,7 +811,7 @@ type ReleaseProjectStepRunDto struct {
 	FinishedAt      *time.Time           `json:"finishedAt"`
 	DurationSeconds *int64               `json:"durationSeconds"`
 	ExpectedSeconds *int64               `json:"expectedSeconds"`
-	// The path of the step's log read (getReleaseRequestStepLog).
+	// The path of the step's log read (getReleaseRequestStepLog), by the request's readable id.
 	LogPath string `json:"logPath"`
 }
 
@@ -814,9 +824,6 @@ type ReleasePreparersDto struct {
 // checks out code and runs the platform's own steps for every request there. An idle one is
 // RUNNING, holds 0 MB and has no commands.
 type ReleasePreparerDto struct {
-	// The target it runs on, or is pinned to while it waits; empty while it waits for a target
-	// qits-system does not name (gone, or not known just now).
-	TargetID string `json:"targetId"`
 	// The target's name as qits-system names it; null when the target is gone or not known.
 	TargetName *string `json:"targetName"`
 	LeaseID    string  `json:"leaseId"`
@@ -982,6 +989,78 @@ type ReleaseStepLogPageDto struct {
 	// A STORED log had lines left out (qits-3944, qits-4008), each place marked by a line of its
 	// own; false for a LEASE page.
 	Cut bool `json:"cut"`
+}
+
+// ReleaseRequestUsageDto is the document's schema.
+type ReleaseRequestUsageDto struct {
+	Totals     ReleaseUsageTotalsDto      `json:"totals"`
+	Containers []ReleaseUsageContainerDto `json:"containers"`
+	Steps      []ReleaseUsageStepDto      `json:"steps"`
+}
+
+// ReleaseUsageTotalsDto: Over all containers of the request, from their first point to their
+// last.
+type ReleaseUsageTotalsDto struct {
+	Seconds         float64 `json:"seconds"`
+	CpuSeconds      float64 `json:"cpuSeconds"`
+	ReadBytes       *int64  `json:"readBytes"`
+	WrittenBytes    *int64  `json:"writtenBytes"`
+	PeakMemoryBytes int64   `json:"peakMemoryBytes"`
+}
+
+// ReleaseUsageContainerDto: One container of the request. others are the qualified ids of the
+// other release requests that ran on its node meanwhile.
+type ReleaseUsageContainerDto struct {
+	LeaseID         string                 `json:"leaseId"`
+	TargetName      *string                `json:"targetName"`
+	Cores           int32                  `json:"cores"`
+	NodeMemoryBytes *int64                 `json:"nodeMemoryBytes"`
+	DiskEstimated   bool                   `json:"diskEstimated"`
+	Others          []string               `json:"others"`
+	Points          []ReleaseUsagePointDto `json:"points"`
+}
+
+// ReleaseUsagePointDto: cores, nodeCores and the wait shares (0 to 1) are averages over the
+// seconds before at. readBytes and writtenBytes are totals since the first point, and so are
+// the node's. The memory is what was in use.
+type ReleaseUsagePointDto struct {
+	At               time.Time `json:"at"`
+	Seconds          float64   `json:"seconds"`
+	Cores            float64   `json:"cores"`
+	NodeCores        float64   `json:"nodeCores"`
+	ReadBytes        *int64    `json:"readBytes"`
+	WrittenBytes     *int64    `json:"writtenBytes"`
+	NodeReadBytes    *int64    `json:"nodeReadBytes"`
+	NodeWrittenBytes *int64    `json:"nodeWrittenBytes"`
+	MemoryBytes      int64     `json:"memoryBytes"`
+	NodeMemoryBytes  *int64    `json:"nodeMemoryBytes"`
+	WaitCpu          float64   `json:"waitCpu"`
+	WaitDisk         float64   `json:"waitDisk"`
+	WaitMemory       float64   `json:"waitMemory"`
+}
+
+// ReleaseUsageStepDto: What one step used. otherCores is what other work on the node used
+// meanwhile. shared: another step ran beside it in the container, so the numbers are of both.
+// shortage says what the node was short of, null for nothing.
+type ReleaseUsageStepDto struct {
+	StepRunID    int64            `json:"stepRunId"`
+	Phase        string           `json:"phase"`
+	Step         string           `json:"step"`
+	Worktree     string           `json:"worktree"`
+	State        ReleaseStepState `json:"state"`
+	Attempt      int32            `json:"attempt"`
+	StartedAt    time.Time        `json:"startedAt"`
+	FinishedAt   time.Time        `json:"finishedAt"`
+	Seconds      float64          `json:"seconds"`
+	Cores        float64          `json:"cores"`
+	OtherCores   float64          `json:"otherCores"`
+	ReadBytes    *int64           `json:"readBytes"`
+	WrittenBytes *int64           `json:"writtenBytes"`
+	WaitCpu      float64          `json:"waitCpu"`
+	WaitDisk     float64          `json:"waitDisk"`
+	WaitMemory   float64          `json:"waitMemory"`
+	Shared       bool             `json:"shared"`
+	Shortage     *string          `json:"shortage"`
 }
 
 // ReleaseStepRunsDto is the document's schema.
@@ -1151,9 +1230,9 @@ type ReleaseCheckoutPipelinesDto struct {
 }
 
 // ReleaseFoldPipelineDto: The pipeline of one fold of the request (qits-4251): every move of
-// every worktree of that fold (the fold, its sources, its automations, its release commit and
-// release, a replan, a volume held anew) appended its jobs to it, in order. A new fold has a
-// pipeline of its own.
+// every worktree of that fold (the fold, its automations, its release commit and release, a
+// replan, a volume held anew) appended its jobs to it, in order. A new fold has a pipeline of
+// its own.
 type ReleaseFoldPipelineDto struct {
 	ID int64 `json:"id"`
 	// The fold commit the pipeline is of.
@@ -1384,14 +1463,11 @@ type BranchDeliveries struct {
 type BranchDelivery struct {
 	// The project's slug; null when it is not known.
 	ProjectSlug *string `json:"projectSlug"`
-	RepoID      string  `json:"repoId"`
 	// The repository's name when the step was written; its id when it had none then.
 	Repository string `json:"repository"`
 	// PUSHED, JOINED, MOVED, FAILED, CONFLICTED, WITHDRAWN, RELEASED or LIVE
 	Step string `json:"step"`
-	// The request carrying the branch; null on PUSHED
-	RequestID *string `json:"requestId"`
-	// That request's qualified id; null exactly when requestId is
+	// The qualified id of the request carrying the branch; null on PUSHED
 	QualifiedID *string `json:"qualifiedId"`
 	// The request's fold at the step; null before its first fold
 	FoldSha *string `json:"foldSha"`
@@ -1420,7 +1496,6 @@ type FamilyDelivery struct {
 	ProjectID string `json:"projectId"`
 	// The project's slug; null when it is not known.
 	ProjectSlug *string `json:"projectSlug"`
-	RepoID      string  `json:"repoId"`
 	// The repository's name when the step was written; its id when it had none then.
 	Repository string `json:"repository"`
 	Branch     string `json:"branch"`
@@ -2217,7 +2292,6 @@ func (e *ContractLeftOutReason) UnmarshalText(text []byte) (err error) {
 
 // RepositoryParityDto is the document's schema.
 type RepositoryParityDto struct {
-	RepoID string `json:"repoId"`
 	// The repository's name as the release that wrote the report has it; null when it had none at
 	// the githost.
 	RepoName      *string              `json:"repoName"`
@@ -2618,11 +2692,9 @@ type ReleaseRequestState = json.RawMessage
 
 // ReleaseRequestDto is the document's schema.
 type ReleaseRequestDto struct {
-	ID          string `json:"id"`
 	QualifiedID string `json:"qualifiedId"`
 	// The slug of the repository's project; null for an old request that does not have it.
 	ProjectSlug *string `json:"projectSlug"`
-	RepoID      string  `json:"repoId"`
 	// The repository's name at the githost, followed when it is renamed or archived; a deleted
 	// repository keeps its last one. Null when it had none.
 	RepoName      *string                   `json:"repoName"`
@@ -2633,11 +2705,10 @@ type ReleaseRequestDto struct {
 	State         ReleaseRequestState       `json:"state"`
 	Detail        *string                   `json:"detail"`
 	Conflict      *MergeConflictDto         `json:"conflict"`
-	QueuedBehind  *string                   `json:"queuedBehind"`
-	// The qualified id of the request queuedBehind names; null when that is.
+	// The qualified id of the request it waits behind, frozen before it; null when it waits
+	// behind none.
 	QueuedBehindQualifiedID *string `json:"queuedBehindQualifiedId"`
-	QueuedNext              *string `json:"queuedNext"`
-	// The qualified id of the request queuedNext names; null when that is.
+	// The qualified id of the request that waits behind this one; null when none does.
 	QueuedNextQualifiedID *string `json:"queuedNextQualifiedId"`
 	// The qualified id of the later request that supersedes this one; left out when none does.
 	SupersededByQualifiedID string           `json:"supersededByQualifiedId,omitempty"`
@@ -2916,7 +2987,9 @@ type SetReleaseRequestDeployHold struct {
 	// releases.
 	Hold *bool `json:"hold,omitempty"`
 	// Why, in one line of at most 120 characters; absent or blank for none. It is stored with who
-	// switched the hold and quoted in the issue qits-deployments files for the held deploy.
+	// switched the hold and quoted in the issue qits-deployments files for the held deploy. The
+	// delivery desk must give one with a hold (hold true): it can be a ticket's id, with the
+	// explanation in a comment on that ticket.
 	Reason string `json:"reason,omitempty"`
 }
 
@@ -3240,6 +3313,9 @@ func GetBranchFamily403() GetBranchFamilyAnswer { return GetBranchFamilyAnswer{a
 func GetBranchFamily400(body APIError) GetBranchFamilyAnswer {
 	return GetBranchFamilyAnswer{apicall.JSON(400, body)}
 }
+
+// OpStreamReleaseRequests is the operation streamReleaseRequests.
+var OpStreamReleaseRequests = apicall.Operation{ID: "streamReleaseRequests", Pattern: "GET /release/api/live"}
 
 // OpGetReleasePreparers is the operation getReleasePreparers.
 var OpGetReleasePreparers = apicall.Operation{ID: "getReleasePreparers", Pattern: "GET /release/api/preparers"}
@@ -3903,6 +3979,66 @@ func IgnoreParityEntry503(body APIError) IgnoreParityEntryAnswer {
 	return IgnoreParityEntryAnswer{apicall.JSON(503, body)}
 }
 
+// OpListReleaseRequestPlaces is the operation listReleaseRequestPlaces.
+var OpListReleaseRequestPlaces = apicall.Operation{ID: "listReleaseRequestPlaces", Pattern: "GET /release/api/projects/{projectId}/release-requests/places"}
+
+// ListReleaseRequestPlacesCall is a call of listReleaseRequestPlaces.
+type ListReleaseRequestPlacesCall struct{ isListReleaseRequestPlacesCall apicall.Call }
+
+// ProjectID is the path parameter projectId. The project: its slug, name or id.
+func (c ListReleaseRequestPlacesCall) ProjectID() string {
+	return c.isListReleaseRequestPlacesCall.Text("path", "projectId")
+}
+
+// Requests is the query parameter requests. The requests' qualified ids, separated by commas,
+// at most 200.
+func (c ListReleaseRequestPlacesCall) Requests() string {
+	return c.isListReleaseRequestPlacesCall.Text("query", "requests")
+}
+
+// ListReleaseRequestPlacesAnswer is an answer of listReleaseRequestPlaces. Only the functions below make one.
+type ListReleaseRequestPlacesAnswer struct{ isListReleaseRequestPlacesAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListReleaseRequestPlacesAnswer) With(name, value string) ListReleaseRequestPlacesAnswer {
+	return ListReleaseRequestPlacesAnswer{a.isListReleaseRequestPlacesAnswer.With(name, value)}
+}
+
+// ListReleaseRequestPlaces200 answers 200. OK
+func ListReleaseRequestPlaces200(body ReleaseRequestPlacesDto) ListReleaseRequestPlacesAnswer {
+	return ListReleaseRequestPlacesAnswer{apicall.JSON(200, body)}
+}
+
+// ListReleaseRequestPlaces400 answers 400. No request is named, or more than 200
+func ListReleaseRequestPlaces400(body APIError) ListReleaseRequestPlacesAnswer {
+	return ListReleaseRequestPlacesAnswer{apicall.JSON(400, body)}
+}
+
+// ListReleaseRequestPlaces401 answers 401. Not Authorized
+func ListReleaseRequestPlaces401() ListReleaseRequestPlacesAnswer {
+	return ListReleaseRequestPlacesAnswer{apicall.Empty(401)}
+}
+
+// ListReleaseRequestPlaces403 answers 403. Not Allowed
+func ListReleaseRequestPlaces403() ListReleaseRequestPlacesAnswer {
+	return ListReleaseRequestPlacesAnswer{apicall.Empty(403)}
+}
+
+// ListReleaseRequestPlaces404 answers 404. It is not there
+func ListReleaseRequestPlaces404(body APIError) ListReleaseRequestPlacesAnswer {
+	return ListReleaseRequestPlacesAnswer{apicall.JSON(404, body)}
+}
+
+// ListReleaseRequestPlaces409 answers 409. It cannot be done now, or the name names several
+func ListReleaseRequestPlaces409(body APIError) ListReleaseRequestPlacesAnswer {
+	return ListReleaseRequestPlacesAnswer{apicall.JSON(409, body)}
+}
+
+// ListReleaseRequestPlaces503 answers 503. A service this one needs is not there
+func ListReleaseRequestPlaces503(body APIError) ListReleaseRequestPlacesAnswer {
+	return ListReleaseRequestPlacesAnswer{apicall.JSON(503, body)}
+}
+
 // OpGetProjectReleaseRequest is the operation getProjectReleaseRequest.
 var OpGetProjectReleaseRequest = apicall.Operation{ID: "getProjectReleaseRequest", Pattern: "GET /release/api/projects/{projectId}/release-requests/{ref}"}
 
@@ -4396,9 +4532,10 @@ func ApproveReleaseRequest401() ApproveReleaseRequestAnswer {
 }
 
 // ApproveReleaseRequest403 answers 403. Not Allowed; also a caller that is neither a person's
-// own sign-in, the delivery desk nor a workspace agent; an agent, or a desk that is not the
-// platform's, outside its own project; an agent without a project claim, when the request
-// carries no branch in its git_refs; a caller that meets none of the open requirements
+// own sign-in, an admin agent, the delivery desk nor a workspace agent; an agent, or a desk
+// that is not the platform's, outside its own project; an agent without a project claim, when
+// the request carries no branch in its git_refs; a caller that meets none of the open
+// requirements
 func ApproveReleaseRequest403(body APIError) ApproveReleaseRequestAnswer {
 	return ApproveReleaseRequestAnswer{apicall.JSON(403, body)}
 }
@@ -5155,7 +5292,7 @@ func WaiveReleaseRequestAutomations401() WaiveReleaseRequestAutomationsAnswer {
 }
 
 // WaiveReleaseRequestAutomations403 answers 403. Not Allowed; also a caller that is neither a
-// person's own sign-in nor the platform's delivery desk
+// person's own sign-in, an admin agent nor the platform's delivery desk
 func WaiveReleaseRequestAutomations403(body APIError) WaiveReleaseRequestAutomationsAnswer {
 	return WaiveReleaseRequestAutomationsAnswer{apicall.JSON(403, body)}
 }
@@ -5874,6 +6011,80 @@ func GetReleaseRequestSteps503(body APIError) GetReleaseRequestStepsAnswer {
 	return GetReleaseRequestStepsAnswer{apicall.JSON(503, body)}
 }
 
+// OpGetReleaseRequestUsage is the operation getReleaseRequestUsage.
+var OpGetReleaseRequestUsage = apicall.Operation{ID: "getReleaseRequestUsage", Pattern: "GET /release/api/repositories/{repoId}/release-requests/{requestId}/usage"}
+
+// GetReleaseRequestUsageCall is a call of getReleaseRequestUsage.
+type GetReleaseRequestUsageCall struct{ isGetReleaseRequestUsageCall apicall.Call }
+
+// Project is the query parameter project. The project whose repositories and requests the
+// names are of: its slug, name or id. Left out, a name of two projects is refused.
+func (c GetReleaseRequestUsageCall) Project() string {
+	return c.isGetReleaseRequestUsageCall.Text("query", "project")
+}
+
+// HasProject reports whether the call has the parameter project, be it empty.
+func (c GetReleaseRequestUsageCall) HasProject() bool {
+	return c.isGetReleaseRequestUsageCall.Given("query", "project")
+}
+
+// RepoID is the path parameter repoId. The repository: its name or id, or - for the
+// repository of the request.
+func (c GetReleaseRequestUsageCall) RepoID() string {
+	return c.isGetReleaseRequestUsageCall.Text("path", "repoId")
+}
+
+// RequestID is the path parameter requestId. The release request: its qualified id
+// (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the
+// repository's only open request.
+func (c GetReleaseRequestUsageCall) RequestID() string {
+	return c.isGetReleaseRequestUsageCall.Text("path", "requestId")
+}
+
+// GetReleaseRequestUsageAnswer is an answer of getReleaseRequestUsage. Only the functions below make one.
+type GetReleaseRequestUsageAnswer struct{ isGetReleaseRequestUsageAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetReleaseRequestUsageAnswer) With(name, value string) GetReleaseRequestUsageAnswer {
+	return GetReleaseRequestUsageAnswer{a.isGetReleaseRequestUsageAnswer.With(name, value)}
+}
+
+// GetReleaseRequestUsage200 answers 200. OK
+func GetReleaseRequestUsage200(body ReleaseRequestUsageDto) GetReleaseRequestUsageAnswer {
+	return GetReleaseRequestUsageAnswer{apicall.JSON(200, body)}
+}
+
+// GetReleaseRequestUsage401 answers 401. Not Authorized
+func GetReleaseRequestUsage401() GetReleaseRequestUsageAnswer {
+	return GetReleaseRequestUsageAnswer{apicall.Empty(401)}
+}
+
+// GetReleaseRequestUsage403 answers 403. Not Allowed
+func GetReleaseRequestUsage403() GetReleaseRequestUsageAnswer {
+	return GetReleaseRequestUsageAnswer{apicall.Empty(403)}
+}
+
+// GetReleaseRequestUsage404 answers 404. NO_SUCH_RELEASE_REQUEST: no such request in the
+// repository
+func GetReleaseRequestUsage404(body APIError) GetReleaseRequestUsageAnswer {
+	return GetReleaseRequestUsageAnswer{apicall.JSON(404, body)}
+}
+
+// GetReleaseRequestUsage400 answers 400. A malformed request
+func GetReleaseRequestUsage400(body APIError) GetReleaseRequestUsageAnswer {
+	return GetReleaseRequestUsageAnswer{apicall.JSON(400, body)}
+}
+
+// GetReleaseRequestUsage409 answers 409. It cannot be done now, or the name names several
+func GetReleaseRequestUsage409(body APIError) GetReleaseRequestUsageAnswer {
+	return GetReleaseRequestUsageAnswer{apicall.JSON(409, body)}
+}
+
+// GetReleaseRequestUsage503 answers 503. A service this one needs is not there
+func GetReleaseRequestUsage503(body APIError) GetReleaseRequestUsageAnswer {
+	return GetReleaseRequestUsageAnswer{apicall.JSON(503, body)}
+}
+
 // OpCancelReleaseRequestStep is the operation cancelReleaseRequestStep.
 var OpCancelReleaseRequestStep = apicall.Operation{ID: "cancelReleaseRequestStep", Pattern: "POST /release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/cancel"}
 
@@ -6115,8 +6326,8 @@ func RelocateReleaseRequest401() RelocateReleaseRequestAnswer {
 
 // RelocateReleaseRequest403 answers 403. Not Allowed; also an agent, or a desk that is not
 // the platform's, outside its own project; an agent without a project claim, when the request
-// carries no branch in its git_refs, and force with a node named by a caller that is no
-// person (qits-4022)
+// carries no branch in its git_refs, and force with a node named by a caller that is neither
+// a person nor an admin agent (qits-4022)
 func RelocateReleaseRequest403(body APIError) RelocateReleaseRequestAnswer {
 	return RelocateReleaseRequestAnswer{apicall.JSON(403, body)}
 }
@@ -6230,8 +6441,9 @@ func GetReleaseRequestStepLog410(body APIError) GetReleaseRequestStepLogAnswer {
 	return GetReleaseRequestStepLogAnswer{apicall.JSON(410, body)}
 }
 
-// GetReleaseRequestStepLog503 answers 503. LOG_UNAVAILABLE: qits-system cannot be read, or
-// withholds the log of a step that still runs; the message says which
+// GetReleaseRequestStepLog503 answers 503. LOG_UNAVAILABLE: the step's log cannot be read now
+// and the step still runs or no log of the step is kept, or the log of a step that still runs
+// is withheld; the message says which
 func GetReleaseRequestStepLog503(body APIError) GetReleaseRequestStepLogAnswer {
 	return GetReleaseRequestStepLogAnswer{apicall.JSON(503, body)}
 }
@@ -6458,9 +6670,9 @@ func DeclineReleaseRequest401() DeclineReleaseRequestAnswer {
 }
 
 // DeclineReleaseRequest403 answers 403. Not Allowed; also a caller that is neither a person's
-// own sign-in nor a workspace agent; an agent outside its own project; an agent without a
-// project claim, when the request carries no branch in its git_refs; a caller that meets none
-// of the requirements. The delivery desk does not decline
+// own sign-in, an admin agent nor a workspace agent; an agent outside its own project; an
+// agent without a project claim, when the request carries no branch in its git_refs; a caller
+// that meets none of the requirements. The delivery desk does not decline
 func DeclineReleaseRequest403(body APIError) DeclineReleaseRequestAnswer {
 	return DeclineReleaseRequestAnswer{apicall.JSON(403, body)}
 }
@@ -7404,8 +7616,8 @@ func SetReleaseRequestThreadResolved401() SetReleaseRequestThreadResolvedAnswer 
 	return SetReleaseRequestThreadResolvedAnswer{apicall.Empty(401)}
 }
 
-// SetReleaseRequestThreadResolved403 answers 403. Not Allowed; also anyone but a person, the
-// platform's delivery desk or the thread's starter
+// SetReleaseRequestThreadResolved403 answers 403. Not Allowed; also anyone but a person, an
+// admin agent, the platform's delivery desk or the thread's starter
 func SetReleaseRequestThreadResolved403(body APIError) SetReleaseRequestThreadResolvedAnswer {
 	return SetReleaseRequestThreadResolvedAnswer{apicall.JSON(403, body)}
 }
@@ -7491,7 +7703,7 @@ func OverrideReleaseRequestUpstream401() OverrideReleaseRequestUpstreamAnswer {
 }
 
 // OverrideReleaseRequestUpstream403 answers 403. Not Allowed; also a caller that is neither a
-// person's own sign-in nor the platform's delivery desk
+// person's own sign-in, an admin agent nor the platform's delivery desk
 func OverrideReleaseRequestUpstream403(body APIError) OverrideReleaseRequestUpstreamAnswer {
 	return OverrideReleaseRequestUpstreamAnswer{apicall.JSON(403, body)}
 }
@@ -7801,6 +8013,20 @@ func RegisterBranchDeliveriesController(mux apicall.Mux, h BranchDeliveriesContr
 	}, options...)))
 }
 
+// LiveEndpoints are the operations of the tag Live.
+type LiveEndpoints interface {
+	// StreamReleaseRequests answers GET /release/api/live.
+	// Follow a release request, or a project's, as it changes
+	// It is raw: a stream of events
+	StreamReleaseRequests(w http.ResponseWriter, r *http.Request)
+}
+
+// RegisterLive registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterLive(mux apicall.Mux, h LiveEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpStreamReleaseRequests.Pattern, gate(OpStreamReleaseRequests, http.HandlerFunc(h.StreamReleaseRequests)))
+}
+
 // ReleasePreparersEndpoints are the operations of the tag Release Preparers.
 type ReleasePreparersEndpoints interface {
 	// GetReleasePreparers answers GET /release/api/preparers.
@@ -7846,6 +8072,9 @@ type ProjectReleaseRequestsControllerEndpoints interface {
 	// IgnoreParityEntry answers POST /release/api/projects/{projectId}/parity/ignores.
 	// Ignore a parity entry: commit its exclusion and ship it through a release request
 	IgnoreParityEntry(ctx context.Context, call IgnoreParityEntryCall) (IgnoreParityEntryAnswer, error)
+	// ListReleaseRequestPlaces answers GET /release/api/projects/{projectId}/release-requests/places.
+	// Where some of the project's release requests stand and run
+	ListReleaseRequestPlaces(ctx context.Context, call ListReleaseRequestPlacesCall) (ListReleaseRequestPlacesAnswer, error)
 	// GetProjectReleaseRequest answers GET /release/api/projects/{projectId}/release-requests/{ref}.
 	// One of the project's release requests, by its id or qualified id
 	GetProjectReleaseRequest(ctx context.Context, call GetProjectReleaseRequestCall) (GetProjectReleaseRequestAnswer, error)
@@ -7889,6 +8118,10 @@ func RegisterProjectReleaseRequestsController(mux apicall.Mux, h ProjectReleaseR
 	mux.Handle(OpIgnoreParityEntry.Pattern, gate(OpIgnoreParityEntry, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.IgnoreParityEntry(ctx, IgnoreParityEntryCall{c})
 		return a.isIgnoreParityEntryAnswer, err
+	}, options...)))
+	mux.Handle(OpListReleaseRequestPlaces.Pattern, gate(OpListReleaseRequestPlaces, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListReleaseRequestPlaces(ctx, ListReleaseRequestPlacesCall{c})
+		return a.isListReleaseRequestPlacesAnswer, err
 	}, options...)))
 	mux.Handle(OpGetProjectReleaseRequest.Pattern, gate(OpGetProjectReleaseRequest, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetProjectReleaseRequest(ctx, GetProjectReleaseRequestCall{c})
@@ -7970,6 +8203,9 @@ type ReleaseRequestControllerEndpoints interface {
 	// GetReleaseRequestSteps answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/steps.
 	// The step runs of the request's standing checkout
 	GetReleaseRequestSteps(ctx context.Context, call GetReleaseRequestStepsCall) (GetReleaseRequestStepsAnswer, error)
+	// GetReleaseRequestUsage answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/usage.
+	// What the request used of CPU, disk and memory over time, beside its node
+	GetReleaseRequestUsage(ctx context.Context, call GetReleaseRequestUsageCall) (GetReleaseRequestUsageAnswer, error)
 	// CancelReleaseRequestStep answers POST /release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/cancel.
 	// Cancel a step run
 	CancelReleaseRequestStep(ctx context.Context, call CancelReleaseRequestStepCall) (CancelReleaseRequestStepAnswer, error)
@@ -8130,6 +8366,10 @@ func RegisterReleaseRequestController(mux apicall.Mux, h ReleaseRequestControlle
 	mux.Handle(OpGetReleaseRequestSteps.Pattern, gate(OpGetReleaseRequestSteps, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetReleaseRequestSteps(ctx, GetReleaseRequestStepsCall{c})
 		return a.isGetReleaseRequestStepsAnswer, err
+	}, options...)))
+	mux.Handle(OpGetReleaseRequestUsage.Pattern, gate(OpGetReleaseRequestUsage, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetReleaseRequestUsage(ctx, GetReleaseRequestUsageCall{c})
+		return a.isGetReleaseRequestUsageAnswer, err
 	}, options...)))
 	mux.Handle(OpCancelReleaseRequestStep.Pattern, gate(OpCancelReleaseRequestStep, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.CancelReleaseRequestStep(ctx, CancelReleaseRequestStepCall{c})

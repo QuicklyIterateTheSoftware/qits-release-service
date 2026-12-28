@@ -25,7 +25,7 @@ func TestTheFailuresOfARedBuildAreServed(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("open: %d %v", code, body)
 	}
-	id, sha := field(body, "request", "id").(string), field(body, "request", "mergedSha").(string)
+	id, sha := requestID(t, env, body), field(body, "request", "mergedSha").(string)
 
 	// qargs-rr-27's build and test step, as the checkout stored it.
 	raw, err := os.ReadFile("../failures/testdata/gotestsum.log")

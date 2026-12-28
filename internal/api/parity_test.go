@@ -102,8 +102,9 @@ func TestParityActionsAPI(t *testing.T) {
 	if code, _ = c.do("POST", path, `not json`); code != http.StatusBadRequest {
 		t.Fatalf("a bad body: %d", code)
 	}
-	admin := client{t, env, env.Idp.Mint(t, "qits:admin")}
-	if code, got = admin.do("POST", "/release/api/projects/qits/parity/ignores", `{"provider":"qits-ci-service","operationId":"getRun","madeBy":"qits-ci-service"}`); code != http.StatusBadRequest {
-		t.Fatalf("an ignore without its reason: %d %v", code, got)
+	for name, admin := range map[string]client{"a person": {t, env, env.Idp.Mint(t, "qits:admin")}, "an admin agent": adminAgent(t, env, "p2")} {
+		if code, got = admin.do("POST", "/release/api/projects/qits/parity/ignores", `{"provider":"qits-ci-service","operationId":"getRun","madeBy":"qits-ci-service"}`); code != http.StatusBadRequest {
+			t.Fatalf("an ignore of %s without its reason: %d %v", name, code, got)
+		}
 	}
 }

@@ -1,0 +1,47 @@
+deployed pacts: qits-release-service verified against deployed consumer pacts from /work/rel-qrels-rr-446/state/deployed-pacts/496abfd14731902f397e4ebd4ae6eeb553a8191a
+sqlc diff and sqlc vet for ./sqlc.yaml
+openapigen: docs/openapi.yml:1022: BranchDelivery.repoId names a repository by a technical id; beside it: repository (getBranchDeliveries)
+openapigen: docs/openapi.yml:1030: BranchDelivery.requestId names a release request by a technical id; beside it: qualifiedId (getBranchDeliveries)
+openapigen: docs/openapi.yml:1081: FamilyDelivery.projectId names a project by a technical id; beside it: projectSlug (getBranchFamily)
+openapigen: docs/openapi.yml:401: ReleasePlacementDto.targetId names a target by a technical id; no readable id seems to be beside it (listProjectReleaseRequests and 16 more)
+openapigen: docs/openapi.yml:1839: RepositoryParityDto.repoId names a repository by a technical id; beside it: repoName (getProjectParity)
+openapigen: technical ids in answers: 14, and 0 more excepted in openapigen.yaml
+openapigen: texts that become an enum: 30, 24 followed to the end, 13 of them from a column no CHECK bounds; 6 not. "openapigen words" lists them
+openapigen: internal/checkout/usageview.go:17 makes apigen.ReleaseRequestUsageDto without Totals, which docs/openapi.yml requires; name each, a zero value too
+exit status 1
+go vet and go test in .
+∅  docs
+∅  internal/buildinfo
+✓  internal/app (71ms) (coverage: 0.0% of statements in ./...)
+✓  internal/apkversion (92ms) (coverage: 0.1% of statements in ./...)
+✓  internal/apispec (123ms) (coverage: 0.0% of statements in ./...)
+∅  internal/calls (187ms) (coverage: 0.0% of statements)
+✓  internal/testcount (433ms) (coverage: 0.2% of statements in ./...)
+✓  internal/usage (67ms) (coverage: 0.3% of statements in ./...)
+✓  internal/tool (99ms) (coverage: 0.2% of statements in ./...)
+✓  internal/queue (1.096s) (coverage: 1.7% of statements in ./...)
+✓  internal/parity (1.259s) (coverage: 1.7% of statements in ./...)
+✓  internal/pglock (1.339s) (coverage: 0.2% of statements in ./...)
+✓  internal/coverage (1.823s) (coverage: 0.6% of statements in ./...)
+✓  internal/testkit/testdb (995ms) (coverage: 0.1% of statements in ./...)
+✓  internal/signingkeys (1.889s) (coverage: 0.9% of statements in ./...)
+✓  internal/testkit (1.542s) (coverage: 2.0% of statements in ./...)
+✓  internal/server (2.494s) (coverage: 6.4% of statements in ./...)
+✓  internal/testkit/gitserver (3.35s) (coverage: 0.3% of statements in ./...)
+✓  internal/stepdaemon (3.981s) (coverage: 1.9% of statements in ./...)
+✓  internal/publish (10.367s) (coverage: 8.4% of statements in ./...)
+✓  internal/store (18.462s) (coverage: 3.0% of statements in ./...)
+✓  internal/api (26.385s) (coverage: 21.1% of statements in ./...)
+✓  internal/target/daemontarget (33.014s) (coverage: 5.0% of statements in ./...)
+✓  internal/archetypes (36.765s) (coverage: 2.1% of statements in ./...)
+✓  internal/reports (38.752s) (coverage: 2.7% of statements in ./...)
+✓  migrations (45.053s) (coverage: 0.1% of statements in ./...)
+✓  internal/contracts (1m3.871s) (coverage: 23.0% of statements in ./...)
+✓  . (1m55.6s) (coverage: 5.1% of statements in ./...)
+✓  internal/requests (2m19.548s) (coverage: 25.6% of statements in ./...)
+✓  internal/automations (2m22.404s) (coverage: 11.0% of statements in ./...)
+✓  internal/dsl (4m23.959s) (coverage: 3.2% of statements in ./...)
+✓  internal/checkout (9m0.128s) (coverage: 33.8% of statements in ./...)
+
+DONE 5730 tests in 542.526s
+qits-release: memory peak 2024 MB

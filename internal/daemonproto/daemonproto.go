@@ -25,7 +25,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
 )
 
 // Path is the daemon's door on qits-release (wss://release.qits.<domain>/release/daemon).
@@ -59,14 +61,19 @@ const DefaultState = "/tmp/qits-step-daemon"
 const Command = "step-daemon"
 
 // MaxRunning is how many steps a daemon runs at once; a Run beyond it is
-// refused Busy, as qits-system refused EXEC_BUSY (protocol.MaxRunningExecs).
+// refused Busy.
 const MaxRunning = 4
+
+// Withheld is the Error of a LogPage the daemon cannot redact: the step was
+// started with a secret this daemon, restarted since, no longer holds. It is
+// for good.
+const Withheld = "withheld: started with a secret this daemon no longer holds"
 
 // PageBytes is the most a LogPage carries.
 const PageBytes = 256 * 1024
 
 // MinSecret is the shortest secret value, in characters, that a log page
-// redacts, as qits-system's runner (execs.MinSecret).
+// redacts.
 const MinSecret = 6
 
 // CancelGrace is how long a cancelled step has after TERM before KILL.
@@ -76,8 +83,51 @@ const CancelGrace = 10 * time.Second
 const HeartbeatEvery = 20 * time.Second
 
 // VolumeNotHeld is why a Run whose WorkKey folder is missing is refused, formatted with that
-// key. These are the runner's words, which internal/checkout reads (volumeRefused).
+// key. internal/checkout reads the words (volumeRefused).
 const VolumeNotHeld = "the work volume of %s is not held on this target"
+
+// What the node's runner says of the node mirror (qits-5518): two files in
+// MirrorDir, which it mounts read-only into a release container and replaces
+// whole. An older runner mounts none.
+const (
+	MirrorDir = "/run/qits-node-mirror"
+	// FileReleaseWaits is a ReleaseWaits; missing or empty when nothing waits.
+	FileReleaseWaits = "release-waits"
+	// FileMirrorStopped is the time (RFC 3339 with nanoseconds, UTC) right
+	// before the mirror was last stopped; missing when it never was.
+	FileMirrorStopped = "mirror-stopped"
+)
+
+// ReleaseWaits is why no step may start on the node, and until when at most:
+// a runner that dies holds up no step for good.
+type ReleaseWaits struct {
+	Reason string    `json:"reason"`
+	Until  time.Time `json:"until"`
+}
+
+// EnvSharedBuildHost is target.EnvSharedBuildHost: a Run with it is an image
+// build the runner let in on the node's shared builder.
+const EnvSharedBuildHost = "QITS_IMAGE_BUILD_BUILDKIT_HOST"
+
+// maxReason is the most characters of the runner's reason in a refusal.
+const maxReason = 300
+
+// MirrorWaits is why a Run is refused while the runner waits to replace the
+// node mirror: the runner's reason, short and on one line. It never reads as
+// VolumeNotHeld, for which internal/checkout would hold the volume anew.
+func MirrorWaits(reason string) string {
+	reason = strings.Join(strings.FieldsFunc(reason, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
+	_, volume, _ := strings.Cut(VolumeNotHeld, "%s")
+	if reason == "" || strings.Contains(reason, volume) {
+		return "the node mirror is about to be replaced; a release step waits for that"
+	}
+	if r := []rune(reason); len(r) > maxReason {
+		return string(r[:maxReason-1]) + "…"
+	}
+	return reason
+}
 
 // Frame types.
 const (
@@ -88,6 +138,7 @@ const (
 	TypeExited    = "exited"
 	TypeRefused   = "refused"
 	TypeLogPage   = "logPage"
+	TypeUsage     = "usage"
 	// qits-release → daemon
 	TypeAck     = "ack"
 	TypeRun     = "run"
@@ -102,7 +153,8 @@ const (
 	StateExited    = "EXITED"
 	StateCancelled = "CANCELLED"
 	// StateLost: the step's process is gone with no exit code (the
-	// container restarted under it).
+	// container restarted under it), or it failed after the node mirror was
+	// stopped under it (qits-5518).
 	StateLost = "LOST"
 )
 
@@ -117,6 +169,57 @@ type Step struct {
 	EndedAt   *time.Time `json:"endedAt,omitempty"`
 	// LogBytes is the size of its log now.
 	LogBytes int64 `json:"logBytes"`
+	// Usage is what its container and its node did while it ran; nil while it
+	// runs, and where that could not be read.
+	Usage *StepUsage `json:"usage,omitempty"`
+}
+
+// SampleEvery is how often the daemon reads the usage counters.
+const SampleEvery = 5 * time.Second
+
+// Counters are the running totals of a container or a node. They only grow
+// (but for MemoryBytes, which is what is in use now), so the difference of
+// two samples is what happened between them, whatever was lost in between.
+type Counters struct {
+	CPUMs int64 `json:"cpuMs"`
+	// ReadBytes and WriteBytes are nil where the disk cannot be measured.
+	ReadBytes   *int64 `json:"readBytes,omitempty"`
+	WriteBytes  *int64 `json:"writeBytes,omitempty"`
+	MemoryBytes int64  `json:"memoryBytes"`
+	// The time in which some process waited for the resource (Linux's
+	// pressure counters).
+	WaitCPUMs    int64 `json:"waitCpuMs"`
+	WaitDiskMs   int64 `json:"waitDiskMs"`
+	WaitMemoryMs int64 `json:"waitMemoryMs"`
+}
+
+// UsageSample is one reading of the container (Own) and its whole node.
+type UsageSample struct {
+	At time.Time `json:"at"`
+	// Cores and MemoryBytes are the node's; MemoryBytes is 0 where it is not known.
+	Cores       int      `json:"cores"`
+	MemoryBytes int64    `json:"memoryBytes"`
+	Own         Counters `json:"own"`
+	Node        Counters `json:"node"`
+	// DiskEstimated: the disk use of the container is summed over its
+	// processes, as its filesystem (ZFS) is outside the kernel's counters.
+	DiskEstimated bool `json:"diskEstimated,omitempty"`
+}
+
+// StepUsage is the first and the last reading of a step.
+type StepUsage struct {
+	Start UsageSample `json:"start"`
+	End   UsageSample `json:"end"`
+	// Shared: another step ran in the container at some time beside it, so
+	// the numbers are of both.
+	Shared bool `json:"shared,omitempty"`
+}
+
+// Usage brings samples, oldest first. Nobody acknowledges it: the counters
+// are totals, so a lost one costs detail only.
+type Usage struct {
+	Type    string        `json:"type"`
+	Samples []UsageSample `json:"samples"`
 }
 
 // Hello is the daemon's first frame on every connection.
@@ -152,7 +255,8 @@ type Exited struct {
 
 // Refused: the daemon did not start Key under this Run; Busy says it runs
 // MaxRunning steps now and takes Key when offered again. A refusal that is not
-// Busy may be offered again under the same key too. Sticky.
+// Busy may be offered again under the same key too: the step waits, for its
+// work folder (VolumeNotHeld) or for the node mirror (MirrorWaits). Sticky.
 type Refused struct {
 	Type   string `json:"type"`
 	Key    string `json:"key"`
@@ -195,7 +299,8 @@ type Ack struct {
 // variables taken out) and wins. Workdir is its working directory; "" is
 // WorkKey's directory under the container's root (/work/<key>) when WorkKey
 // is set, else /tmp. A Run whose WorkKey folder is missing is refused
-// (VolumeNotHeld). SecretFiles: each secret variable of Env (by
+// (VolumeNotHeld), and so is one that arrives while the node mirror is to be
+// replaced (MirrorWaits), but for a build with EnvSharedBuildHost. SecretFiles: each secret variable of Env (by
 // IsSecret) is written to a tmpfs file and named by <KEY>_FILE instead.
 type Run struct {
 	Type        string            `json:"type"`
@@ -207,8 +312,10 @@ type Run struct {
 	SecretFiles bool              `json:"secretFiles,omitempty"`
 }
 
-// Cancel stops Key: TERM to its process group, KILL after CancelGrace. One
-// ended or unknown is no error.
+// Cancel stops Key: TERM to each process of its session and their descendants,
+// KILL after CancelGrace to what is left. Key is CANCELLED once none is left,
+// and RUNNING until then. A repeat does nothing; one ended or unknown is no
+// error.
 type Cancel struct {
 	Type string `json:"type"`
 	Key  string `json:"key"`
@@ -260,6 +367,8 @@ func Decode(b []byte) (any, error) {
 		v = &Refused{}
 	case TypeLogPage:
 		v = &LogPage{}
+	case TypeUsage:
+		v = &Usage{}
 	case TypeAck:
 		v = &Ack{}
 	case TypeRun:

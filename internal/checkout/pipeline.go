@@ -117,6 +117,16 @@ type pipeline struct {
 	// volume (refusedLately, qits-4724), by owner ref.
 	refused map[string]refusal
 
+	// noDaemon is the container whose step daemon each waiting command waits
+	// for, by owner ref; away the containers whose daemon is away, awayTold
+	// those the log named; failed why an image's command failed for it; preps
+	// the preparers the last barrier pass read (daemonwait.go, qits-5338).
+	noDaemon map[string]string
+	away     map[string]*daemonWait
+	awayTold map[string]bool
+	failed   map[string]string
+	preps    []target.Container
+
 	// states are the commands' states this pass read (states.go,
 	// qits-4220), by container and command; nil outside a pass.
 	states map[string]stateRead
@@ -127,7 +137,8 @@ func newPipeline(s *Service, base system.System, t target.Target, execs int) *pi
 		started: map[string]string{}, exited: map[string]string{}, need: map[string]map[string]int{}, prepping: map[string]string{},
 		recovered: map[string]bool{}, ranks: map[string]int{},
 		builds: map[string]system.StepLease{}, shared: map[string]string{}, unbuilt: map[string]bool{},
-		asks: map[string]map[string]bool{}, asked: map[string]string{}, refused: map[string]refusal{}}
+		asks: map[string]map[string]bool{}, asked: map[string]string{}, refused: map[string]refusal{},
+		noDaemon: map[string]string{}, away: map[string]*daemonWait{}, awayTold: map[string]bool{}, failed: map[string]string{}}
 }
 
 // commandMB is the release memory a command holds while it runs: its
@@ -195,6 +206,7 @@ func (p *pipeline) StartStep(ctx context.Context, l system.StepLease) (system.Le
 	}
 	p.mu.Lock()
 	p.pending[l.OwnerRef] = l
+	delete(p.failed, l.OwnerRef)
 	p.mu.Unlock()
 	return p.try(ctx, l)
 }
@@ -210,7 +222,7 @@ var credentialEnv = append([]string{"QITS_TOKEN", "QITS_TOKEN_SUBJECT", Registry
 // credentialInContainer refuses, CREDENTIAL_IN_CONTAINER, a command bound
 // for a request's container (any place but the preparer) that carries a
 // platform credential (qits-4249, owner decision (a) on qits-3601): one of
-// credentialEnv in its environment, or secret files the runner would
+// credentialEnv in its environment, or secret files the step daemon would
 // write.
 func credentialInContainer(l system.StepLease) error {
 	if l.Place == apigen.ReleaseStepPlacePreparer.String() {
@@ -758,7 +770,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		// qits-3958: the command reports the most memory it used.
 		script = Measured(script)
 	}
-	// A command with a token takes it as a file the runner writes, which
+	// A command with a token takes it as a file the step daemon writes, which
 	// every platform script reads ($QITS_TOKEN_FILE): never in a process's
 	// environment (qits-3510).
 	e := target.Exec{ID: l.OwnerRef, Script: script, Env: env,
@@ -771,6 +783,14 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	}
 	state, err := p.t.Run(ctx, c.ID, e)
 	p.unread(c.ID, l.OwnerRef)
+	var away *target.DaemonAwayError
+	if errors.As(err, &away) {
+		out.Detail, out.OnNode = clip(notReadyWait+p.waitsForDaemon(l, c.ID)), true
+		return out, nil
+	}
+	p.mu.Lock()
+	delete(p.noDaemon, l.OwnerRef)
+	p.mu.Unlock()
 	if errors.Is(err, target.ErrBusy) {
 		// The target runs as many commands as it may: this one waits.
 		out.Detail = "the target runs as many commands as it may; this one waits for its turn"
@@ -782,8 +802,9 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		return out, nil
 	}
 	if errors.Is(err, target.ErrNotReady) {
-		// The runner has not made the request's directory yet: this one
-		// waits, and is not counted as lost.
+		// Its container's step daemon is not connected, has not taken it
+		// yet, or refused it, as in the preparer while the request's
+		// directory is not there: this one waits, and is not counted as lost.
 		out.Detail, out.OnNode = clip(notReadyWait+err.Error()), true
 		if l.Place == apigen.ReleaseStepPlacePreparer.String() && volumeRefusal(out.Detail) {
 			p.refuse(c.ID, out)
@@ -791,6 +812,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		return out, nil
 	}
 	if system.Lost(err) || system.Permanent(err) || ctx.Err() != nil {
+		// qits-system's, asked for the node's shared builder (qits-5338).
 		return out, err
 	}
 	if err != nil {
@@ -1434,6 +1456,12 @@ func (p *pipeline) Step(ctx context.Context, ref string) (system.Lease, bool, er
 		// Its step's newer ask may have started it: it is looked for as
 		// any command this process does not hold.
 	}
+	p.mu.Lock()
+	why, failed := p.failed[ref]
+	p.mu.Unlock()
+	if failed {
+		return system.Lease{ID: ref, OwnerRef: ref, SlotType: "RELEASE", State: system.Failed, Detail: why}, true, nil
+	}
 	cid, err := p.where(ctx, ref)
 	if err != nil || cid == "" {
 		return system.Lease{}, false, err
@@ -1475,7 +1503,13 @@ func (p *pipeline) Step(ctx context.Context, ref string) (system.Lease, bool, er
 	// under what the processes it left behind used, the kernel killed the
 	// container, and the failed step's log went with it (qits-4050,
 	// qrels-rr-154).
-	return p.ownExited(ctx, cid, ref, leaseOf(ref, c.TargetID, e))
+	runs := leaseOf(ref, c.TargetID, e)
+	if runs.State == system.Running {
+		if since, away := p.runsWithoutDaemon(cid); away {
+			runs.DaemonAway = &since
+		}
+	}
+	return p.ownExited(ctx, cid, ref, runs)
 }
 
 // EndStep stops a step's command, or ends an IMAGE_BUILD lease.
@@ -1496,8 +1530,12 @@ func (p *pipeline) EndStep(ctx context.Context, ref, reason string) error {
 	l, held := p.pending[ref]
 	delete(p.pending, ref)
 	delete(p.builds, ref)
+	delete(p.failed, ref)
 	p.mu.Unlock()
 	if held {
+		if err := p.withdraw(ctx, ref); err != nil {
+			return err
+		}
 		if l.Place != apigen.ReleaseStepPlacePreparer.String() && strings.HasPrefix(reason, "its lease was granted and never started") {
 			if c, err := p.container(ctx, l); err == nil && c.State == target.Starting {
 				return p.endContainer(ctx, c.ID, reason)
@@ -1566,7 +1604,7 @@ func (p *pipeline) LogPage(ctx context.Context, ref, after string) (system.LogPa
 	if err != nil {
 		return system.LogPage{}, err
 	}
-	return system.LogPage{Text: pg.Text, Truncated: pg.Next != "", Next: pg.Next}, nil
+	return system.LogPage{Text: pg.Text, Truncated: pg.Next != "", Next: pg.Next, End: pg.End}, nil
 }
 
 // endContainer ends a request's container and its row.
@@ -1852,6 +1890,7 @@ func (p *pipeline) barriers(ctx context.Context) error {
 		p.s.log().Warn("the preparers could not be read; their memory is given back on a later pass", "error", err)
 		unread = true
 	}
+	p.preps = preps
 	p.survey(ctx, append(all, preps...), unread)
 	p.preparers(ctx, preps)
 	for _, rd := range reads {

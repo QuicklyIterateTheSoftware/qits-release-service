@@ -1,7 +1,7 @@
 // Package checkout is a request's standing checkout (feature qits-3376): the
 // volume qits-system holds for the request's whole life, its one object
-// store, and one worktree for the fold, each source branch and each
-// automation, so they move and run at the same time without touching each
+// store, and one worktree for the fold and each automation, so they
+// move and run at the same time without touching each
 // other's files. A moved worktree runs its checkout and dependency steps at
 // once, each as a RELEASE lease of 0 MB: no step here waits for build
 // memory.
@@ -46,7 +46,6 @@ import (
 // Githost is what the checkout asks the githost. *githost.Client is one.
 type Githost interface {
 	File(ctx context.Context, repoID, rev, path string) (string, error)
-	Branch(ctx context.Context, repoID, name string) (githost.Branch, error)
 	Changes(ctx context.Context, repoID, commit, base string) (githost.Changes, error)
 	// ChangesFrom is Changes from its offset-th file on (qits-4002).
 	ChangesFrom(ctx context.Context, repoID, commit, base string, offset int) (githost.Changes, error)
@@ -148,7 +147,11 @@ type Service struct {
 	// shared builder (qits-5447); "*" is every one, none by default.
 	SharedBuilders []string
 	known          knownNames
-	Events         *events.Publisher
+	ends           toldEnds
+	// OnChange, when set, is called after each write of a step run, a worktree
+	// or a volume (internal/feed); it must not wait.
+	OnChange func()
+	Events   *events.Publisher
 	// Credentials commissions the token of each checkout step and deletes
 	// it when the step's lease ends.
 	Credentials Credentials
@@ -240,6 +243,9 @@ type Service struct {
 	pins map[string]map[string]string
 	kick chan struct{}
 	once sync.Once
+	// passed, set by the tests alone, is told of every pass Run made, and
+	// whether it held the lock.
+	passed func(ran bool)
 	// checked is when each held volume was last asked whether qits-system
 	// lost it (qits-3962), by work key; moved the requests whose volume was
 	// held anew in this pass, whose steps the pass then leaves alone.
@@ -292,13 +298,19 @@ func (s *Service) maxAttempts() int32 {
 // each naming its item, once everything else is done.
 //
 // One pass runs at a time across replicas (an advisory lock); a pass that
-// finds one running leaves the work to it.
+// finds one running does nothing, and Run makes it again soon.
 func (s *Service) Pass(ctx context.Context) error {
+	_, err := s.pass(ctx)
+	return err
+}
+
+// pass is Pass. ran is false when another holder had the lock.
+func (s *Service) pass(ctx context.Context) (ran bool, err error) {
 	// Before the lock: every replica announces steps (a cancel, a rerun).
 	s.refreshTargetNames(ctx)
 	unlock, ok, err := pglock.For(s.DB).Try(ctx, "checkout-pass")
 	if err != nil || !ok {
-		return err
+		return false, err
 	}
 	defer unlock()
 	phases := []func(context.Context) error{s.endMovedImages, s.volumes, s.volumesLost, s.sync, s.replanStale, s.plan}
@@ -315,20 +327,20 @@ func (s *Service) Pass(ctx context.Context) error {
 	if s.pipe != nil {
 		phases = append(phases, s.pipe.tryPendingImages)
 	}
-	phases = append(phases, s.volumesAnew, s.volumesMove, s.sweep, s.verdicts, s.revoke, s.pruneImageLogs, s.keepReports)
+	phases = append(phases, s.volumesAnew, s.volumesMove, s.sweep, s.verdicts, s.phaseEndsOwed, s.revoke, s.pruneImageLogs, s.keepReports)
 	if s.pipe != nil {
-		phases = append(phases, s.pipe.barriers, s.pipe.syncPreparer, s.pipe.watchExchange)
+		phases = append(phases, s.pipe.barriers, s.pipe.daemonWaits, s.pipe.syncPreparer, s.pipe.watchExchange)
 	}
 	var failed []error
 	for _, phase := range phases {
 		if err := phase(ctx); err != nil {
 			failed = append(failed, err)
 			if ctx.Err() != nil || !onlyItems(err) {
-				return errors.Join(failed...)
+				return true, errors.Join(failed...)
 			}
 		}
 	}
-	return errors.Join(failed...)
+	return true, errors.Join(failed...)
 }
 
 // itemError is the failure of one item of a phase: the pass goes on
@@ -371,19 +383,34 @@ func onlyItems(err error) bool {
 	return ok
 }
 
+// lockRetry is how soon Run passes again when another holder had the lock.
+const lockRetry = 200 * time.Millisecond
+
 // Run passes every interval, and at once when Kick is called, until ctx ends.
+// A pass that found the lock taken is made again after lockRetry: its holder,
+// the pass of another process or a cancel, may have read the state before the
+// change this one was woken for, and nobody else may know of it (qits-5591).
 func (s *Service) Run(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
-		if err := s.Pass(ctx); err != nil {
+		ran, err := s.pass(ctx)
+		if err != nil {
 			shutdown.Log(s.log(), ctx, ctx, err, "a checkout pass failed; the next one tries again", "error", err)
+		}
+		if s.passed != nil {
+			s.passed(ran)
+		}
+		var again <-chan time.Time
+		if !ran && err == nil {
+			again = time.After(lockRetry)
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		case <-s.kicks():
+		case <-again:
 		}
 	}
 }
@@ -482,12 +509,8 @@ func backoff(attempts int32) time.Duration {
 // a rerun or an approval, which owes them a volume again.
 func (s *Service) volumes(ctx context.Context) error {
 	q := s.queries()
-	made, err := q.EnsureVolumes(ctx, requests.VolumeStates)
-	if err != nil {
+	if _, err := q.EnsureVolumes(ctx, requests.VolumeStates); err != nil {
 		return err
-	}
-	for _, v := range made {
-		s.volumeChanged(ctx, v)
 	}
 	revived, err := q.ReviveVolumes(ctx, requests.VolumeStates)
 	if err != nil {
@@ -495,7 +518,6 @@ func (s *Service) volumes(ctx context.Context) error {
 	}
 	for _, v := range revived {
 		s.log().Info("a request that was rejected has work again; its volume is held anew", "workKey", v.WorkKey)
-		s.volumeChanged(ctx, v)
 	}
 	ended, err := q.ListVolumesOfEndedRequests(ctx, requests.VolumeStates)
 	if err != nil {
@@ -880,21 +902,21 @@ func (s *Service) release(ctx context.Context, v store.ReleaseVolume) error {
 	return s.setVolume(ctx, v, apigen.ReleaseVolumeStateReleased.String(), nil, 0, s.now())
 }
 
-// setVolume stores the volume's state and announces a change.
+func (s *Service) changed() {
+	if s.OnChange != nil {
+		s.OnChange()
+	}
+}
+
+// setVolume stores the volume's state.
 func (s *Service) setVolume(ctx context.Context, v store.ReleaseVolume, state string, detail *string, attempts int32, due time.Time) error {
 	detail = safe(detail)
-	changed := v.State != state || !sameText(v.Detail, detail)
 	v.State, v.Detail, v.Attempts, v.DueAt, v.UpdatedAt = state, detail, attempts, due, s.now()
-	if err := s.queries().UpdateVolume(ctx, store.UpdateVolumeParams{
+	defer s.changed()
+	return s.queries().UpdateVolume(ctx, store.UpdateVolumeParams{
 		RequestID: v.RequestID, State: v.State, TargetID: v.TargetID, VolumeName: v.VolumeName,
 		Attempts: v.Attempts, Detail: v.Detail, DueAt: v.DueAt, UpdatedAt: v.UpdatedAt,
-	}); err != nil {
-		return err
-	}
-	if changed {
-		s.volumeChanged(ctx, v)
-	}
-	return nil
+	})
 }
 
 func sameText(a, b *string) bool {

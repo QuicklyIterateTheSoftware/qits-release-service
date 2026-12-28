@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -107,11 +106,11 @@ func (s *Service) imageLog(ctx context.Context, run store.ReleaseStepRun, after 
 	lost := "" // said before the next command when this one's end was not read
 	unread := false
 	if readable && at.offset != imageWithheld {
-		p, err := s.imagePage(ctx, at)
+		p, err := s.imagePage(ctx, at, !current)
 		switch {
 		case err == nil && (current || p.Text != "" || p.Truncated):
 			return answer(p.Text, p.Truncated || follows, imageCursor{at.command, p.Next})
-		case system.LogWithheld(err):
+		case errors.Is(err, target.ErrLogWithheld):
 			return answer(imageLogWithheld, follows, imageCursor{at.command, imageWithheld})
 		case badLogCursor(err) && current:
 			// The build went to the shared builder, or came back from it,
@@ -189,7 +188,7 @@ func (s *Service) imageBuildingFor(ctx context.Context, run store.ReleaseStepRun
 }
 
 const (
-	imageLogWithheld = "qits-release: the output of this command is withheld: it was started with a secret and the runner of its node restarted since, so it can no longer be masked. The command itself runs on.\n"
+	imageLogWithheld = "qits-release: the output of this command is withheld: it was started with a secret and its step daemon restarted since, so it can no longer be masked. The command itself runs on.\n"
 	imageLogAway     = "qits-release: the output cannot be read from qits-system now.\n"
 	imageLogNone     = "qits-release: no output yet.\n"
 )
@@ -212,9 +211,9 @@ func imageLogHeading(name, version, command string) string {
 func (s *Service) imageLogStart(ctx context.Context, b store.ReleaseImageBuild) (text string, more bool, next imageCursor, err error) {
 	next = imageCursor{command: *b.LeaseID, offset: ""}
 	text = imageLogHeading(b.Name, b.Version, next.command)
-	p, err := s.imagePage(ctx, next)
+	p, err := s.imagePage(ctx, next, false)
 	switch {
-	case system.LogWithheld(err):
+	case errors.Is(err, target.ErrLogWithheld):
 		next.offset = imageWithheld
 		return text + imageLogWithheld, false, next, nil
 	case errors.Is(err, system.ErrNoLog), err == nil && p.Text == "":
@@ -231,21 +230,17 @@ func (s *Service) imageLogStart(ctx context.Context, b store.ReleaseImageBuild) 
 var lineStamp = regexp.MustCompile(`(?m)^(\d{4}-\d{2}-\d{2}T[0-9:.]+(?:Z|[+-]\d{2}:\d{2}))( |$)`)
 
 // imagePage reads the page of an image build's command at c, redacted. Its
-// Next is never one that would answer the same lines again.
-func (s *Service) imagePage(ctx context.Context, c imageCursor) (system.LogPage, error) {
-	p, err := s.System.LogPage(ctx, c.command, c.offset)
+// Next is never one that would answer the same lines again. ended says that
+// the command has ended.
+func (s *Service) imagePage(ctx context.Context, c imageCursor, ended bool) (system.LogPage, error) {
+	p, err := s.livePage(ctx, c.command, c.offset, ended)
 	if err != nil {
 		return system.LogPage{}, err
 	}
-	seekable := s.seekable(c.command)
 	if p.Next == "" {
 		p.Next = c.offset
-		if from, ok := byteCursor(c.offset); seekable && (ok || c.offset == "") {
-			p.Next = strconv.FormatInt(from+int64(len(p.Text)), 10)
-		}
 	}
-	p.Text = redact(p.Text)
-	if !seekable {
+	if !s.seekable(c.command) {
 		// The shared builder's lines carry their time. A client that saw one
 		// at the start of a line (`qits release-request step --follow`)
 		// leaves out every line without a time of the log stored at the end,
@@ -303,7 +298,7 @@ func lastLogLines(ctx context.Context, sys system.System, ref string, n int) (st
 		text := p.Text
 		if inside {
 			// The first line read starts inside one.
-			_, text, _ = strings.Cut(text, "\n")
+			text = fromLine(text)
 			inside = false
 		}
 		tail = rawTail(tail+text, maxLogTail)

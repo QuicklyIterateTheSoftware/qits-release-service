@@ -321,7 +321,7 @@ func (q *Queries) ListApprovalsStanding(ctx context.Context, arg ListApprovalsSt
 }
 
 const listEarlierStepRuns = `-- name: ListEarlierStepRuns :many
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest, job_id, memory_declared_mb, memory_retries, failures, borrow_retries, memory_probe, wait_on, volume_refused_at, test_retries, deployed_pacts, tests, memory_broken_at from release_step_run
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest, job_id, memory_declared_mb, memory_retries, failures, borrow_retries, memory_probe, wait_on, volume_refused_at, test_retries, deployed_pacts, tests, memory_broken_at, usage from release_step_run
 where worktree_id = $1 and phase = $2 and step = $3 and owner = $4 and id <> $5
 order by id
 limit 200
@@ -399,6 +399,7 @@ func (q *Queries) ListEarlierStepRuns(ctx context.Context, arg ListEarlierStepRu
 			&i.DeployedPacts,
 			&i.Tests,
 			&i.MemoryBrokenAt,
+			&i.Usage,
 		); err != nil {
 			return nil, err
 		}
@@ -522,6 +523,66 @@ func (q *Queries) ListGates(ctx context.Context, arg ListGatesParams) ([]Release
 			&i.Detail,
 			&i.UpdatedAt,
 			&i.Checks,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMovesWithPhasesEnded = `-- name: ListMovesWithPhasesEnded :many
+select w.id, w.request_id, w.kind, w.name, w.path, w.branch, w.wanted_sha, w.generation, w.planned, w.sha, w.state, w.detail, w.updated_at, w.replanned_from, w.asked_generation from release_request r
+join release_worktree w on w.request_id = r.id
+where not r.legacy and (r.state <> all($1::text[]) or r.updated_at >= $2) and w.state = any($3::text[])
+  and exists (select 1 from release_step_run s where s.worktree_id = w.id and s.generation = w.generation
+    and s.phase = any($4::text[]) and s.updated_at >= $2)
+order by w.id
+`
+
+type ListMovesWithPhasesEndedParams struct {
+	Ended   []string
+	Since   time.Time
+	Settled []string
+	Phases  []string
+}
+
+// The worktrees whose newest move is done and ran a step of one of phases
+// that ended since then (qits-5566). By request, as release_step_run has no
+// index on its times.
+func (q *Queries) ListMovesWithPhasesEnded(ctx context.Context, arg ListMovesWithPhasesEndedParams) ([]ReleaseWorktree, error) {
+	rows, err := q.db.Query(ctx, listMovesWithPhasesEnded,
+		arg.Ended,
+		arg.Since,
+		arg.Settled,
+		arg.Phases,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseWorktree
+	for rows.Next() {
+		var i ReleaseWorktree
+		if err := rows.Scan(
+			&i.ID,
+			&i.RequestID,
+			&i.Kind,
+			&i.Name,
+			&i.Path,
+			&i.Branch,
+			&i.WantedSha,
+			&i.Generation,
+			&i.Planned,
+			&i.Sha,
+			&i.State,
+			&i.Detail,
+			&i.UpdatedAt,
+			&i.ReplannedFrom,
+			&i.AskedGeneration,
 		); err != nil {
 			return nil, err
 		}
@@ -803,7 +864,7 @@ func (q *Queries) ListRequirements(ctx context.Context, arg ListRequirementsPara
 }
 
 const listStepsOfMove = `-- name: ListStepsOfMove :many
-select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest, job_id, memory_declared_mb, memory_retries, failures, borrow_retries, memory_probe, wait_on, volume_refused_at, test_retries, deployed_pacts, tests, memory_broken_at from release_step_run where worktree_id = $1 and generation = $2 order by position, id
+select id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, lease_id, attempt, exit_code, oom_killed, detail, created_at, started_at, finished_at, updated_at, credential_id, failure, log_tail, memory_mb, target_id, nonce, granted_at, start_timeouts, timeout_seconds, token_expires_at, token_renewals, exited_at, source_digest, job_id, memory_declared_mb, memory_retries, failures, borrow_retries, memory_probe, wait_on, volume_refused_at, test_retries, deployed_pacts, tests, memory_broken_at, usage from release_step_run where worktree_id = $1 and generation = $2 order by position, id
 `
 
 type ListStepsOfMoveParams struct {
@@ -868,6 +929,7 @@ func (q *Queries) ListStepsOfMove(ctx context.Context, arg ListStepsOfMoveParams
 			&i.DeployedPacts,
 			&i.Tests,
 			&i.MemoryBrokenAt,
+			&i.Usage,
 		); err != nil {
 			return nil, err
 		}

@@ -1,12 +1,14 @@
 // Package stepdaemon is the step daemon of a release container (qits-5338):
 // the client side of daemonproto's wire. It dials qits-release, says which
 // steps it holds, runs the steps it is offered, each at most once for the
-// life of its container, and reports what they do.
+// life of its container, and reports what they do. It starts none while the
+// node's runner waits to replace the node mirror (mirror.go).
 //
-// The container's first process (`sh -c "$QITS_RELEASE_STEP"`) starts it as
-// `qits-release-service step-daemon; exec tail -f /dev/null`: a daemon that
-// stops or never starts leaves the container held open for the old
-// `docker exec` path.
+// The container's first process (`sh -c "$QITS_RELEASE_STEP"`) execs it as
+// `exec qits-release-service step-daemon`, so the container lives as long as
+// the daemon does: it ends, and the container with it, only when it is
+// stopped (SIGTERM, as at the container's end). A door that refuses its token
+// it keeps dialling.
 package stepdaemon
 
 import (
@@ -17,6 +19,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
@@ -55,22 +58,38 @@ type Daemon struct {
 	IsTmpfs func(path string) (ok bool, fs string)
 	// WorkRoot is the root of WorkKey directories (/work).
 	WorkRoot string
+	// MirrorDir is where the node's runner says what the node mirror does
+	// (daemonproto.MirrorDir).
+	MirrorDir string
 	// MemoryEvents is the cgroup's memory.events.
 	MemoryEvents string
-	MaxRunning   int
-	Grace        time.Duration
-	Heartbeat    time.Duration
+	// Meter reads the usage counters each SampleEvery; nil measures nothing.
+	Meter       *Meter
+	SampleEvery time.Duration
+	MaxRunning  int
+	Grace       time.Duration
+	Heartbeat   time.Duration
+	// Silence is the package's Silence, WriteTimeout one frame's limit.
+	Silence      time.Duration
+	WriteTimeout time.Duration
 	BackoffBase  time.Duration
 	BackoffCap   time.Duration
 	Client       *http.Client
 	Log          *slog.Logger
+	// kill is syscall.Kill, and stuckAfter the constant.
+	kill       func(pid int, sig syscall.Signal) error
+	stuckAfter time.Duration
 
 	mu     sync.Mutex
 	steps  map[string]*step
 	sticky []sticky
 	seq    int
-	conn   *websocket.Conn
-	wg     sync.WaitGroup // the waiters of steps
+	link   *link
+	unsent []daemonproto.UsageSample // the samples taken with no connection
+	wg     sync.WaitGroup            // the waiters of steps
+	// mirrorSaid and mirrorless: what was logged of MirrorDir already.
+	mirrorSaid map[string]bool
+	mirrorless bool
 }
 
 // sticky is a frame re-sent after every reconnect until acknowledged.
@@ -88,14 +107,21 @@ func New(url, token string) *Daemon {
 		ShmRoot:      "/dev/shm",
 		IsTmpfs:      IsTmpfs,
 		WorkRoot:     "/work",
+		MirrorDir:    daemonproto.MirrorDir,
 		MemoryEvents: "/sys/fs/cgroup/memory.events",
+		Meter:        NewMeter(),
+		SampleEvery:  daemonproto.SampleEvery,
 		MaxRunning:   daemonproto.MaxRunning,
 		Grace:        daemonproto.CancelGrace,
 		Heartbeat:    daemonproto.HeartbeatEvery,
+		Silence:      Silence,
+		WriteTimeout: writeTimeout,
 		BackoffBase:  BackoffBase,
 		BackoffCap:   BackoffCap,
 		Client:       &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone()},
 		Log:          slog.Default(),
+		kill:         syscall.Kill,
+		stuckAfter:   stuckAfter,
 		steps:        map[string]*step{},
 	}
 }
@@ -107,11 +133,12 @@ func (d *Daemon) Backoff(n int) time.Duration {
 }
 
 // Serve recovers the state directory, then dials and serves until ctx ends;
-// then it stops every running step (TERM, KILL after Grace) and returns.
+// then it ends every running step (stopAll) and returns.
 func (d *Daemon) Serve(ctx context.Context) error {
 	if err := d.Recover(); err != nil {
 		return err
 	}
+	go d.measure(ctx)
 	fails := 0
 	for ctx.Err() == nil {
 		connected, err := d.session(ctx)
@@ -151,20 +178,25 @@ func (d *Daemon) session(ctx context.Context) (connected bool, err error) {
 	defer c.CloseNow()
 	c.SetReadLimit(ReadLimit)
 
-	if err := d.attach(ctx, c); err != nil {
-		return true, err
-	}
-	defer d.detach(c)
+	sctx, end := context.WithCancelCause(ctx)
+	defer end(nil)
+	l := newLink(c, d.Log, end)
+	d.attach(l)
+	defer d.detach(l)
+	go l.write(sctx, d.WriteTimeout)
+	go l.watch(sctx, d.Heartbeat, d.Silence)
 	d.Log.Info("step daemon: connected", "url", d.URL)
-
-	sctx, stop := context.WithCancel(ctx)
-	defer stop()
-	go d.heartbeat(sctx, c)
 	for {
+		// The end of sctx closes the connection without a close handshake,
+		// which a dead peer would not answer.
 		_, b, err := c.Read(sctx)
 		if err != nil {
+			if cause := context.Cause(sctx); cause != nil {
+				err = cause
+			}
 			return true, err
 		}
+		signal(l.heard)
 		v, err := daemonproto.Decode(b)
 		if err != nil {
 			d.Log.Warn("step daemon: skipped a frame", "error", err)
@@ -174,69 +206,35 @@ func (d *Daemon) session(ctx context.Context) (connected bool, err error) {
 	}
 }
 
-// attach writes Hello and the sticky frames, then makes c the connection
+// attach queues Hello and the sticky frames, then makes l the connection
 // every later frame goes to: all under mu, so nothing overtakes the Hello.
-func (d *Daemon) attach(ctx context.Context, c *websocket.Conn) error {
+func (d *Daemon) attach(l *link) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	hello := daemonproto.Hello{Type: daemonproto.TypeHello, LeaseID: d.LeaseID, TargetID: d.TargetID,
-		Version: d.Version, Spec: d.Spec, Steps: d.heldLocked()}
-	if err := write(ctx, c, hello); err != nil {
-		return err
-	}
+	l.send(daemonproto.Hello{Type: daemonproto.TypeHello, LeaseID: d.LeaseID, TargetID: d.TargetID,
+		Version: d.Version, Spec: d.Spec, Steps: d.heldLocked()})
 	for _, s := range d.sticky {
-		if err := write(ctx, c, s.frame); err != nil {
-			return err
-		}
+		l.send(s.frame)
 	}
-	d.conn = c
-	return nil
+	if len(d.unsent) > 0 {
+		l.send(daemonproto.Usage{Type: daemonproto.TypeUsage, Samples: d.unsent})
+		d.unsent = nil
+	}
+	d.link = l
 }
 
-func (d *Daemon) detach(c *websocket.Conn) {
+func (d *Daemon) detach(l *link) {
 	d.mu.Lock()
-	if d.conn == c {
-		d.conn = nil
+	if d.link == l {
+		d.link = nil
 	}
 	d.mu.Unlock()
 }
 
-func (d *Daemon) heartbeat(ctx context.Context, c *websocket.Conn) {
-	t := time.NewTicker(d.Heartbeat)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			if err := write(ctx, c, daemonproto.Heartbeat{Type: daemonproto.TypeHeartbeat}); err != nil {
-				c.CloseNow()
-				return
-			}
-		}
-	}
-}
-
-func write(ctx context.Context, c *websocket.Conn, v any) error {
-	b, err := daemonproto.Encode(v)
-	if err != nil {
-		return err
-	}
-	wctx, cancel := context.WithTimeout(ctx, writeTimeout)
-	defer cancel()
-	return c.Write(wctx, websocket.MessageText, b)
-}
-
-// sendLocked writes v to the connection, if there is one; a failed write
-// closes it, and the session reconnects. Called with mu held.
+// sendLocked queues v on the connection, if there is one. Called with mu held.
 func (d *Daemon) sendLocked(v any) {
-	if d.conn == nil {
-		return
-	}
-	if err := write(context.Background(), d.conn, v); err != nil {
-		d.Log.Warn("step daemon: a write failed", "error", err)
-		d.conn.CloseNow()
-		d.conn = nil
+	if d.link != nil {
+		d.link.send(v)
 	}
 }
 
@@ -286,43 +284,4 @@ func (d *Daemon) heldLocked() []daemonproto.Step {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
-}
-
-// stopAll TERMs every running step's group and waits up to Grace for them,
-// then KILLs what is left.
-func (d *Daemon) stopAll() {
-	d.mu.Lock()
-	var running []*step
-	for _, s := range d.steps {
-		if s.state == daemonproto.StateRunning && s.pid > 0 {
-			running = append(running, s)
-		}
-	}
-	d.mu.Unlock()
-	for _, s := range running {
-		signalGroup(s.pid, sigTERM)
-	}
-	deadline := time.NewTimer(d.Grace)
-	defer deadline.Stop()
-	for _, s := range running {
-		select {
-		case <-s.done:
-			continue
-		case <-deadline.C:
-		}
-		break
-	}
-	for _, s := range running {
-		select {
-		case <-s.done:
-		default:
-			signalGroup(s.pid, sigKILL)
-		}
-	}
-	done := make(chan struct{})
-	go func() { d.wg.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-	}
 }

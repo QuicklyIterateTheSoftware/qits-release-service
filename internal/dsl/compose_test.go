@@ -464,13 +464,13 @@ func TestMatchGlob(t *testing.T) {
 }
 
 func TestLayout(t *testing.T) {
-	a, b := SourceWorktree("ticket/a-b"), SourceWorktree("ticket-a/b")
-	if a == b || !strings.HasPrefix(a, SourcesDir+"/ticket-a-b-") {
+	a, b := AutomationWorktree("ticket/a-b"), AutomationWorktree("ticket-a/b")
+	if a == b || !strings.HasPrefix(a, AutomationsDir+"/ticket-a-b-") {
 		t.Errorf("worktrees %q and %q", a, b)
 	}
-	long := SourceWorktree(strings.Repeat("x", 200))
-	if len(long) > len(SourcesDir)+1+60+9 {
-		t.Errorf("a long branch makes %q", long)
+	long := AutomationWorktree(strings.Repeat("x", 200))
+	if len(long) > len(AutomationsDir)+1+60+9 {
+		t.Errorf("a long name makes %q", long)
 	}
 	if w := AutomationWorktree("screenshot-baselines"); !strings.HasPrefix(w, AutomationsDir+"/screenshot-baselines-") {
 		t.Errorf("automation worktree %q", w)

@@ -12,6 +12,8 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/release"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
@@ -220,6 +222,54 @@ func TestAPreparerLostUnderACheckRunsOnlyTheCheckAgain(t *testing.T) {
 	}
 	if cs := requestContainers(tgt); len(cs) != 1 || cs[0].State == target.Ended {
 		t.Errorf("the request's containers: %+v", cs)
+	}
+}
+
+// A publish step lost with its preparer runs again, and what it published before
+// is adopted, never overwritten (internal/publish tests the adoption): the step
+// is told the same files, which are not staged anew.
+func TestAPublishLostWithItsPreparerRunsAgainWithTheSameFiles(t *testing.T) {
+	f := newFixture(t)
+	f.s.Releases = tagReads{gitGithost: f.gh}
+	f.sys.shim = t.TempDir()
+	first := filepath.Join(f.sys.shim, "first")
+	seen := filepath.Join(f.sys.shim, "seen")
+	shim := "#!/bin/sh\nif [ \"$1\" = publish-artifacts ]; then\n" +
+		"  echo \"$QITS_PUBLISH_STAGED\" >> " + seen + "\n" +
+		"  if [ ! -f " + first + " ]; then touch " + first + "; sleep 60; fi\n" +
+		"  echo \"$QITS_STEP_NONCE \"'qits-release-publish: {\"artifacts\":[{\"id\":\"a1\",\"type\":\"go\",\"name\":\"qits-x\",\"version\":\"" + relGo + "\",\"outcome\":\"present\"}]}'\n" +
+		"  exit 0\nfi\nexec " + filepath.Join(binDir(t), "qits-release-service") + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(f.sys.shim, "qits-release-service"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tgt := f.usePipeline(2)
+	r := f.open(requests.Pending)
+	rel := f.released(r, goFold(f, r), true)
+	f.until("the publish runs", func() bool {
+		if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := os.Stat(first)
+		return err == nil
+	})
+	ran := func(name string) (runs []targettest.Ran) {
+		for _, x := range tgt.Ran() {
+			if strings.Contains(x.Script, name) {
+				runs = append(runs, x)
+			}
+		}
+		return runs
+	}
+	tgt.Lose(ran("publish-artifacts")[0].ContainerID)
+	if out := f.publishUntil(r, rel); out.State != requests.PhasePassed {
+		t.Fatalf("%+v\n%s", out, f.describe())
+	}
+	if st := f.publishStep(r); st.Attempt != 2 || len(ran("publish-artifacts")) != 2 || len(ran("stage-artifacts")) != 1 {
+		t.Fatalf("%+v\n%s", st, f.describe())
+	}
+	b, _ := os.ReadFile(seen)
+	if told := strings.Fields(string(b)); len(told) != 2 || told[0] != told[1] || !strings.Contains(told[0], "a1.zip") {
+		t.Fatalf("%q", b)
 	}
 }
 

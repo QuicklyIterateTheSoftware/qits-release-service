@@ -125,6 +125,9 @@ type Lease struct {
 	LogErr error
 	// EndedAt is when a command ended, as its target says; nil when unknown.
 	EndedAt *time.Time
+	// DaemonAway is since when the step daemon that runs a RUNNING command is
+	// away, once that lasts too long (qits-5338); nil while it is there.
+	DaemonAway *time.Time
 }
 
 // LogPage is one page of a step's log: whole lines, each led by docker's
@@ -136,6 +139,9 @@ type LogPage struct {
 	Truncated bool
 	// Next is the after of the next page.
 	Next string
+	// End is the after of what comes behind this page, also when nothing is
+	// there now; "" when unknown. Only a command's log has it.
+	End string
 }
 
 // System is what this service asks qits-system.
@@ -204,12 +210,6 @@ const CodeVolumeLost = "WORK_VOLUME_LOST"
 
 // Lost says whether err is qits-system's refusal of a lost work volume.
 func Lost(err error) bool { return leases.HasCode(err, CodeVolumeLost) }
-
-// LogWithheld says whether err is qits-system's refusal of a log it holds and
-// does not show: the command took a secret and its runner restarted since, so
-// the log can no longer be masked (qits-4763). It is for good: asking again
-// never helps, not after the command ended either.
-func LogWithheld(err error) bool { return leases.HasCode(err, leases.CodeExecLogWithheld) }
 
 // Permanent says whether asking again will not help: qits-system refused
 // the call as asked (a 4xx other than 409).

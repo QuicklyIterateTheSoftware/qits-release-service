@@ -1,33 +1,27 @@
 // Package events is the one place this service publishes events.
 //
-// A payload names a thing by its readable id beside its technical one
-// (qits-4876): projectSlug, repoName, releaseRequestQualifiedId, targetName.
-// Such a field is left out when the service does not know it, never sent
-// empty, and an event of before qits-4876 may lack it: a reader lives with
-// its absence. A slug and a qualified id never change; repoName and
-// targetName are the names the service held when the event was written. In
-// SCMRelease, SoftwareRelease and ApprovalRequirementChanged projectId is
-// itself the project's slug (its id where the slug is not known), so they
-// carry no projectSlug.
+// A payload names a thing by its readable id (qits-4876): projectSlug,
+// repoName, releaseRequestQualifiedId, targetName. Such a field is left out when
+// the service does not know it, never sent empty, and an event of before
+// qits-4876 may lack it: a reader lives with its absence. A slug and a qualified
+// id never change; repoName and targetName are the names the service held when
+// the event was written. In SCMRelease, SoftwareRelease and
+// ApprovalRequirementChanged projectId is itself the project's slug (its id
+// where the slug is not known), so they carry no projectSlug.
 //
-// A technical id that nobody reads any more is dropped (qits-4928): the
-// request's in ReleaseRequestStateChanged, ReleaseRequestStalled,
-// ApprovalRequirementChanged, SCMRelease, BranchDeliveryChanged and
-// ReleaseRequestThreadCommented, the repository's in
-// ReleaseRequestStateChanged, SCMRelease, SoftwareRelease (whose repoId
-// stays), BranchDeliveryChanged and ReleaseRequestThreadCommented. The last
-// two always name their repository, by its id where the name is not known.
-// The other three leave the name out then, and must: their consumers store it
-// as a real name. Only a request from before the githost named every
-// repository can lack one.
+// No technical id stands beside the readable one (qits-4928), but for the repoId
+// of SoftwareRelease, which qits-artifacts reads. Where the readable id is not
+// known, a technical one stands in for it if a reader needs it then (IDUnnamed):
+// projectId for projectSlug in every event that has one, repoId for repoName in
+// ReleaseRequestChanged and ReleaseRequestStepChanged, targetId for targetName,
+// and releaseRequestId in ReleaseRequestStepChanged and
+// ReleaseRequestAutomationChanged, whose request may be unreadable. TestNoEventNamesAThingByItsTechnicalID
+// holds the events to this.
 //
-// ReleaseRequestStateChanged, ReleaseRequestStalled, BranchDeliveryChanged
-// and ReleaseRequestThreadCommented name their project by projectSlug alone,
-// and by projectId only where the slug is not known (IDWithoutSlug): each
-// names it exactly one way. ReleaseRequestChanged, ReleaseRequestSourceMoved,
-// ReleaseRequestStepChanged and ReleaseRequestThreadResolved still send both:
-// qits-workspaces accepts a wait that names their projectId, and such a wait
-// would never fire without it.
+// Only a request from before the githost named every repository can lack a
+// repoName. BranchDeliveryChanged and ReleaseRequestThreadCommented then have the
+// repository's id for a name. The others leave the name out, and must: some of
+// their consumers store it as a real name.
 package events
 
 import (
@@ -49,11 +43,14 @@ const (
 
 	// The standing checkout's events (qits-3376) are new; the Java flow has
 	// none like them.
-	NameCheckoutChanged = "ReleaseRequestCheckoutChanged"
-	NameStepChanged     = "ReleaseRequestStepChanged"
+	NameStepChanged = "ReleaseRequestStepChanged"
 
-	// NameAutomationChanged is new (qits-3378): one automation kind's row
-	// at one fold changed state. qits-maintenance publishes nothing like it;
+	// NamePhaseEnded is new (qits-5566): the build or the publish phase of one
+	// move of a worktree ended.
+	NamePhaseEnded = "ReleaseRequestPhaseEnded"
+
+	// NameAutomationChanged is new (qits-3378): one automation kind ended at
+	// one fold. qits-maintenance publishes nothing like it;
 	// its ReleaseRequestAutomation is a trigger for qits-ci, not a state.
 	NameAutomationChanged = "ReleaseRequestAutomationChanged"
 
@@ -94,8 +91,12 @@ const (
 
 // Names are every name this service publishes. A test holds the list to
 // the Name constants above.
+//
+// A new one keeps the rule (qits-5566): an event says that something happened
+// that another part or a person acts on. Progress, measurements and settings
+// are none; they are read from the service that has them.
 var Names = []string{
-	NameChanged, NameStateChanged, NameSourceMoved, NameCheckoutChanged, NameStepChanged,
+	NameChanged, NameStateChanged, NameSourceMoved, NameStepChanged, NamePhaseEnded,
 	NameAutomationChanged, NameApprovalRequirementChanged, NameRelease, NameSoftwareRelease,
 	NameThreadCommented, NameThreadResolved, NameBranchDeliveryChanged, NameStalled,
 	NameSigningKeyCreated, NameSigningKeyExported,
@@ -108,8 +109,8 @@ var keeps = map[string]eventstream.Keep{
 	NameStateChanged:    eventstream.KeepForever,
 	NameSoftwareRelease: eventstream.KeepForever,
 
-	NameCheckoutChanged:   eventstream.KeepDays(10),
 	NameStepChanged:       eventstream.KeepDays(10),
+	NamePhaseEnded:        eventstream.KeepDays(10),
 	NameAutomationChanged: eventstream.KeepDays(10),
 
 	NameChanged:                    eventstream.KeepDays(30),
@@ -210,6 +211,13 @@ type Publisher struct {
 // keeps lacks is an error. A failure is logged and returned: the work it
 // reports has already been stored.
 func (p *Publisher) Publish(ctx context.Context, name string, at time.Time, payload any) error {
+	return p.PublishAs(ctx, "", name, at, payload)
+}
+
+// PublishAs is Publish under an id the caller makes, a UUID: an event sent
+// again with the same id, time and payload stays one event at qits-events. A
+// new id when empty.
+func (p *Publisher) PublishAs(ctx context.Context, id, name string, at time.Time, payload any) error {
 	if p == nil || p.Bus == nil {
 		return nil
 	}
@@ -219,7 +227,7 @@ func (p *Publisher) Publish(ctx context.Context, name string, at time.Time, payl
 		p.log().Error("an event was not published", "event", name, "error", err)
 		return err
 	}
-	if _, err := p.Bus.Publish(ctx, eventstream.Event{Name: name, OccurredAt: at, Payload: payload, Keep: keep}); err != nil {
+	if _, err := p.Bus.Publish(ctx, eventstream.Event{ID: id, Name: name, OccurredAt: at, Payload: payload, Keep: keep}); err != nil {
 		shutdown.Log(p.log(), p.Lifetime, ctx, err, "an event was neither delivered nor stored", "event", name, "error", err)
 		return err
 	}
@@ -236,11 +244,10 @@ func (p *Publisher) log() *slog.Logger {
 // Changed is ReleaseRequestChanged: the request's fold has a new tip.
 // Fields and names are the Java record's; a nil field is left out.
 type Changed struct {
-	ProjectID                 string  `json:"projectId"`
+	ProjectID                 string  `json:"projectId,omitempty"`
 	ProjectSlug               string  `json:"projectSlug,omitempty"`
-	RepoID                    string  `json:"repoId"`
+	RepoID                    string  `json:"repoId,omitempty"`
 	RepoName                  *string `json:"repoName,omitempty"`
-	ReleaseRequestID          string  `json:"releaseRequestId"`
 	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId"`
 	BackingBranch             string  `json:"backingBranch"`
 	MergedSha                 string  `json:"mergedSha"`
@@ -278,7 +285,6 @@ type Stalled struct {
 	ReleaseRequestQualifiedID string   `json:"releaseRequestQualifiedId"`
 	ProjectID                 string   `json:"projectId,omitempty"`
 	ProjectSlug               string   `json:"projectSlug,omitempty"`
-	RepoID                    string   `json:"repoId"`
 	RepoName                  *string  `json:"repoName,omitempty"`
 	BackingBranch             string   `json:"backingBranch"`
 	Branches                  []string `json:"branches"`
@@ -293,14 +299,11 @@ type Stalled struct {
 // SourceMoved is ReleaseRequestSourceMoved: a source moved to the request
 // queued behind its own.
 type SourceMoved struct {
-	ProjectID       string  `json:"projectId"`
+	ProjectID       string  `json:"projectId,omitempty"`
 	ProjectSlug     string  `json:"projectSlug,omitempty"`
-	RepoID          string  `json:"repoId"`
 	RepoName        *string `json:"repoName,omitempty"`
 	Branch          string  `json:"branch"`
-	FromRequestID   string  `json:"fromRequestId"`
 	FromQualifiedID string  `json:"fromQualifiedId"`
-	ToRequestID     string  `json:"toRequestId"`
 	ToQualifiedID   string  `json:"toQualifiedId"`
 	Minted          bool    `json:"minted"`
 	MovedBy         string  `json:"movedBy,omitempty"`
@@ -308,39 +311,26 @@ type SourceMoved struct {
 	MovedAt         string  `json:"movedAt"`
 }
 
-// CheckoutChanged is ReleaseRequestCheckoutChanged: the request's volume,
-// or one of its worktrees, changed. Worktree is empty for the volume.
-type CheckoutChanged struct {
-	ReleaseRequestID          string  `json:"releaseRequestId"`
-	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId,omitempty"`
-	WorkKey                   string  `json:"workKey,omitempty"`
-	Worktree                  string  `json:"worktree,omitempty"`
-	Kind                      string  `json:"kind,omitempty"`
-	Branch                    string  `json:"branch,omitempty"`
-	Generation                int64   `json:"generation,omitempty"`
-	WantedSha                 *string `json:"wantedSha,omitempty"`
-	Sha                       *string `json:"sha,omitempty"`
-	State                     string  `json:"state"`
-	Detail                    *string `json:"detail,omitempty"`
-	ChangedAt                 string  `json:"changedAt"`
-}
-
 // StepChanged is ReleaseRequestStepChanged: a step run of the request's
-// standing checkout changed state.
+// standing checkout FAILED, or its `build and test` SUCCEEDED. No other state
+// and no other step's success is told (qits-5566): PhaseEnded tells the end of
+// a build or a publish, and GET /release/api/live every change.
 type StepChanged struct {
-	ReleaseRequestID string `json:"releaseRequestId"`
+	// The request's id where the request could not be read: the event names no
+	// project and no repository then.
+	ReleaseRequestID string `json:"releaseRequestId,omitempty"`
 	// The request's project, repository and qualified id, and the step's
-	// target and memory, so a project's views follow its steps live
-	// (qits-3953). TargetName is absent while the target's name is unknown.
-	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId,omitempty"`
-	ProjectID                 string  `json:"projectId,omitempty"`
-	ProjectSlug               string  `json:"projectSlug,omitempty"`
-	RepoID                    string  `json:"repoId,omitempty"`
-	RepoName                  string  `json:"repoName,omitempty"`
-	TargetID                  *string `json:"targetId,omitempty"`
-	TargetName                string  `json:"targetName,omitempty"`
-	MemoryMB                  *int32  `json:"memoryMb,omitempty"`
-	StepRunID                 int64   `json:"stepRunId"`
+	// target and memory (qits-3953). TargetName is absent while the target's name is unknown;
+	// TargetID stands in then.
+	ReleaseRequestQualifiedID string `json:"releaseRequestQualifiedId,omitempty"`
+	ProjectID                 string `json:"projectId,omitempty"`
+	ProjectSlug               string `json:"projectSlug,omitempty"`
+	RepoID                    string `json:"repoId,omitempty"`
+	RepoName                  string `json:"repoName,omitempty"`
+	TargetID                  string `json:"targetId,omitempty"`
+	TargetName                string `json:"targetName,omitempty"`
+	MemoryMB                  *int32 `json:"memoryMb,omitempty"`
+	StepRunID                 int64  `json:"stepRunId"`
 	// PipelineID is the pipeline of the step's fold and JobID the job of
 	// its worktree's move it runs in (qits-4251). A step stored before
 	// steps had jobs (qits-3601) names neither.
@@ -360,11 +350,30 @@ type StepChanged struct {
 	ChangedAt  string  `json:"changedAt"`
 }
 
+// PhaseEnded is ReleaseRequestPhaseEnded: every step of a phase of one move
+// of a worktree ended, State SUCCEEDED or FAILED. Phase is build or publish.
+// It goes out once per worktree, generation and phase; a phase that was
+// superseded, is owed or never began is not told.
+type PhaseEnded struct {
+	ReleaseRequestQualifiedID string `json:"releaseRequestQualifiedId"`
+	ProjectID                 string `json:"projectId,omitempty"`
+	ProjectSlug               string `json:"projectSlug,omitempty"`
+	RepoName                  string `json:"repoName,omitempty"`
+	WorktreeID                int64  `json:"worktreeId"`
+	WorktreeKind              string `json:"worktreeKind"`
+	Generation                int64  `json:"generation"`
+	Phase                     string `json:"phase"`
+	Sha                       string `json:"sha"`
+	State                     string `json:"state"`
+	ChangedAt                 string `json:"changedAt"`
+}
+
 // AutomationChanged is ReleaseRequestAutomationChanged: an automation kind
-// of a request's fold moved to a state, or its detail changed. Thin: ids,
-// the kind, the fold and the state; the rows are read through the APIs.
+// of a request's fold ended: FRESH, COMMITTED or FAILED. No other state is
+// told (qits-5566). Thin: ids, the kind, the fold and the state; the rows are read
+// through the APIs.
 type AutomationChanged struct {
-	ReleaseRequestID          string  `json:"releaseRequestId"`
+	ReleaseRequestID          string  `json:"releaseRequestId,omitempty"`
 	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId,omitempty"`
 	AutomationID              string  `json:"automationId"`
 	Kind                      string  `json:"kind"`
@@ -383,7 +392,6 @@ type AutomationChanged struct {
 type ApprovalRequirementChanged struct {
 	ReleaseRequestQualifiedID string   `json:"releaseRequestQualifiedId"`
 	ProjectID                 string   `json:"projectId"`
-	RepoID                    string   `json:"repoId"`
 	RepoName                  *string  `json:"repoName,omitempty"`
 	MergedSha                 string   `json:"mergedSha"`
 	RequirementID             string   `json:"requirementId"`
@@ -450,11 +458,9 @@ type AnchorBranch struct {
 // opened again (By is the principal, "" for the platform), or its request
 // ended while it was unresolved (RequestEnded, Resolved false).
 type ThreadResolved struct {
-	ProjectID                 string `json:"projectId"`
+	ProjectID                 string `json:"projectId,omitempty"`
 	ProjectSlug               string `json:"projectSlug,omitempty"`
-	RepoID                    string `json:"repoId"`
 	RepoName                  string `json:"repoName,omitempty"`
-	RequestID                 string `json:"requestId"`
 	ReleaseRequestQualifiedID string `json:"releaseRequestQualifiedId"`
 	ThreadID                  string `json:"threadId"`
 	StartedBy                 string `json:"startedBy"`
@@ -487,12 +493,12 @@ type BranchDeliveryChanged struct {
 	AddedBy             *string `json:"addedBy,omitempty"`
 }
 
-// IDWithoutSlug is the projectId of an event that names its project by
-// projectSlug: "", which leaves it out, or the project's id where the slug is
-// not known, since the event would name no project at all then. Consumers read
-// projectId where projectSlug is missing.
-func IDWithoutSlug(id, slug string) string {
-	if slug != "" {
+// IDUnnamed is the technical id of a thing that an event names by its readable
+// id: "", which leaves it out, or id where readable is not known, since the
+// event would not name the thing at all then. Consumers read the technical id
+// where the readable one is missing.
+func IDUnnamed(id, readable string) string {
+	if readable != "" {
 		return ""
 	}
 	return id

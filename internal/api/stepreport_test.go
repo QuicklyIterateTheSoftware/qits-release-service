@@ -28,7 +28,7 @@ func reporting(t *testing.T) (env *testkit.Env, run int64, nonce string) {
 		t.Fatalf("open: %d %v", code, body)
 	}
 	nonce = strings.Repeat("0a", 16)
-	run = stepRun(t, env, field(body, "request", "id").(string), "RUNNING", "lease-1")
+	run = stepRun(t, env, requestID(t, env, body), "RUNNING", "lease-1")
 	exec(t, env, `update release_worktree set generation = 1`)
 	exec(t, env, `update release_step_run set step = 'submit reports', owner = 'platform', nonce = $1`, nonce)
 	return env, run, nonce

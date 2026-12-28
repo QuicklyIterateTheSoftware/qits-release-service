@@ -33,6 +33,17 @@ limit 500;
 -- Every step of one move of a worktree, in the order they run.
 select * from release_step_run where worktree_id = $1 and generation = $2 order by position, id;
 
+-- name: ListMovesWithPhasesEnded :many
+-- The worktrees whose newest move is done and ran a step of one of phases
+-- that ended since then (qits-5566). By request, as release_step_run has no
+-- index on its times.
+select w.* from release_request r
+join release_worktree w on w.request_id = r.id
+where not r.legacy and (r.state <> all(@ended::text[]) or r.updated_at >= @since) and w.state = any(@settled::text[])
+  and exists (select 1 from release_step_run s where s.worktree_id = w.id and s.generation = w.generation
+    and s.phase = any(@phases::text[]) and s.updated_at >= @since)
+order by w.id;
+
 -- name: SetStepFailure :exec
 update release_step_run set failure = $2 where id = $1;
 

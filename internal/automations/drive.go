@@ -158,7 +158,7 @@ func (s *Service) follow(ctx context.Context, a store.ReleaseAutomation, r store
 			why += ": the kernel killed it for its memory"
 		case OwedBuildkit:
 			why = o.Failure.Step + " is owed to the platform: it builds through BuildKit, which no release step is given " +
-				"(qits-3750); a person waives the fold's automations"
+				"(qits-3750); a person, an admin agent or the delivery desk waives the fold's automations"
 		}
 		return s.update(ctx, a, Failed, why, a.Generation, nil, failure)
 	case o.Summary == nil:
@@ -257,7 +257,8 @@ func (s *Service) update(ctx context.Context, a store.ReleaseAutomation, state, 
 	if err != nil {
 		return err
 	}
-	if row.State != a.State || text(row.Detail) != text(a.Detail) {
+	s.written()
+	if row.State != a.State && Ended(row.State) {
 		s.changed(ctx, row)
 	}
 	if row.State != a.State && (row.State == Fresh || row.State == Failed) {
@@ -402,6 +403,12 @@ func (s *Service) Rules(ctx context.Context, r store.ReleaseRequest, a store.Rel
 	}
 	rules := Rules{Kind: k.Name, Paths: f.paths(k), Bump: k.Bump, Item: ItemOf(subjects), Gitlinks: map[string]string{},
 		AllBaselines: k.SeedsStore && f.unseeded}
+	// Every file is written where the store may lack some: before the first
+	// release, when someone asked for the run, and when it runs again.
+	if k.SeedsStore && !f.unseeded && a.Trigger != triggerManual && a.Attempt <= 1 && hasBaselines(f.tree) {
+		rules.ChangedOnly = true
+		rules.Run = map[string]string{EnvChangedOnly: "true"}
+	}
 	if k.Name == "dependency-bump" {
 		return s.bumpRules(ctx, r, a, f, rules.Item)
 	}

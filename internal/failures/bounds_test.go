@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 )
 
 // TestAHugeLogIsReadInBoundedTime: a log of 200,000 lines, with many
@@ -40,7 +42,7 @@ func TestAHugeLogIsReadInBoundedTime(t *testing.T) {
 	// The readers themselves, on all the lines MaxRead lets through.
 	c := collector{}
 	lines := strings.Split(log[:MaxRead], "\n")
-	gotestsum(lines, &c)
+	gotestsum(lines, nil, &c)
 	goTest(lines, &c)
 	for _, read := range []func([]string, *collector){maven, vitest, jest, playwright, compilers} {
 		read(lines, &collector{})
@@ -91,5 +93,23 @@ func TestDeepSubtestsLeaveOnlyTheLeaf(t *testing.T) {
 	}
 	if strings.Join(names, ",") != "p TestX/a/b,q TestX" {
 		t.Errorf("read %v", names)
+	}
+}
+
+// TestAHugeLineIsRedactedInBoundedTime: what is kept is redacted before it is
+// cut, at the cost of the start of a line and not of all of it (qits-5561).
+func TestAHugeLineIsRedactedInBoundedTime(t *testing.T) {
+	line := "Error: " + strings.Repeat("eyJabcd.", MaxRead/8)
+	start := time.Now()
+	for range 500 {
+		c := collector{}
+		c.add(apigen.ReleaseStepFailureDtoKindTest.String(), "a "+line, []string{line})
+		if f := c.failures[0]; strings.Contains(f.Name+f.Lines[0], "eyJ") {
+			t.Fatalf("kept %+v", f)
+		}
+	}
+	// Under a second; the whole lines took more than ten.
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("keeping the line took %s", took)
 	}
 }

@@ -27,6 +27,8 @@ type Plan struct {
 	// Requires is release.yml's requires: (qits-4173): the capabilities
 	// the target of every RELEASE lease of the request must report.
 	Requires []string
+	// AppImage: the platform makes the app's image (WithAppImage).
+	AppImage bool
 	// Phases in the order of Phases; each holds at least the platform's
 	// steps.
 	Phases []PlanPhase
@@ -184,6 +186,7 @@ func Compose(arch *Archetype, over *Overrides, in Inputs) (Plan, error) {
 	reserved := map[string]bool{
 		CheckoutStepName: true, ReleaseMoveStepName: true, StageArtifactsStep: true, PublishArtifactsStep: true,
 		ExportSourcemapsStep: true, ExportDaemonStep: true, ExportDaemonSbomStep: true,
+		AppKeepStep: true, AppBundleStep: true,
 		PublishOciMavenStep: true, SignApkStep: true, DeployedPactsStep: true, ReportsStep: true,
 	}
 	for _, ph := range plan.Phases {

@@ -69,11 +69,14 @@ if [ -f pnpm-lock.yaml ] && [ ! -f package-lock.json ]; then
   # restore everything except pacts/*.json so publish only sees the recordings this automation owns.
   # The worktree's index lives in the request's git store, which the request's container
   # mounts read-only (qits-3510): restore through a private copy of the index, so git
-  # never takes the store's index.lock; -p keeps its time, which git reads to tell a file
-  # changed in the second the index was written.
+  # never takes the store's index.lock; touch keeps its time, which git reads to tell a file
+  # changed in the second the index was written. Not cp -p: cp of a file just written can wait
+  # for all the node's disks (it asks ZFS for holes, qits-5574).
   if git -c safe.directory='*' rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     qits_index=$(mktemp)
-    cp -p -- "$(git -c safe.directory='*' rev-parse --git-path index)" "$qits_index"
+    qits_store_index=$(git -c safe.directory='*' rev-parse --git-path index)
+    cat < "$qits_store_index" > "$qits_index"
+    touch -r "$qits_store_index" -- "$qits_index"
     GIT_INDEX_FILE=$qits_index git -c safe.directory='*' checkout -- ':!pacts/*.json'
     rm -f -- "$qits_index" "$qits_index.lock"
   fi
@@ -91,11 +94,14 @@ env npm_config_registry="$npm_lock_registry" \
 CI=true QITS_GOLDEN_UPDATE=true npm run --if-present test
 # The worktree's index lives in the request's git store, which the request's container
 # mounts read-only (qits-3510): restore through a private copy of the index, so git
-# never takes the store's index.lock; -p keeps its time, which git reads to tell a file
-# changed in the second the index was written.
+# never takes the store's index.lock; touch keeps its time, which git reads to tell a file
+# changed in the second the index was written. Not cp -p: cp of a file just written can wait
+# for all the node's disks (it asks ZFS for holes, qits-5574).
 if git -c safe.directory='*' rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   qits_index=$(mktemp)
-  cp -p -- "$(git -c safe.directory='*' rev-parse --git-path index)" "$qits_index"
+  qits_store_index=$(git -c safe.directory='*' rev-parse --git-path index)
+  cat < "$qits_store_index" > "$qits_index"
+  touch -r "$qits_store_index" -- "$qits_index"
   GIT_INDEX_FILE=$qits_index git -c safe.directory='*' checkout -- ':!pacts/*.json'
   rm -f -- "$qits_index" "$qits_index.lock"
 fi

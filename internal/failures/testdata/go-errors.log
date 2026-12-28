@@ -1,0 +1,131 @@
+✖  . (3ms)
+✖  internal/gc (5ms)
+
+=== Failed
+=== FAIL: . TestRoot (0.00s)
+    x_test.go:10: step 0
+    x_test.go:10: step 1
+    x_test.go:10: step 2
+    x_test.go:10: step 3
+    x_test.go:10: step 4
+    x_test.go:10: step 5
+    x_test.go:10: step 6
+    x_test.go:10: step 7
+    x_test.go:10: step 8
+    x_test.go:10: step 9
+    x_test.go:10: step 10
+    x_test.go:10: step 11
+    x_test.go:10: step 12
+    x_test.go:10: step 13
+    x_test.go:10: step 14
+    x_test.go:10: step 15
+    x_test.go:10: step 16
+    x_test.go:10: step 17
+    x_test.go:10: step 18
+    x_test.go:10: step 19
+    x_test.go:10: step 20
+    x_test.go:10: step 21
+    x_test.go:10: step 22
+    x_test.go:10: step 23
+    x_test.go:10: step 24
+    x_test.go:10: step 25
+    x_test.go:10: step 26
+    x_test.go:10: step 27
+    x_test.go:10: step 28
+    x_test.go:10: step 29
+    x_test.go:10: step 30
+    x_test.go:10: step 31
+    x_test.go:10: step 32
+    x_test.go:10: step 33
+    x_test.go:10: step 34
+    x_test.go:10: step 35
+    x_test.go:10: step 36
+    x_test.go:10: step 37
+    x_test.go:10: step 38
+    x_test.go:10: step 39
+    x_test.go:10: step 40
+    x_test.go:10: step 41
+    x_test.go:10: step 42
+    x_test.go:10: step 43
+    x_test.go:10: step 44
+    x_test.go:10: step 45
+    x_test.go:10: step 46
+    x_test.go:10: step 47
+    x_test.go:10: step 48
+    x_test.go:10: step 49
+    x_test.go:10: step 50
+    x_test.go:10: step 51
+    x_test.go:10: step 52
+    x_test.go:10: step 53
+    x_test.go:10: step 54
+    x_test.go:10: step 55
+    x_test.go:10: step 56
+    x_test.go:10: step 57
+    x_test.go:10: step 58
+    x_test.go:10: step 59
+    x_test.go:12: the root is wrong:
+         got 1
+        want 2
+    x_test.go:13: after
+
+=== FAIL: . TestSlog (0.00s)
+    time=2026-12-28T07:31:20.416Z level=INFO msg="node added"
+    x_test.go:19: bad state
+    time=2026-12-28T07:31:20.416Z level=INFO msg="node gone"
+
+=== FAIL: . TestA/sub (0.00s)
+    a_test.go:3: sublog
+    a_test.go:3: subfatal
+
+=== FAIL: . TestA (0.00s)
+    a_test.go:3: log one
+to stderr
+to stdout
+    a_test.go:3: silence of 1s
+        second line
+    a_test.go:3: after
+        more
+
+=== FAIL: internal/gc TestSweep/a_b (0.00s)
+    gc_test.go:7: before
+    gc_test.go:8: kept 1 of 2 with an index:
+        	got  "a & b"
+        	want <b>
+    gc_test.go:9: after
+    gc_test.go:10: second assertion
+
+=== FAIL: internal/gc TestSweep (0.00s)
+
+=== FAIL: internal/gc TestHelper (0.00s)
+    gc_test.go:16: from a helper
+
+=== FAIL: internal/gc TestSame (0.00s)
+panic: boom [recovered, repanicked]
+
+goroutine 10 [running]:
+testing.tRunner.func1.2({0x6b59e0, 0x564660})
+	/usr/local/go/src/testing/testing.go:2125 +0x232
+testing.tRunner.func1()
+	/usr/local/go/src/testing/testing.go:2128 +0x329
+panic({0x6b59e0?, 0x564660?})
+	/usr/local/go/src/runtime/panic.go:859 +0x125
+example.com/team/x/internal/gc.TestSame(0x345d5a456908?)
+	/src/x/internal/gc/gc_test.go:18 +0x25
+testing.tRunner(0x345d5a456908, 0x6d62f0)
+	/usr/local/go/src/testing/testing.go:2195 +0xea
+created by testing.(*T).Run in goroutine 1
+	/usr/local/go/src/testing/testing.go:2260 +0x4d4
+
+DONE 9 tests, 8 failures in 0.005s
+qits-release-go-error: {"Time":"2026-12-28T07:31:20.416719368Z","Action":"output","Package":"example.com/team/x","Test":"TestRoot","Output":"    x_test.go:12: the root is wrong:\n","OutputType":"error"}
+qits-release-go-error: {"Time":"2026-12-28T07:31:20.41672579Z","Action":"output","Package":"example.com/team/x","Test":"TestRoot","Output":"         got 1\n","OutputType":"error-continue"}
+qits-release-go-error: {"Time":"2026-12-28T07:31:20.41673085Z","Action":"output","Package":"example.com/team/x","Test":"TestRoot","Output":"        want 2\n","OutputType":"error-continue"}
+qits-release-go-error: {"Time":"2026-12-28T07:31:20.416761678Z","Action":"output","Package":"example.com/team/x","Test":"TestSlog","Output":"    x_test.go:19: bad state\n","OutputType":"error"}
+qits-release-go-error: {"Time":"2026-12-28T07:31:20.416797125Z","Action":"output","Package":"example.com/team/x","Test":"TestA","Output":"    a_test.go:3: silence of 1s\n","OutputType":"error"}
+qits-release-go-error: {"Time":"2026-12-28T07:31:20.416800772Z","Action":"output","Package":"example.com/team/x","Test":"TestA","Output":"        second line\n","OutputType":"error-continue"}
+qits-release-go-error: {"Time":"2026-12-28T07:31:20.41683711Z","Action":"output","Package":"example.com/team/x","Test":"TestA/sub","Output":"    a_test.go:3: subfatal\n","OutputType":"error"}
+qits-release-go-error: {"Time":"2026-12-28T07:31:20.416897664Z","Action":"output","Package":"example.com/team/x/internal/gc","Test":"TestSweep/a_b","Output":"    gc_test.go:8: kept 1 of 2 with an index:\n","OutputType":"error"}
+qits-release-go-error: {"Time":"2026-12-28T07:31:20.416903746Z","Action":"output","Package":"example.com/team/x/internal/gc","Test":"TestSweep/a_b","Output":"        \tgot  \"a \u0026 b\"\n","OutputType":"error-continue"}
+qits-release-go-error: {"Time":"2026-12-28T07:31:20.416908555Z","Action":"output","Package":"example.com/team/x/internal/gc","Test":"TestSweep/a_b","Output":"        \twant \u003cb\u003e\n","OutputType":"error-continue"}
+qits-release-go-error: {"Time":"2026-12-28T07:31:20.416917171Z","Action":"output","Package":"example.com/team/x/internal/gc","Test":"TestSweep/a_b","Output":"    gc_test.go:10: second assertion\n","OutputType":"error"}
+qits-release-go-error: {"Time":"2026-12-28T07:31:20.416938582Z","Action":"output","Package":"example.com/team/x/internal/gc","Test":"TestHelper","Output":"    gc_test.go:16: from a helper\n","OutputType":"error"}

@@ -10,13 +10,14 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 )
 
-// errWithheld is qits-system's answer to the log of a command that took a
-// secret once its runner restarted.
-var errWithheld = system.Refusal("read the log of command x", 409, "EXEC_LOG_WITHHELD")
+// errWithheld is the target's answer to the log of a step that took a
+// secret once its step daemon restarted (daemontarget.Log).
+var errWithheld = fmt.Errorf("%w: the step daemon of c1: %s", target.ErrLogWithheld, daemonproto.Withheld)
 
 // allPages reads s's stored log from after to its end, page by page.
 func (f *fixture) allPages(id string, stepRun int64, after string) (string, int) {
@@ -37,7 +38,7 @@ func (f *fixture) allPages(id string, stepRun int64, after string) (string, int)
 	return "", 0
 }
 
-// qits-4763: an ended step whose log qits-system withholds answers the log
+// qits-4763: an ended step whose log is withheld answers the log
 // stored when it ended, whole and masked, from its start to its end, passed
 // or failed (exit 5 too, an automation superseded before it started); a
 // lease's cursor starts it anew.
@@ -61,10 +62,10 @@ func TestAWithheldLogOfAnEndedStepIsReadFromTheStore(t *testing.T) {
 					t.Fatalf("after %q: %d pages, %d of %d bytes", after, n, len(got), len(want))
 				}
 			}
-			// Any other refusal is still qits-system's (criterion 5).
+			// Any other refusal answers it as well (qits-5602).
 			f.sys.logErr = system.Refusal("read", 409, "TARGET_UNAVAILABLE")
-			if _, err := f.s.StepLog(f.ctx, r.ID, s.ID, ""); err == nil || errors.Is(err, checkout.ErrLogWithheld) || errors.Is(err, checkout.ErrLogLost) {
-				t.Fatalf("%v", err)
+			if got, n := f.allPages(r.ID, s.ID, ""); got != want || n != 2 {
+				t.Fatalf("%d pages, %d of %d bytes", n, len(got), len(want))
 			}
 		})
 	}
@@ -116,7 +117,7 @@ func TestAWithheldLogOfARunningStep(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	p, err := f.s.StepLog(f.ctx, r.ID, s.ID, "")
-	if err != nil || p.Source.String() != "STORED" || !strings.HasPrefix(p.Text, checkout.UnreadLogPrefix) || !strings.Contains(p.Text, "EXEC_LOG_WITHHELD") {
+	if err != nil || p.Source.String() != "STORED" || !strings.HasPrefix(p.Text, checkout.UnreadLogPrefix) || !strings.Contains(p.Text, daemonproto.Withheld) {
 		t.Fatalf("%+v %v", p, err)
 	}
 }
@@ -145,26 +146,31 @@ func TestAWithheldLogNeverStored(t *testing.T) {
 type endsMeanwhile struct {
 	system.System
 	end func()
+	err error
 }
 
 func (e endsMeanwhile) LogPage(context.Context, string, string) (system.LogPage, error) {
 	e.end()
-	return system.LogPage{}, errWithheld
+	return system.LogPage{}, e.err
 }
 
 // A step that ends between the two reads answers its stored log at once.
-func TestAStepThatEndsWhileItsWithheldLogIsRead(t *testing.T) {
-	f := newFixture(t)
-	r, _ := f.building()
-	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
-	f.sys.pages = map[string][]system.LogPage{*s.LeaseID: {{Text: "done\n"}}}
-	sys := f.s.System
-	f.s.System = endsMeanwhile{sys, func() {
-		f.s.System = sys
-		f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 0, false)
-	}}
-	if p, err := f.s.StepLog(f.ctx, r.ID, s.ID, ""); err != nil || p.Source.String() != "STORED" || p.Text != "done\n" {
-		t.Fatalf("%+v %v", p, err)
+func TestAStepThatEndsWhileItsLogCannotBeRead(t *testing.T) {
+	for name, unread := range map[string]error{"withheld": errWithheld, "not connected": errAway} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			r, _ := f.building()
+			s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
+			f.sys.pages = map[string][]system.LogPage{*s.LeaseID: {{Text: "done\n"}}}
+			sys := f.s.System
+			f.s.System = endsMeanwhile{sys, func() {
+				f.s.System = sys
+				f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 0, false)
+			}, unread}
+			if p, err := f.s.StepLog(f.ctx, r.ID, s.ID, ""); err != nil || p.Source.String() != "STORED" || p.Text != "done\n" {
+				t.Fatalf("%+v %v", p, err)
+			}
+		})
 	}
 }
 

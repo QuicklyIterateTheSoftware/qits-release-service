@@ -19,6 +19,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/testkit/memtmp"
 	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
@@ -235,7 +236,10 @@ func TestMain(m *testing.M) {
 				tool.EnvNonce: strings.Repeat("0", 32), EnvUpload: os.Getenv(EnvUpload)}[k]
 		}, os.Stdout, os.Stderr))
 	}
-	os.Exit(m.Run())
+	remove := memtmp.Use()
+	code := m.Run()
+	remove()
+	os.Exit(code)
 }
 
 // endless writes the events of tests that run beside each other and never

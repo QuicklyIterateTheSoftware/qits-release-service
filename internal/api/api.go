@@ -57,18 +57,15 @@ var (
 	approvers = []string{Admin, AdminAgent, DeskAdmin, Agent}
 	// The automations' read: the class roles and the delivery desk.
 	callersAndDesk = []string{Admin, AdminAgent, DeskAdmin, System, Agent, Desk}
-	// Lifting a gate: a person or the delivery desk.
+	// Lifting a gate: a person, an admin agent or the delivery desk.
 	gateKeepers = []string{Admin, AdminAgent, DeskAdmin, Desk}
 	// The deploy hold: every person and every agent.
 	holders = []string{Admin, AdminAgent, DeskAdmin, Desk, Agent}
-	// Ignoring a parity entry (qits-3721): a person, never an agent; the
-	// exclusions agents wrote to get past the old gate are what the parity
-	// view replaces.
-	ignorers = []string{Admin}
-	// The signing key's writes and its export (qits-4180, epic qits-2397): a
-	// person's admin sign-in only. qits:admin-agent, the desk and agents are
-	// refused, as an agent must never hold the key.
-	keyAdmins = []string{Admin}
+	// Ignoring a parity entry (qits-3721), and the signing key's writes and its
+	// export (qits-4180, epic qits-2397): a person's admin sign-in or an admin
+	// agent, its equal (owner, 2026-12-27, qits-5558). The desk and ordinary
+	// agents are refused.
+	admins = []string{Admin, AdminAgent}
 )
 
 // Routes are the operations of docs/openapi.yml, all but putStepReport.
@@ -90,6 +87,7 @@ var Routes = []Route{
 	// The standing checkout is new: the Java flow has no such reads.
 	op(apigen.OpGetReleaseRequestCheckout, callers...),
 	op(apigen.OpGetReleaseRequestSteps, callers...),
+	op(apigen.OpGetReleaseRequestUsage, callers...),
 	op(apigen.OpGetReleaseRequestPipelines, callers...),
 	// Every fold of the request with its release and build attempts (new
 	// with qits-3929): the request's own read shows the current fold only.
@@ -142,6 +140,8 @@ var Routes = []Route{
 	// the project list's roles.
 	op(apigen.OpListReleaseRequests, callers...),
 	op(apigen.OpGetProjectReleaseRequest, callers...),
+	// Where some of them stand (new with qits-5566): the project list's roles.
+	op(apigen.OpListReleaseRequestPlaces, callers...),
 	// Each repository's last release request (new with qits-4011): what a
 	// repository's card shows, without the project's whole history.
 	op(apigen.OpListProjectLastReleases, callers...),
@@ -152,13 +152,16 @@ var Routes = []Route{
 	op(apigen.OpListProjectFlakyTests, callers...),
 	// The parity view's actions (new with qits-3721): an add or remove
 	// ticket, which every person and agent may file; and an ignore, which
-	// commits an exclusion and so is a person's alone.
+	// commits an exclusion and so is an admin's alone.
 	op(apigen.OpFileParityTicket, holders...),
-	op(apigen.OpIgnoreParityEntry, ignorers...),
+	op(apigen.OpIgnoreParityEntry, admins...),
 	// The project's step runs in execution order, and one of them (new
 	// with qits-3953): the request reads' roles.
 	op(apigen.OpListProjectReleaseSteps, callers...),
 	op(apigen.OpGetProjectReleaseStep, callers...),
+	// Every change of a request, or which of a project's changed (new with
+	// qits-5566): the roles of getReleaseRequest and of the project's list.
+	op(apigen.OpStreamReleaseRequests, callers...),
 	// BranchDeliveriesController: where a branch stands in each repository.
 	// A branch's steps run to RELEASED and LIVE, which the release brings.
 	op(apigen.OpGetBranchDeliveries, callers...),
@@ -168,9 +171,9 @@ var Routes = []Route{
 	op(apigen.OpGetReleasePreparers, callers...),
 	// The signing key (qits-4180).
 	op(apigen.OpGetSigningKey, callers...),
-	op(apigen.OpCreateSigningKey, keyAdmins...),
-	op(apigen.OpImportSigningKey, keyAdmins...),
-	op(apigen.OpExportSigningKey, keyAdmins...),
+	op(apigen.OpCreateSigningKey, admins...),
+	op(apigen.OpImportSigningKey, admins...),
+	op(apigen.OpExportSigningKey, admins...),
 }
 
 // Roles lets the callers of an operation's roles in, then serves what then makes
@@ -194,6 +197,7 @@ func Register(mux app.Mux, guard app.Guard, a API) {
 	failed := calls.Failed(a.Log)
 	apigen.RegisterReleaseRequestController(mux, a, gate, failed, wire)
 	apigen.RegisterProjectReleaseRequestsController(mux, a, gate, failed, wire)
+	apigen.RegisterLive(mux, a, gate, failed, wire)
 	apigen.RegisterBranchDeliveriesController(mux, a, gate, failed, wire)
 	apigen.RegisterReleasePreparers(mux, a, gate, failed, wire)
 	apigen.RegisterSigningKeys(mux, a, gate, failed, wire)

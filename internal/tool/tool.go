@@ -44,6 +44,77 @@ var bearer = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-
 // report never carries one into the store.
 func Redact(s string) string { return bearer.ReplaceAllString(s, "<redacted>") }
 
+// maxStart is how much of a text RedactStart reads: more than a name or a line
+// that is kept shows, with several bearers in it.
+const maxStart = 16 << 10
+
+// cutBearer is a JWT without its end, in the InBearer characters a text ends
+// with. Right behind a letter or a digit it is one only with the usual first
+// words of a header (alg, typ, kid): TestKeyJson is a name.
+var cutBearer = regexp.MustCompile(`(^|[._-])eyJ[A-Za-z0-9._-]*$|eyJ(?:hbGciO|0eXAiO|raWQiO)[A-Za-z0-9._-]*$`)
+
+// RedactCut is Redact for a text that may have been cut before it came here (a
+// name the step's container cut, a log whose read stopped inside a line): a
+// bearer that lost its end there is replaced too (qits-5561).
+func RedactCut(s string) string {
+	s = Redact(s)
+	before := strings.TrimRightFunc(s, InBearer)
+	return before + cutBearer.ReplaceAllString(s[len(before):], "${1}<redacted>")
+}
+
+// Unfinished is where the InBearer characters that s ends with start, when what
+// follows s may make them, or some of them, a bearer or a longer one; else it
+// is len(s). s cut there cuts no bearer in two (qits-5606).
+func Unfinished(s string) int {
+	run := len(strings.TrimRightFunc(s, InBearer))
+	// A bearer has at most two dots, so its start is in the last three words.
+	rest, last := s[run:], ""
+	for words := 0; words < 3; words++ {
+		dot := strings.LastIndexByte(rest, '.')
+		word := rest[dot+1:]
+		if words == 0 {
+			if strings.Contains(word, tokenStart) || endsInStart(word, tokenStart) || strings.Contains(word, jwtStart) || endsInStart(word, jwtStart) {
+				return run
+			}
+		} else if i := strings.Index(word, jwtStart); i >= 0 && len(word)-i-len(jwtStart) >= minWord && (words == 1 || len(last) >= minWord) {
+			return run
+		}
+		if dot < 0 {
+			break
+		}
+		rest, last = rest[:dot], word
+	}
+	return len(s)
+}
+
+// The parts of bearer that Unfinished looks for.
+const (
+	jwtStart   = "eyJ"
+	tokenStart = "qits_tok_"
+	minWord    = 4
+)
+
+// endsInStart says whether s ends in the first characters of start.
+func endsInStart(s, start string) bool {
+	for n := min(len(s), len(start)); n > 0; n-- {
+		if strings.HasSuffix(s, start[:n]) {
+			return true
+		}
+	}
+	return false
+}
+
+// RedactStart is Redact for a text of which only the start is kept, so that it
+// is redacted before it is cut there. Of a longer text it is the first maxStart
+// bytes, with "…", and a bearer cut by that bound is replaced too: a line of
+// many megabytes costs no more than a short one.
+func RedactStart(s string) string {
+	if len(s) <= maxStart {
+		return Redact(s)
+	}
+	return RedactCut(strings.ToValidUTF8(s[:maxStart], "")) + "…"
+}
+
 // InBearer says whether r may stand in a bearer: a text cut between two
 // that may not holds no part of one.
 func InBearer(r rune) bool {

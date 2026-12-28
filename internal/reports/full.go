@@ -97,7 +97,7 @@ func cut(s string, max int) string {
 }
 
 // label is a name a report gives.
-func label(s string) string { return clip(tool.Redact(s)) }
+func label(s string) string { return clip(s) }
 
 // Full collects a full report within MaxReport. A nil one collects nothing.
 type Full struct {

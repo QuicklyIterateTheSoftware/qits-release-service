@@ -105,7 +105,7 @@ func (s *Service) testsFailed(ctx context.Context, r store.ReleaseRequest, run s
 		lines, _ := json.Marshal(f.Lines)
 		if err := q.AddTestFailure(ctx, store.AddTestFailureParams{ProjectID: r.ProjectID, ProjectSlug: r.ProjectSlug, RepoID: r.RepoID, RepoName: r.RepoName,
 			RequestID: r.ID, QualifiedID: r.QualifiedID, StepRunID: run.ID, Step: run.Step, Attempt: run.Attempt, Sha: run.Sha,
-			Name: f.Name, Lines: store.JSON(lines), FailedAt: s.now(), DeployedPacts: pacts}); err != nil {
+			Name: f.Name, Lines: store.JSON(lines), FailedAt: s.now(), DeployedPacts: pacts, Output: f.Output}); err != nil {
 			return false, err
 		}
 	}
@@ -231,6 +231,10 @@ var closed = map[string]bool{"DONE": true, "DROPPED": true}
 
 func (s *Service) reportFlaky(ctx context.Context, f store.ReleaseTestFailure) error {
 	q := s.queries()
+	kept, err := s.logKept(ctx, f)
+	if err != nil {
+		return err
+	}
 	earlier := ""
 	t, err := q.GetFlakyTicket(ctx, store.GetFlakyTicketParams{RepoID: f.RepoID, Name: f.Name})
 	switch {
@@ -241,7 +245,7 @@ func (s *Service) reportFlaky(ctx context.Context, f store.ReleaseTestFailure) e
 		earlier = t.Ticket
 		status, err := s.Tickets.Status(ctx, t.Ticket)
 		if err == nil && !closed[status] {
-			if err = s.Tickets.Comment(ctx, t.Ticket, "It failed again, and passed on the same commit.\n\n"+flakyRun(f)); err == nil {
+			if err = s.Tickets.Comment(ctx, t.Ticket, "It failed again, and passed on the same commit.\n\n"+flakyRun(f, kept)); err == nil {
 				return q.SetFlakyReported(ctx, store.SetFlakyReportedParams{ID: f.ID, ReportedAt: ptr(s.now())})
 			}
 		}
@@ -253,7 +257,7 @@ func (s *Service) reportFlaky(ctx context.Context, f store.ReleaseTestFailure) e
 	if repo == "" {
 		repo = f.RepoID
 	}
-	body := "This test is flaky: it passed before, failed, and passed again on the same commit. qits-release filed this ticket by itself; the release was not blocked.\n\n" + flakyRun(f) +
+	body := "This test is flaky: it passed before, failed, and passed again on the same commit. qits-release filed this ticket by itself; the release was not blocked.\n\n" + flakyRun(f, kept) +
 		"\n\nFind the cause and remove it, in the test or in the code: a flaky test can hide a real bug. A retry inside the test, a skipped test or a higher timeout is no fix. The fixed test passes many runs in a row, also under load."
 	if earlier != "" {
 		body += "\n\nEarlier ticket of the same test: " + earlier + "."
@@ -280,18 +284,40 @@ func (s *Service) reportFlaky(ctx context.Context, f store.ReleaseTestFailure) e
 	return tx.Commit(ctx)
 }
 
-// flakyRun is one failure as a ticket shows it. The error lines are the
-// repository's own output, so they are quoted as code.
-func flakyRun(f store.ReleaseTestFailure) string {
+// logKept says whether the stored log of f's step run is of the attempt that
+// failed: a run keeps the log of its last attempt alone, so a retry replaces it.
+func (s *Service) logKept(ctx context.Context, f store.ReleaseTestFailure) (bool, error) {
+	run, err := s.queries().GetStepRun(ctx, f.StepRunID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil && run.Attempt == f.Attempt, err
+}
+
+// flakyRun is one failure as a ticket shows it; logKept says whether its log can
+// still be read. The error lines and the output are the repository's own, so
+// they are quoted as code.
+func flakyRun(f store.ReleaseTestFailure, logKept bool) string {
 	var lines []string
 	_ = json.Unmarshal(f.Lines, &lines)
-	out := fmt.Sprintf("- Repository: %s\n- Test: `%s`\n- Commit: %s\n- Run: %s, step `%s`, step run %d, attempt %d, %s\n- See the log: `qits release-request step %d --project %s --logs`",
-		text(f.RepoName), strings.ReplaceAll(f.Name, "`", "'"), f.Sha, f.QualifiedID, f.Step, f.StepRunID, f.Attempt, f.FailedAt.UTC().Format(time.RFC3339), f.StepRunID, text(f.ProjectSlug))
-	if len(lines) > 0 {
-		out += "\n\nIts error lines:\n"
+	out := fmt.Sprintf("- Repository: %s\n- Test: `%s`\n- Commit: %s\n- Run: %s, step `%s`, step run %d, attempt %d, %s\n",
+		text(f.RepoName), strings.ReplaceAll(f.Name, "`", "'"), f.Sha, f.QualifiedID, f.Step, f.StepRunID, f.Attempt, f.FailedAt.UTC().Format(time.RFC3339))
+	if logKept {
+		out += fmt.Sprintf("- See the log: `qits release-request step %d --project %s --logs`", f.StepRunID, text(f.ProjectSlug))
+	} else {
+		out += fmt.Sprintf("- The log of attempt %d is not kept: the retry replaced it.", f.Attempt)
+	}
+	quote := func(title string, lines []string) {
+		out += "\n\n" + title + ":\n"
 		for _, l := range lines {
 			out += "\n    " + l
 		}
+	}
+	if len(lines) > 0 {
+		quote("Its error lines", lines)
+	}
+	if f.Output != "" {
+		quote("The output of the test", strings.Split(f.Output, "\n"))
 	}
 	return out
 }

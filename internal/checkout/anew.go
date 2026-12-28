@@ -15,8 +15,9 @@ import (
 )
 
 // notReadyWait starts the detail of a command the target refuses for now
-// (target.ErrNotReady: the runner has not made the request's directory in
-// the preparer; the step daemon there refuses too). follow stores it after "Waiting: ".
+// (target.ErrNotReady: its container's step daemon is not connected, has not
+// taken it, or refused it, as in the preparer while the request's directory
+// is not there). follow stores it after "Waiting: ".
 const notReadyWait = "the target cannot start the command yet; it waits: "
 
 // startFailedWait starts the detail of a command whose start failed in any
@@ -65,9 +66,10 @@ const purgedNote = "The old volume is purged; a new one is held once it is gone.
 // runner binds into the preparer's work volume when it makes the request's
 // volume, but only while a preparer runs on its target. A volume made while
 // none ran (the preparer replaced with a newer image, as when this service
-// was deployed) stays plain, and the runner refuses every preparer command
-// of that request for good (EXEC_REFUSED: "the work volume of <key> is not
-// held on this target"). The step waited for ever, its worktree in CHECKOUT:
+// was deployed) stays plain, and every preparer command of that request is
+// refused for good: qits-system's runner refused it ("the work volume of
+// <key> is not held on this target"), and the step daemon does in the same
+// words (qits-5443). The step waited for ever, its worktree in CHECKOUT:
 // qsyss-rr-47, qaged-rr-24 and qword-rr-18 on 2026-12-15 from 18:53Z, after
 // qits-release 2026.1215.180054 replaced the preparers. Waiting never ends
 // that; a new volume, made while the preparer runs, does.
@@ -123,10 +125,10 @@ func (s *Service) refusedLong(run store.ReleaseStepRun, at places) bool {
 		s.now().Sub(*run.VolumeRefusedAt) >= volumePatience
 }
 
-// volumeRefused is how qits-system's runner refuses a preparer command of a
-// request whose volume it does not hold bound (LeaseExecs). EXEC_REFUSED is
-// its code for every refusal, so only the words tell them apart. The step
-// daemon refuses in them too (daemonproto.VolumeNotHeld).
+// volumeRefused is how the step daemon refuses a preparer command of a
+// request whose volume the preparer does not hold (daemonproto.VolumeNotHeld).
+// target.ErrNotReady is every refusal's error, so only the words tell them
+// apart.
 var volumeRefused = regexp.MustCompile(`the work volume of \S+ is not held on this target`)
 
 // volumeRefusal says whether words, a refusal's or the detail that carries
@@ -224,7 +226,6 @@ func (s *Service) moveAnew(ctx context.Context, v store.ReleaseVolume, note stri
 		if err != nil {
 			return err
 		}
-		s.worktreeChanged(ctx, moved)
 		// Its checkout steps too: they never ran, and never will in this volume.
 		if err := s.supersede(ctx, moved, true); err != nil {
 			return err

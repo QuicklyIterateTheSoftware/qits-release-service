@@ -45,12 +45,12 @@ func TestARenameLeavesARunningBuildAlone(t *testing.T) {
 	defer f.bus.mu.Unlock()
 	last := ""
 	for _, e := range f.bus.events {
-		if c, ok := e.Payload.(events.StepChanged); ok {
-			last = c.RepoName
+		if p, ok := e.Payload.(events.PhaseEnded); ok {
+			last = p.RepoName
 		}
 	}
 	if last != "qits-y" {
-		t.Fatalf("the last step event says %q", last)
+		t.Fatalf("the end of the build says %q", last)
 	}
 }
 

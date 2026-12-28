@@ -409,7 +409,7 @@ func TestAFailureQuotesABuildWithoutItsTimes(t *testing.T) {
 	if got, want := lastLines(b.String(), 4), "#6 RUN make\n#6 1.2 [ERROR] no space\n"+buildQuiet+"180 s\nqits-release: memory peak 100 MB"; got != want {
 		t.Fatalf("%q, want %q", got, want)
 	}
-	if note, sum := failureNote(b.String()); sum != nil || strings.Contains(note, "2026-") {
+	if note, sum := failureNote(b.String(), nil); sum != nil || strings.Contains(note, "2026-") {
 		t.Fatalf("%q %v", note, sum)
 	}
 	const goTest = "--- FAIL: TestX (0.00s)\n    x_test.go:3: no\nFAIL\n"

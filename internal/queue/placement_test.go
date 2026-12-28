@@ -55,7 +55,7 @@ func TestPlacementOfARunningRequest(t *testing.T) {
 	r := running(row(4, "a", 10, 1, "test", "RUNNING", 40), 45, "t1")
 	p := queue.Compute([]queue.Row{r}, queue.Durations{}, at(100))
 	got := queue.PlacementOf(f, p.Requests()["a"], true, queue.Wait{Kind: apigen.ReleasePlacementDtoWaitTurn.String()})
-	if got.Node == nil || *got.Node != "laptop" || *got.TargetID != "t1" || got.Volume.String() != "HELD" {
+	if got.Node == nil || *got.Node != "laptop" || got.Volume.String() != "HELD" {
 		t.Fatalf("placement %+v", got)
 	}
 	if *got.ContainerID != "c1" || *got.ContainerState != system.Running || *got.MemoryMb != 6000 || got.RequestedMb != nil {
@@ -114,7 +114,10 @@ func TestPlacementOfAWaitingRequest(t *testing.T) {
 			"the preparer runs 2 commands; this one waits for its turn")}, kind: apigen.ReleasePlacementDtoWaitPreparer.String(), node: true},
 		{name: "its step waits for a node to hold its work volume", rows: []queue.Row{leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
 			"the target cannot start the command yet; it waits: target: the command cannot start yet: "+
-				"leases: qits-system answered 409 EXEC_REFUSED: the work volume of rel-a is not held on this target")}, kind: apigen.ReleasePlacementDtoWaitNode.String()},
+				"the step daemon refused step-2-1: the work volume of rel-a is not held on this target")}, kind: apigen.ReleasePlacementDtoWaitNode.String()},
+		{name: "its step waits for its container's step daemon", rows: []queue.Row{leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
+			"Waiting: the target cannot start the command yet; it waits: target: the command cannot start yet: "+
+				"the step daemon of c1 is not connected; step-2-1 waits for it")}, kind: apigen.ReleasePlacementDtoWaitNode.String()},
 		{name: "its node did not start its command, whatever the words say", rows: []queue.Row{waitsOnNode(leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
 			"Waiting: its node did not start the command: the builder's preparer has no memory for it"))},
 			edit: func(f *queue.Facts) {
@@ -155,11 +158,11 @@ func TestPlacementOfARequestWithNoLiveStep(t *testing.T) {
 	f := facts("")
 	f.Row.VolumeState, f.Row.VolumeDetail = ptr("COMMISSIONING"), ptr("every release target holds as many requests as it runs at once")
 	got := queue.PlacementOf(f, queue.Summary{}, false, queue.Wait{Kind: apigen.ReleasePlacementDtoWaitBuild.String(), Detail: "Waits for Build."})
-	if got.Wait.String() != apigen.ReleasePlacementDtoWaitNode.String() || got.Node != nil || got.TargetID != nil || got.Step != nil {
+	if got.Wait.String() != apigen.ReleasePlacementDtoWaitNode.String() || got.Node != nil || got.Step != nil {
 		t.Fatalf("placement %+v", got)
 	}
-	got = queue.PlacementOf(f, queue.Summary{}, false, queue.Wait{Kind: apigen.ReleasePlacementDtoWaitApproval.String(), Detail: "Waits for approval by a person."})
-	if got.Wait.String() != apigen.ReleasePlacementDtoWaitApproval.String() || *got.Detail != "Waits for approval by a person." {
+	got = queue.PlacementOf(f, queue.Summary{}, false, queue.Wait{Kind: apigen.ReleasePlacementDtoWaitApproval.String(), Detail: "Waits for approval."})
+	if got.Wait.String() != apigen.ReleasePlacementDtoWaitApproval.String() || *got.Detail != "Waits for approval." {
 		t.Fatalf("placement %+v", got)
 	}
 }

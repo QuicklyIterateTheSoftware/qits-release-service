@@ -163,19 +163,18 @@ func Ended() Placement {
 // summary when it has any (live), else from what the request itself waits
 // for (wait).
 func PlacementOf(f Facts, sum Summary, live bool, wait Wait) Placement {
-	p := Placement{Volume: enum.Ptr(apigen.ParseReleaseVolumeState, f.Row.VolumeState), TargetID: nil, Node: nil, ContainerID: nil, ContainerState: nil, MemoryMb: nil, RequestedMb: nil, StepRunID: nil, Phase: nil, Step: nil, Since: nil, Tests: nil, Wait: nil, WaitNode: nil, Detail: nil}
+	p := Placement{Volume: enum.Ptr(apigen.ParseReleaseVolumeState, f.Row.VolumeState), Node: nil, ContainerID: nil, ContainerState: nil, MemoryMb: nil, RequestedMb: nil, StepRunID: nil, Phase: nil, Step: nil, Since: nil, Tests: nil, Wait: nil, WaitNode: nil, Detail: nil}
+	var target string
 	switch {
 	case f.Row.VolumeTargetID != nil:
-		p.TargetID = f.Row.VolumeTargetID
+		target = *f.Row.VolumeTargetID
 	case live && sum.Step != nil && sum.Step.Step.TargetID != nil:
-		p.TargetID = sum.Step.Step.TargetID
+		target = *sum.Step.Step.TargetID
 	case f.Container != nil && f.Container.TargetID != "":
-		p.TargetID = ptr(f.Container.TargetID)
+		target = f.Container.TargetID
 	}
-	if p.TargetID != nil {
-		if n, ok := f.Names[*p.TargetID]; ok && n != "" {
-			p.Node = ptr(n)
-		}
+	if n := f.Names[target]; n != "" {
+		p.Node = ptr(n)
 	}
 	if f.Row.ContainerID != nil {
 		p.ContainerID = f.Row.ContainerID
@@ -354,7 +353,8 @@ func kindOf(detail string) string {
 		return apigen.ReleasePlacementDtoWaitMemory.String()
 	case strings.Contains(d, "waits for a target"), strings.Contains(d, "not signed in"), strings.Contains(d, "not connected"),
 		strings.Contains(d, "quarantined"), strings.Contains(d, "release targets"),
-		// qits-system's EXEC_REFUSED: no node holds its work volume yet.
+		// The preparer's step daemon does not find the request's directory:
+		// its node holds no work volume of it yet (daemonproto.VolumeNotHeld).
 		strings.Contains(d, "work volume"):
 		return apigen.ReleasePlacementDtoWaitNode.String()
 	case strings.Contains(d, "the step before it"):

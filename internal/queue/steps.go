@@ -19,6 +19,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/testcount"
+	"qits.wohlben.eu/qits-release-service/internal/usage"
 )
 
 // StepView is one step run as the project-wide reads answer it. JobID is the
@@ -53,6 +54,9 @@ type Reader struct {
 	mu      sync.Mutex
 	names   map[string]string
 	namedAt time.Time
+
+	expectedMu sync.Mutex
+	expected   map[Key]expectation
 
 	usesMu   sync.Mutex
 	usesRead []system.Use
@@ -288,13 +292,13 @@ func (r *Reader) Step(ctx context.Context, project string, id int64) (StepView, 
 // viewOf is the view of one row at its place.
 func viewOf(r Row, p Place, d Durations, names map[string]string, now time.Time) StepView {
 	s := r.Step
-	v := StepView{ID: s.ID, RequestID: s.RequestID, RequestQualifiedID: r.QualifiedID, RequestState: enum.Raw(r.RequestState), ProjectSlug: r.ProjectSlug,
-		RepoID: r.RepoID, Repository: r.RepoName, WorktreeID: s.WorktreeID, WorktreeKind: enum.Of(apigen.ParseReleaseWorktreeKind, r.WorktreeKind), Worktree: r.WorktreeName,
+	v := StepView{ID: s.ID, RequestQualifiedID: r.QualifiedID, RequestState: enum.Raw(r.RequestState), ProjectSlug: r.ProjectSlug,
+		Repository: r.RepoName, WorktreeID: s.WorktreeID, WorktreeKind: enum.Of(apigen.ParseReleaseWorktreeKind, r.WorktreeKind), Worktree: r.WorktreeName,
 		JobID: s.JobID, Place: enum.Ptr(apigen.ParseReleaseStepPlace, r.JobPlace),
 		Generation: s.Generation, Position: s.Position, Phase: s.Phase, Step: s.Step, Owner: s.Owner, Sha: s.Sha, State: enum.Of(apigen.ParseReleaseStepState, s.State),
-		Attempt: s.Attempt, Queue: p, TargetID: s.TargetID, MemoryMb: s.MemoryMb, ExitCode: s.ExitCode, OomKilled: s.OomKilled,
-		Failure: s.Failure, Detail: s.Detail, Failures: failures.Of(s.State == "FAILED", s.Failures), Tests: testcount.View(s.Tests, s.Attempt), QueuedAt: s.CreatedAt, StartedAt: s.StartedAt, FinishedAt: s.FinishedAt,
-		LogPath:    fmt.Sprintf("/release/api/repositories/%s/release-requests/%s/steps/%d/log", r.RepoID, s.RequestID, s.ID),
+		Attempt: s.Attempt, Queue: p, MemoryMb: s.MemoryMb, ExitCode: s.ExitCode, OomKilled: s.OomKilled,
+		Failure: s.Failure, Detail: usage.Detail(s), Failures: failures.Of(s.State == "FAILED", s.Failures), Tests: testcount.View(s.Tests, s.Attempt), QueuedAt: s.CreatedAt, StartedAt: s.StartedAt, FinishedAt: s.FinishedAt,
+		LogPath:    fmt.Sprintf("/release/api/repositories/-/release-requests/%s/steps/%d/log", r.QualifiedID, s.ID),
 		TargetName: nil, MemoryHeldMb: 0, DurationSeconds: nil, ExpectedSeconds: nil}
 	if s.TargetID != nil {
 		if n, ok := names[*s.TargetID]; ok && n != "" {

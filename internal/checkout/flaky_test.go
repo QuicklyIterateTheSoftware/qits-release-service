@@ -10,6 +10,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/deployedpacts"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/failures"
 	"qits.wohlben.eu/qits-release-service/internal/projects"
 	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
@@ -162,6 +163,94 @@ func TestAFlakyTestDoesNotBlockAndGetsATicket(t *testing.T) {
 	}
 	if got := f.flaky(); len(got) != 1 || got[0].Failures != 3 || *got[0].Ticket != "qits-2" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// qits-5594: the ticket, and the comment for a later failure, have the error
+// lines and the output of the failed test, redacted. The retry replaced the log
+// of the failed attempt, so the ticket names the command only for a failure
+// whose attempt is the run's last one. The stored log and the step's detail and
+// failures have none of the lines that only mark an assertion.
+func TestAFlakyTicketHasTheOutputOfTheFailedTest(t *testing.T) {
+	event := func(line, kind string) string {
+		return failures.GoErrorPrefix + `{"Action":"output","Package":"example.com/x/internal/server","Test":"TestA","Output":"` + line + `\n","OutputType":"` + kind + `"}` + "\n"
+	}
+	token := "qits_" + "tok_secret123"
+	for name, c := range map[string]struct {
+		known, log   string
+		lines        string
+		output       []string
+		notInDetails string
+	}{
+		"gotestsum": {
+			known: "example.com/x/internal/server.TestA",
+			log: "=== Failed\n=== FAIL: internal/server TestA (0.01s)\n    a_test.go:8: " + token + " logged\n    a_test.go:9: wrong:\n        got 0\n    a_test.go:10: after\n\nDONE 9 tests, 1 failure in 1.0s\n" +
+				event("    a_test.go:9: wrong:", "error") + event("        got 0", "error-continue"),
+			lines:        "\n\nIts error lines:\n\n    a_test.go:9: wrong:\n    got 0\n\nThe output of the test:\n\n",
+			output:       []string{"        a_test.go:8: <redacted> logged\n", "            got 0\n        a_test.go:10: after"},
+			notInDetails: "a_test.go:8",
+		},
+		"surefire": {
+			known: "eu.example.AlphaTest.addsUp",
+			log: "[ERROR] eu.example.AlphaTest.addsUp -- Time elapsed: 0.01 s <<< FAILURE!\norg.opentest4j.AssertionFailedError: expected: <3> but was: <4>\n\tat eu.example.AlphaTest.addsUp(AlphaTest.java:12)\n\n" +
+				"[ERROR] Failures: \n[ERROR]   AlphaTest.addsUp:12 expected: <3> but was: <4>\n[INFO] \n",
+			lines:  "Its error lines:\n\n    line 12: expected: <3> but was: <4>\n\nThe output of the test:\n\n",
+			output: []string{"    org.opentest4j.AssertionFailedError", "    \tat eu.example.AlphaTest.addsUp(AlphaTest.java:12)"},
+		},
+		"vitest": {
+			known:  "src/a.spec.ts > adds",
+			log:    " FAIL  src/a.spec.ts > adds\nAssertionError: expected 4 to be 3\n\n- Expected\n+ Received\n\n- 3\n+ 4\n\n ❯ src/a.spec.ts:5:3\n      5|   expect(4).toBe(3)\n\n⎯⎯⎯⎯⎯⎯[1/1]⎯\n",
+			lines:  "Its error lines:\n\n    AssertionError: expected 4 to be 3\n\nThe output of the test:\n\n",
+			output: []string{"    - Expected\n    + Received\n", "          5|   expect(4).toBe(3)"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			r, sha := f.building()
+			if err := f.q.AddTestPasses(f.ctx, store.AddTestPassesParams{RepoID: r.RepoID, Sha: strings.Repeat("a", 40), At: time.Now().Add(-time.Hour), Names: []string{c.known}}); err != nil {
+				t.Fatal(err)
+			}
+			b := &board{}
+			f.s.Tickets = b
+			f.red(r.ID, c.log)
+			s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
+			var stored, tests string
+			if err := f.s.DB.QueryRow(f.ctx, `select l.text, coalesce(r.failures::text, '') || coalesce(r.detail, '') || f.output from release_step_log l
+				join release_step_run r on r.id = l.step_run_id join release_test_failure f on f.step_run_id = r.id where r.id = $1`, s.ID).Scan(&stored, &tests); err != nil {
+				t.Fatal(err)
+			}
+			if stored == "" || strings.Contains(stored, failures.GoErrorPrefix) || strings.Contains(tests, failures.GoErrorPrefix) || strings.Contains(tests, token) {
+				t.Fatalf("stored\n%s\n%s", stored, tests)
+			}
+			if d := detail(s.Detail); c.notInDetails != "" && strings.Contains(d, c.notInDetails) {
+				t.Errorf("the detail names a log line: %s", d)
+			}
+			f.built(r.ID)
+			if err := f.s.FlakyPass(f.ctx); err != nil || len(b.filed) != 1 {
+				t.Fatal(err, b.filed)
+			}
+			has := func(text string, logs bool) {
+				t.Helper()
+				for _, want := range append([]string{c.lines}, c.output...) {
+					if !strings.Contains(text, want) {
+						t.Errorf("%q is not in\n%s", want, text)
+					}
+				}
+				if strings.Contains(text, "--logs") != logs || strings.Contains(text, "The log of attempt 1 is not kept: the retry replaced it.") == logs || strings.Contains(text, token) {
+					t.Errorf("the log can be read: %v; the ticket says\n%s", logs, text)
+				}
+			}
+			has(b.filed[0].Description, false)
+
+			// It fails in a run that did not run again, and passes in a later one.
+			b.status = "IMPLEMENTING"
+			f.sqlExec(`insert into release_test_failure (project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, output, failed_at, passed_at, flaky)
+				select project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt + 1, sha, name, lines, output, failed_at, passed_at, flaky from release_test_failure where sha = $1`, sha)
+			if err := f.s.FlakyPass(f.ctx); err != nil || len(b.comments) != 1 {
+				t.Fatal(err, b.comments)
+			}
+			has(b.comments[0], true)
+		})
 	}
 }
 

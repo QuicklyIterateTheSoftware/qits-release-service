@@ -32,6 +32,10 @@ func compile(name string, lines ...string) failures.Failure {
 
 func check(t *testing.T, got failures.Summary, want ...failures.Failure) {
 	t.Helper()
+	// What each printed is looked at in output_test.go.
+	for i := range got.Failures {
+		got.Failures[i].Output = ""
+	}
 	if !reflect.DeepEqual(got.Failures, want) {
 		t.Fatalf("got\n%#v\nwant\n%#v", got.Failures, want)
 	}
@@ -223,4 +227,16 @@ func TestVitestFileThatFailedToLoad(t *testing.T) {
 func TestTimestampedLines(t *testing.T) {
 	log := "2026-12-09T01:50:18.552706123Z === FAIL: pkg TestX (0.00s)\n2026-12-09T01:50:18.552706123Z     x_test.go:3: boom\n"
 	check(t, failures.Summarize(log), test("pkg TestX", "x_test.go:3: boom"))
+}
+
+// A second report of a failure that has more lines replaces the first one's,
+// redacted and cut as those are (qits-5561).
+func TestTheLinesOfASecondReportAreRedactedAndCut(t *testing.T) {
+	jwt := "eyJ" + strings.Repeat("aB3", 12) + "." + strings.Repeat("Pay1", 60) + "." + strings.Repeat("Sg", 20)
+	pad := strings.Repeat("x ", 100)
+	long := strings.Repeat("y", 400)
+	log := "=== FAIL: pkg TestX (0.00s)\n    x_test.go:3: boom\n\n" +
+		"=== FAIL: pkg TestX (0.00s)\n    x_test.go:3: " + pad + jwt + "\n    x_test.go:4: " + long + "\n"
+	check(t, failures.Summarize(log), test("pkg TestX", "x_test.go:3: "+pad+"<redacted>",
+		("x_test.go:4: " + long)[:failures.MaxLineLength-1]+"…"))
 }

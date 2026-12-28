@@ -63,6 +63,7 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 	f.repo.Commit("ticket/qits-1", "a.go", "package a\n")
 	r := f.open(requests.Pending, "ticket/qits-1")
 	f.fold(r, requests.Folded, nil)
+	f.automate(r.ID, "openapi-doc", "")
 	f.until("both worktrees are ready", f.all(r.ID, checkout.Ready))
 
 	if len(f.sys.leaseList()) != 0 {
@@ -114,7 +115,7 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 			t.Fatalf("a request container's spec: %+v", spec)
 		}
 	}
-	// Only the fold builds; the source branch's worktree is prepared alone.
+	// Only the fold builds; the automation's worktree is prepared alone.
 	if tokens == 0 || fetched != 2 || inContainer == 0 {
 		t.Fatalf("%d commands had a token, %d fetched, %d ran in the container", tokens, fetched, inContainer)
 	}
@@ -125,7 +126,7 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 	}
 
 	// The read API names the pipeline, its jobs and their steps: the
-	// fold's one pipeline (qits-4251), the source's move and the fold's
+	// fold's one pipeline (qits-4251), the automation's move and the fold's
 	// each adding their jobs to it.
 	p := f.pipelines(r.ID)
 	if len(p) != 1 || f.request(r.ID).MergedSha == nil || p[0].FoldSha != *f.request(r.ID).MergedSha {
@@ -133,7 +134,7 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 	}
 	kinds := []string{}
 	for _, pl := range p[0].Attempts() {
-		// Each names its worktree (qits-4009): a source's or the fold's,
+		// Each names its worktree (qits-4009): an automation's or the fold's,
 		// called by its name.
 		if pl.WorktreeName == "" || pl.WorktreeLabel != pl.WorktreeName {
 			t.Fatalf("the worktree of %+v", pl)
@@ -162,7 +163,7 @@ func TestThePipelineRunsPlatformStepsInThePreparerAndTheRestInOneContainer(t *te
 			t.Fatalf("jobs: %v", places)
 		}
 	}
-	if slices.Sort(kinds); strings.Join(kinds, ",") != apigen.ReleaseWorktreeKindFold.String()+","+apigen.ReleaseWorktreeKindSource.String() {
+	if slices.Sort(kinds); strings.Join(kinds, ",") != apigen.ReleaseWorktreeKindAutomation.String()+","+apigen.ReleaseWorktreeKindFold.String() {
 		t.Fatalf("worktree kinds: %v", kinds)
 	}
 	for i, j := range p[0].Jobs {
@@ -637,6 +638,35 @@ func TestALostContainerRunsItsStepAgain(t *testing.T) {
 	}
 }
 
+// A command that is lost while its container runs on, as the step daemon says
+// of one the node mirror was stopped under (qits-5518), runs again there and
+// rejects nothing.
+func TestACommandLostInALiveContainerRunsAgain(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	f.broken.mu.Lock()
+	f.broken.lost = map[int]string{77: "the node mirror was replaced while it ran"}
+	f.broken.mu.Unlock()
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("if [ ! -f /workspace/lost-once ]; then touch /workspace/lost-once; exit 77; fi"))
+	r, _ := f.folded()
+	saw := false
+	f.until("the request is ready", func() bool {
+		if !f.all(r.ID, checkout.Ready)() {
+			for _, s := range f.steps(r.ID) {
+				if s.State.String() == apigen.ReleaseStepStateFailed.String() {
+					t.Fatalf("a step failed: %+v: %s", s, detail(s.Detail))
+				}
+				saw = saw || strings.Contains(detail(s.Detail), "the node mirror was replaced while it ran); it runs again")
+			}
+			return false
+		}
+		return true
+	})
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "fetch"); s.Attempt != 2 || tgt.Starts() != 1 || !saw {
+		t.Fatalf("%+v, %d containers, said why: %v", s, tgt.Starts(), saw)
+	}
+}
+
 // The preparer runs at most its bound of commands at once, for every
 // request on the target.
 func TestThePreparerRunsABoundedNumberOfCommands(t *testing.T) {
@@ -941,8 +971,8 @@ func TestAConflictedRequestGivesItsContainerBack(t *testing.T) {
 	}
 }
 
-// A target that runs as many commands as it may (EXEC_BUSY, EXEC_LIMIT)
-// keeps the command waiting; it runs later, in the same attempt.
+// A target that runs as many commands as it may keeps the command waiting; it
+// runs later, in the same attempt.
 func TestABusyTargetKeepsTheCommandWaiting(t *testing.T) {
 	f, _, id := pipelined(t, 2, "true")
 	f.broken.breakNext("RunBusy", 3)
@@ -968,13 +998,13 @@ func TestATargetNotReadyKeepsTheCommandWaiting(t *testing.T) {
 	}
 }
 
-// A step of another image gets a container of its own: the request's
-// container goes once nothing runs in it, and the next one is made.
-func TestAStepOfAnotherImageGetsAContainerOfItsOwn(t *testing.T) {
+// A step of another tag of the tools image gets a container of its own: the
+// request's container goes once nothing runs in it, and the next one is made.
+func TestAStepOfAnotherToolsImageGetsAContainerOfItsOwn(t *testing.T) {
 	f := newFixture(t)
 	tgt := f.usePipeline(2)
 	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(stepsWith("true"),
-		"  - name: build\n", "  - name: build\n    image: "+dsl.ImagePrefix+"other:1\n", 1))
+		"  - name: build\n", "  - name: build\n    image: "+dsl.ImagePrefix+"release-tools:other\n", 1))
 	r, _ := f.folded()
 	f.until("the request is ready", f.all(r.ID, checkout.Ready))
 	if b := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build"); b.State.String() != apigen.ReleaseStepStateSucceeded.String() {
@@ -986,6 +1016,29 @@ func TestAStepOfAnotherImageGetsAContainerOfItsOwn(t *testing.T) {
 	}
 	if ends := f.containerEnds(r.ID); len(ends) == 0 || ends[0] != "a step of another image is next" {
 		t.Fatalf("ends: %q", ends)
+	}
+}
+
+// A step of any image but the tools image fails when it is planned
+// (qits-5338): a request's container runs its steps through the step daemon,
+// which only the tools image carries. No container of that image is asked
+// for, and the message names the image.
+func TestAStepOfAnotherImageFailsWhenPlanned(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(stepsWith("true"),
+		"  - name: build\n", "  - name: build\n    image: "+dsl.ImagePrefix+"other:1\n", 1))
+	r, _ := f.folded()
+	f.until("the build fails", f.stepIs(r.ID, "build", apigen.ReleaseStepStateFailed.String()))
+	b := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
+	if !strings.Contains(detail(b.Detail), "the step names the image "+dsl.ImagePrefix+"other:1") ||
+		!strings.Contains(detail(b.Detail), "tools image "+f.s.ToolsImage+" alone") || b.LeaseID != nil {
+		t.Fatalf("%+v: %s", b, detail(b.Detail))
+	}
+	for _, sp := range tgt.Specs() {
+		if !target.SameImage(sp.Image, f.s.ToolsImage) {
+			t.Fatalf("a container of %s was asked for", sp.Image)
+		}
 	}
 }
 
@@ -1295,8 +1348,9 @@ func TestSourceMissingDoesNotSyncOrRunCheckout(t *testing.T) {
 	}
 }
 
-// Concurrent container steps of one request that name different images do
-// not kill each other's STARTING container before either can run.
+// Concurrent container steps of one request that name different images (two
+// tags of the tools image) do not kill each other's STARTING container before
+// either can run.
 func TestConcurrentDifferentImagesDoNotThrashStartingContainer(t *testing.T) {
 	f := newFixture(t)
 	tgt := f.usePipeline(2)
@@ -1307,7 +1361,7 @@ func TestConcurrentDifferentImagesDoNotThrashStartingContainer(t *testing.T) {
 	f.s.AutomationSteps = func(kind string) ([]dsl.PlanStep, bool) {
 		img := dsl.DefaultImage
 		if kind == "alt-img" {
-			img = dsl.ImagePrefix + "alt:latest"
+			img = dsl.ImagePrefix + "release-tools:alt"
 		}
 		return []dsl.PlanStep{{
 			Phase: dsl.Automation, Name: "run " + kind, Owner: dsl.OwnerPlatform,

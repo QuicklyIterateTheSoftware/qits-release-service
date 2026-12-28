@@ -84,6 +84,11 @@ select * from release_worktree where request_id = $1 and kind = $2 and name = $3
 -- name: ListWorktrees :many
 select * from release_worktree where request_id = $1 order by kind, name;
 
+-- name: ListSourceWorktrees :many
+-- The worktrees of source branches that a version before qits-5504 made and
+-- that did not leave yet.
+select * from release_worktree where kind = 'SOURCE' and state <> 'LEFT' order by id limit 100;
+
 -- name: MoveWorktree :one
 -- A new commit for the worktree: the next generation, its steps unplanned.
 update release_worktree

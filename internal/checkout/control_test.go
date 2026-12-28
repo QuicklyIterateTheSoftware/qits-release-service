@@ -81,6 +81,7 @@ func TestAStepsEventNamesItsProject(t *testing.T) {
 	f := newFixture(t)
 	f.s.TargetNames = func(context.Context) map[string]string { return map[string]string{"target-1": "workstation"} }
 	r, _ := f.building()
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 1, false)
 	jobs := map[int64]int64{}
 	for _, p := range f.pipelines(r.ID) {
 		for _, j := range p.Jobs {
@@ -90,14 +91,7 @@ func TestAStepsEventNamesItsProject(t *testing.T) {
 	f.bus.mu.Lock()
 	defer f.bus.mu.Unlock()
 	var seen, named bool
-	var checkouts int
 	for _, e := range f.bus.events {
-		if c, ok := e.Payload.(events.CheckoutChanged); ok {
-			checkouts++
-			if c.ReleaseRequestID != r.ID || c.ReleaseRequestQualifiedID != r.QualifiedID {
-				t.Fatalf("checkout event %+v of %s", c, r.QualifiedID)
-			}
-		}
 		if !strings.HasSuffix(e.Name, events.NameStepChanged) {
 			continue
 		}
@@ -106,15 +100,12 @@ func TestAStepsEventNamesItsProject(t *testing.T) {
 		if err := json.Unmarshal(raw, &p); err != nil {
 			t.Fatal(err)
 		}
-		if p.ReleaseRequestID != r.ID {
-			continue
-		}
 		seen = true
-		if p.ProjectID != r.ProjectID || p.RepoID != r.RepoID || p.ReleaseRequestQualifiedID != r.QualifiedID ||
+		if p.ReleaseRequestID != "" || p.ProjectID != "" || p.RepoID != "" || p.ReleaseRequestQualifiedID != r.QualifiedID ||
 			p.ProjectSlug != *r.ProjectSlug || p.RepoName != *r.RepoName {
 			t.Fatalf("event %+v of %+v", p, r)
 		}
-		if (p.TargetID != nil) != (p.TargetName == "workstation") {
+		if p.TargetID != "" {
 			t.Fatalf("event %s names its target wrongly", raw)
 		}
 		named = named || p.TargetName != ""
@@ -126,51 +117,31 @@ func TestAStepsEventNamesItsProject(t *testing.T) {
 			t.Fatalf("event %s", raw)
 		}
 	}
-	if !seen || !named || checkouts == 0 {
-		t.Fatalf("step events %v, with a target %v, checkout events %d", seen, named, checkouts)
+	if !seen || !named {
+		t.Fatalf("step events %v, with a target %v", seen, named)
 	}
 }
 
-// A source's pipeline runs again once it ended; one that runs, and a fold,
-// are refused.
-func TestRerunASource(t *testing.T) {
+// Where a step's event knows no readable id of a thing, it has the technical one
+// (qits-4928): the web app then reads again instead of missing it.
+func TestAStepsEventFallsBackToTheIDs(t *testing.T) {
 	f := newFixture(t)
-	f.repo.Commit("ticket/qits-1", "a.go", "1\n")
-	r := f.open(requests.Pending, "ticket/qits-1")
-	f.fold(r, requests.Folded, nil)
-	f.pass()
-	f.pass()
-	src, err := f.q.GetWorktree(f.ctx, f.worktree(r.ID, apigen.ReleaseWorktreeKindSource.String()).ID)
-	if err != nil {
+	target := "a-target-not-read-yet"
+	r, _ := f.building()
+	run := f.run(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build"))
+	run.TargetID = &target
+	if e := checkout.StepEvent(f.s, f.ctx, run); e.TargetID != target || e.TargetName != "" || e.ReleaseRequestID != "" {
+		t.Fatalf("with a target of no known name: %+v", e)
+	}
+	run.RequestID = "gone"
+	if e := checkout.StepEvent(f.s, f.ctx, run); e.ReleaseRequestID != "gone" || e.ReleaseRequestQualifiedID != "" {
+		t.Fatalf("of a request that cannot be read: %+v", e)
+	}
+	if _, err := f.s.DB.Exec(f.ctx, "update release_request set project_slug = null, repo_name = null where id = $1", r.ID); err != nil {
 		t.Fatal(err)
 	}
-	if src.State == checkout.Ready || src.State == checkout.Failed {
-		t.Fatalf("the source's pipeline ended at once: %+v", src)
-	}
-	if err := f.s.RerunSource(f.ctx, src); !errors.Is(err, checkout.ErrNotRerunnableStep) {
-		t.Fatalf("a running source: %v", err)
-	}
-	fold, err := f.q.GetWorktree(f.ctx, f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()).ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.s.RerunSource(f.ctx, fold); !errors.Is(err, checkout.ErrNotRerunnableStep) {
-		t.Fatalf("a fold: %v", err)
-	}
-	f.foldCheckedOut(r.ID)
-	for _, name := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins", "fetch"} {
-		f.exit(r.ID, apigen.ReleaseWorktreeKindSource.String(), name, 0, false)
-	}
-	f.pass()
-	src, _ = f.q.GetWorktree(f.ctx, src.ID)
-	if src.State != checkout.Ready {
-		t.Fatalf("the source's pipeline did not end: %s", f.describe())
-	}
-	if err := f.s.RerunSource(f.ctx, src); err != nil {
-		t.Fatal(err)
-	}
-	moved, _ := f.q.GetWorktree(f.ctx, src.ID)
-	if moved.Generation != src.Generation+1 || text(moved.WantedSha) != text(src.WantedSha) {
-		t.Fatalf("moved %+v from %+v", moved, src)
+	run.RequestID = r.ID
+	if e := checkout.StepEvent(f.s, f.ctx, run); e.ProjectID != r.ProjectID || e.ProjectSlug != "" || e.RepoID != r.RepoID || e.RepoName != "" {
+		t.Fatalf("without slug and name: %+v", e)
 	}
 }

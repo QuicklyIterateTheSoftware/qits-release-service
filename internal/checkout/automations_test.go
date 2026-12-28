@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -59,6 +60,30 @@ func (f *fixture) automationOf(r store.ReleaseRequest, k automations.Kind) autom
 		return err == nil && o.Done
 	})
 	return o
+}
+
+// The npm recordings run at a lower CPU priority, what they start too, and the
+// screenshot baselines beside them do not (qits-5541).
+func TestTheNpmRecordingsRunAtALowerPriority(t *testing.T) {
+	own, err := exec.Command("nice").Output()
+	if err != nil {
+		t.Skip("no nice here: ", err)
+	}
+	if strings.TrimSpace(string(own)) != "0" {
+		t.Skip("the tests run at a priority of their own: ", string(own))
+	}
+	for kind, want := range map[string]string{"golden-recordings-npm": "10", "screenshot-baselines": "0"} {
+		f := newFixture(t)
+		f.sys.run = true
+		f.s.Automations = rules{}
+		gitserver.Git(t, f.repo.Bare(), "config", "http.receivepack", "true")
+		r := f.open(requests.Pending)
+		f.fold(r, requests.Folded, nil)
+		o := f.automation(r, kind, "n=$(bash -c nice)\n[ \"$n\" = "+want+" ] || { echo \"nice $n\"; exit 9; }\nmkdir -p docs\necho '{}' > docs/entities.json\n")
+		if o.Failure != nil || o.Summary == nil {
+			t.Errorf("%s, want nice %s: %+v", kind, want, o.Failure)
+		}
+	}
 }
 
 // A kind's run writes its output with no token; its publish step commits
@@ -316,7 +341,8 @@ func TestTheCataloguesAutomationSteps(t *testing.T) {
 
 // Bump automations (dependency-bump, estate-pins) omit the repository's
 // dependencies phase so an older GC'd pin on main cannot deadlock the bump
-// before it rewrites the manifest (qits-3833); derived automations keep it.
+// before it rewrites the manifest (qits-3833), and the origin checks, which
+// the fold makes; derived automations keep both.
 func TestBumpAutomationsSkipRepositoryDependencies(t *testing.T) {
 	f := newFixture(t)
 	f.repo.Commit("main", ".config/qits/release-steps.yml", spyStep)
@@ -355,10 +381,29 @@ func TestBumpAutomationsSkipRepositoryDependencies(t *testing.T) {
 			if strings.HasPrefix(n, "dependencies/") {
 				t.Fatalf("%s must not run repository dependencies, got %v", kind, names)
 			}
+			if strings.HasPrefix(n, "checkout/check ") {
+				t.Fatalf("%s must leave the origin checks to the fold, got %v", kind, names)
+			}
 		}
 	}
 	if names := stepsOf("entity-diagram"); !slices.Contains(names, "dependencies/fetch") {
 		t.Fatalf("derived automation entity-diagram lost dependencies/fetch: %v", names)
+	}
+	var fold []string
+	for _, wt := range f.view(r.ID).Worktrees {
+		if wt.Kind.String() != apigen.ReleaseWorktreeKindFold.String() {
+			continue
+		}
+		for _, s := range f.steps(r.ID) {
+			if s.WorktreeID == wt.ID && s.Phase == string(dsl.Checkout) {
+				fold = append(fold, s.Step)
+			}
+		}
+	}
+	for _, check := range []string{"check lockfile origins", "check migration versions", "check go module origins"} {
+		if !slices.Contains(fold, check) {
+			t.Fatalf("the fold does not %s: %v", check, fold)
+		}
 	}
 }
 

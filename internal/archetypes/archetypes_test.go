@@ -70,6 +70,21 @@ func TestEveryArchetypeParsesAndComposes(t *testing.T) {
 // brings (qits-4188: android-app with requires: [kvm]).
 var goldenReleases = map[string]string{
 	"android-app-kvm": "archetype: android-app\nrequires: [kvm]\n",
+	"app-provided":    "archetype: app\nartifacts:\n  - { type: docker, name: qits/x }\n  - { type: docs, name: \"@sourcemaps/x\" }\n",
+}
+
+// providedPlan is Plan, and for a release the platform makes the image of
+// the plan of a repository without a Dockerfile (qits-5522).
+func providedPlan(release string, coverageGate bool) (dsl.Plan, error) {
+	plan, err := Plan([]byte(release), nil, coverageGate)
+	if err != nil {
+		return plan, err
+	}
+	provided, err := dsl.AppImageProvided([]byte(release))
+	if provided {
+		plan = dsl.WithAppImage(plan)
+	}
+	return plan, err
 }
 
 func TestGoldenPlans(t *testing.T) {
@@ -82,7 +97,7 @@ func TestGoldenPlans(t *testing.T) {
 	}
 	for name, release := range releases {
 		t.Run(name, func(t *testing.T) {
-			plan, err := Plan([]byte(release), nil, true)
+			plan, err := providedPlan(release, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -115,7 +130,7 @@ func TestEveryRenderedStepIsValidShell(t *testing.T) {
 	}
 	for _, release := range releases {
 		name := strings.TrimSpace(release)
-		plan, err := Plan([]byte(release), nil, false)
+		plan, err := providedPlan(release, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -279,7 +294,7 @@ func TestGoServiceWithoutDeployedPacts(t *testing.T) {
 	const sha = "0123456789abcdef0123456789abcdef01234567"
 	const said = "NO CONTRACT WAS VERIFIED: no deployed consumer has a pact for qits-x-service, and this platform never had one for qits-x-goservice"
 	// The provider's own check, as qits-workspace-godaemon has it.
-	const check = `if m, _ := filepath.Glob(os.Getenv("QITS_DEPLOYED_PACTS_DIR") + "/*/*/*.json"); len(m) == 0 { t.Fatal("no pact") }`
+	const check = `if m, _ := filepath.Glob(os.Getenv("QITS_DEPLOYED_PACTS_DIR") + "/*/*/*.json"); len(m) != 2 { t.Fatal("no pact, or not every one: ", m) }`
 	for name, c := range map[string]struct {
 		had           string // what qits-release told the step
 		fetched, pact bool
@@ -310,12 +325,14 @@ func TestGoServiceWithoutDeployedPacts(t *testing.T) {
 				}
 			}
 			if c.pact {
-				consumer := filepath.Join(fetched, "qits-y-service", "2026.1.1")
-				if err := os.MkdirAll(consumer, 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(consumer, "qits-y-service_qits-x-service.json"), []byte("{}"), 0o644); err != nil {
-					t.Fatal(err)
+				for _, name := range []string{"qits-y-service", "qits-z-service"} {
+					consumer := filepath.Join(fetched, name, "2026.1.1")
+					if err := os.MkdirAll(consumer, 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(consumer, name+"_qits-x-service.json"), []byte("{}"), 0o644); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
 			out, _, err := tryStep(t, step, dir, bin, "QITS_CI_REPO_NAME=qits-x-goservice", "QITS_CI_SHA="+sha,
@@ -621,7 +638,9 @@ func TestDaemonGoOnlyRunsTheGoSuite(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	for name, body := range map[string]string{"a failing test": `t.Fatal("red")`, "go vet": `t.Logf("%d", "x")`} {
+	for name, body := range map[string]string{"a failing test": `t.Fatal("red")`, "go vet": `t.Logf("%d", "x")`,
+		// Only the full go vet finds it, not the part that go test runs by itself.
+		"all of go vet": `return; X()`} {
 		goTree(t, dir, "", body)
 		if out, _, err := tryStep(t, test, dir, bin); err == nil {
 			t.Errorf("%s passed:\n%s", name, out)

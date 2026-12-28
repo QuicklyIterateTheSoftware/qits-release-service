@@ -94,7 +94,7 @@ const (
 	// ownKeepTimes is set, to 1, only for an image that keeps its layers'
 	// file times (qits-5243).
 	ownKeepTimes = "QITS_IMAGE_BUILD_KEEP_TIMESTAMPS"
-	// ownShared asks the runner for the node's shared builder (qits-5447).
+	// ownShared asks for the node's shared builder (qits-5447).
 	ownShared = target.EnvSharedBuild
 )
 
@@ -324,8 +324,8 @@ func (p *pipeline) digestFromLog(ctx context.Context, cid, ref string) (digest, 
 // pushedDigest answers the digest the preparer's push ref, which exited 0
 // in container cid, pushed: the one its log names. The push exits 0 only
 // once every name it pushed answered the digest its build made, so a log
-// that cannot be read, as qits-system withholds a command's log that took a
-// secret once its runner restarted (EXEC_LOG_WITHHELD, qits-4267), answers
+// that cannot be read, as the step daemon withholds the log of a step that
+// took a secret once it restarted (target.ErrLogWithheld, qits-4267), answers
 // the build's digest, stored with the push. Otherwise "" and why.
 func (p *pipeline) pushedDigest(ctx context.Context, cid, ref string) (digest, why string) {
 	digest, _, err := p.digestFromLog(ctx, cid, ref)
@@ -414,14 +414,20 @@ func (p *pipeline) startOwn(ctx context.Context, l system.StepLease) (system.Lea
 }
 
 // sharedImage names what l builds, the same in every release: the repository,
-// the Dockerfile and its target.
+// the Dockerfile and its target. A build that pushes also says the image and
+// version it publishes: the node keeps the layers of base images alone, and
+// knows them by the pins (qits-5565).
 func sharedImage(l system.StepLease) string {
 	ib := l.ImageBuild
 	name := l.Builds
 	if name == "" {
 		name = l.ProjectID
 	}
-	return strings.Join([]string{name, ib.DockerfileDir, ib.Dockerfile, ib.Target}, "|")
+	what := []string{name, ib.DockerfileDir, ib.Dockerfile, ib.Target}
+	if ib.Push {
+		what = append(what, ib.Image)
+	}
+	return strings.Join(what, "|")
 }
 
 // sharesBuilder says whether the target that holds the request's volume
@@ -802,12 +808,13 @@ func (p *pipeline) tryPendingImages(ctx context.Context) error {
 // request at a time holds that state (flock); a second waits for it.
 //
 // On a target with a shared builder (Service.SharedBuilders, qits-5447) the
-// runner gives its address in QITS_IMAGE_BUILD_BUILDKIT_HOST, and the build
-// runs there: its base images are unpacked once for the node, and the runner
-// deletes what nothing needs. The script waits for a builder that went away
-// and builds again, once; one that does not answer or stays away leaves the
-// build to the request's own. QITS_IMAGE_SHARED_BUILD=1 tells the reader of
-// the log that the build's memory was the shared builder's.
+// build gets its address in QITS_IMAGE_BUILD_BUILDKIT_HOST (daemontarget),
+// and runs there: its base images are unpacked once
+// for the node, and the runner deletes what nothing needs. The script waits
+// for a builder that went away and builds again, once; one that does not
+// answer or stays away leaves the build to the request's own.
+// QITS_IMAGE_SHARED_BUILD=1 tells the reader of the log that the build's
+// memory was the shared builder's.
 //
 // buildkitd pulls as the shared builder does: the runner gives a container
 // with its own builder the node's buildkitd registry tables
@@ -886,7 +893,7 @@ if [ -z "$own_up" ]; then
 fi
 addr=$own
 }
-# The node's shared builder, when the runner gave its address (qits-5447).
+# The node's shared builder, when its address was given (qits-5447).
 shared=${QITS_IMAGE_BUILD_BUILDKIT_HOST:-}
 shared_up() {
   for _ in $(seq 1 "$1"); do

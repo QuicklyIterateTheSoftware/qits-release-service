@@ -19,23 +19,24 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
-// sync lines the worktrees of every held volume up with its request's
-// newest fold: the fold worktree and the automations' at the fold's
-// commit, each source's at the commit the fold took for it (the githost's
-// head of the branch where the fold left it out). A source that left the
-// request leaves its worktree. A read the githost does not answer leaves
-// the volume to the next pass.
+// sync moves the fold's worktree of every held volume to its request's
+// newest fold; an automation's moves when its kind is owed a run
+// (RunAutomation). A request has no worktree for a source (qits-5504): the
+// githost makes the fold, and every check of a source runs on the fold.
 func (s *Service) sync(ctx context.Context) error {
 	q := s.queries()
+	var failed items
+	if err := s.leaveSources(ctx, &failed); err != nil {
+		return err
+	}
 	rows, err := q.ListVolumesToSync(ctx, requests.GateStates)
 	if err != nil {
 		return err
 	}
-	var failed items
 	for _, row := range rows {
 		r := row.ReleaseRequest
-		complete, err := s.line(ctx, r)
-		if err == nil && complete {
+		err := s.line(ctx, r)
+		if err == nil {
 			err = q.SetSyncedSha(ctx, store.SetSyncedShaParams{RequestID: r.ID, SyncedSha: r.MergedSha})
 		}
 		if err != nil {
@@ -47,13 +48,29 @@ func (s *Service) sync(ctx context.Context) error {
 	return failed.err()
 }
 
-// line moves r's worktrees to its fold. complete is false when a source's
-// commit could not be read.
-func (s *Service) line(ctx context.Context, r store.ReleaseRequest) (complete bool, err error) {
-	q := s.queries()
+// leaveSources ends the source worktrees that a version before qits-5504
+// made, whatever their request's fold: their queued steps are superseded,
+// their running ones ended.
+func (s *Service) leaveSources(ctx context.Context, failed *items) error {
+	rows, err := s.queries().ListSourceWorktrees(ctx)
+	if err != nil {
+		return err
+	}
+	for _, w := range rows {
+		if err := s.leave(ctx, w, "a request has no worktree for a branch any more"); err != nil {
+			if err := failed.add(ctx, fmt.Sprintf("the source worktree %d", w.ID), err); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// line moves r's fold worktree to its fold.
+func (s *Service) line(ctx context.Context, r store.ReleaseRequest) error {
 	fold, err := s.worktree(ctx, r.ID, apigen.ReleaseWorktreeKindFold.String(), r.FoldBranch, dsl.FoldWorktree, r.FoldBranch)
 	if err != nil {
-		return false, err
+		return err
 	}
 	// A lent worktree stays where its release moved it while the request is
 	// at the release's fold (qits-4251): moved back, it would take the
@@ -61,59 +78,14 @@ func (s *Service) line(ctx context.Context, r store.ReleaseRequest) (complete bo
 	if fold.State != Lent || text(fold.WantedSha) != *r.MergedSha {
 		if fold.State == Lent {
 			if err := s.takeBack(ctx, fold); err != nil {
-				return false, err
+				return err
 			}
 		}
 		if err := s.move(ctx, fold, *r.MergedSha); err != nil {
-			return false, err
+			return err
 		}
 	}
-	sources, err := q.ListSources(ctx, r.ID)
-	if err != nil {
-		return false, err
-	}
-	complete = true
-	var names []string
-	for _, src := range sources {
-		names = append(names, src.Branch)
-		sha := ""
-		if src.HeadSha != nil {
-			sha = *src.HeadSha
-		} else {
-			b, err := s.Githost.Branch(ctx, r.RepoID, src.Branch)
-			if errors.Is(err, githost.ErrNotFound) {
-				continue
-			}
-			if err != nil {
-				s.log().Warn("a source's head could not be read; its worktree moves on a later pass", "request", r.QualifiedID, "branch", src.Branch, "error", err)
-				complete = false
-				continue
-			}
-			sha = b.SHA
-		}
-		w, err := s.worktree(ctx, r.ID, apigen.ReleaseWorktreeKindSource.String(), src.Branch, dsl.SourceWorktree(src.Branch), src.Branch)
-		if err != nil {
-			return false, err
-		}
-		if err := s.move(ctx, w, sha); err != nil {
-			return false, err
-		}
-	}
-	all, err := q.ListWorktrees(ctx, r.ID)
-	if err != nil {
-		return false, err
-	}
-	for _, w := range all {
-		switch {
-		case w.State == Left:
-		case w.Kind == apigen.ReleaseWorktreeKindSource.String() && !slices.Contains(names, w.Name):
-			err = s.leave(ctx, w, "the branch left the request")
-		}
-		if err != nil {
-			return false, err
-		}
-	}
-	return complete, nil
+	return nil
 }
 
 // worktree reads or makes a worktree of the request.
@@ -138,7 +110,6 @@ func (s *Service) move(ctx context.Context, w store.ReleaseWorktree, sha string)
 	if err != nil {
 		return err
 	}
-	s.worktreeChanged(ctx, moved)
 	return s.supersede(ctx, moved, false)
 }
 
@@ -212,7 +183,7 @@ func (s *Service) plan(ctx context.Context) error {
 }
 
 // worktreeRunnable says whether a worktree of kind may plan or start new
-// steps while its request r is in its state. Fold, source and automation
+// steps while its request r is in its state. Fold and automation
 // worktrees run only while the request holds a landed fold (GateStates),
 // never while SOURCE_MISSING or CONFLICTED (whose merged_sha, if any, is
 // stale and whose branch may be gone). A release commit also runs while
@@ -243,7 +214,7 @@ func (s *Service) planOne(ctx context.Context, w store.ReleaseWorktree) error {
 	}
 	var steps []dsl.PlanStep
 	if !SafeBranch(w.Branch) {
-		err = fmt.Errorf("the branch %q holds characters a step does not take (letters, digits, '.', '_', '-' and '/'); it folds, but its own worktree is not checked out", w.Branch)
+		err = fmt.Errorf("the branch %q holds characters a step does not take (letters, digits, '.', '_', '-' and '/'); its worktree is not checked out", w.Branch)
 	} else if w.Kind == apigen.ReleaseWorktreeKindReleaseCommit.String() {
 		// A release commit worktree runs its one step: no checkout, no
 		// dependencies; the step works in the store alone (qits-3545).
@@ -374,7 +345,10 @@ func (s *Service) planned(ctx context.Context, w store.ReleaseWorktree, fold str
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	s.worktreeChanged(ctx, w)
+	s.changed()
+	if w.State == Ready && kept > 0 {
+		s.phasesEnded(w, w.Generation)
+	}
 	if w.State == Ready || w.State == Failed {
 		if s.OnWorktreeSettled != nil {
 			s.OnWorktreeSettled()
@@ -486,13 +460,40 @@ func (s *Service) compose(ctx context.Context, r store.ReleaseRequest, sha strin
 		return dsl.Plan{}, "", err
 	}
 	plan = dsl.WithSubmodules(plan, subs)
+	provided, err := s.appImageProvided(ctx, r.RepoID, sha, release)
+	if err != nil {
+		return dsl.Plan{}, "", err
+	}
 	h := sha256.New()
+	if provided {
+		// A Dockerfile that comes or goes changes the plan as the release
+		// files do.
+		plan = dsl.WithAppImage(plan)
+		h.Write([]byte("the platform makes the image\x00"))
+	}
 	h.Write(release)
 	if overrides != nil {
 		h.Write([]byte{0})
 		h.Write(overrides)
 	}
 	return plan, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// appImageProvided says whether the platform makes the image of the app
+// whose release.yml at sha is release (qits-5522): it declares one, and the
+// repository has no Dockerfile. A release.yml it cannot read is no app's:
+// whoever reads it next says what is wrong.
+func (s *Service) appImageProvided(ctx context.Context, repoID, sha string, release []byte) (bool, error) {
+	if ok, err := dsl.AppImageProvided(release); err != nil || !ok {
+		return false, nil
+	}
+	for _, p := range dsl.AppDockerfiles {
+		content, err := s.file(ctx, repoID, sha, p)
+		if err != nil || content != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // file reads a file at a commit; nil when it is not there.
@@ -513,7 +514,7 @@ func (s *Service) setWorktree(ctx context.Context, w store.ReleaseWorktree) erro
 	if err := s.queries().SetWorktreeState(ctx, store.SetWorktreeStateParams{ID: w.ID, State: w.State, Detail: w.Detail, UpdatedAt: w.UpdatedAt}); err != nil {
 		return err
 	}
-	s.worktreeChanged(ctx, w)
+	s.changed()
 	if w.State == Ready || w.State == Failed {
 		if s.OnWorktreeSettled != nil {
 			s.OnWorktreeSettled()
@@ -540,7 +541,6 @@ func (s *Service) replan(ctx context.Context, w *store.ReleaseWorktree, why stri
 	}
 	*w = moved
 	s.log().Info("a worktree is planned again: this service's steps changed since its plan", "request", w.RequestID, "worktree", w.Name, "why", why)
-	s.worktreeChanged(ctx, moved)
 	if err := s.supersede(ctx, moved, false); err != nil {
 		return err
 	}

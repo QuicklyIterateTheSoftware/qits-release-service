@@ -1116,6 +1116,73 @@ func (q *Queries) ListProjectRequests(ctx context.Context, project string) ([]Re
 	return items, nil
 }
 
+const listProjectRequestsNamed = `-- name: ListProjectRequestsNamed :many
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by, legacy, deploy_hold_by_agent_id from release_request
+where (project_id = $1::text or project_slug = $1::text) and qualified_id = any($2::text[])
+`
+
+type ListProjectRequestsNamedParams struct {
+	Project      string
+	QualifiedIds []string
+}
+
+// The requests of the project (its id or slug) with one of these qualified ids.
+func (q *Queries) ListProjectRequestsNamed(ctx context.Context, arg ListProjectRequestsNamedParams) ([]ReleaseRequest, error) {
+	rows, err := q.db.Query(ctx, listProjectRequestsNamed, arg.Project, arg.QualifiedIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseRequest
+	for rows.Next() {
+		var i ReleaseRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.RepoID,
+			&i.ProjectID,
+			&i.ProjectSlug,
+			&i.RepoName,
+			&i.ShortSlug,
+			&i.Number,
+			&i.QualifiedID,
+			&i.FoldBranch,
+			&i.MainBranch,
+			&i.State,
+			&i.QueuedBehind,
+			&i.MergedSha,
+			&i.Detail,
+			&i.Conflict,
+			&i.FoldOwedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.RefsDeletedAt,
+			&i.RefsAttempts,
+			&i.RefsDueAt,
+			&i.Version,
+			&i.Retryable,
+			&i.DeployHold,
+			&i.DeployHoldBy,
+			&i.DeployHoldAt,
+			&i.DeployHoldReason,
+			&i.AttemptStartedAt,
+			&i.AttemptFinishedAt,
+			&i.StateSince,
+			&i.StalledAt,
+			&i.TimingValid,
+			&i.SupersededBy,
+			&i.Legacy,
+			&i.DeployHoldByAgentID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReposWithRequestsInStates = `-- name: ListReposWithRequestsInStates :many
 select distinct repo_id from release_request where state = any($1::text[]) order by repo_id
 `

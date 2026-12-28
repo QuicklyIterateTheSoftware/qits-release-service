@@ -26,7 +26,7 @@ func viewIDs(views []View) []string {
 // oldest), then the ended ones, newest first: never by update time alone.
 func TestQueueOrder(t *testing.T) {
 	v := func(id string, group queue.Group, live bool, rank, created, updated int) View {
-		return View{ReleaseRequestDto: apigen.ReleaseRequestDto{ID: id, Queue: queue.Place{Group: group}}, live: live, rank: rank,
+		return View{ID: id, ReleaseRequestDto: apigen.ReleaseRequestDto{Queue: queue.Place{Group: group}}, live: live, rank: rank,
 			created: base.Add(time.Duration(created) * time.Minute), updated: base.Add(time.Duration(updated) * time.Minute)}
 	}
 	views := []View{
@@ -155,7 +155,7 @@ func TestWaitReason(t *testing.T) {
 		{"released, publish failed", View{State: Released, Release: &ReleaseView{PublishState: ptr(PhaseFailed)}}, "Released: publish failed. Rerun PUBLISH or open a successor to supersede it."},
 		{"released, image missing", View{State: Released, Release: &ReleaseView{DeployState: ptr(PhaseFailed), DeployDetail: ptr("IMAGE_MISSING: [no such image]")}}, "Released: deploy failed, its image is missing. Rerun PUBLISH or open a successor to supersede it."},
 		{"released, deploy failed", View{State: Released, Release: &ReleaseView{DeployState: ptr(PhaseFailed)}}, "Released: deploy failed. Rerun DEPLOY or open a successor to supersede it."},
-		{"approval", View{State: Folded, ApprovalRequired: true, ApprovalState: ptr(ApprovalWaiting)}, "Waits for approval by a person."},
+		{"approval", View{State: Folded, ApprovalRequired: true, ApprovalState: ptr(ApprovalWaiting)}, "Waits for approval."},
 		{"gate", View{State: Folded, QualityGates: []QualityGateView{{Label: "Automations", State: GatePassed},
 			{Label: "Upstream", State: GatePending, Detail: ptr("x-rr-9 of app-b is in flight.")}}}, "Waits for Upstream: x-rr-9 of app-b is in flight."},
 		{"gate failed", View{State: Folded, QualityGates: []QualityGateView{{Label: "Build", State: GateFailed}}}, "Gate Build failed."},

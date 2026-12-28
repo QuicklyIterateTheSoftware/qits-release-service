@@ -8,7 +8,7 @@ The goal: a new push builds at once, because the checkout and the dependencies a
 checkout (qits-3376), builds, gates and approval (qits-3377), the automations (qits-3378) and the
 shadow trigger (qits-3380). A request can be opened, joined,
 moved and withdrawn, and the githost folds its sources. Each open request keeps a volume with one
-worktree per fold, source and automation, and runs their checkout and dependency steps at once on
+worktree for the fold and one per automation, and runs their checkout and dependency steps at once on
 0-MB leases. The fold's worktree builds on leases of the memory its steps declare; its gates and
 approval move the request to `READY`. The automations run as steps of the request and fold their
 output in.
@@ -27,7 +27,8 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
 - **New names**, so both flows can share a repository: a request is `<short slug>-rr-<n>`, numbered
   from 1 (for example `qrels-rr-1`), and release branches are under `rel/`, never `release/`.
 - **A standing checkout per request.** A volume on one runner node is kept for the whole life of the
-  request, with one worktree per source branch and one per automation.
+  request, with one worktree for the fold and one per automation. The source branches have none
+  (owner, 2026-12-27, qits-5504): the githost makes the fold, and every check runs on it.
 - **Memory leases.** Checkout and dependency steps run without a lease. Only build steps lease
   memory, in units of 1 MB, as the release DSL declares; qits-system keeps the pool.
 - **Learned memory** (qits-3958, qits-4007). A step asks for what it really needs, not the worst
@@ -66,11 +67,12 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   A step or image build that exits 0 after a kill has passed and is not repeated. That kill, and one
   in the log of a step a person cancels, raises the figure as any other.
 - **One BuildKit per node, where it is switched on** (qits-5447, `QITS_RELEASE_SHARED_BUILDERS`). An
-  image build is still a command of its request's container, but it builds in the node's BuildKit, so
-  a base image is unpacked once for the node. qits-system-runner-godaemon gives the address and
-  deletes what neither a pin, an open request nor an image's latest build needs. When the builder goes
-  away, the command waits for it up to a minute and builds again; without it, it uses the request's
-  own. Such a build teaches no memory figure.
+  image build is still a command of its request's container, but it builds in the node's BuildKit,
+  so a base image is unpacked once for the node. qits-release asks for the address before it gives
+  the step to the container's step daemon ("The door"). qits-system-runner-godaemon deletes what
+  neither a pin, an open request nor an image's latest build needs. When the builder goes away, the
+  command waits for it up to a minute and builds again; without it, it uses the request's own. Such
+  a build teaches no memory figure.
 - **The fold is made in the githost**, through its merge API.
 - **Shadow run by toggle.** While a toggle in qits-toggles is off, the service mirrors every Java
   request and stops before the tag: no tag, no `SCMRelease`, no publish, no deploy, and its events
@@ -173,8 +175,25 @@ and fields, with the new ids. The review threads add `ReleaseRequestThreadCommen
 
 Each event declares how long qits-events keeps it (qits-5391, the table in `internal/events`):
 `ReleaseRequestStateChanged` and `SoftwareRelease` for good; `ReleaseRequestStepChanged`,
-`ReleaseRequestCheckoutChanged` and `ReleaseRequestAutomationChanged` 10 days; every other one
-30 days.
+`ReleaseRequestPhaseEnded` and `ReleaseRequestAutomationChanged` 10 days; every other one 30 days.
+
+**What is an event (qits-5566):** something happened that another part or a person acts on. Progress,
+measurements and settings are none: they are read from the service that has them. So the request's
+volume and worktrees are not told (`ReleaseRequestCheckoutChanged` is gone; `GET …/checkout` reads
+them), an automation is told when it ended, not while it waits or runs, and a step when it failed, or as
+`build and test` when it succeeded. Everything between is on "The live API".
+
+`allowedEvents` in `internal/checkout` holds every name and state that may go out; a test fails on a
+new one.
+
+`ReleaseRequestPhaseEnded` (qits-5566) is the end of a build or a publish: one event per worktree,
+`generation` and `phase` (`build`, `publish`), once the phase's last step ended, with `state`
+`SUCCEEDED` or `FAILED`. A retried step ends nothing; a build that failed ends with its report step,
+which runs after the failure; a phase that was superseded, or never began because an earlier one
+failed, is not told; a rerun makes a new generation with its own end. Nothing stores that it was
+sent: its id and its content come from the stored steps, so a second sending (a restart, the other
+replica) is the same event, which qits-events keeps once. A pass looks once a minute for ends of the
+last 15 minutes this process did not send; a service that is away for longer leaves those out.
 
 `ReleaseRequestStalled` is new too (qits-4035): it goes out once when a request has stood in one
 state on one fold past that state's threshold, so the delivery desk can be told. PENDING and FOLDED
@@ -188,15 +207,15 @@ id, its project and repository, `backingBranch`, `branches`, `state`, `mergedSha
 RELEASED, the newest release's detail, else its publish or deploy detail), `version`, `since` and
 `stalledAt`. All go out through `internal/events` under their bare names.
 
-An event names a thing by its readable id, beside its technical one where that is still read
-(qits-4876); the payloads and their fields are the structs of `internal/events`:
+An event names a thing by its readable id (qits-4876); the payloads and their fields are the structs
+of `internal/events`:
 
-| Beside | Field | In |
+| Thing | Field | Instead of |
 |---|---|---|
-| `projectId` | `projectSlug` | `ReleaseRequestChanged`, `…SourceMoved`, `…StepChanged`, `…ThreadResolved`; alone in `BranchDeliveryChanged`, `…Stalled`, `…StateChanged`, `…ThreadCommented` (below) |
-| `releaseRequestId`, `requestId` | `releaseRequestQualifiedId` (`qualifiedId` in `BranchDeliveryChanged`) | every event about a request |
-| `repoId` | `repoName` (`repository` in `BranchDeliveryChanged`, `repositoryName` in `SCMRelease`) | every event that names its repository |
-| `targetId` | `targetName` | `ReleaseRequestStepChanged` |
+| project | `projectSlug` | `projectId` |
+| release request | `releaseRequestQualifiedId` (`qualifiedId` in `BranchDeliveryChanged`; `fromQualifiedId`, `toQualifiedId` in `ReleaseRequestSourceMoved`) | `releaseRequestId`, `requestId`, `fromRequestId`, `toRequestId` |
+| repository | `repoName` (`repository` in `BranchDeliveryChanged`, `repositoryName` in `SCMRelease`) | `repoId` |
+| target | `targetName` | `targetId` |
 
 In `SCMRelease`, `SoftwareRelease` and `ApprovalRequirementChanged` `projectId` is itself the slug.
 The fields qits-4876 added are absent in older events, and left out, never sent empty, when the
@@ -204,13 +223,18 @@ service does not know the value. `repoName` is the name the request was opened u
 the name as the step pass last read it from qits-system (about a minute old at most, and absent for a
 target it has not read yet).
 
-Technical ids that nobody needs any more are gone (qits-4928); an older event still has them:
+The technical ids are gone (qits-4928); an older event still has them:
 
 | Event | Without |
 |---|---|
 | `ReleaseRequestStateChanged` | `releaseRequestId`, `repoId`, `projectId` |
-| `ReleaseRequestStalled` | `releaseRequestId`, `projectId` |
-| `ApprovalRequirementChanged` | `releaseRequestId` |
+| `ReleaseRequestChanged` | `releaseRequestId`; `repoId`, `projectId` beside the name |
+| `ReleaseRequestSourceMoved` | `fromRequestId`, `toRequestId`, `repoId`, `projectId` |
+| `ReleaseRequestStalled` | `releaseRequestId`, `repoId`, `projectId` |
+| `ReleaseRequestThreadResolved` | `requestId`, `repoId`, `projectId` |
+| `ApprovalRequirementChanged` | `releaseRequestId`, `repoId` |
+| `ReleaseRequestStepChanged` | `releaseRequestId`, `repoId`, `targetId`, `projectId` beside the readable ids |
+| `ReleaseRequestAutomationChanged` | `releaseRequestId` beside the qualified id |
 | `SCMRelease` | `releaseRequestId`, `repository` |
 | `SoftwareRelease` | `repository`, which was `repoId` again; `repoId` stays |
 | `BranchDeliveryChanged` | `requestId`, `previousRequestId`, `repoId`, `projectId` |
@@ -218,21 +242,61 @@ Technical ids that nobody needs any more are gone (qits-4928); an older event st
 
 Every repository has a name in the githost, so only a request from before that can lack one.
 `BranchDeliveryChanged` (`repository`) and `ReleaseRequestThreadCommented` (`repoName`) then have the
-repository's id for a name. `ReleaseRequestStateChanged`, `SCMRelease` and `SoftwareRelease` leave the
-name out: qits-maintenance and qits-artifacts would store the id as a name.
+repository's id for a name. The others leave the name out: qits-maintenance and qits-artifacts would
+store the id as a name. `ReleaseRequestChanged` and `ReleaseRequestStepChanged` send `repoId` then, by
+which the web app's pages of a repository know that the event may be about it.
 
-A project's slug is missing only when the githost knew none as the request opened. The four events
-without `projectId` then send it, with the project's id, so that an event always names its project; their
+A project's slug is missing only when the githost knew none as the request opened. The events without
+`projectId` then send it, with the project's id, so that an event always names its project; their
 readers take `projectId` where `projectSlug` is missing. qits-events finds a project's events by either
 (`?attr=projectid=`, qits-5439); the web app's event lists and `qits checkout-daemon` ask that way.
 
-`ReleaseRequestChanged`, `…SourceMoved`, `…StepChanged` and `…ThreadResolved` keep `projectId` beside
-the slug: qits-workspaces accepts a wait that names it there, and such a wait would never fire without it.
+`ReleaseRequestStepChanged` and `ReleaseRequestAutomationChanged` send `releaseRequestId` when the request
+could not be read as the event was written, and a step's event `targetId` while the target's name is not
+known. The web app takes such an event as one that may be about any request, or any target.
+
+### The live API
+
+`GET /release/api/live` (qits-5566, `internal/feed`) tells an open page what changes, as server-sent
+events; qits-events carries what others act on, this carries the rest and keeps nothing. The hub is
+`live` of qits-integrations-golib, whose package documentation has the wire format.
+
+- **`?request=<qualified id>`**: the rows of the request, then `ready`, then each row that changes or
+  goes: `request`, `step`, `automation`, `worktree`, `volume`, as `GET …/{requestId}`, `…/steps`,
+  `…/automations` and `…/checkout` answer them.
+- **`?project=<slug>`**: at most once a second the qualified ids (`requests`) of what changed, and of
+  the requests whose place in the queue moved: `GET …/release-requests/places` reads those places.
+- **A write waits for nothing.** It only says that something was written (`OnChange`), which does
+  nothing while no stream is open. One goroutine then looks, at most once a second however many writes
+  there were: one statement compares a print of each watched request with the last one (about 5 ms
+  for 60 open requests among 8,000; it takes in a row's `xmin`, so it needs no `updated_at`), and one
+  per project reads the queue. A followed request with another print is read again, about 30
+  statements, as opening its page does; nothing else is read. A followed open request is also
+  read every 30 seconds, for what qits-system and qits-deployments say of it.
+- **Two instances** run during a deployment: every 5 seconds the look comes by itself, while somebody
+  is connected, and finds what the other one wrote.
+- The streams end with SIGTERM, so a deployment waits for no open page; and with the caller's token.
+- The leases have no frames of their own: the page shows of them the node, the memory and what is waited
+  for, and has those from the request's `placement` and the steps.
 
 ## The standing checkout
 
-`internal/checkout` (feature qits-3376). A pass, on a ticker (`QITS_RELEASE_STEP_INTERVAL`) and at
-once on every request change:
+`internal/checkout` (feature qits-3376). A pass runs on a ticker (`QITS_RELEASE_STEP_INTERVAL`), and at
+once on every request change, on the end of a step's command, and on a change of a lease that lets a step
+go on: its state, its exit, or its memory limit once that is applied. Two sources tell the leases, and each
+only wakes the loops, which read from qits-system what is so; a state told twice, late or by both changes
+nothing:
+
+- **qits-system's live stream** (`GET /system/api/live`, qits-5566, `internal/events/leases.go`): every
+  state. Each connect wakes the loops too, for what ended meanwhile.
+- **`TargetLeaseChanged`** on qits-events (`internal/events/stream.go`), for the outcomes.
+
+Without either (an older qits-system, a lost connection) the ticker does it. During a deployment both
+processes hear every state, and an advisory lock lets one pass run at a time: a pass that finds it taken is
+made again 200 ms later, and a step the other process holds is asked again and started in the same pass
+(qits-5591).
+
+What a pass does:
 
 1. **Volume.** Every open request is owed a volume: qits-system holds it under the work key
    `rel-<qualified id>`. A failed hold is asked again with backoff. When the request ends, its live
@@ -314,11 +378,11 @@ once on every request change:
    is refused while a step runs, unless `force`, which makes the move once that step ended and
    starts no other step before. A named node that takes no more requests refuses it too (409
    `NO_ROOM`), unless `force`, which moves it there past that bound (`&force=true` on the hold); force
-   with a node named is a person's own sign-in's alone (403 for an agent, the desk or a service).
+   with a node named is for a person's own sign-in or an admin agent (403 for an ordinary agent, the desk or a service).
 2. **Worktrees.** On a new fold, the fold's worktree (`/workspace/fold`) moves to the fold commit,
-   an automation's (`/workspace/auto/<kind>-<hash>`) only when the kind is owed a run, each source's
-   (`/workspace/src/<branch>-<hash>`) to the commit the fold took of it. A source that left leaves its
-   worktree. A branch name a step does not take folds, but its worktree is not checked out. The
+   an automation's (`/workspace/auto/<kind>-<hash>`) only when the kind is owed a run. A
+   source branch has no worktree: a fault of its lockfiles or migrations fails the same check on the
+   fold. One that a version before qits-5504 made is `LEFT` on the next pass, and its steps end. The
    fold's worktree is `LENT` while its release runs in its directory (qits-4251): it stays there
    until a new fold before the tag takes it back.
 3. **Plan.** Each move's checkout and dependency steps come from the repository's
@@ -353,17 +417,29 @@ once on every request change:
 
 Nothing here pushes, tags, merges or publishes. Every step that ends with an exit code, runs
 past its time limit or is cancelled by a person keeps its log (`release_step_log`, qits-4008), redacted, read from qits-system
-before its lease or command ends: whole up
+before its lease or step ends: whole up
 to 8 MiB, past that its head, its error lines and its end, a line marking each cut. A failed step
 also keeps what its summary and failure are read from (`log_tail`). `GET …/steps/{stepRunId}/log`
 pages the live log while the container lives and the kept one after (`stored:<offset>`); with
 `wait` (1 to 20 s) it holds an empty page of a live step until the step writes lines, so a reader
-follows the log by asking again. The `publish artifacts` step answers the running image build's log
+follows the log by asking again. A live page never ends inside what may be a bearer: it ends before it, and
+`next` is there, so no two pages show one in parts (qits-5606). The `publish artifacts` step answers the running image build's log
 while it waits for it (`image:<command>:<offset>`, qits-5234), and once it ended the kept logs of its
-image builds (`release_image_build_log`, about 1 MiB each, 14 days, 512 MiB in all) before its own. A step that took a secret has its log withheld by qits-system for
-good once its node's runner restarted (`EXEC_LOG_WITHHELD`, qits-4763): once it ended, the kept log
+image builds (`release_image_build_log`, about 1 MiB each, 14 days, 512 MiB in all) before its own. A step that took a secret has its log withheld by its step daemon for
+good once that daemon restarted (`target.ErrLogWithheld`, qits-4763): once it ended, the kept log
 is answered though the container lives; while it runs, a 503 says it is withheld, and with none kept
 the answer is 410 `LOG_GONE`. A step that ends while its log is withheld keeps a log that says so.
+The container is asked first, since it can have more than what was kept. When it cannot be asked (its step
+daemon is not connected, as during a rollout), an ended step answers its kept log too (qits-5602); a step
+that still runs, or one with none kept, answers a 503 that says to ask again.
+A log that cannot be read when the step ended (its step daemon is away) is read again on the next passes,
+the lease held: for 2 minutes at most, or 10 for a passed step whose summary the release needs. A passed
+step waits for its log too, though its verdict needs none (qits-5578). After that it passes all the same,
+except where the lost summary decides: the platform's deployed pacts, stage and automation publish steps
+run again, and for `publish artifacts` qits-artifacts is asked what it holds (qits-5285). The detail of a
+step that passed so says that its log could not be read and why. If nothing of the log was read, the log
+that `GET …/log` answers says it too: it is in `release_step_log` for a step whose verdict needs no log,
+and in `log_tail` for a report, publish or failed step, which may have no row in `release_step_log`.
 
 **The tests of a running step** (qits-5228, `internal/testcount`, `internal/checkout/testcounts.go`).
 `tests` on a step, and on a request's `placement` for its running step, says how many tests ran and
@@ -383,10 +459,15 @@ failed so far, the first 20 failed names, and how many are expected. Null while 
   does not.
 - It is information only: no verdict, gate or wait reads it.
 
-Changes go out as `ReleaseRequestCheckoutChanged` and `ReleaseRequestStepChanged`, under the same
-prefix. Each change of an automation's row (qits-3378) goes out as
-`ReleaseRequestAutomationChanged`: the request, the automation's id, its kind, its fold, its state,
-its redacted detail and its commit. The events pact holds no name: qits-events' golden masters
+A step goes out as `ReleaseRequestStepChanged`, under the same prefix, in two cases (qits-5566): any step
+that `FAILED`, a cancelled one too, and `build and test` when it `SUCCEEDED`. The success of another step is
+told by the end of its phase (`ReleaseRequestPhaseEnded`, for `build` and `publish`). `QUEUED`, `LEASED`,
+`STARTING`, `RUNNING`, `ENDING`, `SKIPPED`, `SUPERSEDED` and `OWED` are no events: "The live API" tells
+every change, and `GET …/steps` reads them. An automation that ended (qits-3378: `FRESH`, `COMMITTED` or
+`FAILED`) goes out as `ReleaseRequestAutomationChanged`: the request, the automation's id, its kind, its
+fold, its state, its redacted detail and its commit. No event tells a kind that does not apply, is owed a
+run, runs, waits, is superseded, or carries over from the fold before; the live API and the request's
+automations do. The events pact holds no name: qits-events' golden masters
 replay the library's own pact event, and a publish is the same call for every name. `GET …/{requestId}/checkout` and `GET …/{requestId}/steps` read them, with the request reads'
 roles.
 
@@ -445,7 +526,7 @@ roles.
     (`createWork`, the service's own bearer). `add` asks for the operation in the app that lacks it,
     `remove` for it to be dropped from the app that makes it. Its description names the commit and
     ticket that introduced the interaction. Every person and agent may file one.
-  - `POST …/parity/ignores` is for `qits:admin` only. It writes the exclusion, with its reason,
+  - `POST …/parity/ignores` is for `qits:admin` and `qits:admin-agent` only. It writes the exclusion, with its reason,
     into `contracts.mirror.excluded` of the `.config/qits/release.yml` of the app that **lacks**
     the operation, which is where the check reads it. The line is inserted as text, sorted among
     its siblings (`parity.AddExclusion`), and the file is read back, so it must differ by that one
@@ -506,6 +587,27 @@ roles.
     most 300 files are read, 6 at a time, for 10 seconds; a file left out is named with the reason. A
     githost that does not answer is a 503. A Java build has no measured line (`NO_COVERAGE`), as JaCoCo's
     file is not read.
+- **Why a step failed** (qits-4026, `internal/failures`). A failed step's detail, and `failures` beside
+  it, name the failed tests and compiler errors read from its log.
+  - **The checks before go-service's tests** (qits-5543): `build and test` runs every check and test
+    though one is red. The detail names a red `sqlc diff`, `sqlc vet` or `openapigen check` with its own
+    message, beside failed tests too; such a step does not run again for flaky tests. What tells that a
+    check was red is the script's own sentence, or `go run`'s exit status. A new check in that script
+    needs its reader in `internal/failures/checks.go`.
+  - **Of a Go test the failed assertion** (qits-5594, `internal/failures/goerrors.go`). `t.Log` and
+    `t.Errorf` lines look the same in gotestsum's text, but `go test -json` marks the latter from Go 1.27
+    on. After gotestsum, the Go archetypes' `print-go-errors.sh` prints the marked events, each behind
+    `qits-release-go-error: `: at most 10 lines of one test and 64 KiB of one module. go test splits a line
+    of more than about 1 KiB into several events; the script prints them as one, so that a token in it is
+    whole when the log is redacted, and cuts a line at 4 KiB, not inside a token. It never changes the
+    step's exit code. A failure shows the first 3 marked lines of its test, at most 300 characters each.
+    A test without one shows the lines from its panic on, else its first lines of the form
+    `<file>.go:<line>:`, which may be log lines. The marked lines are for the service: the running step's
+    log shows them, the kept one does not.
+  - **The other runners' error lines** are the message in Surefire's list or block, and in the failed
+    test's block of vitest, jest and playwright.
+  - **A log that names no failure** is quoted with its last 20 lines. Where those are of passed tests,
+    the detail says so and quotes the last lines without them.
 - **Flaky tests** (qits-4741, `internal/checkout/flaky.go`). A build step in which only tests failed
   runs again on the same commit, in the same container. When it passes, the request goes on, and the
   step's detail names the tests that failed. When a test fails a second time, the request is
@@ -522,6 +624,12 @@ roles.
   - Each flaky test gets one BUG ticket in qits-projects, filed within a minute and tried again until
     it is filed; the release never waits for it. A later failure is a comment on that ticket, or a
     new ticket that names the old one once the old one is DONE or DROPPED.
+  - Ticket and comment have the test's error lines and below them **its output** (qits-5594): what the
+    runner printed of the failed test, with stack, diff and code frame, redacted. At most 16 KiB of it
+    are kept (`release_test_failure.output`, `V0074`): of a longer one the first 4 KiB and the last
+    12 KiB, with a line between them that says how much was cut. They name `qits release-request step …
+    --logs` only while that log is of the failed attempt: a step run keeps the log of its last attempt
+    alone, so after a retry they say that the log was replaced.
   - A repository's history starts with its first green build after this was released. Until then no
     test of it is called flaky.
 - **The output checks** (`check <kind>`, Java qits-1179). A build step that declares
@@ -552,7 +660,8 @@ roles.
   key check, so nothing unchanged is fetched again.
 - **The gates** of each fold, in Java's order, each with its own state per fold
   (`release_gate`): automations (below), upstream in flight
-  (Java epic qits-897; only a request of a repository this one pins directly holds it, qits-4222),
+  (Java epic qits-897; only a request of a repository this one pins directly holds it, qits-4222, and not when it pins
+  nothing but that repository's `…golden-masters` packages, qits-5532),
   the build, and approval. A failed automation, a red build or a decline
   makes the request `REJECTED`; all passed makes it `READY`, which hands it to the `Releaser`
   (qits-3379; until then it only logs). An earlier `READY` request of the repository and an owed
@@ -723,8 +832,8 @@ threads, and nothing of them is ported.
   author only) bumps the revision, sets `editedAt` and is unread again for everyone but its author.
   When an agent is removed (`AgentRemoved` with `tokenSubject`, listener
   `release-thread-reads-gc`), its read rows go; project agents are never removed, so theirs stay.
-- **Resolving** (`PUT …/threads/{threadId}/resolved {resolved}`): a person, the platform's
-  delivery desk, or the thread's starter; anyone else is 403.
+- **Resolving** (`PUT …/threads/{threadId}/resolved {resolved}`): a person, an admin agent,
+  the platform's delivery desk, or the thread's starter; anyone else is 403.
 - **An unresolved thread blocks approval.** Approve is 409
   `{"message": …, "error": "THREADS_UNRESOLVED"}`, naming each thread with its anchor and first
   line. The request's `approvalRequirements` and `approval-eligibility` show the live requirement
@@ -801,6 +910,12 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   code, failure and the path of its log; and its job (`jobId`, `place`, qits-4253): `PREPARER` or
   `CONTAINER` as stored when the job was planned, so a changed rule of places rewrites no history,
   both null for a step older than jobs.
+- **`GET …/projects/{projectId}/release-requests/places?requests=<qualified ids>`** (qits-5566)
+  answers `queue` and `placement` alone, of at most 200 requests, as the list answers them: for a page
+  that reads them again when the order moved. One statement reads the live steps, one the requests, one
+  their volumes and containers, and one more for each request that waits for a gate or its release
+  (seven at most). The expected step times are the dearest statement of the lists; this read keeps
+  them for a minute.
 - **`GET /release/api/preparers`** (qits-4253, the step reads' roles) answers each target's standing
   release preparer: its lease's state, detail, start and memory at qits-system (held, waited for, the
   container's limit), the steps that run (`RUNNING`) and wait (`WAITING`) there, of every project,
@@ -818,8 +933,8 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
 - **Rerun** (`POST …/steps/{stepRunId}/rerun`) runs the worktree's move that holds the step again,
   at the same commit: a step never runs alone, since the steps before it make what it reads; unchanged
   dependency steps are skipped. A fold's step runs the QA phase again, an automation's step its
-  automation, a release's step its publish phase (when it failed), a source's step that source's
-  move (once it ended). A step of an older move, a queued request and an ended one are 409.
+  automation, a release's step its publish phase (when it failed). A step of a source's worktree
+  (from before qits-5504), a step of an older move, a queued request and an ended one are 409.
 - **Where it runs (qits-3961).** Every request answer carries `placement`, flat so a consumer's
   pact binds each field in every request: the node (the target that holds its work volume, else
   the one its running step or container runs on, by name), its volume's state, its live container
@@ -839,9 +954,9 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   start, memory growth, image builds, gates). Two waits are left out: the approval wait, and the
   time a step's lease waits in the queue for its turn, a target or room (a growth behind earlier
   asks too) while no other step of the request holds a lease. The step pass stores each such wait (`release_queue_wait`).
-- **Live views.** `ReleaseRequestStepChanged` names the request's project, repository and qualified
-  id, the step's target (by id and name) and memory, so a project's views read again on it (qits-events, no polling),
-  and the pipeline of its fold and the job it runs in (`pipelineId`, `jobId`, qits-4251).
+- **Live views** follow "The live API" (qits-5566). `ReleaseRequestStepChanged` tells ends alone; it
+  names the request's project, repository and qualified id, the step's target (by name) and
+  memory, and the pipeline of its fold and the job it runs in (`pipelineId`, `jobId`, qits-4251).
 
 ## The release DSL
 
@@ -868,6 +983,10 @@ as steps of the request.
   QA checks `pacts-go` and `screenshot-baselines` too, yet they are never deferred: each is owed a run as any other kind, so a changed pact or page is committed in the request
   (qits-3737, qits-5211).
   The derived kinds wait for the source kinds.
+- **CPU priority** (qits-5541). The kinds of a stage run at once, in the request's one container.
+  `run golden-recordings-npm` runs there at `nice` 10, so the browser tests of
+  `run screenshot-baselines` get the CPU first when the node is busy; on an idle node both run as
+  before. This orders the steps of one request only, not the containers of a node.
 - **The breaker** (`internal/automations/breaker.go`). Three automation-only folds in a row from the
   same inputs fail the kinds that are still owed a run, once one kind's output was folded more than
   once: kinds that each committed once are no circle (qits-4976). A fold that took in a bump to a new upstream
@@ -929,7 +1048,13 @@ as steps of the request.
   copy and uploads it to `ci-baselines` (skipping blobs `HEAD` reports stored) before pushing the
   commit. A failed upload stops the push, so no committed `.ref` ever names an un-uploaded blob, and
   an edited `.ref` with no rendered file on disk is refused. The reference of a frozen page
-  (`testing/browser/freezes/`) the run did not write is removed: a run writes them all.
+  (`testing/browser/freezes/`) the run did not write is removed, unless the run left the page out as unchanged.
+- **Unchanged baselines stay unwritten** (qits-5506). The run is told `QITS_BASELINES_CHANGED_ONLY=true`, and
+  `@qits/angular/screenshots` then writes no picture and no page whose bytes the reference names. The
+  freeze manifest, which every run writes, names the pages that still exist. A run writes everything
+  before the first release here, when someone asked for it, and when it runs again. When the store lacks
+  one of the 16 sampled references after a run that left files out, the step fails and says to ask for
+  the run (`regenerate`).
 - **Baselines the store lacks** (qits-4843). A new platform gets a repository with its references and
   an empty `ci-baselines`. A rendered file whose reference is unchanged is uploaded too, where `HEAD`
   says the store lacks it, in two cases: the service says that no release of the repository was
@@ -1017,24 +1142,27 @@ with it (epic qits-2397). `internal/signingkeys` keeps it.
 | Door | operationId | Roles | Answer |
 |---|---|---|---|
 | `GET /release/api/signing-keys/android` | `getSigningKey` | the request reads' roles | `{kind, certificateSha256, source, createdAt, createdBy}`; 404 `no-signing-key` |
-| `POST /release/api/signing-keys/android` | `createSigningKey` | `qits:admin` | 201 and the `GET` body; 409 `signing-key-exists` |
-| `PUT /release/api/signing-keys/android/keystore` `{keystore, password}` | `importSigningKey` | `qits:admin` | 201 stored; 200 the same fingerprint, no change; 409 `signing-key-differs` naming both; 400 `invalid-keystore` |
-| `POST /release/api/signing-keys/android/export` `{confirm}` | `exportSigningKey` | `qits:admin` | `{keystore, password, alias, certificateSha256}`; 400 `confirm-mismatch` unless `confirm` is the fingerprint |
+| `POST /release/api/signing-keys/android` | `createSigningKey` | `qits:admin`, `qits:admin-agent` | 201 and the `GET` body; 409 `signing-key-exists` |
+| `PUT /release/api/signing-keys/android/keystore` `{keystore, password}` | `importSigningKey` | `qits:admin`, `qits:admin-agent` | 201 stored; 200 the same fingerprint, no change; 409 `signing-key-differs` naming both; 400 `invalid-keystore` |
+| `POST /release/api/signing-keys/android/export` `{confirm}` | `exportSigningKey` | `qits:admin`, `qits:admin-agent` | `{keystore, password, alias, certificateSha256}`; 400 `confirm-mismatch` unless `confirm` is the fingerprint |
 
-`qits:admin-agent`, the desk and agents are refused on every write and on export: an agent must never
-hold the key. Generate and import publish `SigningKeyCreated{kind, certificateSha256, source,
+The desk and ordinary agents are refused on every write and on export. Generate and import publish `SigningKeyCreated{kind, certificateSha256, source,
 createdBy}`; every export publishes `SigningKeyExported{kind, certificateSha256, exportedBy,
-exportedAt}`, `exportedBy` the caller's principal name, and an export whose event cannot be written
+exportedAt}`, `exportedBy` the caller's principal name, or `agent:<its id>` for an admin agent (`createdBy` too), and an export whose event cannot be written
 is refused. An export may be done again: a one-time download is a trap.
 
 ## The step daemon (qits-5338)
 
-`qits-release-service step-daemon` (`internal/stepdaemon`) runs inside a release container and
-replaces `docker exec` through qits-system's runner: it dials qits-release's door
-(`internal/daemonproto`, a WebSocket of JSON frames) and runs the steps it is offered. The
-container's first process runs `$QITS_RELEASE_STEP`, which qits-release sets to
-`/usr/local/bin/qits-release-service step-daemon; exec tail -f /dev/null`: a daemon that stops or
-is missing leaves the container held open, and the old exec path still serves it.
+`qits-release-service step-daemon` (`internal/stepdaemon`) runs inside every release container, a
+request's and every standing preparer, and is the only way a step runs: qits-system runs no command
+in a release container. It dials qits-release's door (`internal/daemonproto`, a WebSocket of JSON
+frames) and runs the steps it is offered. The container's first process runs `$QITS_RELEASE_STEP`,
+which qits-release sets to `exec /usr/local/bin/qits-release-service step-daemon`: the container
+lives as long as the daemon does. The daemon ends, and the container with it, when it is stopped
+(SIGTERM, as at the container's end), or at once when its environment names no door or token
+(exit 2). It keeps dialling a door that refuses its token (401/403) rather than
+exiting; its steps wait, and a request's container is made anew after ten minutes ("The wait for a
+step daemon").
 
 - **Environment.** `QITS_RELEASE_DAEMON_URL` (the door's wss URL) and `QITS_RELEASE_DAEMON_TOKEN`
   (the lease's bearer) are required: without either it exits 2. `QITS_RELEASE_DAEMON_STATE` is its
@@ -1050,12 +1178,18 @@ is missing leaves the container held open, and the old exec path still serves it
   in a release container is the binary of the release-tools image, so it says the qits-release
   version that image pins, which may be older than the running service.
 - **Spec.** A preparer's Hello names the `spec` its container was made from: the mark in
-  `QITS_RELEASE_PREPARER_SPEC`, which reaches no step (qits-5451, "The door and the exec path").
+  `QITS_RELEASE_PREPARER_SPEC`, which reaches no step (qits-5451, "The door").
 - **Connection.** `Authorization: Bearer`, a 5 s handshake, frames up to 16 MiB, the system trust
   pool and the proxy of the environment. It reconnects for as long as it runs, also on 401/403,
   after 500 ms·2^min(n,6), at most 30 s, from 500 ms again after a connection that held. Every
   connection opens with Hello (every step it holds), then the sticky frames (Started, Exited,
-  Refused) not yet acked, then a heartbeat every 20 s.
+  Refused) not yet acked, then a heartbeat and a WebSocket ping every 20 s.
+- **A dead connection** (qits-5505). A connection can stop to carry data without being closed, and a
+  write into it still succeeds. One that brought neither a frame nor a pong for 60 s is given up
+  without a close handshake, and so is one that did not take a frame within 10 s. The daemon then
+  connects again, within 90 s in all. Frames wait in a queue that one goroutine writes, so a blocked
+  write holds up no step. The log says "the connection brought nothing" or "a write failed".
+  A log page is not sent again after that: the door asks anew ("The door").
 - **Steps.** A key runs at most once for the life of the container: a held key, also a forgotten
   one, answers its state. Beyond 4 running steps a Run is refused Busy and not remembered. A step
   is `bash -c` (`sh -c` without bash) in a session of its own, stdin `/dev/null`, its output to
@@ -1063,22 +1197,42 @@ is missing leaves the container held open, and the old exec path still serves it
   folder is missing is refused with "the work volume of <key> is not held on this target" and not
   remembered, so the same key is offered again; a workdir missing otherwise ends the step 126 with
   a line in its log. `accepted` (the Run without a secret's value) is written before it
-  starts, `pid` when it starts and `exit` (`<code|-> <oom 0|1> <ended> <state>`) when it ends,
-  each by a rename. With `secretFiles`, each secret variable (`IsSecret`, the runner's) goes to
+  starts, `pid` when it starts and `exit` (`<code|-> <oom 0|1> <ended> <state>`, then `mirror` for a
+  step lost to the node mirror) when it ends, each by a rename. With `secretFiles`, each secret variable (`IsSecret`) goes to
   `/dev/shm/qits-step.<key>/<KEY>` (0400 in 0700) as `<KEY>_FILE`; a `/dev/shm` that is no tmpfs
   refuses the step. A log page ends on a whole UTF-8 character and names `next`, where the next one starts (`next == size`: nothing more now); every secret of six
-  characters or more read as `***`, also across a page's edge. Cancel is TERM to the group, KILL
-  after 10 s. SIGTERM stops every running step the same way and exits 0.
+  characters or more read as `***`, also across a page's edge. SIGTERM ends every running step
+  as a cancel does and exits 0.
+- **Cancel** (qits-5576, `internal/stepdaemon/ending.go`). TERM once to each process of the step's
+  session, in whatever process group (`timeout` makes one of its own), and to all their descendants.
+  KILL after 10 s to what is left. The step is CANCELLED once none is left and RUNNING until then; a
+  second cancel does nothing. A process that KILL does not end hangs in the kernel: its step stays
+  RUNNING, without a time limit, and the daemon's log says "processes of a step do not end after KILL"
+  with pid, name and state, 10 s after the first KILL and then each minute. What a step leaves behind
+  when it ends by itself runs on. The daemon must not become a subreaper: the node's runner takes
+  every child of the daemon for a running step.
+- **The node mirror** (qits-5518, `internal/stepdaemon/mirror.go`). The node's runner waits for the
+  running steps before it replaces the mirror, and says so in two files under `/run/qits-node-mirror`,
+  mounted read-only.
+  - While `release-waits` (`{"reason", "until"}`) names a reason and `until` is ahead, a Run is refused,
+    not Busy, with that reason and not remembered: the step waits, uses up no attempt and is offered
+    again. A build with `QITS_IMAGE_BUILD_BUILDKIT_HOST` starts all the same, as the runner let it in
+    already and waits for its end.
+  - A step that ends with another code than 0 is LOST, "the node mirror was replaced while it ran", when
+    `mirror-stopped` (a time) lies between its acceptance and its end, so that it runs again. One that
+    was cancelled, killed for memory or could not start ends as ever. The code is in the daemon's log.
+  - Without the directory (an older runner) or with a file that cannot be read, steps run as if the
+    mirror stayed; the log says so once per cause.
 - **Restart.** At start it reads the state directory: an ended step keeps its state; one with no
   exit whose process is gone (or is another process, by its start time) is LOST, with a sticky
   Exited. The log of a step started with a secret before the restart is withheld: the secrets are
   only in the memory of the daemon that started it.
 
-### The door and the exec path
+### The door
 
-qits-release's side is `internal/daemonhost` (the door) and `internal/target/daemontarget`, which
-wraps the exec target (`systemtarget`) that `internal/checkout` drives; the checkout does not tell
-the two apart.
+qits-release's side is `internal/daemonhost` (the door) and `internal/target/daemontarget`, the
+target `internal/checkout` drives: its containers are `systemtarget`'s (qits-system's leases:
+`target.Containers`), its steps go through each container's daemon (`target.Steps`).
 
 - **The door**, `GET /release/daemon`, a WebSocket (an `x-qits-subtrees` entry of
   `docs/openapi.yml`, `x-qits-any-caller`). The guard admits any valid bearer, since a daemon's
@@ -1088,29 +1242,77 @@ the two apart.
   naming another lease is closed, 1008); the preparers share one token (owner ref `preparer`, kept
   across restarts), and a preparer's daemon must name a live standing preparer in its Hello
   (`QITS_LEASE_ID`). A newer connection of a lease replaces the older; one silent for 60 s is
-  dropped. A Hello is acked, then reconciled with `release_daemon_step`: a step it lacks that ran
-  is LOST, one offered and not taken is offered again (or, after a restart of this service and in a
-  preparer always, its row is deleted and the checkout offers it again under the same key), a cancel asked meanwhile is sent.
-  Started, Exited and Refused are stored idempotently and acked. Forget is never sent.
-- **A step.** On every target, with its container's daemon connected, a step with no exec of its
-  id is offered (row OFFERED) and Run waits 10 s: Started is RUNNING, Refused Busy
-  `target.ErrBusy`, another refusal or no answer `target.ErrNotReady` (the step waits and is offered
-  again). A step with a row stays the daemon's: its state, log pages (by the daemon's `next`
-  offset) and cancel go down the connection; a RUNNING step whose daemon is away and whose
-  container ended is LOST. Everything else is an exec of qits-system, as before: a container of
-  another image than the tools image (it has no binary), one whose daemon is not connected, and a
-  step whose exec already ran or runs.
+  dropped. The connections of a lease are reconciled one after the other; one accepted before the
+  lease's present one is refused, since its Hello does not know what started since, and frames
+  that a replaced connection still brings are left: they come again on the newer one.
+  A Hello is acked, then reconciled with `release_daemon_step`: a step it lacks that ran
+  is LOST, one offered and not taken loses its row and the checkout, which the connection wakes, offers it
+  again under the same key. That holds for what was stored before the
+  connection was accepted, by the clock of the database; a later row may be about a newer connection and stays.
+  Once the connection is registered, the cancels of the lease's running steps are read and sent down it;
+  each heartbeat (20 s) sends those asked 10 s ago or more again, since a cancel may have come to another
+  process during a rollout (qits-5527). Not earlier: a step that still cleans up would get TERM twice.
+  Started, Exited and Refused are stored idempotently and acked. Forget is never sent. A
+  step's end, once stored, wakes the checkout at once (`Hub.OnEnded`).
+- **A log read** waits 10 s for its page (qits-5578, `Hub.ReadLog`). When its connection ends or is
+  replaced meanwhile, the lease's newer one is asked within the same 10 s; with none, the read answers
+  "not connected" at once. A connection that brought no frame at all in the 10 s after the question is
+  dropped, so that the next read does not hold up the checkout again; the daemon connects anew once it
+  notices. One that still brings frames is kept. The checkout reads a log again that it could not read
+  ("Every step … keeps its log" above).
+- **A step.** A step is offered to its container's daemon (row OFFERED) and Run waits 10 s:
+  Started is RUNNING, Refused Busy `target.ErrBusy`, another refusal or no answer
+  `target.ErrNotReady` (the step waits and is offered again).
+  Each offer has an id in the row (V0073) and is sent once, on the connection that was there before
+  the row was stored. The row goes only when the daemon certainly has not the step. A Refused does not say
+  so: it comes again until it is acked, and may be about an older offer. So the daemon is asked for the
+  step's log on the same connection, after the Refused: it answers `missing` for a step it has not, and
+  then the row goes, if no newer offer was stored (the row of an image build stays and is marked,
+  `unheld_at`). Any daemon version answers that. Without an answer the row stays until the next Hello, and
+  holds its container ("The wait for a step daemon").
+  A container whose daemon is not
+  connected answers `target.ErrNotReady` ("the step daemon of … is not connected; … waits for it"):
+  the step waits for it, and a daemon that connects wakes the checkout at once (`Hub.OnConnected`).
+  Its state, log pages (by the daemon's `next` offset) and cancel go down the connection; a RUNNING
+  step whose daemon is away and whose container ended is LOST. A step with no row of the daemon's is
+  none (`target.ErrNotFound`; cancelling it does nothing). A log the daemon withholds
+  (`daemonproto.Withheld`) is `target.ErrLogWithheld`.
+- **A preparer step refused for its volume.** The daemon refuses a step whose `/work/<workKey>` is
+  not there (qits-5443) and does not remember it, so it is offered again. When that lasts five
+  minutes (the request's volume was made while no preparer ran, qits-3956), the checkout, which
+  knows the refusal by its words (`daemonproto.VolumeNotHeld`), holds the request's volume anew.
+- **A build on the node's shared builder** (`internal/target/daemontarget/builds.go`). A step with
+  `QITS_IMAGE_BUILD_SHARED`, its image, asks qits-system for the builder first (`PUT
+  /system/api/leases/{id}/image-builds/{buildId}`) and is offered with the address in
+  `QITS_IMAGE_BUILD_BUILDKIT_HOST`.
+  - Without an address it builds with its request's own builder, and the log says why, once. So it
+    does where the runner or qits-system does not know the call; no end is owed then.
+    `IMAGE_BUILD_REFUSED` waits; after any other failure the step waits too, and asks again.
+  - The step's row (`V0071`) says that a build was asked for before the ask is sent, and that its end
+    was said (`DELETE` on the same path). The end is owed once the step is over or cancelled, or,
+    with its daemon connected, was offered and not offered again for 5 minutes. It is said at once
+    when a read or a cancel tells, else every 10 seconds; one that fails is tried again after 15
+    seconds, then after twice as long each time, up to 10 minutes.
+  - The build's id is the step's key; a step offered again after its build ended asks under
+    `<key>.<n>`, as an ended id gets no builder.
+  - A container that ended has its builds ended before its rows go. A row whose end fails goes after
+    five tries: the runner then ends the build by itself.
 - **Tokens.** End of a request container deletes its token at qits-idp and its rows; a sweep every
   10 minutes does it for containers that went without an End, and deletes `release-daemon`
   tokens at qits-idp that no row holds (older than 10 minutes). The raw token is stored, as
   qits-workspaces stores its lease token, so the same spec is asked for again; it is in the
   container's spec (`QITS_RELEASE_DAEMON_TOKEN`), never logged or answered.
-- **Containers.** Every new container of the tools image, and the preparers' spec, carries the
-  daemon; no setting turns it off or limits it to some targets (deployment settings are for
-  secrets). The preparers' spec is put once (a change waits for the preparers' commands to drain,
-  like a newer image). It waits only for commands that run by the target's own answer, never past
-  their time limit, and after 5 minutes the log names the one it waits for (qits-5444,
-  `internal/checkout/preparerwait.go`). The door's URL is `wss://release.qits.<QITS_DOMAIN>/release/daemon`.
+- **Containers.** Every request container and the preparers' spec carry the daemon; no setting
+  turns it off (deployment settings are for secrets). A request container runs the tools image
+  (`QITS_RELEASE_TOOLS_IMAGE`, defaulted, never empty) alone, since only it carries the daemon: the
+  checkout fails a step that names another image when it plans it (`FailPlan`, the message names the
+  image), unless it is an image build or runs in the preparer, and daemontarget's Start refuses one
+  all the same. No preparer is asked for until the preparers' token exists (`target.ErrNotReady`,
+  tried again every 30 s), so no preparer runs without the daemon. The preparers' spec is put once (a
+  change waits for the preparers' commands to drain, like a newer image). It waits only for commands
+  that run by the target's own answer, never past their time limit, and after 5 minutes the log names
+  the one it waits for (qits-5444, `internal/checkout/preparerwait.go`). The door's URL is
+  `wss://release.qits.<QITS_DOMAIN>/release/daemon`.
 - **The exchange of the preparers** (qits-5451, `internal/target/daemontarget/spec.go`). qits-system
   takes a new preparer spec at once and keeps the lease; each node's runner exchanges the container
   later. A command that starts in between is cut off with the old container. So:
@@ -1125,15 +1327,37 @@ the two apart.
   - A preparer whose connected daemon names another mark is `QUEUED`, "the preparer is being replaced
     with the newer image". Its steps and image pushes wait and say so. `Run` looks again once the
     step's row is stored. A daemon older than the mark names none: it counts once it connected after
-    the put. Without a connected daemon a command goes the exec path, as before.
-  - Each node waits for itself. A preparer's daemon that connects starts a pass at once. There is no
+    the put. Without a connected daemon a command waits for it.
+  - Each node waits for itself. A daemon that connects starts a pass at once. There is no
     time after which a command starts in the old container; after 5 minutes the log names the node
     once per put (`watchExchange`, `internal/checkout/preparerwait.go`).
-- **The exec path** stays, for now, for every step the daemon cannot take (above): an older
-  release-tools binary without the `step-daemon` subcommand takes it for no command, tries to start
-  the service, stops on its missing settings, and the hold keeps the container, whose steps then run
-  as execs; a preparer's daemon is refused without `QITS_LEASE_ID` from its node's runner, and its
-  steps run as execs too. A step already started either way finishes the way it started.
+
+### The wait for a step daemon
+
+A step waits while the daemon of its container is away, and says so with the time
+(`internal/checkout/daemonwait.go`).
+
+- **A request's container** that ran for ten minutes with its daemon away, while a step waited for it, is
+  ended and made anew. After two new ones in a row whose daemon never connected, the steps that wait
+  fail (`LEASE_NOT_STARTED`), with the door's refusal when it knows of one. The count is read from
+  `release_container` (`daemon_connected_at`, `daemon_given_up_at`), so a restart does not forget it.
+- **What counts.** Only time in which the node was connected to qits-system and this process looked. The
+  ten minutes start anew when the service starts, when the node comes back, and after three minutes
+  without a look. A node that is switched off ends nothing.
+- **A container in which a step may run is left**: one with a `release_daemon_step` without an end
+  (`OFFERED` counts, as its daemon may have taken it). One warning in the log names the request, the step with its kind and id, since when, and what ends
+  it, with the whole command; the step's detail says the same: its time limit, `qits release-request
+  cancel-step`, or for a publish step, which takes no cancel, `qits release-request withdraw` (only a person
+  or an admin agent may once the version is tagged). A step whose end was asked for a minute ago no longer keeps the
+  container: only the end of the container carries that out while the daemon is away. No step there holds
+  what a push needs: each that does runs in the preparer (`credentialStep`), so a container that is ended
+  never leaves a push half done.
+- **The decision and the offers exclude one another** in the database (`internal/daemonhost/offering.go`):
+  every offer holds the container's row while it is stored, and the decision locks that row, then looks
+  for offers. An offer that comes second finds the container ending and waits for the new one.
+- **A preparer is left**, and fails nothing: it is qits-system's, one for each node, and every request on
+  the node uses it. Its steps wait and say so, and one warning names them. A person can end its lease
+  (`qits targets leases end`), and qits-system makes a new one.
 
 ## Routes
 
@@ -1162,8 +1386,11 @@ operation's own words.
 | `GET /release/api/branch-deliveries/family` (new: the ledger's rows of a work item's branch and of every `<branch>-<suffix>`, in every project; qits-projects finds by it what is left of an item to release. So a push that cannot be recorded now is offered again) | 1 | qits-5428, served |
 | `GET /release/api/shadow/requests`, `GET /release/api/shadow/summary` (new: the shadow run's comparison) | 2 | qits-3380, served |
 | `…/{requestId}/threads` (list, start), `…/threads/{threadId}/comments` (reply), `…/comments/{commentId}` (edit), `…/threads/{threadId}/resolved` (new: review threads, no Java equivalent; approve's roles) | 5 | qits-3639, served |
+| `GET …/{requestId}/usage` (new: CPU, disk and memory over time, beside the node's) | 1 | qits-5539, served |
 | `GET …/projects/{projectId}/steps`, `…/projects/{projectId}/steps/{stepRunId}`, `POST …/{requestId}/steps/{stepRunId}/cancel`, `…/rerun` (new: the project's steps in execution order, a step's cancel and rerun) | 4 | qits-3953, served |
 | `GET /release/api/preparers` (new: each target's release preparer and what it runs) | 1 | qits-4253, served |
+| `GET /release/api/live` (new: every change of a request, or which of a project's changed; see "The live API") | 1 | qits-5566, served |
+| `GET …/projects/{projectId}/release-requests/places` (new: the queue and placement of some requests alone) | 1 | qits-5566, served |
 | `GET …/projects/{projectId}/last-releases` (new: each repository's newest open request, else its newest released one) | 1 | qits-4011, served |
 | `GET …/{requestId}/reports` (new: the fold's pact parity report, with what it adds to and closes of the newest release's), `GET …/projects/{projectId}/parity` (new: each repository's parity at its newest release, its own operations only, each with its actions); stored from the parity check's log in `release_request_report`, never a gate. `POST …/projects/{projectId}/parity/tickets` and `…/parity/ignores` (new: the parity view's actions, see "Parity actions") | 4 | qits-3721, served |
 | `GET …/{requestId}/test-report`, `…/test-report/tests`, `…/test-report/tests/{position}`, `…/test-report/details`, `…/test-report/changed-coverage` (new: the full test report of the newest build, see "The full report") | 5 | qits-5225, qits-5227, served |
@@ -1252,6 +1479,14 @@ from qits-projects by that slug: the first request of a repository is 503 `PROJE
 without it, and 409 when neither knows the project. That is the one read of a project's id
 (`projects.Client.ProjectID`, qits-4962). A pushed branch is then not recorded, and a warning says so.
 
+The answers name a thing by its readable id alone (qits-4928): a request by `qualifiedId`, a project by
+`projectSlug`, a repository by `repoName` or `repository`, a target by `targetName` or `node`. Where a
+name is not known the answer says so with null, with `""` in a step's `repository`, and with the
+repository's id in a branch delivery's `repository`. One technical id stays beside a readable one: `projectId`
+of `GET …/branch-deliveries/family`, by which qits-projects finds the project of an old row without a
+slug. A step's `logPath` holds the ids, as a path that every caller can follow as it is.
+`internal/apispec` (`TestNoAnswerNamesAThingByItsTechnicalID`) has the list of the ids an answer may have.
+
 A name that nobody has is 404 and the message has it; a name of several is 409 and the message has
 the choices. A text that has not the form of a name goes into no query and no call: it is 404. With ids alone the service asks nobody.
 `mergedSha: current` approves or declines the fold the request is on when the call arrives, and the
@@ -1268,10 +1503,22 @@ fold's own sha is stored; without `mergedSha` the call stays a 400.
   `qits:agent`.
 - **Narrower or wider routes**, as in Java: approve and decline do not name `qits:system` (the guard
   admits it all the same, below); the gate
-  overrides (`upstream-overrides`, `automations/waivers`) admit people and `qits:desk` only; the
+  overrides (`upstream-overrides`, `automations/waivers`) admit people, admin agents and `qits:desk` only; the
   deploy hold admits people, `qits:desk` and `qits:agent`; the repository's list and `commits` also
   admit a CI step's `qits:ci-run`.
 - **`qits:system` may use every API** (owner ruling, qits-3092), so the guard admits it everywhere.
+- **An admin agent is the equal of a person with `qits:admin`** (owner, 2026-12-27, qits-5558): its token has the
+  `context_kind` `workspace-admin` and the roles `qits:agent` and `qits:admin-agent`. In every project it
+  satisfies an approval requirement that admits `person`, on its own work too, although `admits` names
+  `person` alone; it waives, overrides, resolves any thread, withdraws a tagged request, relocates past a
+  node's bound, ignores a parity entry, and makes, imports and exports the signing key. What it did is recorded under its token's
+  subject, and its agent id where the record has one, an approval with the role `admin-agent`, the signing key
+  under `agent:<its id>`: never as a person. A withdrawal of a tagged request and a forced move are logged with
+  the same name. An ordinary agent and
+  the desk have none of this from it. `Caller.Admin` (`internal/requests/approvers.go`) is the one check.
+  **Before a rollback to a version without qits-5558** look for open requests that an admin agent declined
+  (`GET …/approvals`: `DECLINED` with the role `admin-agent`): that version ignores its decisions, so it asks
+  again for an approval the agent gave, but releases a request the agent declined once a person approves it.
 - **Bound callers**, as in Java: an agent (`qits:agent` without a wider role) acts only in the
   project of its `project` claim (`*` covers all), and opens, joins or moves only branches its
   `git_refs` cover. In another project (qits-5047, not in Java) it opens and joins with such a
@@ -1356,7 +1603,7 @@ environment and takes each caller's credential form through the gate on both por
 | `QITS_RELEASE_SHARED_BUILDERS` | The targets whose image builds use the node's one shared BuildKit, comma-separated: `*` is every target, `none` is none. Default `workstation`. Elsewhere each request builds with its own (qits-5447). |
 | `QITS_RELEASE_PREPARER_EXECS` | The most commands one preparer runs at once, for all requests on its target. Default `4`, from 1 to 64; any other value stops the start. |
 | `QITS_RELEASE_CONFINE_GIT` | Whether the checkout steps have the kernel hold git to the worktree (`docs/release-dsl.md`, "The volume"). Default `true`. If confined git breaks checkouts, `false` turns it off with no release, for every step that starts after the redeploy: `echo false \| qits deployments settings set --application qits-release --environment dev --key QITS_RELEASE_CONFINE_GIT && qits deployments redeploy --application qits-release --environment dev`. |
-| `QITS_RELEASE_TOOLS_IMAGE` | The step image, under `qits/build-images/` with a tag or a digest, that holds this service's binary for the checks that read the worktree (`internal/tool`). Default `qits/build-images/release-tools:latest`, which each request resolves to a digest once, as qits-ci does with its step images. Set it only to override: a fixed version tag breaks once the registry collects it. |
+| `QITS_RELEASE_TOOLS_IMAGE` | The step image, under `qits/build-images/` with a tag or a digest, that holds this service's binary: the image of every request container and preparer, whose first process is the step daemon, and of the checks that read the worktree (`internal/tool`). A step that names another image fails when it is planned. Default `qits/build-images/release-tools:latest`, which each request resolves to a digest once, as qits-ci does with its step images. Set it only to override: a fixed version tag breaks once the registry collects it. |
 | `QITS_RELEASE_SEALING_KEY` | Optional, secret. 32 bytes in base64 (`openssl rand -base64 32`) that seal the signing key at rest. Without it the signing-key doors answer 503 `sealing-key-missing`; a value that is not 32 bytes of base64, or that does not open the stored check value, stops the start. Never change it once a key is stored. |
 | `QITS_TELEMETRY_ENDPOINT` | Optional. Where logs, traces and metrics go; without it nothing is exported. |
 

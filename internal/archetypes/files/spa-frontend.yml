@@ -52,14 +52,17 @@ dependencies:
           "$@" npm install --ignore-scripts --no-save --no-package-lock --legacy-peer-deps --no-audit --no-fund \
             "@vitest/coverage-v8@$_vitest" > "$QITS_STEP_TMP/coverage-provider.log" 2>&1 || exit 1
         ) && (
+          # copy DIR NAME TO. Not cp -a: cp of files just written can wait for all the node's disks
+          # (it asks ZFS for holes, qits-5574).
+          copy() (set -o pipefail && tar -C "$1" -cf - "./$2" | tar -C "$3" -xpf -)
           provider=node_modules/@vitest/coverage-v8
           mkdir -p "$provider/node_modules/@vitest" || exit 1
-          cp -a "$_scratch/node_modules/@vitest/coverage-v8/." "$provider/" || exit 1
+          copy "$_scratch/node_modules/@vitest/coverage-v8" . "$provider" || exit 1
           for dep in "$_scratch"/node_modules/*; do
-            [ "${dep##*/}" = @vitest ] || cp -a "$dep" "$provider/node_modules/" || exit 1
+            [ "${dep##*/}" = @vitest ] || copy "$_scratch/node_modules" "${dep##*/}" "$provider/node_modules" || exit 1
           done
           for dep in "$_scratch"/node_modules/@vitest/*; do
-            [ "${dep##*/}" = coverage-v8 ] || cp -a "$dep" "$provider/node_modules/@vitest/" || exit 1
+            [ "${dep##*/}" = coverage-v8 ] || copy "$_scratch/node_modules/@vitest" "${dep##*/}" "$provider/node_modules/@vitest" || exit 1
           done
         ) || _status=1
         rm -rf "$_scratch"

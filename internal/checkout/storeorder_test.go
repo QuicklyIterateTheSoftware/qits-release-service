@@ -5,21 +5,26 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
 )
 
-// checkouts are the fold's and the source's checkout steps, the one that
+// checkouts are the fold's and the automation's checkout steps, the one that
 // holds a lease first.
 func (f *fixture) checkouts(id string) (first, second checkout.StepView, firstKind, secondKind string) {
 	f.t.Helper()
-	fold, source := f.step(id, apigen.ReleaseWorktreeKindFold.String(), "checkout"), f.step(id, apigen.ReleaseWorktreeKindSource.String(), "checkout")
-	if source.State.String() != apigen.ReleaseStepStateQueued.String() {
-		return source, fold, apigen.ReleaseWorktreeKindSource.String(), apigen.ReleaseWorktreeKindFold.String()
+	fold, automation := f.step(id, apigen.ReleaseWorktreeKindFold.String(), "checkout"), f.step(id, apigen.ReleaseWorktreeKindAutomation.String(), "checkout")
+	if automation.State.String() != apigen.ReleaseStepStateQueued.String() {
+		return automation, fold, apigen.ReleaseWorktreeKindAutomation.String(), apigen.ReleaseWorktreeKindFold.String()
 	}
-	return fold, source, apigen.ReleaseWorktreeKindFold.String(), apigen.ReleaseWorktreeKindSource.String()
+	return fold, automation, apigen.ReleaseWorktreeKindFold.String(), apigen.ReleaseWorktreeKindAutomation.String()
 }
 
 // A request runs one step that writes its object store at a time
@@ -29,9 +34,8 @@ func (f *fixture) checkouts(id string) (first, second checkout.StepView, firstKi
 // back by it.
 func TestOneStepOfARequestWritesItsStoreAtATime(t *testing.T) {
 	f := newFixture(t)
-	f.repo.Commit("ticket/qits-1", "a.go", "1\n")
-	r := f.open(requests.Pending, "ticket/qits-1")
-	f.fold(r, requests.Folded, nil)
+	r, _ := f.folded()
+	f.automate(r.ID, "openapi", "")
 	f.pass()
 	f.pass()
 	first, second, firstKind, secondKind := f.checkouts(r.ID)
@@ -62,9 +66,8 @@ func TestOneStepOfARequestWritesItsStoreAtATime(t *testing.T) {
 // makes the store itself.
 func TestTheNextCheckoutTakesOverWhenTheFirstFails(t *testing.T) {
 	f := newFixture(t)
-	f.repo.Commit("ticket/qits-1", "a.go", "1\n")
-	r := f.open(requests.Pending, "ticket/qits-1")
-	f.fold(r, requests.Folded, nil)
+	r, _ := f.folded()
+	f.automate(r.ID, "openapi", "")
 	f.pass()
 	f.pass()
 	_, _, firstKind, secondKind := f.checkouts(r.ID)
@@ -87,10 +90,9 @@ func TestTheServiceOrdersTheCheckoutsOfARequest(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(f.sys.volume, ".store.lock"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	f.repo.Commit("ticket/qits-1", "a.go", "package a\n")
-	f.repo.Commit("ticket/qits-2", "b.go", "package b\n")
-	r := f.open(requests.Pending, "ticket/qits-1", "ticket/qits-2")
-	f.fold(r, requests.Folded, nil)
+	r, _ := f.folded()
+	f.automate(r.ID, "openapi", "")
+	f.automate(r.ID, "entity-map", "")
 	f.until("every worktree is ready", f.all(r.ID, checkout.Ready))
 	if f.sys.storesMost != 1 {
 		t.Fatalf("%d checkout steps of one request ran at once", f.sys.storesMost)
@@ -111,5 +113,66 @@ func TestTheServiceOrdersTheCheckoutsOfARequest(t *testing.T) {
 	}
 	if fi, err := os.Stat(filepath.Join(f.sys.volume, ".store.lock")); err != nil || !fi.IsDir() {
 		t.Fatal("the planted lock was changed")
+	}
+}
+
+// An automation's publish step writes the store too (qits-5503): it fetches
+// the fold into it, and git's check after a fetch reads the HEAD of every
+// worktree, which names no commit while another worktree's checkout makes it.
+// So it waits for that checkout, and a checkout waits for it.
+func TestAnAutomationsPublishStepWritesTheStoreToo(t *testing.T) {
+	f := newFixture(t)
+	f.s.Automations = rules{}
+	r, sha := f.folded()
+	const kind = "entity-exposure"
+	f.s.AutomationSteps = func(string) ([]dsl.PlanStep, bool) {
+		return automations.Steps(automations.Kind{Name: kind, Script: "true", MemoryMB: 100, TimeoutSeconds: 60}, f.s.ToolsImage), true
+	}
+	if _, err := f.q.InsertAutomation(f.ctx, store.InsertAutomationParams{ID: kind + sha[:8], RequestID: r.ID, Sha: sha, Kind: kind,
+		State: "RUNNING", Trigger: "FOLD", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.RunAutomation(f.ctx, r.ID, kind, sha); err != nil {
+		t.Fatal(err)
+	}
+	fold, automation := apigen.ReleaseWorktreeKindFold.String(), apigen.ReleaseWorktreeKindAutomation.String()
+	leased, queued := apigen.ReleaseStepStateLeased.String(), apigen.ReleaseStepStateQueued.String()
+	publish := automations.PublishStep(kind)
+	waits := func(s checkout.StepView, holder string) bool {
+		return s.State.String() == queued && strings.Contains(detail(s.Detail), `Waiting for "`+holder+`" of another worktree, which writes the request's object store`)
+	}
+	f.pass()
+	f.pass()
+	if _, _, first, _ := f.checkouts(r.ID); first != automation {
+		t.Fatalf("the automation's checkout is not the first:%s", f.describe())
+	}
+	for _, name := range []string{"checkout", "check lockfile origins", "check migration versions", "check go module origins", "fetch", automations.RunStep(kind)} {
+		f.exit(r.ID, automation, name, 0, false)
+	}
+	// The fold's checkout holds the store: the publish step waits for it.
+	if s := f.step(r.ID, fold, "checkout"); s.State.String() != leased {
+		t.Fatalf("%+v%s", s, f.describe())
+	}
+	if s := f.step(r.ID, automation, publish); !waits(s, "checkout") {
+		t.Fatalf("%+v%s", s, f.describe())
+	}
+	f.exit(r.ID, fold, "checkout", 0, false)
+	f.pass()
+	if s := f.step(r.ID, automation, publish); s.State.String() != leased {
+		t.Fatalf("%+v%s", s, f.describe())
+	}
+	// The publish step holds the store: a new fold's checkout waits for it.
+	old := f.leaseOf(f.step(r.ID, fold, "fetch"))
+	f.fold(f.request(r.ID), requests.Folded, nil)
+	f.pass()
+	f.sys.set(old, system.Ended, nil, false)
+	f.pass()
+	if s := f.step(r.ID, fold, "checkout"); s.Generation != 2 || !waits(s, publish) {
+		t.Fatalf("%+v%s", s, f.describe())
+	}
+	f.exit(r.ID, automation, publish, 1, false)
+	f.pass()
+	if s := f.step(r.ID, fold, "checkout"); s.State.String() != leased {
+		t.Fatalf("%+v%s", s, f.describe())
 	}
 }

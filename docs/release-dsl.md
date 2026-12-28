@@ -21,12 +21,12 @@ not the repository has a `release-steps.yml`. A repository's own steps go in `re
 
 | Phase | Runs on | Memory | What it does |
 |---|---|---|---|
-| `checkout` | every source worktree and the fold | none: a 0-MB lease, 1000 MB limit | moves the worktree, materialises submodules, checks origins |
-| `dependencies` | every source worktree and the fold | a 0-MB lease and a 1000 MB limit, or its `memory:` | fetches packages into the volume's shared stores |
+| `checkout` | the fold, each automation and the release | none: a 0-MB lease, 1000 MB limit | moves the worktree, materialises submodules, checks origins |
+| `dependencies` | the fold, the release, and each automation that runs the repository's code | a 0-MB lease and a 1000 MB limit, or its `memory:` | fetches packages into the volume's shared stores |
 | `build` | the fold | the step's `memory:` | QA: compile, test, reports, image build without push |
 | `publish` | the fold at the release tag | the step's `memory:` | builds and pushes what the release ships |
 
-Checkout and dependencies run as soon as a source branch moves, before any memory is free. Build
+Checkout and dependencies run as soon as a new fold lands, before any memory is free. Build
 runs when its memory is leased. Publish runs after the tag, on the same worktree, so nothing is set
 up again.
 
@@ -105,13 +105,13 @@ jobs and steps"); in a RELEASE lease it is `/workspace`. The layout, under that 
 |---|---|
 | `/workspace/git` | the one object store (a bare repository) |
 | `/workspace/fold` | the fold's worktree; the build runs here, then the release (qits-4251) |
-| `/workspace/src/<branch>-<hash>` | one worktree per source branch (`dsl.SourceWorktree`) |
 | `/workspace/auto/<kind>-<hash>` | one worktree per automation |
 | `/workspace/rel/<version>` | the release's name for the fold's worktree lent to it, a link; a worktree of its own where the fold's could not be lent |
 | `/workspace/cache/m2` | Maven: `repository/` and the wrapper's distributions |
 | `/workspace/cache/pnpm`, `/workspace/cache/npm` | the pnpm store and the npm cache. pnpm hard-links the store's files into each worktree of the request, so only the first install writes them (qits-5494); it always links and never clones, as a clone on ZFS fails with `ERR_PNPM_EAGAIN`; `npm ci` writes them all each time |
-| `/workspace/cache/go/mod`, `/workspace/cache/go/build` | Go's module and build caches, where the node has no shared one: with `QITS_NODE_GO_CACHE` set by the runner, both are in its directory of the day, shared by all requests on the node (qits-5474) |
+| `/workspace/cache/go/mod`, `/workspace/cache/go/build` | Go's module and build caches, where the node has no shared one: with `QITS_NODE_GO_CACHE` set by the runner, both are in its directory of the day, shared by all requests on the node (qits-5474). pnpm's package details are there too, as `pnpm` |
 | `/workspace/cache/gradle` | Gradle's user home (`GRADLE_USER_HOME`): its dependency cache (qits-4186) |
+| `/workspace/bundle` | the app the fold's `build and test` made, as hard links, with its commit and version, for the image of its release (qits-5522) |
 | `/workspace/state` | kept for the steps; qits-release keeps the dependency keys in its database, the steps their marks (`deps/`) |
 | `/workspace/state/release/<version>` | the release's files, written by `stage artifacts` (no token) |
 
@@ -303,11 +303,12 @@ Automation commits and, on the pipeline runner, the release commit are made in t
 pushed from there (below, `publish <kind>` and "The release commit").
 
 qits-release runs one step that writes a request's object store at a time: every step of the
-checkout phase, the release worktree's and the release commit's included. The first checkout makes
-the store and fetches the history; the other worktrees' checkout steps stay `QUEUED` ("Waiting for
-… which writes the request's object store") until its checkout phase ended, then fetch only what
-the store lacks. If it fails, the next one starts and makes the store. The checkout takes no lock
-on the volume.
+checkout phase, the release worktree's and the release commit's included, and an automation's
+`publish <kind>` (qits-5503). The three origin checks only read the store and are not held back. The
+first checkout makes the store and fetches the history; the other worktrees' steps that write the
+store stay `QUEUED` ("Waiting for … which writes the request's object store") until that step ended,
+then fetch only what the store lacks. If the first one fails, the next one starts and makes the
+store. No step takes a lock on the volume.
 
 `dsl.Render` gives the text a container runs: the prologue, then the script.
 
@@ -408,7 +409,7 @@ requires: [kvm]
 
 qits-3601. A fold has one **pipeline**, its commit's (qits-4251). A pipeline has **jobs**. A job has
 **steps**. A job is a run of consecutive steps of one worktree's move in one place. Every move of a
-worktree of the fold appends its jobs: the fold's, a source's, an automation's, the release
+worktree of the fold appends its jobs: the fold's, an automation's, the release
 commit's, the release's, a replan's and one on a volume held anew. None makes a pipeline of its own;
 only a new fold does. The request's git store (`git/` on its volume) is
 written only by the platform's code, so the place follows who writes it (qits-3510):
@@ -448,13 +449,13 @@ follow the preparation in the same job. Its container is made with the checkout,
 checks run, and keeps its memory unless another ask waits on the target. An automation's move
 ends with a third job, its publish, in the preparer, and a release's publish phase alternates between
 the container and the preparer. A command
-given a token takes it as a file (`secretFiles`): the runner writes it to a 0400 file on a tmpfs
+given a token takes it as a file (`secretFiles`): the step daemon writes it to a 0400 file on a tmpfs
 and exports only `QITS_TOKEN_FILE`, so the token is in no process's environment; the platform's
 scripts read it from there (or from `QITS_TOKEN` on an older runner) and send it to curl as a
 header file, never on a command line. A step that runs this service's binary from the tools
 image (`exec qits-release-service …`: an automation's publish, publish artifacts, the release
 commit) reads it from the file too (`tool.Secret`, qits-4249; release-tools pins a binary that
-does). A request's container holds no platform credential: the runner refuses
+does). A request's container holds no platform credential: the checkout refuses
 (`CREDENTIAL_IN_CONTAINER`) a command bound for it whose environment holds `QITS_TOKEN`,
 `QITS_TOKEN_SUBJECT`, the signing keystore or its password, an image build's registry auth
 (`QITS_IMAGE_BUILD_REGISTRY_AUTH`) or git token (`QITS_IMAGE_BUILD_GIT_TOKEN`), or that asks for
@@ -476,14 +477,16 @@ as they ended there, its one `pipeline`, and its `pipelines`: the build attempts
 worktree, each with that move's jobs. A move that planned no step (its plan does not compose, its
 branch is no name a step takes) is an attempt with no jobs (`release_jobless_move`).
 
-Jobs are planned with every move. The steps run as commands (`internal/target/systemtarget`, on
-qits-system's API):
+Jobs are planned with every move. The containers are qits-system's leases
+(`internal/target/systemtarget`); the steps run through the step daemon that is each container's
+first process (`internal/target/daemontarget`, qits-5338), never as qits-system commands:
 
 - The preparer is the RELEASE lease qits-system keeps on each target from one spec (`PUT
   /release-preparer`: the tools image); a request's container is a RELEASE lease of 0 MB. Both are
-  resized in place (`PUT /leases/{id}/memory`); a step is a command in either (`POST
-  /leases/{id}/execs`), found again after a restart by an environment variable named after the
-  step's attempt.
+  resized in place (`PUT /leases/{id}/memory`); a step is offered to the step daemon of either,
+  under its attempt's key, which the daemon runs at most once (also after a restart of either
+  side). A request's container runs the tools image alone: a step that names another image fails
+  when it is planned, unless it is an image build or runs in the preparer.
   - The root of the volume is the variable `QITS_RELEASE_ROOT`, which the driver sets on every
     step. No script names a root. It is `/workspace` in a RELEASE lease and in the request's
     container, and `<root>/<work key>` in the preparer (qits-system-runner-daemon: `/work`). A
@@ -531,8 +534,8 @@ qits-system's API):
     - when its fold is gone: a new fold (at once when a step of the new fold asks for a container,
       after 2 minutes idle when the new fold waits at a gate), or the request is `CONFLICTED` or
       `SOURCE_MISSING`, for 2 minutes;
-    - for a step that names an `image:` of its own. It gets a container of its own, which costs a
-      container start;
+    - for a step whose `image:` names another tag of the tools image, the only image a step in a
+      request's container may name. It gets a container of its own, which costs a container start;
     - when the request ends, before its volume goes, or its target ends it or is lost;
     - when it idled for the idle cap, `QITS_RELEASE_CONTAINER_IDLE_CAP` (default 60 minutes).
     Everywhere else it idles at the memory floor (128 MB) and the request's next step runs in it:
@@ -592,12 +595,15 @@ itself, with no container; it names the feature that brings it.
 | checkout | `submodule <path>`: one per submodule (see below), right after `checkout` | script with a token, qits-3376 |
 | checkout | `check lockfile origins` (after the archetype's checkout steps, so submodules are checked too) | builtin, qits-3376 |
 | checkout | `check migration versions` (on a release also against main's), `check go module origins` (after the archetype's checkout steps) | scripts |
+| checkout | the three origin checks do not run in a bump's worktree (`dependency-bump`, `estate-pins`): it installs nothing, and the fold checks the commit that ships | |
 | dependencies | `fetch deployed pacts` (first; java-service, go-service; the fold only) | script with a token, qits-3377 |
 | build | `check application consistency` (first) | builtin in the preparer, qits-3377, qits-4252 |
 | build | `check pact parity` (second; drift is reported, never refused, qits-3721) | builtin in the preparer, qits-3377, qits-4252 |
+| build | `keep app bundle` (an app whose image the platform makes, after `build and test`; see "The image of an app without a Dockerfile") | script, no token, qits-5522 |
 | build | `check <kind>` after a step with `check-outputs` | builtin, qits-3378 |
 | build | `check golden-master coverage` (java-service, go-service, android-library; a report, never a gate) | script that runs the tools image's `check-golden-master-coverage`, no token, qits-4716 |
 | build | `submit reports` (last) | builtin in the request's container, no token, qits-3377, qits-5225 |
+| publish | `app bundle` (an app whose image the platform makes, after the repository's publish steps; see "The image of an app without a Dockerfile") | script, no token, qits-5522 |
 | publish | `sign apk` (android-app only, after the archetype's and the repository's publish steps; see "Signing the APK") | script with the signing key as secret files, in the preparer, qits-4187, qits-4249 |
 | publish | the archetype's publish steps, then `stage artifacts` (in a container), then `publish artifacts` (last, in the preparer) | builtins, qits-3379, qits-4249 |
 
@@ -875,12 +881,12 @@ only its fold's tree and installed packages (qits-3960):
 | entity diagram (Go repositories; others keep theirs by hand, qits-4716) | 3000 | `docs/database/**` |
 | entity exposure | 3000 | the entity map (`contracts.entities`, default `docs/entities.json`) |
 | golden recordings (Maven) | 6000 | `pacts/*.json` |
-| golden recordings (npm) | 2500 | `pacts/*.json` |
+| golden recordings (npm); its run step has a lower CPU priority (`nice` 10, qits-5541) | 5000 | `pacts/*.json` |
 
 CLI tapes' `run cli-tapes` builds the CLI through BuildKit, so it is a `buildkit` step: it is OWED,
 never run, until a tapes kit exists (qits-3750, interim). Its kind stays `FAILED` with reason
 `BUILDKIT`, and the automations gate reads "Owed to the platform: CLI tapes" and stays pending, not
-failed, until a person waives the fold's automations.
+failed, until a person, an admin agent or the delivery desk waives the fold's automations.
 
 ## Builtins and the verdict
 
@@ -901,7 +907,7 @@ repository of that kind needs no `release-steps.yml` for them:
   `build daemon` (6000 MB, 2400 s), so a red suite costs no native compile.
   `publish/publish jars` packages the declared maven artifacts.
   A Go daemon (qits-4659) has a root `go.mod`: `dependencies/go modules` fetches its modules, and
-  `build and test` runs `go vet` and the tests of every module, with go-service's report and
+  `build and test` runs the tests of every module with all of `go vet` (`-vet=all`), with go-service's report and
   coverage files. `TestOwnPacts` runs with them, so a stale pact fails the step. The root decides:
   with a `pom.xml` and a `go.mod` both suites run, one after the other in the same 2400 s; with
   neither, `build and test` fails. `docker/Dockerfile` still has a `binary` stage with the one
@@ -1095,9 +1101,10 @@ qits-deployments starts one deployment for them also when an answer is lost (qit
 phase (qits-5295): the release waits in `DEPLOYING` for a new verdict, and the next pass asks. Somebody
 else may have deployed the version, so the pass first reads its deployments: one that is queued, under
 way or held for a manual start is waited for, a live one is the verdict, and only else it asks.
-A failure that ended before the rerun does not count for it. A later version of the repository is a
-409, and so is an image the failed deployment missed (`IMAGE_MISSING`) that is still not in the
-registry: rerun `PUBLISH` then.
+A failure that ended before the rerun does not count for it, nor does a version that qits-deployments
+refused before it: that is asked for again, once per rerun (qits-5550). A later version of the
+repository is a 409, and so is an image the failed deployment missed (`IMAGE_MISSING`) that is still
+not in the registry: rerun `PUBLISH` then.
 
 An image's own SBOM is not asked for: the step submits it where it can, and its failure fails nothing.
 
@@ -1262,7 +1269,7 @@ artifacts:
   `app/build/outputs/apk/release/app-release.apk`, the path the apk artifact names. It is
   unsigned: the platform's `sign apk` step (below) signs it in place before `stage artifacts`
   copies it, and `publish artifacts` refuses an APK `apksigner verify` does not accept.
-- QA (the fold and the sources) never signs: its `assembleDebug` APK carries the debug key Gradle
+- QA (the fold) never signs: its `assembleDebug` APK carries the debug key Gradle
   makes per container, a throwaway. The publish phase, and with it `sign apk`, runs only in the
   release worktree (`KindRelease`).
 
@@ -1277,7 +1284,7 @@ JVM), so the preparer grows for it. A repository step can not take its name.
 - **What it is handed.** The service unseals the platform's key (`internal/signingkeys`,
   `Unseal`) only for this step and puts it in the lease as `QITS_ANDROID_KEYSTORE_SECRET` (the
   PKCS#12 keystore, base64) and `QITS_ANDROID_KEYSTORE_PASSWORD`. The lease asks for secret files
-  (qits-3510): the runner writes both to `/dev/shm/qits-exec.<exec>/<KEY>` (directory 0700, files
+  (qits-3510): the step daemon writes both to `/dev/shm/qits-step.<key>/<KEY>` (directory 0700, files
   0400) and exports only `<KEY>_FILE`, so the key is in no process's environment. Generalised from
   the token: a step that declares secrets (`declaresSecrets`, today only this one) always gets
   them as files, and any other step handed one fails. It is also told
@@ -1429,9 +1436,10 @@ ones the build made and the manifest lands as it was built. A push that lands un
 than the build made fails, and only a push that ran to its end makes the image `BUILT`, with that
 digest, as before. The push prints the digest it pushed (`QITS_IMAGE_DIGEST=`), and exits 0 only
 once every name answered the build's digest, which is stored with the push. So a push that exits
-0 and whose log cannot be read is `BUILT` with that stored digest: qits-system withholds the log
-of a command that took a secret once its target's runner restarted (`EXEC_LOG_WITHHELD`), and a
-runner upgrade during a large image's push did that to qwoeo-rr-30 and qprod-rr-40 (qits-4267).
+0 and whose log cannot be read is `BUILT` with that stored digest: the step daemon withholds the log
+of a step that took a secret once it restarted (`target.ErrLogWithheld`; under qits-system's
+commands a runner upgrade during a large image's push did that to qwoeo-rr-30 and qprod-rr-40,
+qits-4267).
 A push that exits 0 with a readable log that names no digest fails, and says so. Whatever a build or
 push says, its image is `BUILT` only once the registry answers that it holds `<name>:<version>`, one
 `HEAD` for each image, and for a preparer's push at the digest it pushed (qits-5285). The publish step
@@ -1510,7 +1518,7 @@ builds.
 the command that runs now (a check, the build, its push, the SBOM export), each led by a line
 `--- build of the image <name> <version>, command <id> ---`. A reader that follows it is taken from
 one command to the next, each read to its end first, and at last to the step's own log. Reading
-changes nothing. Output that qits-system withholds, no longer has or cannot give now is a line or an
+changes nothing. Output that is withheld, gone or cannot be read now is a line or an
 empty page. The shared builder's lines carry their time in brackets. A failed build's detail holds the last 10 lines of its whole log. That read is
 bounded: the end is found by seeking, 64 KiB of it are read, and after 30 seconds it is given up and
 the detail says so.
@@ -1525,7 +1533,7 @@ answers the kept logs first, in the order the commands ended and with the lines 
 the step's own. While the step runs, a read from the start answers its own log alone. The logs are
 only for people to read: every decision reads the step's own log.
 
-- **Redacted before it is stored**, and what qits-system withholds stays withheld.
+- **Redacted before it is stored**, and what the step daemon withholds stays withheld.
 - **At most about 1 MiB per log.** A longer one keeps its first 256 KiB, its last 768 KiB and up to
   64 KiB of the error lines between them; a line says how many lines or bytes are missing there.
 - **Deleted after 14 days**, and the oldest before that once all logs together exceed 512 MiB of
@@ -1624,6 +1632,30 @@ qits-mirror-node, the build-images, qits/project-agent after the daemon image of
 kept only to make the SBOMs of earlier versions (qits-3949) whose release.yml declares no `build:`
 map for the image; the SBOM of the version being released is made from the plain build it gets.
 
+### The image of an app without a Dockerfile
+
+qits-5522. An `archetype: app` repository with an image and neither `Dockerfile` nor
+`docker/Dockerfile` gets its image from the platform: `internal/dsl/app/Dockerfile` (Node, `curl`,
+the app, not root, `node server/server.mjs`). The image build installs and builds nothing. An app
+with a Dockerfile, or whose `build:` map names a `dockerfile`, `target`, `check` or `sbom-target`,
+is built as any other repository.
+
+- **The build** must leave exactly one `dist/<name>/server/server.mjs`. Everything in `dist/<name>`
+  but source maps goes into the image; it brings no `node_modules`, so the server must be bundled.
+- **`keep app bundle`** keeps the fold's `dist/` in `/workspace/bundle`, because the move to the
+  release commit removes it.
+- **`app bundle`** ships that app only if the release commit changes nothing but the version in
+  `package.json` or `package-lock.json`, the kept app is of the release's own fold, and no file in it
+  holds the version it was built with. Otherwise, as on another volume, it builds the app from the
+  release commit. Without an app the release fails; no image is made without one. Its log says which
+  of the two it did, and why.
+- **Source maps**: with a `@sourcemaps/…` docs artifact, the maps under `browser/` go to
+  `.qits-sourcemaps`. The step fails when there is none, when two share a name, or when a script
+  names its map. No image holds a map.
+- **The context** is the release's worktree, never the commit on the git host, and
+  `Dockerfile.dockerignore` lets only the app through. The image's SBOM is made from the platform's
+  Dockerfile.
+
 ## The deployed pacts
 
 A go-service or java-service that is a pact provider verifies, in `build and test`, the pacts of its
@@ -1632,7 +1664,7 @@ deployed consumers. This service reads them (`internal/deployedpacts`) at qits-m
 `qits artifacts fetch deployed-pacts` does, and needs a token: both admit
 `qits:ci-run`, the role of a step token. A build step runs the repository's code and gets none, so
 the platform step `fetch deployed pacts` (`platform/deployed-pacts.sh`) fetches them first, in the
-dependencies phase of the fold (a source worktree does not build, so it mints no token for it).
+dependencies phase of the fold (no other worktree builds, so none mints a token for it).
 It runs like the checkout:
 
 1. **With the token**, in the container's own `/tmp`: the tools image's

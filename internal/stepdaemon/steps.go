@@ -35,11 +35,12 @@ const MinSecret = daemonproto.MinSecret
 // Redacted is what a redacted secret reads as.
 const Redacted = "***"
 
-// LostDetail is the detail of a LOST step.
+// LostDetail is the detail of a LOST step, but for one the node mirror was
+// stopped under (MirrorReplaced).
 const LostDetail = "the step's process is gone with no exit code: the container or its step daemon restarted under it"
 
 // Withheld is the error of a log page the daemon cannot redact.
-const Withheld = "withheld: started with a secret this daemon no longer holds"
+const Withheld = daemonproto.Withheld
 
 // The files of a step's directory, <state>/<key>/.
 const (
@@ -75,17 +76,25 @@ type step struct {
 	startedAt *time.Time
 	endedAt   *time.Time
 	pid       int
+	born      uint64 // its shell's start (proc.born)
 	secrets   [][]byte
 	withheld  bool
 	forgotten bool
 	cancelled bool
 	shm       string
-	done      chan struct{}
+	done      chan struct{} // closed once it has ended
+	// ending is there once the step is being ended, closed when no process of
+	// it is left.
+	ending chan struct{}
+	usage  *daemonproto.StepUsage
 }
 
 func (s *step) report() daemonproto.Step {
 	r := daemonproto.Step{Key: s.key, State: s.state, ExitCode: s.exitCode, OOMKilled: s.oom, Detail: s.detail,
 		StartedAt: s.startedAt, EndedAt: s.endedAt}
+	if s.state != daemonproto.StateRunning {
+		r.Usage = s.usage
+	}
 	if !s.forgotten {
 		if fi, err := os.Stat(filepath.Join(s.dir, fileLog)); err == nil {
 			r.LogBytes = fi.Size()
@@ -158,6 +167,15 @@ func (d *Daemon) run(r *daemonproto.Run) {
 			return
 		}
 	}
+	// qits-5518: the last check. Not remembered either: the key starts once the
+	// new mirror serves. A build with the shared builder's address was let in by
+	// the runner, which waits for its end; refused, both would wait.
+	if r.Env[daemonproto.EnvSharedBuildHost] == "" {
+		if why := d.mirrorWaitsLocked(); why != "" {
+			d.refuseLocked(r.Key, false, why)
+			return
+		}
+	}
 	d.unstickLocked(daemonproto.TypeRefused, r.Key)
 	dir := filepath.Join(d.State, r.Key)
 	if err := os.MkdirAll(d.State, 0o700); err != nil {
@@ -183,7 +201,7 @@ func (d *Daemon) run(r *daemonproto.Run) {
 		}
 	}
 	d.steps[r.Key] = s
-	d.startLocked(s, r, acc.Workdir, secretFiles)
+	d.startLocked(s, r, acc, secretFiles)
 }
 
 // accept checks r and is what of it is written down; secretFiles are the
@@ -248,7 +266,8 @@ func orNone(fs string) string {
 // startLocked starts s. A step that cannot start (its workdir, its secret
 // files, its shell) ends at once with 126 and a line in its log, as the
 // runner's Inner script has it.
-func (d *Daemon) startLocked(s *step, r *daemonproto.Run, workdir string, secretFiles []string) {
+func (d *Daemon) startLocked(s *step, r *daemonproto.Run, acc accepted, secretFiles []string) {
+	workdir := acc.Workdir
 	logPath := filepath.Join(s.dir, fileLog)
 	logf, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
@@ -281,12 +300,16 @@ func (d *Daemon) startLocked(s *step, r *daemonproto.Run, workdir string, secret
 		return
 	}
 	oom0 := oomKills(d.MemoryEvents)
+	d.meterStartLocked(s)
 	if err := cmd.Start(); err != nil {
 		d.failLocked(s, logf, "qits: cannot start the step in "+workdir+": "+err.Error())
 		return
 	}
 	now := time.Now().UTC()
 	s.pid, s.startedAt = cmd.Process.Pid, &now
+	if p, err := readProc(s.pid); err == nil { // there until cmd.Wait, also when it has ended
+		s.born = p.born
+	}
 	if err := writeAtomic(filepath.Join(s.dir, filePid), fmt.Appendf(nil, "%d %s\n", s.pid, now.Format(time.RFC3339Nano))); err != nil {
 		d.Log.Warn("step daemon: the pid file was not written", "key", s.key, "error", err)
 	}
@@ -296,14 +319,28 @@ func (d *Daemon) startLocked(s *step, r *daemonproto.Run, workdir string, secret
 	go func() {
 		defer d.wg.Done()
 		err := cmd.Wait()
+		ended := time.Now()
 		logf.Close()
 		code := exitCode(cmd.ProcessState, err)
-		oom := oomKills(d.MemoryEvents) > oom0
-		d.mu.Lock()
+		d.lockEnded(s)
 		defer d.mu.Unlock()
+		oom := oomKills(d.MemoryEvents) > oom0
+		last, measured := d.Meter.Read()
+		if s.usage != nil && measured {
+			s.usage.End = last
+		} else {
+			s.usage = nil
+		}
 		state := daemonproto.StateExited
 		if s.cancelled {
 			state = daemonproto.StateCancelled
+		}
+		// From when it was accepted, before the look at the runner's wait: a
+		// mirror stopped between that look and the start is stopped under it.
+		if code != 0 && !s.cancelled && !oom && d.mirrorStoppedLocked(acc.AcceptedAt, ended) {
+			d.Log.Warn("step daemon: a step failed after the node mirror was stopped under it; it is lost", "key", s.key, "exit", code)
+			d.endLocked(s, daemonproto.StateLost, nil, false, MirrorReplaced)
+			return
 		}
 		d.endLocked(s, state, &code, oom, "")
 	}()
@@ -341,14 +378,22 @@ func (d *Daemon) endLocked(s *step, state string, code *int, oom bool, detail st
 	d.stickLocked(daemonproto.TypeExited, s.key, s.exited())
 }
 
+// exitMirror is the exit file's fifth field for MirrorReplaced. A daemon from
+// before qits-5518 reads four and gives LostDetail.
+const exitMirror = "mirror"
+
 // exitLine is the exit file: "<code> <oom 0|1> <ended RFC3339> <state>",
-// "-" for no code.
+// "-" for no code, and exitMirror after it for MirrorReplaced.
 func exitLine(s *step) string {
 	oom := 0
 	if s.oom {
 		oom = 1
 	}
-	return fmt.Sprintf("%s %d %s %s\n", codeString(s.exitCode), oom, s.endedAt.Format(time.RFC3339Nano), s.state)
+	line := fmt.Sprintf("%s %d %s %s", codeString(s.exitCode), oom, s.endedAt.Format(time.RFC3339Nano), s.state)
+	if s.state == daemonproto.StateLost && s.detail == MirrorReplaced {
+		line += " " + exitMirror
+	}
+	return line + "\n"
 }
 
 func codeString(code *int) string {
@@ -383,6 +428,9 @@ func parseExit(s *step, b []byte) error {
 	}
 	if s.state == daemonproto.StateLost {
 		s.detail = LostDetail
+		if len(f) > 4 && f[4] == exitMirror {
+			s.detail = MirrorReplaced
+		}
 	}
 	return nil
 }
@@ -396,28 +444,6 @@ func exitCode(ps *os.ProcessState, err error) int {
 		return 128 + int(ws.Signal())
 	}
 	return ps.ExitCode()
-}
-
-// cancel TERMs key's group and KILLs it after Grace. Unknown or ended: nothing.
-func (d *Daemon) cancel(key string) {
-	d.mu.Lock()
-	s, ok := d.steps[key]
-	if !ok || s.state != daemonproto.StateRunning || s.pid <= 0 {
-		d.mu.Unlock()
-		return
-	}
-	s.cancelled = true
-	pid, done := s.pid, s.done
-	d.mu.Unlock()
-	d.Log.Info("step daemon: cancelling", "key", key)
-	signalGroup(pid, sigTERM)
-	go func() {
-		select {
-		case <-done:
-		case <-time.After(d.Grace):
-			signalGroup(pid, sigKILL)
-		}
-	}()
 }
 
 // forget drops an ended step's log and files and keeps its key, its exit and
@@ -485,6 +511,9 @@ func (d *Daemon) Recover() error {
 		}
 		if pid > 0 && alive(pid, started) {
 			s.state = daemonproto.StateRunning
+			if p, err := readProc(pid); err == nil {
+				s.born = p.born
+			}
 			d.Log.Info("step daemon: a step from before runs on", "key", s.key, "pid", pid)
 			d.wg.Add(1)
 			go d.poll(s)
@@ -506,7 +535,7 @@ func (d *Daemon) poll(s *step) {
 	for alive(s.pid, started) {
 		time.Sleep(500 * time.Millisecond)
 	}
-	d.mu.Lock()
+	d.lockEnded(s)
 	defer d.mu.Unlock()
 	state := daemonproto.StateLost
 	if s.cancelled {
@@ -703,11 +732,3 @@ const (
 	sigTERM = syscall.SIGTERM
 	sigKILL = syscall.SIGKILL
 )
-
-// signalGroup signals the process group pid leads (every step is the leader
-// of its own session).
-func signalGroup(pid int, sig syscall.Signal) {
-	if pid > 0 {
-		syscall.Kill(-pid, sig)
-	}
-}

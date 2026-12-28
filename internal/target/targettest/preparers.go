@@ -95,8 +95,3 @@ func (p *PreparerSpecs) PutReleasePreparer(ctx context.Context, spec leases.Leas
 	}
 	return p.GetReleasePreparer(ctx)
 }
-
-// FindExecs answers no command: a step here runs through its daemon.
-func (p *PreparerSpecs) FindExecs(context.Context, string, string) ([]leases.Exec, error) {
-	return nil, nil
-}

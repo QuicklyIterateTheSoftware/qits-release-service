@@ -11,6 +11,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/failures"
 )
 
 // leftOut is the list as openapigen reads it.
@@ -72,7 +73,7 @@ func TestGoServiceChecksTheGeneratedAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	const tool = "qits.example.test/qits-integrations-golib/openapigen"
-	before := []string{"vet ./...", "test"}
+	before := []string{"test"}
 	checked := append([]string{"list -deps " + tool, "run " + tool + " check -left-out"}, before...)
 	type repository struct {
 		repo             string
@@ -142,6 +143,76 @@ esac
 				if b, _ := os.ReadFile(log + ".list"); string(b) != openapigenLeftOut {
 					t.Errorf("check was handed %q", b)
 				}
+			}
+		})
+	}
+}
+
+// A red check does not end go-service's build and test; the summary of its log
+// reads which one was red from the lines the script prints (qits-5543), with
+// and without a failed test beside it.
+func TestARedCheckIsReadFromTheScriptsOwnLog(t *testing.T) {
+	plan, err := Plan([]byte("archetype: go-service\n"), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step, _ := planStep(t, plan, dsl.Build, "build and test")
+	real, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const stale = "sqlc diff (./sqlc.yaml)|the code generated from ./sqlc.yaml is stale — run sqlc generate and commit the result|x/q.sql.go"
+	const vet = "sqlc vet (./sqlc.yaml)|q.sql: A: no-x: no many queries"
+	const refused = "openapigen check|x.go:1 makes X without Y"
+	for name, c := range map[string]struct {
+		red, body string
+		want      []string
+	}{
+		"all green":         {"", "X()", nil},
+		"sqlc diff":         {"diff", "X()", []string{stale}},
+		"sqlc vet":          {"vet", "X()", []string{vet}},
+		"openapigen":        {"run", "X()", []string{refused}},
+		"no openapigen":     {"list", "X()", []string{"openapigen check|docs/openapi.yml needs the openapigen of qits-integrations-golib, and go.mod does not give it (qits-4859)|no such package"}},
+		"all, and one test": {"diff vet run", `t.Fatal("boom")`, []string{stale, vet, refused, "TestX|x_test.go:5: boom"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := repoDir(t, "archetype: go-service\n", false)
+			bin := goTree(t, dir, "", c.body)
+			if err := os.MkdirAll(filepath.Join(dir, "docs"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for path, content := range map[string]string{
+				filepath.Join(dir, "docs", "openapi.yml"): "openapi: 3.1.0\n",
+				filepath.Join(dir, "sqlc.yaml"):           "version: \"2\"\n",
+				filepath.Join(bin, "sqlc"): `#!/bin/bash
+case " $RED " in *" $1 "*) ;; *) exit 0 ;; esac
+[ "$1" = diff ] && printf -- '--- a/x/q.sql.go\n+++ b/x/q.sql.go\n@@ -1 +1 @@\n-a\n+b\n' || echo "q.sql: A: no-x: no many queries" >&2
+exit 1
+`,
+				filepath.Join(bin, "go"): `#!/bin/bash
+red() { case " $RED " in *" $1 "*) return 0 ;; esac; return 1; }
+case "$1" in
+  list) if red list; then echo "no such package" >&2; exit 1; fi ;;
+  run)
+    echo "openapigen: technical ids in answers: 14, and 0 more excepted in openapigen.yaml" >&2
+    if red run; then printf 'openapigen: x.go:1 makes X without Y\nexit status 1\n' >&2; exit 1; fi ;;
+  *) exec "$REAL" "$@" ;;
+esac
+`,
+			} {
+				if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, _, err := tryStep(t, step, dir, bin, "QITS_CI_REPO_NAME=qits-new-goservice", "QITS_CI_SHA="+strings.Repeat("a", 40),
+				dsl.RootEnv+"="+t.TempDir(), dsl.GoModulePrefixEnv+"=", "REAL="+real, "RED="+c.red)
+			var got []string
+			for _, f := range failures.Summarize(out).Failures {
+				got = append(got, strings.Join(append([]string{f.Name}, f.Lines...), "|"))
+			}
+			if (err == nil) != (c.want == nil) || !slices.Equal(got, c.want) {
+				t.Errorf("%v, read %q, want %q from\n%s", err, got, c.want, out)
 			}
 		})
 	}

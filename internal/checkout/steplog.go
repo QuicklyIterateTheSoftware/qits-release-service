@@ -5,8 +5,10 @@ import (
 	"regexp"
 	"strings"
 
+	"qits.wohlben.eu/qits-release-service/internal/failures"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/testcount"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // What a failed step keeps of its log (qits-3944). A tail alone loses what
@@ -106,10 +108,15 @@ func (k *logKeeper) write(text string) {
 		text = text[i+1:]
 	}
 	// A line longer than the tail is kept in pieces, so nothing held grows
-	// past its bound.
+	// past its bound; a piece ends where no bearer is cut in two, as text
+	// redacts it (qits-5561).
 	for tail := k.bounds.or().tail; len(text) > tail; {
-		k.add(text[:tail])
-		text = text[tail:]
+		piece := strings.TrimRightFunc(text[:tail], tool.InBearer)
+		if piece == "" {
+			piece = text[:tail]
+		}
+		k.add(piece)
+		text = text[len(piece):]
 	}
 	k.partial = text
 }
@@ -180,7 +187,8 @@ func (k *logKeeper) text() string {
 			b.WriteByte('\n')
 		}
 	}
-	b.WriteString(k.partial)
+	// The read may have stopped inside this line.
+	b.WriteString(tool.RedactCut(k.partial))
 	if k.unread {
 		if k.partial != "" {
 			b.WriteByte('\n')
@@ -206,4 +214,7 @@ type stepLog struct {
 	// Tests are the tests Whole counts, before the lines that only count them
 	// were left out of it, of Tail and of Kept (qits-5228).
 	Tests testcount.Tally
+	// GoErrors are the failed assertions that go test marked in Whole, before
+	// the lines that only say so were left out as well (qits-5594).
+	GoErrors failures.GoErrors
 }

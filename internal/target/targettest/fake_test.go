@@ -251,3 +251,46 @@ func TestImagesAreRecorded(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+// qits-5528: `timeout` puts what it runs in a process group of its own. It ends with its container all
+// the same, and before End or Stop returns.
+func TestNothingOutlivesTheContainerItRanIn(t *testing.T) {
+	const script = `timeout 60 bash -c 'touch started; while [ ! -e go ]; do sleep 0.01; done; mkdir -p "$0"' "$PWD/late" | cat > /dev/null`
+	for name, end := range map[string]func(f *targettest.Fake, id string){
+		"its container ends": func(f *targettest.Fake, id string) { _ = f.End(t.Context(), id, "test") },
+		"the target stops":   func(f *targettest.Fake, _ string) { f.Stop() },
+		"it is cancelled, then the target stops": func(f *targettest.Fake, id string) {
+			_ = f.Cancel(t.Context(), id, "x")
+			f.Stop()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, vol := fake(t)
+			dir := filepath.Join(vol, "rel-a")
+			_ = os.MkdirAll(dir, 0o700)
+			c, err := f.Start(t.Context(), target.Spec{OwnerRef: "o", WorkKey: "rel-a"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.Run(t.Context(), c.ID, target.Exec{ID: "x", Script: script, Workdir: "/workspace"}); err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+				if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("it never started")
+				}
+			}
+			end(f, c.ID)
+			if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(100 * time.Millisecond)
+			if _, err := os.Stat(filepath.Join(dir, "late")); err == nil {
+				t.Fatal("it went on")
+			}
+		})
+	}
+}

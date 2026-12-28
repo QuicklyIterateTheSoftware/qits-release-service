@@ -32,10 +32,103 @@ func (q *Queries) AcceptPreparerSpec(ctx context.Context, arg AcceptPreparerSpec
 	return err
 }
 
+const answerDaemonBuild = `-- name: AnswerDaemonBuild :one
+update release_daemon_step set build_offered = true, build_ended_at = null, build_end_tries = 0, build_end_after = null
+where lease_id = $1 and key = $2 and build_seq = $3
+returning lease_id, key, state, exit_code, oom_killed, detail, started_at, ended_at, cancel_requested_at, created_at, build_seq, build_begun_at, build_offered, build_ended_at, build_end_tries, build_end_after, offer, offered_at, unheld_at
+`
+
+type AnswerDaemonBuildParams struct {
+	LeaseID  string
+	Key      string
+	BuildSeq int32
+}
+
+// The ask was answered, and the step is about to be offered to the daemon. An
+// end tried while the ask was under way may have come before it, so it is owed
+// again. build_offered is set for a row that the version before began: nothing
+// here reads the column, which goes in a later release (qits-5338).
+func (q *Queries) AnswerDaemonBuild(ctx context.Context, arg AnswerDaemonBuildParams) (ReleaseDaemonStep, error) {
+	row := q.db.QueryRow(ctx, answerDaemonBuild, arg.LeaseID, arg.Key, arg.BuildSeq)
+	var i ReleaseDaemonStep
+	err := row.Scan(
+		&i.LeaseID,
+		&i.Key,
+		&i.State,
+		&i.ExitCode,
+		&i.OomKilled,
+		&i.Detail,
+		&i.StartedAt,
+		&i.EndedAt,
+		&i.CancelRequestedAt,
+		&i.CreatedAt,
+		&i.BuildSeq,
+		&i.BuildBegunAt,
+		&i.BuildOffered,
+		&i.BuildEndedAt,
+		&i.BuildEndTries,
+		&i.BuildEndAfter,
+		&i.Offer,
+		&i.OfferedAt,
+		&i.UnheldAt,
+	)
+	return i, err
+}
+
+const beginDaemonBuild = `-- name: BeginDaemonBuild :one
+insert into release_daemon_step (lease_id, key, state, build_seq, build_begun_at, unheld_at)
+values ($1, $2, 'OFFERED', 1, $3::timestamptz, now())
+on conflict (lease_id, key) do update
+set build_seq = release_daemon_step.build_seq
+        + case when release_daemon_step.build_seq = 0 or release_daemon_step.build_ended_at is not null then 1 else 0 end,
+    build_begun_at = excluded.build_begun_at, build_ended_at = null, build_end_tries = 0, build_end_after = null
+where release_daemon_step.state = 'OFFERED' and release_daemon_step.cancel_requested_at is null
+  and (release_daemon_step.build_ended_at is not null or release_daemon_step.build_end_tries = 0)
+returning lease_id, key, state, exit_code, oom_killed, detail, started_at, ended_at, cancel_requested_at, created_at, build_seq, build_begun_at, build_offered, build_ended_at, build_end_tries, build_end_after, offer, offered_at, unheld_at
+`
+
+type BeginDaemonBuildParams struct {
+	LeaseID string
+	Key     string
+	BegunAt time.Time
+}
+
+// The step is about to ask for the shared builder: its first ask, the same one
+// again, or a new one after the last ended. Nothing is answered for a step
+// that is no longer only offered, was cancelled, or whose build is being ended.
+// build_offered (V0071) stays true, its default, and nothing reads it.
+// A new row is unheld: nothing was offered yet.
+func (q *Queries) BeginDaemonBuild(ctx context.Context, arg BeginDaemonBuildParams) (ReleaseDaemonStep, error) {
+	row := q.db.QueryRow(ctx, beginDaemonBuild, arg.LeaseID, arg.Key, arg.BegunAt)
+	var i ReleaseDaemonStep
+	err := row.Scan(
+		&i.LeaseID,
+		&i.Key,
+		&i.State,
+		&i.ExitCode,
+		&i.OomKilled,
+		&i.Detail,
+		&i.StartedAt,
+		&i.EndedAt,
+		&i.CancelRequestedAt,
+		&i.CreatedAt,
+		&i.BuildSeq,
+		&i.BuildBegunAt,
+		&i.BuildOffered,
+		&i.BuildEndedAt,
+		&i.BuildEndTries,
+		&i.BuildEndAfter,
+		&i.Offer,
+		&i.OfferedAt,
+		&i.UnheldAt,
+	)
+	return i, err
+}
+
 const cancelDaemonStep = `-- name: CancelDaemonStep :one
 update release_daemon_step set cancel_requested_at = coalesce(cancel_requested_at, $3)
 where lease_id = $1 and key = $2
-returning lease_id, key, state, exit_code, oom_killed, detail, started_at, ended_at, cancel_requested_at, created_at
+returning lease_id, key, state, exit_code, oom_killed, detail, started_at, ended_at, cancel_requested_at, created_at, build_seq, build_begun_at, build_offered, build_ended_at, build_end_tries, build_end_after, offer, offered_at, unheld_at
 `
 
 type CancelDaemonStepParams struct {
@@ -58,16 +151,113 @@ func (q *Queries) CancelDaemonStep(ctx context.Context, arg CancelDaemonStepPara
 		&i.EndedAt,
 		&i.CancelRequestedAt,
 		&i.CreatedAt,
+		&i.BuildSeq,
+		&i.BuildBegunAt,
+		&i.BuildOffered,
+		&i.BuildEndedAt,
+		&i.BuildEndTries,
+		&i.BuildEndAfter,
+		&i.Offer,
+		&i.OfferedAt,
+		&i.UnheldAt,
 	)
 	return i, err
 }
 
-const deleteDaemonSteps = `-- name: DeleteDaemonSteps :exec
-delete from release_daemon_step where lease_id = $1
+const claimDaemonBuildEnd = `-- name: ClaimDaemonBuildEnd :one
+update release_daemon_step set build_end_tries = build_end_tries + 1, build_end_after = $1::timestamptz
+where lease_id = $2 and key = $3 and state = $4 and build_seq = $5
+  and build_begun_at = $6::timestamptz and build_ended_at is null and build_end_tries = $7
+returning lease_id, key, state, exit_code, oom_killed, detail, started_at, ended_at, cancel_requested_at, created_at, build_seq, build_begun_at, build_offered, build_ended_at, build_end_tries, build_end_after, offer, offered_at, unheld_at
 `
 
-func (q *Queries) DeleteDaemonSteps(ctx context.Context, leaseID string) error {
-	_, err := q.db.Exec(ctx, deleteDaemonSteps, leaseID)
+type ClaimDaemonBuildEndParams struct {
+	RetryAt       time.Time
+	LeaseID       string
+	Key           string
+	State         string
+	BuildSeq      int32
+	BegunAt       time.Time
+	BuildEndTries int32
+}
+
+// One process tries the end, and the next try is not before retry_at. Nothing
+// is answered when the step moved on since it was listed.
+func (q *Queries) ClaimDaemonBuildEnd(ctx context.Context, arg ClaimDaemonBuildEndParams) (ReleaseDaemonStep, error) {
+	row := q.db.QueryRow(ctx, claimDaemonBuildEnd,
+		arg.RetryAt,
+		arg.LeaseID,
+		arg.Key,
+		arg.State,
+		arg.BuildSeq,
+		arg.BegunAt,
+		arg.BuildEndTries,
+	)
+	var i ReleaseDaemonStep
+	err := row.Scan(
+		&i.LeaseID,
+		&i.Key,
+		&i.State,
+		&i.ExitCode,
+		&i.OomKilled,
+		&i.Detail,
+		&i.StartedAt,
+		&i.EndedAt,
+		&i.CancelRequestedAt,
+		&i.CreatedAt,
+		&i.BuildSeq,
+		&i.BuildBegunAt,
+		&i.BuildOffered,
+		&i.BuildEndedAt,
+		&i.BuildEndTries,
+		&i.BuildEndAfter,
+		&i.Offer,
+		&i.OfferedAt,
+		&i.UnheldAt,
+	)
+	return i, err
+}
+
+const containerGivenUp = `-- name: ContainerGivenUp :one
+select (daemon_given_up_at is not null)::boolean from release_container where container_id = $1 for share
+`
+
+// Whether the container is being ended for its step daemon. The row stays locked
+// until the transaction ends: LockLiveContainer waits for it, and it for that.
+// Offers do not wait for one another.
+func (q *Queries) ContainerGivenUp(ctx context.Context, containerID *string) (bool, error) {
+	row := q.db.QueryRow(ctx, containerGivenUp, containerID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const databaseTime = `-- name: DatabaseTime :one
+select clock_timestamp()::timestamptz
+`
+
+func (q *Queries) DatabaseTime(ctx context.Context) (time.Time, error) {
+	row := q.db.QueryRow(ctx, databaseTime)
+	var column_1 time.Time
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const deleteDaemonSteps = `-- name: DeleteDaemonSteps :exec
+delete from release_daemon_step
+where lease_id = $1
+  and (build_begun_at is null or build_ended_at is not null or build_end_tries >= $2::int)
+`
+
+type DeleteDaemonStepsParams struct {
+	LeaseID  string
+	MaxTries int32
+}
+
+// The rows of a container that ended, but for those whose build could not be
+// ended yet, in fewer than max_tries tries.
+func (q *Queries) DeleteDaemonSteps(ctx context.Context, arg DeleteDaemonStepsParams) error {
+	_, err := q.db.Exec(ctx, deleteDaemonSteps, arg.LeaseID, arg.MaxTries)
 	return err
 }
 
@@ -80,19 +270,66 @@ func (q *Queries) DeleteDaemonToken(ctx context.Context, ownerRef string) error 
 	return err
 }
 
-const deleteOfferedDaemonStep = `-- name: DeleteOfferedDaemonStep :exec
-delete from release_daemon_step where lease_id = $1 and key = $2 and state = 'OFFERED'
+const deleteUnheldDaemonStep = `-- name: DeleteUnheldDaemonStep :exec
+delete from release_daemon_step
+where lease_id = $1 and key = $2 and state = 'OFFERED' and build_seq = 0 and offer is not distinct from $3
 `
 
-type DeleteOfferedDaemonStepParams struct {
+type DeleteUnheldDaemonStepParams struct {
 	LeaseID string
 	Key     string
+	Offer   *string
 }
 
-// A step the daemon refused, or one whose offer this process lost: it is
-// offered again from the start, under the same key.
-func (q *Queries) DeleteOfferedDaemonStep(ctx context.Context, arg DeleteOfferedDaemonStepParams) error {
-	_, err := q.db.Exec(ctx, deleteOfferedDaemonStep, arg.LeaseID, arg.Key)
+// The daemon certainly has not taken the step's newest offer, nor one before it.
+// A newer offer than the one named keeps the row. One that asked for the shared
+// builder keeps it too (UnholdDaemonStep): its build is still to be ended.
+func (q *Queries) DeleteUnheldDaemonStep(ctx context.Context, arg DeleteUnheldDaemonStepParams) error {
+	_, err := q.db.Exec(ctx, deleteUnheldDaemonStep, arg.LeaseID, arg.Key, arg.Offer)
+	return err
+}
+
+const deleteUnsentDaemonStep = `-- name: DeleteUnsentDaemonStep :exec
+delete from release_daemon_step
+where lease_id = $1 and key = $2 and state = 'OFFERED' and build_seq = 0 and offer = $3::text and offered_at = created_at
+`
+
+type DeleteUnsentDaemonStepParams struct {
+	LeaseID string
+	Key     string
+	Offer   string
+}
+
+// An offer that was stored and is not sent. The row stays when the step was
+// offered before: that offer may have been taken.
+func (q *Queries) DeleteUnsentDaemonStep(ctx context.Context, arg DeleteUnsentDaemonStepParams) error {
+	_, err := q.db.Exec(ctx, deleteUnsentDaemonStep, arg.LeaseID, arg.Key, arg.Offer)
+	return err
+}
+
+const endDaemonBuild = `-- name: EndDaemonBuild :exec
+update release_daemon_step set build_ended_at = $1::timestamptz
+where lease_id = $2 and key = $3 and build_seq = $4 and build_ended_at is null
+  and build_end_tries = $5
+`
+
+type EndDaemonBuildParams struct {
+	EndedAt       time.Time
+	LeaseID       string
+	Key           string
+	BuildSeq      int32
+	BuildEndTries int32
+}
+
+// The end that was claimed as try build_end_tries is said.
+func (q *Queries) EndDaemonBuild(ctx context.Context, arg EndDaemonBuildParams) error {
+	_, err := q.db.Exec(ctx, endDaemonBuild,
+		arg.EndedAt,
+		arg.LeaseID,
+		arg.Key,
+		arg.BuildSeq,
+		arg.BuildEndTries,
+	)
 	return err
 }
 
@@ -104,7 +341,7 @@ set state = excluded.state, exit_code = excluded.exit_code, oom_killed = exclude
     detail = excluded.detail, started_at = coalesce(release_daemon_step.started_at, excluded.started_at),
     ended_at = excluded.ended_at
 where release_daemon_step.state in ('OFFERED', 'RUNNING')
-returning lease_id, key, state, exit_code, oom_killed, detail, started_at, ended_at, cancel_requested_at, created_at
+returning lease_id, key, state, exit_code, oom_killed, detail, started_at, ended_at, cancel_requested_at, created_at, build_seq, build_begun_at, build_offered, build_ended_at, build_end_tries, build_end_after, offer, offered_at, unheld_at
 `
 
 type EndDaemonStepParams struct {
@@ -143,12 +380,21 @@ func (q *Queries) EndDaemonStep(ctx context.Context, arg EndDaemonStepParams) (R
 		&i.EndedAt,
 		&i.CancelRequestedAt,
 		&i.CreatedAt,
+		&i.BuildSeq,
+		&i.BuildBegunAt,
+		&i.BuildOffered,
+		&i.BuildEndedAt,
+		&i.BuildEndTries,
+		&i.BuildEndAfter,
+		&i.Offer,
+		&i.OfferedAt,
+		&i.UnheldAt,
 	)
 	return i, err
 }
 
 const getDaemonStep = `-- name: GetDaemonStep :one
-select lease_id, key, state, exit_code, oom_killed, detail, started_at, ended_at, cancel_requested_at, created_at from release_daemon_step where lease_id = $1 and key = $2
+select lease_id, key, state, exit_code, oom_killed, detail, started_at, ended_at, cancel_requested_at, created_at, build_seq, build_begun_at, build_offered, build_ended_at, build_end_tries, build_end_after, offer, offered_at, unheld_at from release_daemon_step where lease_id = $1 and key = $2
 `
 
 type GetDaemonStepParams struct {
@@ -170,6 +416,15 @@ func (q *Queries) GetDaemonStep(ctx context.Context, arg GetDaemonStepParams) (R
 		&i.EndedAt,
 		&i.CancelRequestedAt,
 		&i.CreatedAt,
+		&i.BuildSeq,
+		&i.BuildBegunAt,
+		&i.BuildOffered,
+		&i.BuildEndedAt,
+		&i.BuildEndTries,
+		&i.BuildEndAfter,
+		&i.Offer,
+		&i.OfferedAt,
+		&i.UnheldAt,
 	)
 	return i, err
 }
@@ -228,6 +483,20 @@ func (q *Queries) GetPreparerSpec(ctx context.Context) (ReleasePreparerSpec, err
 		&i.PriorPutAt,
 	)
 	return i, err
+}
+
+const giveUpContainer = `-- name: GiveUpContainer :exec
+update release_container set daemon_given_up_at = $1::timestamptz, updated_at = $1 where id = $2
+`
+
+type GiveUpContainerParams struct {
+	GivenUpAt time.Time
+	ID        int64
+}
+
+func (q *Queries) GiveUpContainer(ctx context.Context, arg GiveUpContainerParams) error {
+	_, err := q.db.Exec(ctx, giveUpContainer, arg.GivenUpAt, arg.ID)
+	return err
 }
 
 const insertDaemonToken = `-- name: InsertDaemonToken :one
@@ -290,7 +559,7 @@ func (q *Queries) ListDaemonStepLeases(ctx context.Context) ([]string, error) {
 }
 
 const listDaemonSteps = `-- name: ListDaemonSteps :many
-select lease_id, key, state, exit_code, oom_killed, detail, started_at, ended_at, cancel_requested_at, created_at from release_daemon_step where lease_id = $1 order by key
+select lease_id, key, state, exit_code, oom_killed, detail, started_at, ended_at, cancel_requested_at, created_at, build_seq, build_begun_at, build_offered, build_ended_at, build_end_tries, build_end_after, offer, offered_at, unheld_at from release_daemon_step where lease_id = $1 order by key
 `
 
 func (q *Queries) ListDaemonSteps(ctx context.Context, leaseID string) ([]ReleaseDaemonStep, error) {
@@ -313,6 +582,15 @@ func (q *Queries) ListDaemonSteps(ctx context.Context, leaseID string) ([]Releas
 			&i.EndedAt,
 			&i.CancelRequestedAt,
 			&i.CreatedAt,
+			&i.BuildSeq,
+			&i.BuildBegunAt,
+			&i.BuildOffered,
+			&i.BuildEndedAt,
+			&i.BuildEndTries,
+			&i.BuildEndAfter,
+			&i.Offer,
+			&i.OfferedAt,
+			&i.UnheldAt,
 		); err != nil {
 			return nil, err
 		}
@@ -386,11 +664,159 @@ func (q *Queries) ListDaemonTokensOfLease(ctx context.Context, leaseID *string) 
 	return items, nil
 }
 
+const listOpenDaemonSteps = `-- name: ListOpenDaemonSteps :many
+select lease_id, key, state, exit_code, oom_killed, detail, started_at, ended_at, cancel_requested_at, created_at, build_seq, build_begun_at, build_offered, build_ended_at, build_end_tries, build_end_after, offer, offered_at, unheld_at from release_daemon_step
+where lease_id = $1 and ended_at is null and not (state = 'OFFERED' and unheld_at is not null)
+order by created_at, key
+`
+
+// The steps of a lease with no stored end: each may run, or may have been taken
+// by its daemon.
+func (q *Queries) ListOpenDaemonSteps(ctx context.Context, leaseID string) ([]ReleaseDaemonStep, error) {
+	rows, err := q.db.Query(ctx, listOpenDaemonSteps, leaseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseDaemonStep
+	for rows.Next() {
+		var i ReleaseDaemonStep
+		if err := rows.Scan(
+			&i.LeaseID,
+			&i.Key,
+			&i.State,
+			&i.ExitCode,
+			&i.OomKilled,
+			&i.Detail,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.CancelRequestedAt,
+			&i.CreatedAt,
+			&i.BuildSeq,
+			&i.BuildBegunAt,
+			&i.BuildOffered,
+			&i.BuildEndedAt,
+			&i.BuildEndTries,
+			&i.BuildEndAfter,
+			&i.Offer,
+			&i.OfferedAt,
+			&i.UnheldAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOwedDaemonBuilds = `-- name: ListOwedDaemonBuilds :many
+select lease_id, key, state, exit_code, oom_killed, detail, started_at, ended_at, cancel_requested_at, created_at, build_seq, build_begun_at, build_offered, build_ended_at, build_end_tries, build_end_after, offer, offered_at, unheld_at from release_daemon_step
+where build_begun_at is not null and build_ended_at is null
+  and (build_end_after is null or build_end_after <= $1::timestamptz)
+  and (state not in ('OFFERED', 'RUNNING') or build_end_tries > 0
+    or state = 'OFFERED' and (cancel_requested_at is not null or build_begun_at < $2::timestamptz))
+order by lease_id, key
+`
+
+type ListOwedDaemonBuildsParams struct {
+	Now     time.Time
+	StaleAt time.Time
+}
+
+// The builds whose end is owed and due: their step ended or was cancelled, or
+// it is offered and was not asked for again since stale_at.
+func (q *Queries) ListOwedDaemonBuilds(ctx context.Context, arg ListOwedDaemonBuildsParams) ([]ReleaseDaemonStep, error) {
+	rows, err := q.db.Query(ctx, listOwedDaemonBuilds, arg.Now, arg.StaleAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseDaemonStep
+	for rows.Next() {
+		var i ReleaseDaemonStep
+		if err := rows.Scan(
+			&i.LeaseID,
+			&i.Key,
+			&i.State,
+			&i.ExitCode,
+			&i.OomKilled,
+			&i.Detail,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.CancelRequestedAt,
+			&i.CreatedAt,
+			&i.BuildSeq,
+			&i.BuildBegunAt,
+			&i.BuildOffered,
+			&i.BuildEndedAt,
+			&i.BuildEndTries,
+			&i.BuildEndAfter,
+			&i.Offer,
+			&i.OfferedAt,
+			&i.UnheldAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockLiveContainer = `-- name: LockLiveContainer :one
+select id, request_id, owner_ref, container_id, image, fold_generation, state, detail, idle_since, created_at, updated_at, daemon_connected_at, daemon_given_up_at from release_container where container_id = $1 and state = 'LIVE' for update
+`
+
+func (q *Queries) LockLiveContainer(ctx context.Context, containerID *string) (ReleaseContainer, error) {
+	row := q.db.QueryRow(ctx, lockLiveContainer, containerID)
+	var i ReleaseContainer
+	err := row.Scan(
+		&i.ID,
+		&i.RequestID,
+		&i.OwnerRef,
+		&i.ContainerID,
+		&i.Image,
+		&i.FoldGeneration,
+		&i.State,
+		&i.Detail,
+		&i.IdleSince,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DaemonConnectedAt,
+		&i.DaemonGivenUpAt,
+	)
+	return i, err
+}
+
+const loseDaemonBuildSteps = `-- name: LoseDaemonBuildSteps :exec
+update release_daemon_step set state = 'LOST', detail = $1::text, ended_at = $2::timestamptz
+where lease_id = $3 and state in ('OFFERED', 'RUNNING') and build_begun_at is not null and build_ended_at is null
+`
+
+type LoseDaemonBuildStepsParams struct {
+	Detail  string
+	EndedAt time.Time
+	LeaseID string
+}
+
+// The container ended: its steps with a build that is not ended are over.
+func (q *Queries) LoseDaemonBuildSteps(ctx context.Context, arg LoseDaemonBuildStepsParams) error {
+	_, err := q.db.Exec(ctx, loseDaemonBuildSteps, arg.Detail, arg.EndedAt, arg.LeaseID)
+	return err
+}
+
 const offerDaemonStep = `-- name: OfferDaemonStep :one
-insert into release_daemon_step (lease_id, key, state)
-values ($1, $2, 'OFFERED')
-on conflict (lease_id, key) do nothing
-returning lease_id, key, state, exit_code, oom_killed, detail, started_at, ended_at, cancel_requested_at, created_at
+insert into release_daemon_step (lease_id, key, state, offer, offered_at)
+values ($1, $2, 'OFFERED', gen_random_uuid()::text, now())
+on conflict (lease_id, key) do update
+set offer = excluded.offer, offered_at = excluded.offered_at, unheld_at = null
+where release_daemon_step.state = 'OFFERED'
+returning lease_id, key, state, exit_code, oom_killed, detail, started_at, ended_at, cancel_requested_at, created_at, build_seq, build_begun_at, build_offered, build_ended_at, build_end_tries, build_end_after, offer, offered_at, unheld_at
 `
 
 type OfferDaemonStepParams struct {
@@ -398,8 +824,8 @@ type OfferDaemonStepParams struct {
 	Key     string
 }
 
-// A step offered to a lease's daemon. One already there is kept: nothing is
-// answered.
+// An offer of a step to a lease's daemon, stored before it is sent: each has an
+// id of its own. Nothing is answered for a step that runs or ended.
 func (q *Queries) OfferDaemonStep(ctx context.Context, arg OfferDaemonStepParams) (ReleaseDaemonStep, error) {
 	row := q.db.QueryRow(ctx, offerDaemonStep, arg.LeaseID, arg.Key)
 	var i ReleaseDaemonStep
@@ -414,6 +840,15 @@ func (q *Queries) OfferDaemonStep(ctx context.Context, arg OfferDaemonStepParams
 		&i.EndedAt,
 		&i.CancelRequestedAt,
 		&i.CreatedAt,
+		&i.BuildSeq,
+		&i.BuildBegunAt,
+		&i.BuildOffered,
+		&i.BuildEndedAt,
+		&i.BuildEndTries,
+		&i.BuildEndAfter,
+		&i.Offer,
+		&i.OfferedAt,
+		&i.UnheldAt,
 	)
 	return i, err
 }
@@ -421,7 +856,7 @@ func (q *Queries) OfferDaemonStep(ctx context.Context, arg OfferDaemonStepParams
 const preparerCommandJustStarted = `-- name: PreparerCommandJustStarted :one
 select exists (
     select 1 from release_daemon_step s
-    where s.state in ('OFFERED', 'RUNNING') and s.created_at > clock_timestamp() - interval '30 seconds'
+    where s.state in ('OFFERED', 'RUNNING') and coalesce(s.offered_at, s.created_at) > clock_timestamp() - interval '30 seconds'
       and not exists (select 1 from release_daemon_token t where t.lease_id = s.lease_id)
 )
 `
@@ -433,6 +868,38 @@ func (q *Queries) PreparerCommandJustStarted(ctx context.Context) (bool, error) 
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const reviveDaemonStep = `-- name: ReviveDaemonStep :exec
+update release_daemon_step set cancel_requested_at = null
+where lease_id = $1 and key = $2 and state = 'OFFERED' and unheld_at is not null and cancel_requested_at = $3::timestamptz
+`
+
+type ReviveDaemonStepParams struct {
+	LeaseID           string
+	Key               string
+	CancelRequestedAt time.Time
+}
+
+// A step whose end was asked for is wanted again, under the same key. Only once
+// its daemon certainly has not the offer that was to end.
+func (q *Queries) ReviveDaemonStep(ctx context.Context, arg ReviveDaemonStepParams) error {
+	_, err := q.db.Exec(ctx, reviveDaemonStep, arg.LeaseID, arg.Key, arg.CancelRequestedAt)
+	return err
+}
+
+const setContainerDaemonConnected = `-- name: SetContainerDaemonConnected :exec
+update release_container set daemon_connected_at = $1::timestamptz where id = $2 and daemon_connected_at is null
+`
+
+type SetContainerDaemonConnectedParams struct {
+	ConnectedAt time.Time
+	ID          int64
+}
+
+func (q *Queries) SetContainerDaemonConnected(ctx context.Context, arg SetContainerDaemonConnectedParams) error {
+	_, err := q.db.Exec(ctx, setContainerDaemonConnected, arg.ConnectedAt, arg.ID)
+	return err
 }
 
 const setDaemonTokenLease = `-- name: SetDaemonTokenLease :exec
@@ -455,7 +922,7 @@ values ($1, $2, 'RUNNING', $3)
 on conflict (lease_id, key) do update
 set state = case when release_daemon_step.state = 'OFFERED' then 'RUNNING' else release_daemon_step.state end,
     started_at = coalesce(release_daemon_step.started_at, excluded.started_at)
-returning lease_id, key, state, exit_code, oom_killed, detail, started_at, ended_at, cancel_requested_at, created_at
+returning lease_id, key, state, exit_code, oom_killed, detail, started_at, ended_at, cancel_requested_at, created_at, build_seq, build_begun_at, build_offered, build_ended_at, build_end_tries, build_end_after, offer, offered_at, unheld_at
 `
 
 type StartDaemonStepParams struct {
@@ -481,8 +948,33 @@ func (q *Queries) StartDaemonStep(ctx context.Context, arg StartDaemonStepParams
 		&i.EndedAt,
 		&i.CancelRequestedAt,
 		&i.CreatedAt,
+		&i.BuildSeq,
+		&i.BuildBegunAt,
+		&i.BuildOffered,
+		&i.BuildEndedAt,
+		&i.BuildEndTries,
+		&i.BuildEndAfter,
+		&i.Offer,
+		&i.OfferedAt,
+		&i.UnheldAt,
 	)
 	return i, err
+}
+
+const unholdDaemonStep = `-- name: UnholdDaemonStep :exec
+update release_daemon_step set unheld_at = now()
+where lease_id = $1 and key = $2 and state = 'OFFERED' and build_seq > 0 and offer is not distinct from $3
+`
+
+type UnholdDaemonStepParams struct {
+	LeaseID string
+	Key     string
+	Offer   *string
+}
+
+func (q *Queries) UnholdDaemonStep(ctx context.Context, arg UnholdDaemonStepParams) error {
+	_, err := q.db.Exec(ctx, unholdDaemonStep, arg.LeaseID, arg.Key, arg.Offer)
+	return err
 }
 
 const writePreparerSpec = `-- name: WritePreparerSpec :one

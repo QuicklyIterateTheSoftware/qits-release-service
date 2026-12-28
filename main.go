@@ -4,7 +4,7 @@
 // It starts, migrates its databases and checks every caller's roles as the
 // Java release APIs do. It opens, joins, moves, withdraws and folds release
 // requests (qits-3375), and keeps each open request's standing checkout:
-// its volume, one worktree per fold, source and automation, and their
+// its volume, one worktree for the fold and one per automation, and their
 // checkout and dependency steps (qits-3376). Every other route answers 501
 // until its feature lands.
 package main
@@ -44,6 +44,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/deployments"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/feed"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/holdings"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
@@ -273,6 +274,11 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	// onto each new release-tools image automatically.
 	// The registries' addresses are in the spec, so the runner puts its
 	// node's in their place (checkout.Platform.Registries).
+	// The tools image is the one image a release container runs: it alone
+	// carries the step daemon (qits-5338). config.Load defaults it.
+	if cfg.ToolsImage == "" {
+		return errors.New("QITS_RELEASE_TOOLS_IMAGE names no image: the release containers run the tools image, the one that carries the step daemon")
+	}
 	preparerTarget := systemtarget.New(sys.Leases, leases.LeaseSpec{Image: platform.Image(cfg.ToolsImage), User: dsl.DefaultUser,
 		Env: platform.Registries()})
 	preparerTarget.Pin = func(ctx context.Context) (string, error) {
@@ -283,16 +289,17 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		return platform.Image(pinned), nil
 	}
 	preparerTarget.Logger = log
-	// The step daemon (qits-5338): a container of the tools image and every
-	// preparer run it first, and on every target a step goes through a
-	// connected daemon; a container without one stays an exec of qits-system.
-	// A preparer's daemon that connects wakes the commands that wait for its
-	// container (qits-5451).
-	daemons := &daemonhost.Hub{DB: pool, Preparers: preparerTarget.Preparers, Log: log, Lifetime: ctx, OnPreparer: co.Kick}
+	// The step daemon (qits-5338): every request container (of the tools
+	// image) and every preparer runs it first, and every step goes through
+	// it; qits-system runs no command in a release container. A daemon that
+	// connects wakes the steps that wait for it, and for an exchanged preparer
+	// (qits-5451).
+	daemons := &daemonhost.Hub{DB: pool, Preparers: preparerTarget.Preparers, Log: log, Lifetime: ctx, OnConnected: co.Kick}
 	stepTarget := &daemontarget.Target{Inner: preparerTarget, Hub: daemons, DB: pool, Tokens: credentials, Logger: log,
 		ToolsImage: cfg.ToolsImage, URL: "wss://release.qits." + cfg.Domain + daemonproto.Path}
 	co.UsePipeline(stepTarget, cfg.PreparerExecs)
 	go stepTarget.RunSweep(ctx, 10*time.Minute)
+	go stepTarget.RunBuildEnds(ctx, 10*time.Second)
 	// qits-3545: the release commit is made by a step in the
 	// request's object store and pushed from there.
 	rr.Committer = co
@@ -337,17 +344,32 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	au.OnSettled = co.Kick
 	rr.Events = &events.Publisher{Bus: checkout.KickingBus{Bus: bus, Checkout: co, Automations: au}, Log: log, Lifetime: ctx}
 	go bus.Run(ctx)
+	// A step's end wakes the checkout at once, as qits-system's lease events
+	// do for the containers.
+	daemons.OnEnded = func(string, string) {
+		co.Kick()
+		au.Kick()
+	}
+	wake := func() {
+		co.Kick()
+		au.Kick()
+	}
 	go events.Watch(ctx, events.WatchOptions{
-		Domain:   cfg.Domain,
-		Tokens:   tokens,
-		OwnerApp: "qits-release",
-		Logger:   log,
-		OnWake: func() {
-			co.Kick()
-			au.Kick()
-		},
+		Domain:        cfg.Domain,
+		Tokens:        tokens,
+		OwnerApp:      "qits-release",
+		Logger:        log,
+		OnWake:        wake,
 		OnReleaseWake: rr.Kick,
 	})
+	// The same from qits-system itself (qits-5566): every state of a lease,
+	// while the events are for its outcome.
+	go events.FollowLeases(ctx, sys.Leases, events.LeaseOptions{OnWake: wake, OnReleaseWake: rr.Kick, Logger: log})
+	// The live streams (qits-5566). They end with ctx, so a deployment waits
+	// for no open page.
+	streams := feed.New(ctx, pool, rr, co, log)
+	rr.OnChange, co.OnChange, au.OnChange = streams.Changed, streams.Changed, streams.Changed
+	go streams.Run(ctx)
 	go rr.Run(ctx, cfg.FoldInterval)
 	go co.Run(ctx, cfg.StepInterval)
 	go co.RunFlaky(ctx)
@@ -367,6 +389,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		SigningKeys: keys,
 		// The step daemon's door (qits-5338).
 		Daemon: daemons,
+		Live:   streams,
 	}
 
 	var probes health.Registry

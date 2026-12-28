@@ -29,7 +29,7 @@ func TestTheThreadAPIs(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("open: %d %v", code, body)
 	}
-	id, sha := field(body, "request", "id").(string), field(body, "request", "mergedSha").(string)
+	id, sha := requestID(t, env, body), field(body, "request", "mergedSha").(string)
 	if _, err := store.New(env.Deps.DB).UpsertVerdict(context.Background(), store.UpsertVerdictParams{RequestID: id, Sha: sha, State: "GREEN",
 		CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)

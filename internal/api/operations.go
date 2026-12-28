@@ -44,6 +44,11 @@ func (a API) ListProjectReleaseRequests(ctx context.Context, call apigen.ListPro
 	return calls.Refusals[apigen.ListProjectReleaseRequestsAnswer]{400: apigen.ListProjectReleaseRequests400, 404: apigen.ListProjectReleaseRequests404, 409: apigen.ListProjectReleaseRequests409, 503: apigen.ListProjectReleaseRequests503}.In(ctx, a.Log)(a.listProjectReleaseRequests(ctx, call))
 }
 
+// ListReleaseRequestPlaces answers GET /release/api/projects/{projectId}/release-requests/places.
+func (a API) ListReleaseRequestPlaces(ctx context.Context, call apigen.ListReleaseRequestPlacesCall) (apigen.ListReleaseRequestPlacesAnswer, error) {
+	return calls.Refusals[apigen.ListReleaseRequestPlacesAnswer]{400: apigen.ListReleaseRequestPlaces400, 404: apigen.ListReleaseRequestPlaces404, 409: apigen.ListReleaseRequestPlaces409, 503: apigen.ListReleaseRequestPlaces503}.In(ctx, a.Log)(a.listReleaseRequestPlaces(ctx, call))
+}
+
 // ListProjectLastReleases answers GET /release/api/projects/{projectId}/last-releases.
 func (a API) ListProjectLastReleases(ctx context.Context, call apigen.ListProjectLastReleasesCall) (apigen.ListProjectLastReleasesAnswer, error) {
 	return calls.Refusals[apigen.ListProjectLastReleasesAnswer]{404: apigen.ListProjectLastReleases404, 409: apigen.ListProjectLastReleases409, 503: apigen.ListProjectLastReleases503}.In(ctx, a.Log)(a.listProjectLastReleases(ctx, call))
@@ -192,6 +197,11 @@ func (a API) GetReleaseRequestBuilds(ctx context.Context, call apigen.GetRelease
 // GetReleaseRequestSteps answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/steps.
 func (a API) GetReleaseRequestSteps(ctx context.Context, call apigen.GetReleaseRequestStepsCall) (apigen.GetReleaseRequestStepsAnswer, error) {
 	return calls.Refusals[apigen.GetReleaseRequestStepsAnswer]{400: apigen.GetReleaseRequestSteps400, 404: apigen.GetReleaseRequestSteps404, 409: apigen.GetReleaseRequestSteps409, 503: apigen.GetReleaseRequestSteps503}.In(ctx, a.Log)(a.getReleaseRequestSteps(ctx, call))
+}
+
+// GetReleaseRequestUsage answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/usage.
+func (a API) GetReleaseRequestUsage(ctx context.Context, call apigen.GetReleaseRequestUsageCall) (apigen.GetReleaseRequestUsageAnswer, error) {
+	return calls.Refusals[apigen.GetReleaseRequestUsageAnswer]{400: apigen.GetReleaseRequestUsage400, 404: apigen.GetReleaseRequestUsage404, 409: apigen.GetReleaseRequestUsage409, 503: apigen.GetReleaseRequestUsage503}.In(ctx, a.Log)(a.getReleaseRequestUsage(ctx, call))
 }
 
 // CancelReleaseRequestStep answers POST /release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/cancel.

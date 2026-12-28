@@ -83,6 +83,10 @@ type Kind struct {
 	// so tapes/prepare.sh plays the tapes via QITS_TAPES_KIT without needing
 	// BuildKit inside the automation step container (qits-3750).
 	TapesKit bool
+	// Background: its run step takes the CPU last (Prioritised). The kinds of
+	// a stage run at once in the request's one container, and the browser
+	// tests of screenshot-baselines have short time limits (qits-5541).
+	Background bool
 }
 
 // OwedBuildkit is a Failure's Reason when the run step was owed a BuildKit
@@ -146,7 +150,7 @@ var Kinds = []Kind{
 			"**/testing/browser/freezes/**"},
 		CheckedByQA: true, RunsWhenChecked: true, SeedsStore: true, Admits: []string{admitAgent, admitPerson},
 		// npm ci and a headless browser rendering every spec.
-		MemoryMB: 6000, TimeoutSeconds: 1800, Script: script("screenshot-baselines"),
+		MemoryMB: 6000, TimeoutSeconds: 1800, RunEnv: true, Script: script("screenshot-baselines"),
 	},
 	{
 		Name: "cli-tapes", Label: "CLI tapes", Stage: StageDerived, Paths: []string{"tapes/golden/**", "tapes/recordings/**", ".baselines/tapes/recordings/**"},
@@ -179,7 +183,8 @@ var Kinds = []Kind{
 		Name: "golden-recordings-npm", Label: "Golden recordings (npm)", Stage: StageDerived, Paths: []string{"pacts/*.json"},
 		Inputs: goldenInputs,
 		// npm ci and the jsdom unit tests (qits-landing-app OOMs at 2500 MB).
-		MemoryMB: 5000, TimeoutSeconds: 1800, Script: script("golden-recordings-npm"),
+		// Beside screenshot-baselines, which takes about three times as long.
+		MemoryMB: 5000, TimeoutSeconds: 1800, Background: true, Script: script("golden-recordings-npm"),
 	},
 	{
 		// A Go consumer's own pacts (qits-3737): TestOwnPacts of every package
@@ -279,6 +284,30 @@ func Steps(k Kind, toolsImage string) []dsl.PlanStep {
 		TimeoutSeconds: 600, LimitMB: dsl.FixedLimitMB, Script: dsl.ToolExec + PublishCommand + "\n",
 	})
 	return steps
+}
+
+// backgroundPriority lowers the CPU priority of the step's shell, and so of
+// all it starts. It holds within the container only: a core that nothing else
+// there wants is still the step's, and against other containers nothing
+// changes. 10, not 19: this suite has time limits too, and at 10 a process
+// keeps about a tenth of a core that one other process wants. A step is never
+// failed for its priority.
+const backgroundPriority = `renice -n 10 -p $$ >/dev/null || echo "qits-release: this step runs at the normal CPU priority" >&2
+`
+
+// Prioritised is the step as a container runs it: the run step of a
+// Background kind with its CPU priority lowered. It is no part of the planned
+// step: the plan's digest would change with it, and two versions of this
+// service beside each other would each plan the other's steps again.
+func Prioritised(step dsl.PlanStep) dsl.PlanStep {
+	if step.Phase != dsl.Automation || step.Owner != dsl.OwnerPlatform {
+		return step
+	}
+	kind, isRun := strings.CutPrefix(step.Name, runPrefix)
+	if k, ok := KindOf(kind); isRun && ok && k.Background {
+		step.Script = backgroundPriority + step.Script
+	}
+	return step
 }
 
 // ReleaseCommitStepName is the release commit step's name (qits-3545).

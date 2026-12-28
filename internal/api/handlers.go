@@ -16,6 +16,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/calls"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/enum"
+	"qits.wohlben.eu/qits-release-service/internal/feed"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/signingkeys"
 )
@@ -26,6 +27,7 @@ type API struct {
 	Requests *requests.Service
 	Checkout *checkout.Service
 	Keys     *signingkeys.Service
+	Live     *feed.Feed
 	Log      *slog.Logger
 }
 
@@ -233,6 +235,19 @@ func (a API) getReleaseRequestSteps(ctx context.Context, call apigen.GetReleaseR
 		return none, err
 	}
 	return apigen.GetReleaseRequestSteps200(apigen.ReleaseStepRunsDto{Steps: v}), nil
+}
+
+// getReleaseRequestUsage answers what the request used over time.
+func (a API) getReleaseRequestUsage(ctx context.Context, call apigen.GetReleaseRequestUsageCall) (none apigen.GetReleaseRequestUsageAnswer, _ error) {
+	r, err := a.Requests.Get(ctx, call.RepoID(), call.RequestID())
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Checkout.Usage(ctx, r.ID)
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetReleaseRequestUsage200(v), nil
 }
 
 // getReleaseRequestPipelines answers the request's pipelines, newest first, each
@@ -486,12 +501,12 @@ const badCursor = "after is the next of the page before, as it answered it: a by
 
 // logWithheld answers a log withheld from a step that has not ended
 // (qits-4763). It promises no log for later: the read at the step's end asks
-// the same runner.
-const logWithheld = "The step's log is withheld: the step was started with a secret and the runner of its node restarted since, so the log can no longer be masked. " +
+// the same step daemon.
+const logWithheld = "The step's log is withheld: the step was started with a secret and its step daemon restarted since, so the log can no longer be masked. " +
 	"Asking again while the step runs does not help. Once the step has ended, this read answers what was kept of its log, or says that none could be."
 
 // logLost answers a log withheld from a step that ended with none kept.
-const logLost = "The step's log cannot be read any more: the step was started with a secret and the runner of its node restarted since, so the log can no longer be masked and is withheld, " +
+const logLost = "The step's log cannot be read any more: the step was started with a secret and its step daemon restarted since, so the log can no longer be masked and is withheld, " +
 	"and none of it was kept when the step ended."
 
 // badWait refuses a wait out of its range.
@@ -564,6 +579,20 @@ func (a API) listProjectReleaseRequests(ctx context.Context, call apigen.ListPro
 		return none, err
 	}
 	return apigen.ListProjectReleaseRequests200(many(v)), nil
+}
+
+func (a API) listReleaseRequestPlaces(ctx context.Context, call apigen.ListReleaseRequestPlacesCall) (none apigen.ListReleaseRequestPlacesAnswer, _ error) {
+	var ids []string
+	for id := range strings.SplitSeq(call.Requests(), ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	places, err := a.Requests.Places(ctx, call.ProjectID(), ids)
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListReleaseRequestPlaces200(apigen.ReleaseRequestPlacesDto{Requests: places}), nil
 }
 
 // limit is the query's limit, 0 without one.

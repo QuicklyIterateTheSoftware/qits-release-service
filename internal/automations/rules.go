@@ -142,6 +142,9 @@ type Rules struct {
 	// AllBaselines: the store may lack baselines whose reference is unchanged,
 	// so every rendered one is staged and uploaded where it is missing (qits-4843).
 	AllBaselines bool
+	// ChangedOnly: the run was told to leave out every baseline whose reference
+	// names its bytes (qits-5506), so a page it did not write may be unchanged.
+	ChangedOnly bool
 	// Edits are a memory-limit run's edits (qits-3831): the publish step
 	// sets the one memory: line of each file, from the fold's blob, and
 	// commits nothing else.
@@ -163,6 +166,9 @@ const (
 	EnvEdits = "QITS_AUTOMATION_EDITS"
 	// EnvAllBaselines is "true" for Rules.AllBaselines.
 	EnvAllBaselines = "QITS_AUTOMATION_ALL_BASELINES"
+	// EnvChangedOnly is "true" for Rules.ChangedOnly. The run step is told the
+	// same name; @qits/angular/screenshots reads it.
+	EnvChangedOnly = "QITS_BASELINES_CHANGED_ONLY"
 	// envRepo names the request's object store to the stage.
 	envRepo = "QITS_AUTOMATION_REPOSITORY"
 )
@@ -181,6 +187,9 @@ func (r Rules) Env() map[string]string {
 	}
 	if r.AllBaselines {
 		env[EnvAllBaselines] = "true"
+	}
+	if r.ChangedOnly {
+		env[EnvChangedOnly] = "true"
 	}
 	if r.Message != "" {
 		env[EnvMessage] = r.Message
@@ -203,7 +212,8 @@ func (r Rules) Env() map[string]string {
 // above does not take.
 func rulesFrom(getenv func(string) string) (Rules, error) {
 	r := Rules{Kind: getenv(EnvKind), Gitlinks: map[string]string{}, Bump: getenv(EnvBump) == "true", Item: getenv(EnvItem),
-		Message: getenv(EnvMessage), AllBaselines: getenv(EnvAllBaselines) == "true"}
+		Message: getenv(EnvMessage), AllBaselines: getenv(EnvAllBaselines) == "true",
+		ChangedOnly: getenv(EnvChangedOnly) == "true"}
 	if !kindRule.MatchString(r.Kind) {
 		return r, fmt.Errorf("%s is not an automation kind", EnvKind)
 	}

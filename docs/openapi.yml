@@ -290,7 +290,7 @@ components:
     ReleaseWorktreeKind:
       type: string
       enum: [FOLD, SOURCE, AUTOMATION, RELEASE, RELEASE_COMMIT]
-      description: "What a worktree of the request is for."
+      description: "What a worktree of the request is for. SOURCE, a source branch's, is only on requests from before qits-5504: a request has no worktree for a branch any more."
     ReleaseWorktreeDto:
       type: object
       required: [id, kind, name, path, branch, generation, wantedSha, sha, state, detail, updatedAt]
@@ -380,6 +380,24 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ReleaseRequestAutomationDto"
+    ReleaseRequestPlaceDto:
+      description: "Where one release request stands and runs: its queue and placement alone, as the request's own reads answer them."
+      type: object
+      required: [qualifiedId, queue, placement]
+      properties:
+        qualifiedId: {type: string}
+        queue:
+          $ref: "#/components/schemas/ReleaseQueueDto"
+        placement:
+          $ref: "#/components/schemas/ReleasePlacementDto"
+    ReleaseRequestPlacesDto:
+      type: object
+      required: [requests]
+      properties:
+        requests:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseRequestPlaceDto"
     ReleaseQueueDto:
       description: "Where a release request or a step stands in the order the platform runs work (qits-3953). group: RUNNING (a step of it runs now), NEXT (a step waits at qits-system for a target or release memory, or for its turn on the target), WAITING (it waits for something else: its pipeline's earlier step, the object store, a request ahead of it, approval), STOPPED (it does not move by itself: a request that is REJECTED, CONFLICTED, SOURCE_MISSING or FAILED and not tried again, qits-4976; or a step, qits-3973, that has not started, whose request does not move by itself — REJECTED, CONFLICTED, SOURCE_MISSING, FAILED or ended — and before which nothing of its pipeline runs or asks for its lease; reason names the request's state and detail. A push folds the request again and makes new steps; a QA rerun or an approval moves it on), FINISHED (ended). The list reads answer in this order: RUNNING, then NEXT in the scheduler's order (qits-system grants release leases by the request's priority, then the run that started first, then the oldest ask: qits-3950, qits-3961), then WAITING, then STOPPED, then FINISHED newest first. position counts from 1 in NEXT across the whole answer, else null. predictedStartAt and predictedFinishAt come from the median duration of the last five good runs of the same step of the same repository; null when there is no such run."
       type: object
@@ -395,10 +413,9 @@ components:
     ReleasePlacementDto:
       description: "Where an open release request runs and what it does there (qits-3961). Flat: every field a value or null; every field is null once the request ended. The node is the qits-system target that holds its work volume, else the one its running step or container runs on. While a step runs, wait is null and phase, step and since name it; while the request waits, wait is the kind of what it waits for and detail says it, and phase and step name the step that waits, if one does. While a release image builds, step names that build and stepRunId the publish artifacts step that waits for it, whose log read answers the build's log (qits-5234). wait: MEMORY (release memory on waitNode, or on any node when it is null), NODE (a node to hold its volume, place its container or start its command), BUILDER (an image builder), PREPARER (its node's preparer), TURN (its turn in the scheduler's queue), STEP (the step before it), REQUEST (a request it is queued behind), FOLD, SOURCES (a source conflicts or is missing), BUILD (its build has not started), GATE (a gate pending or failed), UPSTREAM (an upstream request in flight), APPROVAL (a person), RELEASE, DEPLOY, PUSH (a push or rerun after a failure), RETRY (a failed release tried again)."
       type: object
-      required: [targetId, node, volume, containerId, containerState, memoryMb, requestedMb,
+      required: [node, volume, containerId, containerState, memoryMb, requestedMb,
         stepRunId, phase, step, since, tests, wait, waitNode, detail]
       properties:
-        targetId: {type: [string, "null"]}
         node: {type: [string, "null"], description: "The target's name at qits-system; null when not placed or not known."}
         volume:
           oneOf:
@@ -458,13 +475,13 @@ components:
         scope:
           type: string
           enum: [QA, AUTOMATION, PUBLISH, SOURCE]
-          description: "What runs again: a step never runs alone, since the steps before it make what it reads. QA: the fold's pipeline; AUTOMATION: the automation's run; PUBLISH: the release's publish phase; SOURCE: the source branch's pipeline. Unchanged dependency steps are skipped."
+          description: "What runs again: a step never runs alone, since the steps before it make what it reads. QA: the fold's pipeline; AUTOMATION: the automation's run; PUBLISH: the release's publish phase; SOURCE: not answered any more (qits-5504). Unchanged dependency steps are skipped."
         detail: {type: string}
     RelocateReleaseRequest:
       type: object
       properties:
         target: {type: string, description: "The node's name or id; none is the node with the most room and a free place."}
-        force: {type: boolean, description: "Wait for a step that runs to end, instead of refusing; with target, also move there when that node holds as many requests as it builds at once (qits-4022), which only a person's own sign-in may ask (403 otherwise)."}
+        force: {type: boolean, description: "Wait for a step that runs to end, instead of refusing; with target, also move there when that node holds as many requests as it builds at once (qits-4022), which only a person's own sign-in or an admin agent may ask (403 otherwise)."}
     ReleaseRequestRelocationDto:
       type: object
       required: [qualifiedId, from, to, waitsForStep, detail]
@@ -481,20 +498,18 @@ components:
     ReleaseProjectStepRunDto:
       description: "One step run with its request, repository and place in the queue (qits-3953). memoryMb is what its lease asks for, memoryHeldMb what it holds now (memoryMb while it runs, else 0). durationSeconds is finished minus started, or now minus started while it runs. expectedSeconds is the median of the last five good runs of the same step of the same repository."
       type: object
-      required: [id, requestId, requestQualifiedId, requestState, projectSlug, repoId,
-        repository, worktreeId, worktreeKind, worktree, jobId, place, generation, position, phase,
-        step, owner, sha, state, attempt, queue, targetId, targetName, memoryMb, memoryHeldMb,
+      required: [id, requestQualifiedId, requestState, projectSlug, repository, worktreeId,
+        worktreeKind, worktree, jobId, place, generation, position, phase,
+        step, owner, sha, state, attempt, queue, targetName, memoryMb, memoryHeldMb,
         exitCode, oomKilled, failure, detail, failures, tests, queuedAt, startedAt, finishedAt,
         durationSeconds, expectedSeconds, logPath]
       properties:
         id: {type: integer, format: int64}
-        requestId: {type: string}
         requestQualifiedId: {type: string}
         requestState:
           $ref: "#/components/schemas/ReleaseRequestState"
           description: "The request's state: a STOPPED step's request is one that does not move by itself (qits-3973)."
         projectSlug: {type: [string, "null"], description: "The project's slug; null when it is not known."}
-        repoId: {type: string}
         repository: {type: string, description: "The repository's name as its request has it; empty when it had none at the githost."}
         worktreeId: {type: integer, format: int64}
         worktreeKind:
@@ -517,7 +532,6 @@ components:
         attempt: {type: integer, format: int32}
         queue:
           $ref: "#/components/schemas/ReleaseQueueDto"
-        targetId: {type: [string, "null"]}
         targetName: {type: [string, "null"], description: "The target's name as qits-system names it; null when not placed or not known."}
         memoryMb: {type: [integer, "null"], format: int32}
         memoryHeldMb: {type: integer, format: int32}
@@ -540,7 +554,7 @@ components:
         finishedAt: {type: [string, "null"], format: date-time}
         durationSeconds: {type: [integer, "null"], format: int64}
         expectedSeconds: {type: [integer, "null"], format: int64}
-        logPath: {type: string, description: "The path of the step's log read (getReleaseRequestStepLog)."}
+        logPath: {type: string, description: "The path of the step's log read (getReleaseRequestStepLog), by the request's readable id."}
     ReleasePreparersDto:
       type: object
       required: [preparers]
@@ -552,10 +566,9 @@ components:
     ReleasePreparerDto:
       description: "One target's standing release preparer (qits-4253): the container that checks out code and runs the platform's own steps for every request there. An idle one is RUNNING, holds 0 MB and has no commands."
       type: object
-      required: [targetId, targetName, leaseId, state, detail, memoryHeldMb, memoryAskedMb,
+      required: [targetName, leaseId, state, detail, memoryHeldMb, memoryAskedMb,
         memoryLimitMb, startedAt, commands, lastCommand]
       properties:
-        targetId: {type: string, description: "The target it runs on, or is pinned to while it waits; empty while it waits for a target qits-system does not name (gone, or not known just now)."}
         targetName: {type: [string, "null"], description: "The target's name as qits-system names it; null when the target is gone or not known."}
         leaseId: {type: string}
         state: {type: string, description: "The lease's state at qits-system: QUEUED, GRANTED, RUNNING, ENDING, …"}
@@ -617,6 +630,91 @@ components:
         cut:
           type: boolean
           description: "A STORED log had lines left out (qits-3944, qits-4008), each place marked by a line of its own; false for a LEASE page."
+    ReleaseRequestUsageDto:
+      type: object
+      required: [totals, containers, steps]
+      properties:
+        totals:
+          $ref: "#/components/schemas/ReleaseUsageTotalsDto"
+        containers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseUsageContainerDto"
+        steps:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseUsageStepDto"
+    ReleaseUsageTotalsDto:
+      description: "Over all containers of the request, from their first point to their last."
+      type: object
+      required: [seconds, cpuSeconds, readBytes, writtenBytes, peakMemoryBytes]
+      properties:
+        seconds: {type: number, format: double}
+        cpuSeconds: {type: number, format: double}
+        readBytes: {type: [integer, "null"], format: int64}
+        writtenBytes: {type: [integer, "null"], format: int64}
+        peakMemoryBytes: {type: integer, format: int64}
+    ReleaseUsageContainerDto:
+      description: "One container of the request. others are the qualified ids of the other release requests that ran on its node meanwhile."
+      type: object
+      required: [leaseId, targetName, cores, nodeMemoryBytes, diskEstimated, others, points]
+      properties:
+        leaseId: {type: string}
+        targetName: {type: [string, "null"]}
+        cores: {type: integer, format: int32}
+        nodeMemoryBytes: {type: [integer, "null"], format: int64}
+        diskEstimated: {type: boolean}
+        others:
+          type: array
+          items: {type: string}
+        points:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseUsagePointDto"
+    ReleaseUsagePointDto:
+      description: "cores, nodeCores and the wait shares (0 to 1) are averages over the seconds before at. readBytes and writtenBytes are totals since the first point, and so are the node's. The memory is what was in use."
+      type: object
+      required: [at, seconds, cores, nodeCores, readBytes, writtenBytes, nodeReadBytes, nodeWrittenBytes,
+        memoryBytes, nodeMemoryBytes, waitCpu, waitDisk, waitMemory]
+      properties:
+        at: {type: string, format: date-time}
+        seconds: {type: number, format: double}
+        cores: {type: number, format: double}
+        nodeCores: {type: number, format: double}
+        readBytes: {type: [integer, "null"], format: int64}
+        writtenBytes: {type: [integer, "null"], format: int64}
+        nodeReadBytes: {type: [integer, "null"], format: int64}
+        nodeWrittenBytes: {type: [integer, "null"], format: int64}
+        memoryBytes: {type: integer, format: int64}
+        nodeMemoryBytes: {type: [integer, "null"], format: int64}
+        waitCpu: {type: number, format: double}
+        waitDisk: {type: number, format: double}
+        waitMemory: {type: number, format: double}
+    ReleaseUsageStepDto:
+      description: "What one step used. otherCores is what other work on the node used meanwhile. shared: another step ran beside it in the container, so the numbers are of both. shortage says what the node was short of, null for nothing."
+      type: object
+      required: [stepRunId, phase, step, worktree, state, attempt, startedAt, finishedAt, seconds, cores,
+        otherCores, readBytes, writtenBytes, waitCpu, waitDisk, waitMemory, shared, shortage]
+      properties:
+        stepRunId: {type: integer, format: int64}
+        phase: {type: string}
+        step: {type: string}
+        worktree: {type: string}
+        state:
+          $ref: "#/components/schemas/ReleaseStepState"
+        attempt: {type: integer, format: int32}
+        startedAt: {type: string, format: date-time}
+        finishedAt: {type: string, format: date-time}
+        seconds: {type: number, format: double}
+        cores: {type: number, format: double}
+        otherCores: {type: number, format: double}
+        readBytes: {type: [integer, "null"], format: int64}
+        writtenBytes: {type: [integer, "null"], format: int64}
+        waitCpu: {type: number, format: double}
+        waitDisk: {type: number, format: double}
+        waitMemory: {type: number, format: double}
+        shared: {type: boolean}
+        shortage: {type: [string, "null"]}
     ReleaseStepRunsDto:
       type: object
       required: [steps]
@@ -691,7 +789,7 @@ components:
           items:
             $ref: "#/components/schemas/ReleaseFoldPipelineDto"
     ReleaseFoldPipelineDto:
-      description: "The pipeline of one fold of the request (qits-4251): every move of every worktree of that fold (the fold, its sources, its automations, its release commit and release, a replan, a volume held anew) appended its jobs to it, in order. A new fold has a pipeline of its own."
+      description: "The pipeline of one fold of the request (qits-4251): every move of every worktree of that fold (the fold, its automations, its release commit and release, a replan, a volume held anew) appended its jobs to it, in order. A new fold has a pipeline of its own."
       type: object
       required: [id, foldSha, cliVersion, createdAt, jobs]
       properties:
@@ -930,28 +1028,21 @@ components:
     BranchDelivery:
       type: object
       description: The last delivery step one branch reached in one repository.
-      required: [projectSlug, repoId, repository, step, requestId, qualifiedId, foldSha, runId,
+      required: [projectSlug, repository, step, qualifiedId, foldSha, runId,
         version, changedAt, givenUpCommit]
       properties:
         projectSlug: {type: [string, "null"], description: "The project's slug; null when it is not known."}
-        repoId:
-          type: string
         repository:
           type: string
           description: "The repository's name when the step was written; its id when it had none then."
         step:
           type: string
           description: "PUSHED, JOINED, MOVED, FAILED, CONFLICTED, WITHDRAWN, RELEASED or LIVE"
-        requestId:
-          type:
-            - string
-            - "null"
-          description: The request carrying the branch; null on PUSHED
         qualifiedId:
           type:
             - string
             - "null"
-          description: That request's qualified id; null exactly when requestId is
+          description: The qualified id of the request carrying the branch; null on PUSHED
         foldSha:
           type:
             - string
@@ -991,13 +1082,11 @@ components:
     FamilyDelivery:
       type: object
       description: The last delivery step one branch of the family reached in one repository.
-      required: [projectId, projectSlug, repoId, repository, branch, step, qualifiedId]
+      required: [projectId, projectSlug, repository, branch, step, qualifiedId]
       properties:
         projectId:
           type: string
         projectSlug: {type: [string, "null"], description: "The project's slug; null when it is not known."}
-        repoId:
-          type: string
         repository:
           type: string
           description: "The repository's name when the step was written; its id when it had none then."
@@ -1748,11 +1837,9 @@ components:
       description: "Of the file in the fold or in the base. TOO_LARGE: it is over 2 MiB. NOT_JSON: it is no JSON. NOT_A_CONTRACT: it is JSON, but not a pact or not the index of golden masters, or its path is none the githost reads. TOO_MANY_FILES: past the number of pacts one read compares. TIME: the time of one read ran out. TOO_MANY_STATES: it was compared, but not every state's name is in the answer. CHANGES_CUT: the githost did not list every changed file, so other contracts may have changed."
     RepositoryParityDto:
       type: object
-      required: [repoId, repoName, version, sha, counterpart, counterpartAt, unmatched, ignored,
+      required: [repoName, version, sha, counterpart, counterpartAt, unmatched, ignored,
         entries]
       properties:
-        repoId:
-          type: string
         repoName:
           type: [string, "null"]
           description: "The repository's name as the release that wrote the report has it; null when it had none at the githost."
@@ -2181,24 +2268,20 @@ components:
       description: "Where a release request stands. QUEUED: it waits behind a frozen request and folds nothing. PENDING: no fold has landed since its sources changed. FOLDED: its fold is made. CONFLICTED: its branches do not merge. SOURCE_MISSING: one of its branches is not in the githost; a push of it folds again. REJECTED: a build or an automation of its fold failed, or an approver declined it. READY: its fold passed every gate and waits for its release. FAILED: its release failed. RELEASED: its tag is cut; publish, deploy or the merge into main are still to come. FINALIZED: it is in main, done. OBSOLETE: a later request of the repository superseded it. WITHDRAWN: taken back. A later version may add a state: take one you do not know as it comes."
     ReleaseRequestDto:
       type: object
-      required: [id, qualifiedId, projectSlug, repoId, repoName, backingBranch, sources, priority,
-        mergedSha, state, detail, conflict, queuedBehind, queuedBehindQualifiedId, queuedNext,
-        queuedNextQualifiedId, featureFreeze, participants, participantDetails, automatic, sourceMoves, createdAt, updatedAt,
+      required: [qualifiedId, projectSlug, repoName, backingBranch, sources, priority,
+        mergedSha, state, detail, conflict, queuedBehindQualifiedId, queuedNextQualifiedId,
+        featureFreeze, participants, participantDetails, automatic, sourceMoves, createdAt, updatedAt,
         attemptStartedAt, attemptFinishedAt, releaseSeconds, p95ReleaseSeconds, timing,
         qualityGates, buildVerdict, approvalRequired, approvalState, approvedBy, approvedByAgentId, approvedAt,
         approvalNote, approvalRequirements, version, releasedSha, mergedToMainAt, retryable,
         deployHold, deployHoldBy, deployHoldByAgentId, deployHoldAt, deployHoldReason, release, pipeline, queue,
         placement, now]
       properties:
-        id:
-          type: string
         qualifiedId:
           type: string
         projectSlug:
           type: [string, "null"]
           description: "The slug of the repository's project; null for an old request that does not have it."
-        repoId:
-          type: string
         repoName:
           type: [string, "null"]
           description: "The repository's name at the githost, followed when it is renamed or archived; a deleted repository keeps its last one. Null when it had none."
@@ -2220,16 +2303,12 @@ components:
           oneOf:
             - $ref: "#/components/schemas/MergeConflictDto"
             - type: "null"
-        queuedBehind:
-          type: [string, "null"]
         queuedBehindQualifiedId:
           type: [string, "null"]
-          description: "The qualified id of the request queuedBehind names; null when that is."
-        queuedNext:
-          type: [string, "null"]
+          description: "The qualified id of the request it waits behind, frozen before it; null when it waits behind none."
         queuedNextQualifiedId:
           type: [string, "null"]
-          description: "The qualified id of the request queuedNext names; null when that is."
+          description: "The qualified id of the request that waits behind this one; null when none does."
         supersededByQualifiedId:
           type: string
           description: "The qualified id of the later request that supersedes this one; left out when none does."
@@ -2620,7 +2699,7 @@ components:
         reason:
           type: string
           maxLength: 120
-          description: "Why, in one line of at most 120 characters; absent or blank for none. It is stored with who switched the hold and quoted in the issue qits-deployments files for the held deploy."
+          description: "Why, in one line of at most 120 characters; absent or blank for none. It is stored with who switched the hold and quoted in the issue qits-deployments files for the held deploy. The delivery desk must give one with a hold (hold true): it can be a ticket's id, with the explanation in a comment on that ticket."
     SetReleaseRequestDeployHoldResponse:
       type: object
       required: [request]
@@ -2860,6 +2939,67 @@ paths:
                 $ref: "#/components/schemas/ApiError"
       tags:
         - Branch Deliveries Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/live:
+    get:
+      summary: "Follow a release request, or a project's, as it changes"
+      description: "Server-sent events without an event name (qits-5566), each one JSON object. Exactly one of request and project. With request: first the present rows, then {\"kind\":\"ready\"}, then each row that changes, {\"kind\":…,\"id\":…,\"row\":…}, and {\"kind\":…,\"id\":…,\"gone\":true} for one that is no more. The rows are those of the read doors: request (getReleaseRequest's request, by its qualified id), step (getReleaseRequestSteps, by its id), automation (listReleaseRequestAutomations, by its kind), worktree and volume (getReleaseRequestCheckout, by id and work key). With project: ready, then {\"kind\":\"requests\",\"ids\":[…]}, at most once a second, with the qualified ids of the requests that changed or whose place in the queue moved; listReleaseRequestPlaces reads their places. {\"kind\":\"ping\"} comes every 25 seconds. A slow reader misses states in between, never the last one. There is no replay: after a reconnect the present rows come again, and a row that is not among them is no more. The stream ends with the caller's token and with a deployment; dial again. A later version may add a kind: pass over one you do not know."
+      operationId: streamReleaseRequests
+      x-qits-raw: "a stream of events"
+      parameters:
+        - name: request
+          in: query
+          description: "The release request to follow: its qualified id, its id or the start of it."
+          schema:
+            type: string
+        - name: project
+          in: query
+          description: "The project whose release requests to follow: its slug, name or id."
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "400":
+          description: "Neither request nor project, or both"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "The name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "The service is stopping, too many streams are open, or a service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Live
       security:
         - SecurityScheme:
             - qits:admin
@@ -3533,14 +3673,14 @@ paths:
   /release/api/projects/{projectId}/parity/ignores:
     post:
       summary: "Ignore a parity entry: commit its exclusion and ship it through a release request"
-      description: "A person's alone (qits:admin; qits-3721). It writes the exclusion, with its reason, into contracts.mirror.excluded of .config/qits/release.yml in the repository that LACKS the operation, which is where the check reads exclusions. The line is inserted as text among its siblings, so the rest of the file is left as it is. The change is one commit on the new branch maintenance/automations/parity-ignore/<provider>/<operationId>, off that repository's main, and the branch goes on the repository's release request. The entry reads ignored once that request releases. 201 for the ignore this call did, and 200 with the earlier one when it was done before, or when the entry already reads ignored. 404 when the project's parity has no such entry. 409 when the lacking app's main already excludes the operation, declares no contracts.mirror, or writes it in flow style; nothing is written then. 400 for a blank reason, a reason of more than one line, or one over 500 characters."
+      description: "For an admin: a person (qits:admin) or an admin agent (qits:admin-agent), qits-3721 and qits-5558. It writes the exclusion, with its reason, into contracts.mirror.excluded of .config/qits/release.yml in the repository that LACKS the operation, which is where the check reads exclusions. The line is inserted as text among its siblings, so the rest of the file is left as it is. The change is one commit on the new branch maintenance/automations/parity-ignore/<provider>/<operationId>, off that repository's main, and the branch goes on the repository's release request. The entry reads ignored once that request releases. 201 for the ignore this call did, and 200 with the earlier one when it was done before, or when the entry already reads ignored. 404 when the project's parity has no such entry. 409 when the lacking app's main already excludes the operation, declares no contracts.mirror, or writes it in flow style; nothing is written then. 400 for a blank reason, a reason of more than one line, or one over 500 characters."
       operationId: ignoreParityEntry
       x-qits-action:
         version: 1
         command: parity ignore
         summary: "Ignore an unmatched parity entry, with a reason: the platform commits the exclusion to the release config (.config/qits/release.yml, contracts.mirror.excluded) of the app that lacks the operation, on the maintenance branch maintenance/automations/parity-ignore/<provider>/<operationId>, and puts that branch on the app's release request. The entry reads ignored once that request releases."
         notes:
-          - "Only a person holding qits:admin may ignore an entry: any other caller, every agent included, is refused with HTTP 403. An agent files a ticket instead, or asks a person."
+          - "Only an admin may ignore an entry, a person holding qits:admin or an admin agent: any other caller is refused with HTTP 403. An ordinary agent files a ticket instead, or asks an admin."
           - "Asking again answers the ignore the first call made. An entry already ignored is HTTP 409."
         examples:
           - "qits parity --project qits ignore --provider qits-observability-goservice --operation getMemoryReport --made-by qits-landing-app --reason \"the CLI shows no memory report yet\""
@@ -3621,6 +3761,69 @@ paths:
       security:
         - SecurityScheme:
             - qits:admin
+            - qits:admin-agent
+  /release/api/projects/{projectId}/release-requests/places:
+    get:
+      summary: "Where some of the project's release requests stand and run"
+      description: "The queue and the placement of the named requests alone (qits-5566), as the project's list answers them: what a page reads again when the order moved, without reading the list. In the order asked. A request that is not one of the project is left out. The predicted times use expected step times that are up to a minute old, so they may differ by a little from the list's."
+      operationId: listReleaseRequestPlaces
+      parameters:
+        - name: projectId
+          in: path
+          description: "The project: its slug, name or id."
+          required: true
+          schema:
+            type: string
+        - name: requests
+          in: query
+          description: "The requests' qualified ids, separated by commas, at most 200."
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseRequestPlacesDto"
+        "400":
+          description: "No request is named, or more than 200"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Project Release Requests Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
   /release/api/projects/{projectId}/release-requests/{ref}:
     get:
       summary: "One of the project's release requests, by its id or qualified id"
@@ -3907,7 +4110,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/approval-eligibility:
     get:
       summary: What the caller may approve or decline on this request's current fold
-      description: "The per-viewer read behind the Approve and Decline buttons (epic qits-1038), from the same proof the doors check. viewer is the name the caller would decide under (its principal where it holds no approval role); heldRoles the approval roles this service proved it holds, relative to the request (agent for an agent of the request's own project, and for a workspace agent without a project claim where the request carries a branch in its git_refs); eligibleRequirementIds every requirement of the current fold it may satisfy, open or already satisfied. Approve is meaningful where an id names an open requirement, Decline where there is any. Asserted headers prove nothing and answer empty roles, never a 403."
+      description: "The per-viewer read behind the Approve and Decline buttons (epic qits-1038), from the same proof the doors check. viewer is the name the caller would decide under (its principal where it holds no approval role); heldRoles the approval roles this service proved it holds, relative to the request (admin-agent for an admin agent, which meets what admits person; agent for an agent of the request's own project, and for a workspace agent without a project claim where the request carries a branch in its git_refs); eligibleRequirementIds every requirement of the current fold it may satisfy, open or already satisfied. Approve is meaningful where an id names an open requirement, Decline where there is any. Asserted headers prove nothing and answer empty roles, never a 403."
       operationId: getReleaseRequestApprovalEligibility
       x-qits-action:
         version: 1
@@ -4055,7 +4258,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/approve:
     post:
       summary: "Approve this request's current fold, satisfying what the caller may satisfy"
-      description: "The approval gate holds a request while any of its approval requirements (approvalRequirements) is open; each names the approval roles that may satisfy it — person, agent (an agent of the request's own project, or one without a project claim whose branch the request carries) or agent@<project slug>. An approval records the caller and the roles it holds, and satisfies every requirement it qualifies for. kind (qits-4032) says what it holds for: SHA, the default, for this fold only, so a re-fold (a join, a dependency bump, an automation commit) reads WAITING again; REQUEST for this fold and every later fold of the request, while the approval carry policy keeps it. Either covers the requirements and the changed paths it was given on (qits-5220): a new requirement, or a new path in one, asks again, and so does another change of a file under .config/qits/ (qits-5125). The requirements are read once per fold, and again when main moves to a commit the fold holds already, such as an earlier release that finalized: files that are on main by then leave them, and an approval of the longer list stays. Only the decision carries, never a gate: the build and the automations run again on every fold. An unknown kind is a 400. mergedSha is required and names the fold being approved; a stale one answers 409 naming the fold the request is on now. An approval may be recorded before the fold's build finishes; once the build passes (or immediately if it already has), the gate is re-asked and the fold moves to READY. 409 for a request that has concluded or is already being released, for one with no fold yet, for a fold with no approval requirement, for one whose requirements are all satisfied already, and for one whose requirements were read again meanwhile and hold more than before. 403 when the caller holds no role an open requirement admits, or is one of the request's non-person authors where a requirement excludes them; the message names each open requirement and its roles. Who counts is proved by this service: a person is qits:admin from a browser session or a person's qits CLI token; an agent is its own workspace token, with its project or, without a project claim, with a branch of the request in its git_refs. Asserted identity headers, service clients and qits:system answer 403. While a review thread of the request is unresolved (qits-3639), an approval is a 409 {\"message\", \"error\": \"THREADS_UNRESOLVED\"} naming each one."
+      description: "The approval gate holds a request while any of its approval requirements (approvalRequirements) is open; each names the approval roles that may satisfy it — person (an admin agent meets it too, qits-5558), agent (an agent of the request's own project, or one without a project claim whose branch the request carries) or agent@<project slug>. An approval records the caller and the roles it holds, and satisfies every requirement it qualifies for. kind (qits-4032) says what it holds for: SHA, the default, for this fold only, so a re-fold (a join, a dependency bump, an automation commit) reads WAITING again; REQUEST for this fold and every later fold of the request, while the approval carry policy keeps it. Either covers the requirements and the changed paths it was given on (qits-5220): a new requirement, or a new path in one, asks again, and so does another change of a file under .config/qits/ (qits-5125). The requirements are read once per fold, and again when main moves to a commit the fold holds already, such as an earlier release that finalized: files that are on main by then leave them, and an approval of the longer list stays. Only the decision carries, never a gate: the build and the automations run again on every fold. An unknown kind is a 400. mergedSha is required and names the fold being approved; a stale one answers 409 naming the fold the request is on now. An approval may be recorded before the fold's build finishes; once the build passes (or immediately if it already has), the gate is re-asked and the fold moves to READY. 409 for a request that has concluded or is already being released, for one with no fold yet, for a fold with no approval requirement, for one whose requirements are all satisfied already, and for one whose requirements were read again meanwhile and hold more than before. 403 when the caller holds no role an open requirement admits, or is one of the request's authors, and neither a person nor an admin agent, where a requirement excludes them; the message names each open requirement and its roles. Who counts is proved by this service: a person is qits:admin from a browser session or a person's qits CLI token; an admin agent is a workspace-admin token with qits:admin-agent, recorded under its own name with the role admin-agent; an agent is its own workspace token, with its project or, without a project claim, with a branch of the request in its git_refs. Asserted identity headers, service clients and qits:system answer 403. While a review thread of the request is unresolved (qits-3639), an approval is a 409 {\"message\", \"error\": \"THREADS_UNRESOLVED\"} naming each one."
       operationId: approveReleaseRequest
       x-qits-action:
         version: 1
@@ -4065,7 +4268,7 @@ paths:
           - "The approval is given at one fold, the request's merged sha. With --kind sha, the default, it holds for that fold only: a push that folds the request again leaves it behind, and the new fold needs an approval of its own. With --kind request it carries to every later fold of the same request, for the requirements and the changed paths it was given on; a new one asks again. The build and every other gate still run again on each fold. It prints the request that came back; -o json has its approval requirements."
           - "Give --sha to approve exactly the fold you read. Without it the approval is for whatever fold the request is on when it arrives."
           - "--kind request approves later folds too: a later join, dependency bump or automation commit releases on it without anybody reading that fold, unless it adds a requirement, or a path to one, that you did not approve, or changes a file under .config/qits/ again. Give it only when that is what you mean."
-          - "A person holding qits:admin may satisfy a requirement that admits person. An agent may satisfy a requirement that admits agent or agent@<its project> (without a project claim: agent, on a request that carries a branch in its git_refs), including one on the very request it asked for, unless that requirement excludes the request's own authors. Asserted identity headers, service clients and qits:system are refused (HTTP 403) either way; the message names each open requirement and the roles it admits."
+          - "A person holding qits:admin, or an admin agent, may satisfy a requirement that admits person, on its own work too. An agent may satisfy a requirement that admits agent or agent@<its project> (without a project claim: agent, on a request that carries a branch in its git_refs), including one on the very request it asked for, unless that requirement excludes the request's own authors. Asserted identity headers, service clients and qits:system are refused (HTTP 403) either way; the message names each open requirement and the roles it admits."
           - "HTTP 409 means the request is on another fold than the one sent (the message names the one it is on now), has no fold, has concluded or is being released, every requirement at the fold is already satisfied, or its requirements were read again and hold more than before. Read it again and judge the fold it is on."
         examples:
           - "qits release-request --project qits approve --request qits-ci-service-rr-221 --sha 3f9c2e1a7b8d4c6e5f0a1b2c3d4e5f6a7b8c9d0e"
@@ -4114,7 +4317,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also a caller that is neither a person's own sign-in, the delivery desk nor a workspace agent; an agent, or a desk that is not the platform's, outside its own project; an agent without a project claim, when the request carries no branch in its git_refs; a caller that meets none of the open requirements"
+          description: "Not Allowed; also a caller that is neither a person's own sign-in, an admin agent, the delivery desk nor a workspace agent; an agent, or a desk that is not the platform's, outside its own project; an agent without a project claim, when the request carries no branch in its git_refs; a caller that meets none of the open requirements"
           content:
             application/json:
               schema:
@@ -4320,7 +4523,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/test-report:
     get:
       summary: "The request's test report, without its tests"
-      description: "The newest full report a build of the request stored (qits-5225), and the numbers to compare it with. report is null while no build stored one. The report stays until a newer one replaces it: outdated says that it was made from another commit than the request's current one. An ended request's tests and details are pruned after 14 days, or earlier when the store is full; prunedAt then says when, and the numbers stay. After a build the report is there when its step submit reports has ended, which ReleaseRequestStepChanged tells."
+      description: "The newest full report a build of the request stored (qits-5225), and the numbers to compare it with. report is null while no build stored one. The report stays until a newer one replaces it: outdated says that it was made from another commit than the request's current one. An ended request's tests and details are pruned after 14 days, or earlier when the store is full; prunedAt then says when, and the numbers stay. After a build the report is there when the build phase has ended, which ReleaseRequestPhaseEnded tells."
       operationId: getReleaseRequestTestReport
       parameters:
         - name: project
@@ -4754,7 +4957,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/automations/waivers:
     post:
       summary: Waive the automations gate for this request's current fold
-      description: "Recorded durably, like an approval, and about one fold: foldSha names the fold being waived and a stale one answers 409 naming the fold the request is on now. A later re-fold leaves the waiver behind and the gate holds again. The gate is re-asked immediately and the request comes back as it then stands. 409 also for a request that is READY or has concluded, one with no fold yet, and a repository the automations gate does not hold; 400 for a blank foldSha or reason. A person — qits:admin, verified by this service from a browser session or a person's qits CLI token — or the platform's delivery desk (qits:desk, that of the project qits, on every project's requests; recorded under its token subject). 403 for asserted identity headers alone, agents, service clients, and another project's desk. qits:admin-agent admitted too (qits-628 follow-up)."
+      description: "Recorded durably, like an approval, and about one fold: foldSha names the fold being waived and a stale one answers 409 naming the fold the request is on now. A later re-fold leaves the waiver behind and the gate holds again. The gate is re-asked immediately and the request comes back as it then stands. 409 also for a request that is READY or has concluded, one with no fold yet, and a repository the automations gate does not hold; 400 for a blank foldSha or reason. A person (qits:admin, verified by this service from a browser session or a person's qits CLI token), an admin agent (qits:admin-agent; qits-5558), or the platform's delivery desk (qits:desk, that of the project qits, on every project's requests); an agent and the desk are recorded under their token subject. 403 for asserted identity headers alone, ordinary agents, service clients, and another project's desk."
       operationId: waiveReleaseRequestAutomations
       x-qits-action:
         version: 1
@@ -4807,7 +5010,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also a caller that is neither a person's own sign-in nor the platform's delivery desk"
+          description: "Not Allowed; also a caller that is neither a person's own sign-in, an admin agent nor the platform's delivery desk"
           content:
             application/json:
               schema:
@@ -5280,7 +5483,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/checkout:
     get:
       summary: The request's standing checkout
-      description: "The volume qits-system holds for the request (its work key, state, and the fold commit its worktrees were last lined up with) and every worktree on it: the fold's, one per source branch and one per automation, each with the commit it is asked to be at, the commit its checkout reached, and its state (WAITING, CHECKOUT, DEPENDENCIES, READY, FAILED, LEFT, or LENT: the fold's worktree while its release runs in it). The volume is null until the request is owed one. New with qits-3376; the Java flow has no such read."
+      description: "The volume qits-system holds for the request (its work key, state, and the fold commit its worktrees were last lined up with) and every worktree on it: the fold's and one per automation, each with the commit it is asked to be at, the commit its checkout reached, and its state (WAITING, CHECKOUT, DEPENDENCIES, READY, FAILED, LEFT, or LENT: the fold's worktree while its release runs in it). The volume is null until the request is owed one. New with qits-3376; the Java flow has no such read."
       operationId: getReleaseRequestCheckout
       parameters:
         - name: project
@@ -5562,6 +5765,92 @@ paths:
             - qits:desk-admin
             - qits:system
             - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/usage:
+    get:
+      summary: "What the request used of CPU, disk and memory over time, beside its node"
+      description: "Measured every 5 seconds in each container of the request (qits-5539), and thinned out to at most 200 points per container. A point has the averages since the point before it, and the bytes read and written since the container started. node numbers are of the whole machine, the request included. An image build in the node's shared builder runs outside the container: it counts for the node only. A value that cannot be measured is null: on a ZFS node the node's disk and memory, and there the request's own disk use is an estimate (diskEstimated)."
+      operationId: getReleaseRequestUsage
+      x-qits-action:
+        version: 1
+        command: release-request usage
+        summary: "Show what a release request used of CPU, disk and memory, step by step, beside the rest of its node."
+        notes:
+          - "One row per step that ran in the request's container: the average cores it used, the cores other work on the node used meanwhile, the bytes it wrote, and the share of its time it waited for CPU, disk and memory (0 to 1)."
+          - "shared is true for a step that ran beside another one in the container: its numbers are of both. shortage says that the node was short of something while the step ran."
+          - "Image builds run in the node's shared builder and are not measured."
+          - "-o json adds the points over time, the totals, and the other requests that ran on the node."
+        examples:
+          - "qits release-request usage --project qits --request qits-ci-service-rr-12"
+          - "qits release-request usage --project qits --request qits-ci-service-rr-12 -o json"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list", default: "-"}
+          requestId: {option: "--request", completes: "release-request list"}
+        output:
+          rows: steps
+          columns: [stepRunId, phase, step, seconds, cores, otherCores, writtenBytes, waitCpu, waitDisk, waitMemory, shared, shortage]
+      parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
+        - name: repoId
+          in: path
+          description: "The repository: its name or id, or - for the repository of the request."
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseRequestUsageDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
   /release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/cancel:
     post:
       summary: "Cancel a step run"
@@ -5668,17 +5957,17 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/rerun:
     post:
       summary: "Run a step again"
-      description: "Runs again the pipeline that holds the step (qits-3953), at the same commit: a step never runs alone, since the steps before it make what it reads, but every dependency step whose key files did not change is skipped. A fold's step runs the QA phase again, an automation's step its automation, a release's step its publish phase (a release commit step of a FAILED request that has not released tries its release again, and one of a release whose artifacts are missing in qits-artifacts publishes them again, as the PUBLISH phase rerun does), a source's step that source's pipeline. 409 while the step's pipeline still runs, for a step of an older move of its worktree, when the request is queued or ended, and for a step of a fold, of a source or of an automation while the request is SOURCE_MISSING or CONFLICTED (qits-5237): nothing of it runs before a push folds it again. Only the memory limit's automation is taken then, as the ask is kept for the next fold."
+      description: "Runs again the pipeline that holds the step (qits-3953), at the same commit: a step never runs alone, since the steps before it make what it reads, but every dependency step whose key files did not change is skipped. A fold's step runs the QA phase again, an automation's step its automation, a release's step its publish phase (a release commit step of a FAILED request that has not released tries its release again, and one of a release whose artifacts are missing in qits-artifacts publishes them again, as the PUBLISH phase rerun does). 409 while the step's pipeline still runs, for a step of an older move of its worktree, for a step of a source branch's worktree (a request has none any more, qits-5504), when the request is queued or ended, and for a step of a fold or of an automation while the request is SOURCE_MISSING or CONFLICTED (qits-5237): nothing of it runs before a push folds it again. Only the memory limit's automation is taken then, as the ask is kept for the next fold."
       operationId: rerunReleaseRequestStep
       x-qits-action:
         version: 1
         command: release-request rerun-step
         summary: "Run a release step again, at the same commit, then show it."
         notes:
-          - "A step never runs alone, since the steps before it make what it reads: the pipeline that holds it runs again, and every dependency step whose key files did not change is skipped. A fold's step runs the QA phase again (scope QA), an automation's step its automation (AUTOMATION), a release's step its publish phase (PUBLISH), a source branch's step that branch's pipeline (SOURCE). The answer names the scope."
+          - "A step never runs alone, since the steps before it make what it reads: the pipeline that holds it runs again, and every dependency step whose key files did not change is skipped. A fold's step runs the QA phase again (scope QA), an automation's step its automation (AUTOMATION), a release's step its publish phase (PUBLISH). The answer names the scope."
           - "For a red step that was the platform's fault, not the code's: a flaked container, a registry that was down, a target that ran out of memory. To fix the code, push the branch instead: the request folds again and builds the new commit."
           - "On a FAILED request that has not released, its failed `checkout/release commit` step tries the release again at the same fold, as `rerun --phase PUBLISH` does: the request goes back to READY, and no version is stamped twice."
-          - "HTTP 409 means the step's pipeline still runs, the step is of an older move of its worktree, or the request is queued or has ended."
+          - "HTTP 409 means the step's pipeline still runs, the step is of an older move of its worktree or of a source branch's worktree, or the request is queued or has ended."
           - "So is a step of a request that is SOURCE_MISSING or CONFLICTED: push the missing branch again or take it out of the request, or solve the conflict and push. The push builds it; no rerun is needed."
           - "The rerun's steps are new steps: `steps --request <id>` lists them."
         examples:
@@ -5766,7 +6055,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/relocate:
     post:
       summary: "Move a request to another node"
-      description: "Moves the request to another node (qits-3964): its work volume is purged and held anew on target (a node's name or id), else on the node with the most room, its worktrees that are not done check out again there, and its steps run from the first one whose output the volume held. A publish that passed and an image pushed are not done again. A step that runs is never stopped: the move is refused while one runs (409 STEP_RUNS), and with force it is made once that step ended, no other step starting before. A move goes only to a node that takes one more request, by the check a new request is placed by (qits-4022): 409 NO_ROOM when no other node has room and a free place, or when the node named holds as many requests as it builds at once, which force overrides; force with a node named is a person's own sign-in's alone, 403 for an agent, the desk or a service. If the node fills up before the move is made, the request is held without a node and waits unprovisioned in the queue at its place. 409 REQUEST_NOT_MOVABLE for a request that ended, holds no volume on a node or is on target already; 400 NO_SUCH_NODE for a node qits-system does not know. A request also moves by itself when its step waited a minute for memory or a builder on its node while another node has room and a free place for its next step, and no step of the repository's passed at its commit: a move by itself never throws passed work away (qits-3997)."
+      description: "Moves the request to another node (qits-3964): its work volume is purged and held anew on target (a node's name or id), else on the node with the most room, its worktrees that are not done check out again there, and its steps run from the first one whose output the volume held. A publish that passed and an image pushed are not done again. A step that runs is never stopped: the move is refused while one runs (409 STEP_RUNS), and with force it is made once that step ended, no other step starting before. A move goes only to a node that takes one more request, by the check a new request is placed by (qits-4022): 409 NO_ROOM when no other node has room and a free place, or when the node named holds as many requests as it builds at once, which force overrides; force with a node named is for a person's own sign-in or an admin agent (qits-5558), 403 for an ordinary agent, the desk or a service. If the node fills up before the move is made, the request is held without a node and waits unprovisioned in the queue at its place. 409 REQUEST_NOT_MOVABLE for a request that ended, holds no volume on a node or is on target already; 400 NO_SUCH_NODE for a node qits-system does not know. A request also moves by itself when its step waited a minute for memory or a builder on its node while another node has room and a free place for its next step, and no step of the repository's passed at its commit: a move by itself never throws passed work away (qits-3997)."
       operationId: relocateReleaseRequest
       x-qits-action:
         version: 1
@@ -5775,7 +6064,7 @@ paths:
         notes:
           - "A request's work volume ties every step of it to one node. When that node is full and another has room, the request moves: its volume is made again on the node named with --target, else on the node with the most room, its branches are checked out again there, and its steps run from the first one whose output the volume held. A publish that passed and an image already pushed are not done again."
           - "A step that runs is never stopped. While one runs the platform refuses the move (HTTP 409); with --force the move is made once that step ended, and no other step starts before."
-          - "A node is given no more requests than it builds at once, and a move goes only to a node with a free place. When the node named with --target holds as many requests as it builds at once, the platform refuses the move (HTTP 409); with --force the request goes there anyway, which only a person's own sign-in may ask (HTTP 403 for an agent). If the node fills up before the move is made, the request waits in the queue at its place, holding no node, for the next free place anywhere."
+          - "A node is given no more requests than it builds at once, and a move goes only to a node with a free place. When the node named with --target holds as many requests as it builds at once, the platform refuses the move (HTTP 409); with --force the request goes there anyway, which only a person's own sign-in or an admin agent may ask (HTTP 403 for an ordinary agent). If the node fills up before the move is made, the request waits in the queue at its place, holding no node, for the next free place anywhere."
           - "A request also moves by itself when it waited a minute for memory or a builder on its node while another node has room and a free place for its next step. This command is for moving it sooner, or to a node of your choice."
           - "--target is a node's name, as `qits targets list` shows it, or its id."
           - "HTTP 409 means a step runs (ask again with --force), the request has ended or holds no volume on a node yet, it is on that node already, no other node has room and a free place, or the node named is full (ask again with --force). HTTP 400 means no node has that name. HTTP 404 means no such request."
@@ -5829,7 +6118,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also an agent, or a desk that is not the platform's, outside its own project; an agent without a project claim, when the request carries no branch in its git_refs, and force with a node named by a caller that is no person (qits-4022)"
+          description: "Not Allowed; also an agent, or a desk that is not the platform's, outside its own project; an agent without a project claim, when the request carries no branch in its git_refs, and force with a node named by a caller that is neither a person nor an admin agent (qits-4022)"
           content:
             application/json:
               schema:
@@ -5864,7 +6153,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/log:
     get:
       summary: One page of a step run's log
-      description: "The lines of the step's log after the cursor after (none from the start), at most 1 MiB, every bearer redacted. While the step's lease has a container the page comes from qits-system (source LEASE): pass next, as it is, as the after of the next page while truncated says more is there now; a command's last page still names where its log ends so far, the after to follow it from (qits-4008). The cursor is the log's own: a byte offset for a command's log, an RFC 3339 instant for a lease's own (an image build); a client treats it as opaque (qits-3990). A step still waiting for its lease or its container answers an empty page, not an error. A publish artifacts step that waits for the release's images answers the log of the image build it waits for (qits-5234, source LEASE): one command after another (build, push), each led by a line that names it, with next image:<command>:<offset>, and after them the step's own log; between two builds the page is empty, and output that cannot be read now, is withheld or is gone is a line or an empty page. While the step runs, a read from the start answers its own log alone; once it has ended or was skipped, the page is STORED and starts with the kept logs of its image builds (at most about 1 MiB each, for 14 days), each led by the line that names it, then the step's own. An image cursor whose rest cannot be read any more is answered that log from its start. With wait (seconds, 1 to 20) an empty page of a step still waiting or running is held until the step writes lines, its container goes or the wait ends, so a reader follows the log by asking again with each next (qits-4008). Once the container is gone the page is the log kept when the step ended (source STORED): a step that ended with an exit code, that a person cancelled or that ran past its time limit keeps its whole log up to 8 MiB, past that its head, its error lines and its end (cut says lines were left out, each place marked by a line); a step from before qits-4008 keeps only the tail of a failure (at most 512 KiB), and any other step none. The stored log pages like a lease's: next is stored:<offset> while truncated. Its first page is answered for any after that is no stored cursor: a reader that paged the lease asks again with its last next and is answered the stored log from its start, which repeats lines it already read (qits-4003). qits-system withholds the log of a step that was started with a secret once its node's runner restarted, for good (qits-4763): the step's kept log is answered then too (source STORED) once the step ended, though its container lives; while it runs the answer is a 503 that says so, and 410 LOG_GONE when none was kept. 404 for a step run the request does not have, 400 for an after that is no cursor of the step's log (an image build of another request too) or a wait out of range, 503 when qits-system cannot be read. New with qits-3377."
+      description: "The lines of the step's log after the cursor after (none from the start), at most 1 MiB, every bearer redacted. While the step's lease has a container the page comes from qits-system (source LEASE): pass next, as it is, as the after of the next page while truncated says more is there now; a command's last page still names where its log ends so far, the after to follow it from (qits-4008). The cursor is the log's own: a byte offset for a command's log, an RFC 3339 instant for a lease's own (an image build); a client treats it as opaque (qits-3990). A step still waiting for its lease or its container answers an empty page, not an error. A publish artifacts step that waits for the release's images answers the log of the image build it waits for (qits-5234, source LEASE): one command after another (build, push), each led by a line that names it, with next image:<command>:<offset>, and after them the step's own log; between two builds the page is empty, and output that cannot be read now, is withheld or is gone is a line or an empty page. While the step runs, a read from the start answers its own log alone; once it has ended or was skipped, the page is STORED and starts with the kept logs of its image builds (at most about 1 MiB each, for 14 days), each led by the line that names it, then the step's own. An image cursor whose rest cannot be read any more is answered that log from its start. With wait (seconds, 1 to 20) an empty page of a step still waiting or running is held until the step writes lines, its container goes or the wait ends, so a reader follows the log by asking again with each next (qits-4008). Once the container is gone, or while an ended step's container cannot be asked (qits-5602), the page is the log kept when the step ended (source STORED): a step that ended with an exit code, that a person cancelled or that ran past its time limit keeps its whole log up to 8 MiB, past that its head, its error lines and its end (cut says lines were left out, each place marked by a line); a step from before qits-4008 keeps only the tail of a failure (at most 512 KiB), and any other step none. The stored log pages like a lease's: next is stored:<offset> while truncated. Its first page is answered for any after that is no stored cursor: a reader that paged the lease asks again with its last next and is answered the stored log from its start, which repeats lines it already read (qits-4003). The log of a step that was started with a secret is withheld once its step daemon restarted, for good (qits-4763): the step's kept log is answered then too (source STORED) once the step ended, though its container lives; while it runs the answer is a 503 that says so, and 410 LOG_GONE when none was kept. 404 for a step run the request does not have, 400 for an after that is no cursor of the step's log (an image build of another request too) or a wait out of range, 503 when the container cannot be asked and the step still runs or no log of it is kept. New with qits-3377."
       operationId: getReleaseRequestStepLog
       parameters:
         - name: project
@@ -5934,7 +6223,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "503":
-          description: "LOG_UNAVAILABLE: qits-system cannot be read, or withholds the log of a step that still runs; the message says which"
+          description: "LOG_UNAVAILABLE: the step's log cannot be read now and the step still runs or no log of the step is kept, or the log of a step that still runs is withheld; the message says which"
           content:
             application/json:
               schema:
@@ -6133,7 +6422,7 @@ paths:
           - "A decline holds for the fold it names only; there is no --kind. The request goes REJECTED and comes back by itself when one of its branches gets a new push, which makes a new fold to judge. It is not withdraw: WITHDRAWN is final. It prints the request that came back; -o json has its approval requirements."
           - "Give --sha to decline exactly the fold you read. Without it the decision is for whatever fold the request is on when it arrives."
           - "To stop a request for good, use `withdraw` instead."
-          - "A person holding qits:admin may satisfy a requirement that admits person. An agent may satisfy a requirement that admits agent or agent@<its project> (without a project claim: agent, on a request that carries a branch in its git_refs), including one on the very request it asked for, unless that requirement excludes the request's own authors. Asserted identity headers, service clients and qits:system are refused (HTTP 403) either way; the message names each requirement it concerns and the roles it admits."
+          - "A person holding qits:admin, or an admin agent, may satisfy a requirement that admits person, on its own work too. An agent may satisfy a requirement that admits agent or agent@<its project> (without a project claim: agent, on a request that carries a branch in its git_refs), including one on the very request it asked for, unless that requirement excludes the request's own authors. Asserted identity headers, service clients and qits:system are refused (HTTP 403) either way; the message names each requirement it concerns and the roles it admits."
           - "HTTP 409 means the request is on another fold than the one sent (the message names the one it is on now), has no fold, has concluded or is being released, or its fold has no approval requirement at all. Read it again and judge the fold it is on."
         examples:
           - "qits release-request --project qits decline --request qits-ci-service-rr-221 --sha 3f9c2e1a7b8d4c6e5f0a1b2c3d4e5f6a7b8c9d0e --note \"The README promises an approval policy nobody has signed off yet.\""
@@ -6179,7 +6468,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also a caller that is neither a person's own sign-in nor a workspace agent; an agent outside its own project; an agent without a project claim, when the request carries no branch in its git_refs; a caller that meets none of the requirements. The delivery desk does not decline"
+          description: "Not Allowed; also a caller that is neither a person's own sign-in, an admin agent nor a workspace agent; an agent outside its own project; an agent without a project claim, when the request carries no branch in its git_refs; a caller that meets none of the requirements. The delivery desk does not decline"
           content:
             application/json:
               schema:
@@ -6303,7 +6592,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/deploy-hold:
     put:
       summary: "Deploy this request's release by hand (a manual deployment), or by itself again"
-      description: "With hold true, the release is tagged and published as ever, but deploys only when an agent, the desk or a person starts it, to coordinate it with other work: its deployment request at qits-deployments waits until then (qits deployments requests approve --request <id>). It is not a review; that happens on the release request. hold false lifts it. The value is read when the request releases, so it may be switched while the request is PENDING, READY, REJECTED or CONFLICTED, and any other state is a 409. Asking for the value the request already has changes nothing. Nothing is re-folded and no state moves. deployHoldBy and deployHoldAt on the answer name who last switched it and when, off as well as on, and deployHoldReason the reason that switch gave (null for none). The same hold with a different reason records the new reason. A missing hold, or a reason that spans lines or holds more than 120 characters, is a 400, an unknown request a 404. Every person and every agent may switch it, in any project."
+      description: "With hold true, the release is tagged and published as ever, but deploys only when an agent, the desk or a person starts it, to coordinate it with other work: its deployment request at qits-deployments waits until then (qits deployments requests approve --request <id>). It is not a review; that happens on the release request. hold false lifts it. The value is read when the request releases, so it may be switched while the request is PENDING, READY, REJECTED or CONFLICTED, and any other state is a 409. Asking for the value the request already has changes nothing. Nothing is re-folded and no state moves. deployHoldBy and deployHoldAt on the answer name who last switched it and when, off as well as on, and deployHoldReason the reason that switch gave (null for none). The same hold with a different reason records the new reason. The delivery desk must give a reason with every hold, also when the request is held already: the reason can be a ticket's id, with the explanation in a comment there. A missing hold, a hold by the delivery desk without a reason, or a reason that spans lines or holds more than 120 characters, is a 400, an unknown request a 404. Every person and every agent may switch it, in any project."
       operationId: setReleaseRequestDeployHold
       x-qits-action:
         version: 1
@@ -6312,12 +6601,12 @@ paths:
         notes:
           - "Use it to coordinate a deployment with other work. The release is tagged and published as ever, but deploys only when an agent, the desk or a person starts it: `qits deployments requests approve --request <deployment request id>`. It is not a review; that happens on the release request."
           - "The hold is read when the request releases, so it may be switched while the request is PENDING, READY, REJECTED or CONFLICTED. Nothing is folded again and no state moves."
-          - "--reason says why, in one line of at most 120 characters. It is stored with the switch, and qits-deployments quotes it in the issue it files for the held deploy."
+          - "--reason says why, in one line of at most 120 characters. It is stored with the switch, and qits-deployments quotes it in the issue it files for the held deploy. The delivery desk must give one with a hold: it can be a ticket's id, with the explanation in a comment on that ticket."
           - "The first line says whether the deploy is now held; the request follows, its `deploy hold` row naming who switched it last, when, and why."
           - "Without --request it takes the repository's one open request."
           - "Asking for the hold the request already has changes nothing, unless --reason gives a new reason: then that reason is recorded."
           - "Every person and every agent may switch it."
-          - "HTTP 409 means the request is no longer PENDING, READY, REJECTED or CONFLICTED: it has released, or it is done for. HTTP 404 means no such request. HTTP 400 means the reason spans lines or holds more than 120 characters."
+          - "HTTP 409 means the request is no longer PENDING, READY, REJECTED or CONFLICTED: it has released, or it is done for. HTTP 404 means no such request. HTTP 400 means the reason spans lines or holds more than 120 characters, or the delivery desk holds without a reason."
         examples:
           - "qits release-request --project qits --repository qits-ci-service hold-deploy"
           - "qits release-request --project qits --repository qits-ci-service hold-deploy --reason \"The owner tries the new login first.\""
@@ -7133,7 +7422,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/threads/{threadId}/resolved:
     put:
       summary: "Resolve a review thread, or open it again"
-      description: "New with qits-3639. A person, the platform's delivery desk or the thread's starter; anyone else is 403. The gates of the current fold are read again at once, so a request whose other requirements are met reaches READY when its last thread is resolved. ReleaseRequestThreadResolved goes out when the state changes."
+      description: "New with qits-3639. A person, an admin agent (qits-5558), the platform's delivery desk or the thread's starter; anyone else is 403. The gates of the current fold are read again at once, so a request whose other requirements are met reaches READY when its last thread is resolved. ReleaseRequestThreadResolved goes out when the state changes."
       operationId: setReleaseRequestThreadResolved
       x-qits-action:
         - version: 1
@@ -7141,7 +7430,7 @@ paths:
           summary: "Resolve a review thread of a release request, so it no longer holds the approval back."
           notes:
             - "Sends PUT /release/api/repositories/{repoId}/release-requests/{requestId}/threads/{threadId}/resolved with {\"resolved\":true} and prints the thread that comes back."
-            - "A person, the platform's delivery desk, or whoever started the thread may resolve it; anybody else gets HTTP 403."
+            - "A person, an admin agent, the platform's delivery desk, or whoever started the thread may resolve it; anybody else gets HTTP 403."
           examples:
             - "qits release-request --project qits comments resolve --request qits-ci-service-rr-12 --thread 0193a1b2-0000-7000-8000-000000000001"
           args:
@@ -7157,7 +7446,7 @@ paths:
           summary: "Reopen a resolved review thread of a release request; it holds the approval back again."
           notes:
             - "Sends PUT /release/api/repositories/{repoId}/release-requests/{requestId}/threads/{threadId}/resolved with {\"resolved\":false} and prints the thread that comes back."
-            - "A person, the platform's delivery desk, or whoever started the thread may reopen it; anybody else gets HTTP 403."
+            - "A person, an admin agent, the platform's delivery desk, or whoever started the thread may reopen it; anybody else gets HTTP 403."
           examples:
             - "qits release-request --project qits comments unresolve --request qits-ci-service-rr-12 --thread 0193a1b2-0000-7000-8000-000000000001"
           args:
@@ -7208,7 +7497,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also anyone but a person, the platform's delivery desk or the thread's starter"
+          description: "Not Allowed; also anyone but a person, an admin agent, the platform's delivery desk or the thread's starter"
           content:
             application/json:
               schema:
@@ -7248,7 +7537,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/upstream-overrides:
     post:
       summary: Let this request start QA although one upstream request is still building
-      description: "Gate 3 (upstream-in-flight) holds a PENDING request before QA while a release request in a repository directly upstream of it (one it pins itself; an indirect upstream never holds it, qits-4222) is building: a QA run going at its fold, READY, or publishing. This override lifts gate 3 for the one upstream request named by upstreamRequestId (a uuid or a qualified id, in this request's project) and lifts nothing else: another active upstream still holds, and every other gate is untouched. The override is about the pair, not a fold: a re-fold of either request keeps it, and so does the upstream going inactive and building again; overriding the same pair again rewrites it. The gate is re-asked immediately and the request comes back as it then stands, the upstream's check PASSED and naming who overrode. 404 for a request or upstream request that does not exist; 409 unless the request is PENDING with a fold and no QA verdict at it; 409 'The override is moot' unless the upstream request is building now and directly upstream of this one. Only a person — qits:admin, verified by this service from a browser session or a person's qits CLI token — or the platform's delivery desk (qits:desk, that of the project qits, on every project's requests; recorded under its token subject). Asserted identity headers, service clients, agents, qits:system and another project's desk answer 403."
+      description: "Gate 3 (upstream-in-flight) holds a PENDING request before QA while a release request in a repository directly upstream of it (one it pins itself; an indirect upstream never holds it, qits-4222) is building: a QA run going at its fold, READY, or publishing. This override lifts gate 3 for the one upstream request named by upstreamRequestId (a uuid or a qualified id, in this request's project) and lifts nothing else: another active upstream still holds, and every other gate is untouched. The override is about the pair, not a fold: a re-fold of either request keeps it, and so does the upstream going inactive and building again; overriding the same pair again rewrites it. The gate is re-asked immediately and the request comes back as it then stands, the upstream's check PASSED and naming who overrode. 404 for a request or upstream request that does not exist; 409 unless the request is PENDING with a fold and no QA verdict at it; 409 'The override is moot' unless the upstream request is building now and directly upstream of this one. Only a person (qits:admin, verified by this service from a browser session or a person's qits CLI token), an admin agent (qits:admin-agent; qits-5558), or the platform's delivery desk (qits:desk, that of the project qits, on every project's requests); an agent and the desk are recorded under their token subject. Asserted identity headers, service clients, ordinary agents, qits:system and another project's desk answer 403."
       operationId: overrideReleaseRequestUpstream
       x-qits-action:
         version: 1
@@ -7256,7 +7545,7 @@ paths:
         summary: "Lift the upstream-in-flight gate (epic qits-897) for one upstream request that is still building, so this request's QA may start without waiting for it."
         notes:
           - "The gate holds a fold while an open request upstream of this one, in another repository of the same project, is still building its own QA, publishing or releasing. Override tells the platform to stop waiting on exactly the named upstream request; any other upstream request the gate still names keeps holding the fold. It prints the request that came back."
-          - "Only a person's own CLI sign-in counts for this decision. An agent, a workspace credential or a service client is refused (HTTP 403), in the door's own words."
+          - "A person's own CLI sign-in, an admin agent or the platform's delivery desk makes this decision. An ordinary agent or a service client is refused (HTTP 403), in the door's own words."
           - "--upstream is the upstream request exactly as the gate's check names it: its id (qits-ci-service-rr-7) or its whole uuid."
           - "HTTP 409 means the held request is not pending a verdict of its own to override (it has already got one, or it is not open), or the override is moot because the named upstream request is not building any more. Read the request again."
           - "HTTP 404 means no such held request or no such upstream request."
@@ -7305,7 +7594,7 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: "Not Allowed; also a caller that is neither a person's own sign-in nor the platform's delivery desk"
+          description: "Not Allowed; also a caller that is neither a person's own sign-in, an admin agent nor the platform's delivery desk"
           content:
             application/json:
               schema:
@@ -7345,7 +7634,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/withdraw:
     post:
       summary: Withdraw an open release request
-      description: "The ask is moot — nothing should land this branch. WITHDRAWN is terminal and frees the branch: the next release ask mints a fresh request. A request already RELEASED or WITHDRAWN answers 409. A deleted branch withdraws its open request automatically; this route is the operator's spelling for every other reason — and qits-maintenance's (qits:system), for a main-only bump request whose pre-run found nothing to bump."
+      description: "The ask is moot — nothing should land this branch. WITHDRAWN is terminal and frees the branch: the next release ask mints a fresh request. A request already RELEASED answers 409, but for a person or an admin agent (qits-5558) while its deployment is not settled; WITHDRAWN answers 409. A deleted branch withdraws its open request automatically; this route is the operator's spelling for every other reason — and qits-maintenance's (qits:system), for a main-only bump request whose pre-run found nothing to bump."
       operationId: withdrawReleaseRequest
       x-qits-action:
         version: 1
@@ -7355,7 +7644,7 @@ paths:
           - "WITHDRAWN is final: the request is not built or released again, and its branches are free. The next `create` for one of them opens a new request. It prints the request that came back."
           - "Only for a request that must not ship. A gating build that was red because of the platform, not the code, runs again with `rerun-step <step id>`. A FAILED request that has not released tries its release again with `rerun --phase PUBLISH`. A REJECTED or CONFLICTED request comes back by itself when one of its branches gets a new push."
           - "Without --reason the platform writes who withdrew it."
-          - "A RELEASED, FINALIZED, WITHDRAWN or OBSOLETE request cannot be withdrawn (HTTP 409)."
+          - "A FINALIZED, WITHDRAWN or OBSOLETE request cannot be withdrawn (HTTP 409). Nor can a RELEASED one, but by a person or an admin agent before its deployment is settled."
         examples:
           - "qits release-request --project qits --repository qits-ci-service withdraw --request qits-ci-service-rr-12"
           - "qits release-request --project qits --repository qits-ci-service withdraw --request qits-ci-service-rr-12 --reason \"The log view moves to qits-observability\""
@@ -7449,7 +7738,7 @@ paths:
         summary: "Show the Android signing key the platform holds: its certificate fingerprint, whether it was generated or imported, when and by whom."
         notes:
           - Never the key itself.
-          - "Without a stored key it says so and exits 1. A person with an admin sign-in makes one with `qits signing-keys generate`."
+          - "Without a stored key it says so and exits 1. A person with an admin sign-in or an admin agent makes one with `qits signing-keys generate`."
         examples:
           - qits signing-keys show
           - qits signing-keys show -o json
@@ -7489,7 +7778,7 @@ paths:
             - qits:agent
     post:
       summary: Generate the Android signing key
-      description: "Generates the platform's Android signing key once (qits-4180): RSA 4096, a self-signed SHA256withRSA certificate for CN=qits, O=<QITS_DOMAIN> valid 50 years, in a PKCS#12 keystore under the alias qits-release with a random password, sealed at rest. Publishes SigningKeyCreated. A key is never replaced: 409 signing-key-exists when one is stored. A person's admin sign-in only: qits:admin-agent, the desk and agents are refused. 503 sealing-key-missing without QITS_RELEASE_SEALING_KEY."
+      description: "Generates the platform's Android signing key once (qits-4180): RSA 4096, a self-signed SHA256withRSA certificate for CN=qits, O=<QITS_DOMAIN> valid 50 years, in a PKCS#12 keystore under the alias qits-release with a random password, sealed at rest. Publishes SigningKeyCreated. A key is never replaced: 409 signing-key-exists when one is stored. For qits:admin and qits:admin-agent (qits-5558): the desk and ordinary agents are refused. 503 sealing-key-missing without QITS_RELEASE_SEALING_KEY."
       operationId: createSigningKey
       x-qits-action:
         version: 1
@@ -7497,7 +7786,7 @@ paths:
         summary: "Generate the platform's Android signing key, once: RSA 4096, a certificate valid 50 years, sealed at rest in qits-release."
         notes:
           - A key that is stored is never replaced.
-          - Only a person's admin sign-in may do this; an agent's token is refused.
+          - A person's admin sign-in or an admin agent may do this; an ordinary agent's token is refused.
           - Without --yes it asks for a yes first. Where nobody can answer, it needs --yes.
           - It prints the new key's fingerprint.
           - "Refusals: 409 a key is stored already, 503 the service has no sealing key."
@@ -7535,11 +7824,12 @@ paths:
       security:
         - SecurityScheme:
             - qits:admin
+            - qits:admin-agent
             - qits:system
   /release/api/signing-keys/android/keystore:
     put:
       summary: Import the Android signing key
-      description: "Stores an existing key (qits-4180): a PKCS#12 keystore (base64) holding exactly one private key and its certificate, opened with password. It is stored under the alias qits-release with the same password, sealed at rest, and SigningKeyCreated is published. 201 when none was stored; 200 and no change when the stored key has the same fingerprint; 409 signing-key-differs naming both fingerprints otherwise: a key is never replaced. 400 invalid-keystore for a keystore that does not open or holds anything else. A person's admin sign-in only. 503 sealing-key-missing without QITS_RELEASE_SEALING_KEY."
+      description: "Stores an existing key (qits-4180): a PKCS#12 keystore (base64) holding exactly one private key and its certificate, opened with password. It is stored under the alias qits-release with the same password, sealed at rest, and SigningKeyCreated is published. 201 when none was stored; 200 and no change when the stored key has the same fingerprint; 409 signing-key-differs naming both fingerprints otherwise: a key is never replaced. 400 invalid-keystore for a keystore that does not open or holds anything else. For qits:admin and qits:admin-agent (qits-5558). 503 sealing-key-missing without QITS_RELEASE_SEALING_KEY."
       operationId: importSigningKey
       requestBody:
         content:
@@ -7587,11 +7877,12 @@ paths:
       security:
         - SecurityScheme:
             - qits:admin
+            - qits:admin-agent
             - qits:system
   /release/api/signing-keys/android/export:
     post:
       summary: Export the Android signing key
-      description: "Hands the key to an admin who names its fingerprint (qits-4180): the PKCS#12 keystore (base64), its password, the alias and the fingerprint. confirm must equal the stored certificateSha256 (400 confirm-mismatch otherwise): that is the confirmation. Every export is published as SigningKeyExported naming the caller, and an export that cannot be recorded is refused (500). It may be done again. A person's admin sign-in only: qits:admin-agent, the desk and agents are refused, as an agent must never hold the key. 404 no-signing-key, 503 sealing-key-missing."
+      description: "Hands the key to an admin who names its fingerprint (qits-4180): the PKCS#12 keystore (base64), its password, the alias and the fingerprint. confirm must equal the stored certificateSha256 (400 confirm-mismatch otherwise): that is the confirmation. Every export is published as SigningKeyExported naming the caller, and an export that cannot be recorded is refused (500). It may be done again. For qits:admin and qits:admin-agent (qits-5558): the desk and ordinary agents are refused. 404 no-signing-key, 503 sealing-key-missing."
       operationId: exportSigningKey
       requestBody:
         content:
@@ -7633,6 +7924,7 @@ paths:
       security:
         - SecurityScheme:
             - qits:admin
+            - qits:admin-agent
             - qits:system
   /release/api/step-report:
     put:
@@ -7688,7 +7980,7 @@ x-qits-action-groups:
       - "When one branch alone holds a shared request back (it conflicts, its check is red, it is not ready), move it with `move`: do not force-push it back to main, and do not hold the others. An agent whose own branch blocks a shared request moves it itself."
       - "`withdraw` is only for a request that must not ship: the change is wrong, or nobody wants it any more. WITHDRAWN is final."
       - "decline is not withdraw. A declined request goes REJECTED and comes back with the next push to one of its branches."
-      - "A release request carries a list of approval requirements, each naming the roles that may satisfy it: person, agent (an agent of the request's own project, or one without a project claim whose branch the request carries) or agent@<project slug>. -o json has them, with whether each is satisfied and by whom."
+      - "A release request carries a list of approval requirements, each naming the roles that may satisfy it: person (an admin agent meets it too), agent (an agent of the request's own project, or one without a project claim whose branch the request carries) or agent@<project slug>. -o json has them, with whether each is satisfied and by whom."
   release-request comments:
     summary: "A release request's review threads and their comments."
   parity:

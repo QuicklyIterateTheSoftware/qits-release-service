@@ -172,7 +172,7 @@ func (s *Service) recordDelivery(ctx context.Context, q *store.Queries, r store.
 		return
 	}
 	ev := events.BranchDeliveryChanged{
-		ProjectID:           events.IDWithoutSlug(r.ProjectID, text(r.ProjectSlug)),
+		ProjectID:           events.IDUnnamed(r.ProjectID, text(r.ProjectSlug)),
 		ProjectSlug:         text(r.ProjectSlug),
 		Repository:          repoName,
 		Branch:              u.Branch,
@@ -465,10 +465,8 @@ func (s *Service) BranchDeliveries(ctx context.Context, branch, repository, proj
 		}
 		out = append(out, BranchDeliveryRow{
 			ProjectSlug: row.ProjectSlug,
-			RepoID:      row.RepoID,
 			Repository:  row.RepoName,
 			Step:        row.Step,
-			RequestID:   row.RequestID,
 			QualifiedID: row.QualifiedID,
 			FoldSha:     row.FoldSha,
 			RunID:       row.RunID,
@@ -501,7 +499,7 @@ func (s *Service) BranchFamily(ctx context.Context, branch string) (apigen.Branc
 	out := apigen.BranchFamily{Branch: branch, Deliveries: make([]apigen.FamilyDelivery, 0, len(rows))}
 	for _, row := range rows {
 		out.Deliveries = append(out.Deliveries, apigen.FamilyDelivery{ProjectID: row.ProjectID, ProjectSlug: row.ProjectSlug,
-			RepoID: row.RepoID, Repository: row.RepoName, Branch: row.Branch, Step: row.Step, QualifiedID: row.QualifiedID})
+			Repository: row.RepoName, Branch: row.Branch, Step: row.Step, QualifiedID: row.QualifiedID})
 	}
 	return out, nil
 }
