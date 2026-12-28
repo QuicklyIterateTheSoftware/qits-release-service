@@ -6441,8 +6441,9 @@ func GetReleaseRequestStepLog410(body APIError) GetReleaseRequestStepLogAnswer {
 	return GetReleaseRequestStepLogAnswer{apicall.JSON(410, body)}
 }
 
-// GetReleaseRequestStepLog503 answers 503. LOG_UNAVAILABLE: qits-system cannot be read, or
-// withholds the log of a step that still runs; the message says which
+// GetReleaseRequestStepLog503 answers 503. LOG_UNAVAILABLE: the step's log cannot be read now
+// and the step still runs or no log of the step is kept, or the log of a step that still runs
+// is withheld; the message says which
 func GetReleaseRequestStepLog503(body APIError) GetReleaseRequestStepLogAnswer {
 	return GetReleaseRequestStepLogAnswer{apicall.JSON(503, body)}
 }

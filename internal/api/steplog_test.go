@@ -1,15 +1,19 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/api"
+	"qits.wohlben.eu/qits-release-service/internal/daemonhost"
 	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -170,10 +174,72 @@ func TestAWithheldStepLog(t *testing.T) {
 		t.Fatalf("ended: %d %v", code, body)
 	}
 
-	// Any other refusal: the 503 that says to ask again, though it ended.
-	l.set(system.LogPage{}, system.Refusal("read", http.StatusConflict, "TARGET_UNAVAILABLE"))
+}
+
+// qits-5602: the container of an ended step cannot be asked. Its kept
+// log is a 200 and no WARN; with none kept it is the 503 that says to ask
+// again, and the WARN.
+func TestAnEndedStepsLogWhileItsContainerIsAway(t *testing.T) {
+	env := testkit.Start(t)
+	var logs syncBuffer
+	env.Deps.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	mux := http.NewServeMux()
+	env.Register(mux)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	env.URL = srv.URL
+	env.Githost.AddRepository(testkit.Repo{ID: "r1", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-ci-service", ShortSlug: "ci"})
+	env.Githost.Push("r1", "ticket/qits-1")
+	sys := client{t, env, env.Idp.Mint(t, "qits:system")}
+	code, body := sys.do("POST", base, `{"branch":"ticket/qits-1"}`)
+	if code != http.StatusOK {
+		t.Fatalf("open: %d %v", code, body)
+	}
+	l := &heldLogs{}
+	env.Deps.Checkout.System = l
+	l.set(system.LogPage{}, daemonhost.ErrNotConnected)
+	run := stepRun(t, env, requestID(t, env, body), "SUCCEEDED", "lease-1")
+	path := base + "/ci-rr-1/steps/" + itoa(run) + "/log"
+	const warning = "a step's log could not be read"
+
 	if code, body = sys.do("GET", path, ""); code != http.StatusServiceUnavailable || body["code"] != "LOG_UNAVAILABLE" ||
 		!strings.Contains(body["message"].(string), "ask again shortly") {
-		t.Fatalf("another refusal: %d %v", code, body)
+		t.Fatalf("none kept: %d %v", code, body)
 	}
+	if got := logs.take(); !strings.Contains(got, "level=WARN") || !strings.Contains(got, warning) {
+		t.Fatalf("none kept, logged: %s", got)
+	}
+
+	if err := store.New(env.Deps.DB).SetStepLog(context.Background(), store.SetStepLogParams{StepRunID: run, Text: "kept\n", StoredAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"", "?after=104&wait=20"} {
+		if code, body = sys.do("GET", path+query, ""); code != http.StatusOK || body["source"] != "STORED" || body["text"] != "kept\n" {
+			t.Fatalf("kept%s: %d %v", query, code, body)
+		}
+	}
+	if got := logs.take(); strings.Contains(got, "level=WARN") {
+		t.Fatalf("kept, logged: %s", got)
+	}
+}
+
+// syncBuffer is a log that is read while the service writes it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+// take answers what was logged since it was last asked.
+func (b *syncBuffer) take() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s := b.buf.String()
+	b.buf.Reset()
+	return s
 }

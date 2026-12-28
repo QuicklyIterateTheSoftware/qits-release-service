@@ -345,11 +345,14 @@ var ErrLogLost = errors.New("the step's log is withheld and none was kept")
 // position in the stored log, and a reader that paged the lease until it
 // ended must still be answered how it ended (qits-4003). A publish artifacts
 // step that waits for the release's images answers the log of the image
-// build it waits for (qits-5234, imageLog). A log qits-system
-// withholds is answered from the store as well once the step ended, though
-// its container lives (a preparer's does for hours); before that it is
-// ErrLogWithheld, and ErrLogLost when none was stored (qits-4763). Every page
-// is redacted here as well.
+// build it waits for (qits-5234, imageLog). The container
+// is asked first, for it can have more than the store. When it withholds the
+// log (qits-4763) or cannot be asked (its step daemon is not connected,
+// qits-5602), an ended step is answered from the store as well, though its
+// container lives (a preparer's does for hours). Without that a withheld log
+// is ErrLogWithheld while the step has not ended, and ErrLogLost when it
+// ended with none stored; any other error goes out as it is. Every page is
+// redacted here as well.
 func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64, after string) (LogPage, error) {
 	run, err := s.queries().GetStepRun(ctx, stepRunID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && run.RequestID != requestID {
@@ -429,20 +432,27 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 	}
 	lease := *run.LeaseID
 	p, err := s.System.LogPage(ctx, lease, after)
-	if errors.Is(err, target.ErrLogWithheld) {
+	if unread := err; unread != nil && !errors.Is(unread, system.ErrNoLog) && !badLogCursor(unread) {
+		withheld := errors.Is(unread, target.ErrLogWithheld)
 		// The step may have ended, or run again, since it was read.
 		if run, err = s.queries().GetStepRun(ctx, stepRunID); err != nil {
 			return LogPage{}, err
 		}
 		if slices.Contains(liveStates, run.State) {
-			if run.LeaseID == nil || *run.LeaseID != lease {
+			// What is stored now, if anything, is an earlier attempt's.
+			switch {
+			case !withheld:
+				return LogPage{}, unread
+			case run.LeaseID == nil || *run.LeaseID != lease:
 				return LogPage{}, ErrNoLogYet
 			}
-			// What is stored now, if anything, is an earlier attempt's.
 			return LogPage{}, ErrLogWithheld
 		}
 		k, err := kept()
 		if err == nil && !k.hasOwn {
+			if !withheld {
+				return LogPage{}, unread
+			}
 			err = ErrLogLost
 		}
 		from, _ := StoredCursor(after)
@@ -454,10 +464,8 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 		return LogPage{}, ErrNoLogYet
 	case errors.Is(err, system.ErrNoLog):
 		return stored()
-	case errors.Is(err, target.ErrBadCursor) || errors.Is(err, system.ErrBadCursor):
+	case badLogCursor(err):
 		return LogPage{}, fmt.Errorf("%w: %v", ErrBadCursor, err)
-	case err != nil:
-		return LogPage{}, err
 	}
 	if !p.Truncated && p.Next == "" && s.seekable(lease) {
 		// The end of a command's log so far: its step daemon names no next

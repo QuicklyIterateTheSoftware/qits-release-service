@@ -429,6 +429,9 @@ image builds (`release_image_build_log`, about 1 MiB each, 14 days, 512 MiB in a
 good once that daemon restarted (`target.ErrLogWithheld`, qits-4763): once it ended, the kept log
 is answered though the container lives; while it runs, a 503 says it is withheld, and with none kept
 the answer is 410 `LOG_GONE`. A step that ends while its log is withheld keeps a log that says so.
+The container is asked first, since it can have more than what was kept. When it cannot be asked (its step
+daemon is not connected, as during a rollout), an ended step answers its kept log too (qits-5602); a step
+that still runs, or one with none kept, answers a 503 that says to ask again.
 A log that cannot be read when the step ended (its step daemon is away) is read again on the next passes,
 the lease held: for 2 minutes at most, or 10 for a passed step whose summary the release needs. A passed
 step waits for its log too, though its verdict needs none (qits-5578). After that it passes all the same,
