@@ -184,13 +184,23 @@ type Deployer interface {
 // ErrDeployRefused is a deployment qits-deployments refused for good.
 var ErrDeployRefused = errors.New("qits-deployments refused the deployment")
 
-// overBefore says whether d is a deployment that failed, or was declined,
-// before the rerun at rerun: it says nothing of the deployment the rerun waits
-// for (qits-5295). A zero rerun is none.
+// refused says whether qits-deployments settled d without a deployment and
+// without a person's decline: it refused the version, or skipped it since its
+// application is retired (qits-5550). gateSettledAt alone does not say so: an
+// accepted request has it too, also when its status could not be read.
+func refused(d DeploymentRequestView) bool {
+	return d.DeploymentStatus == nil && d.DeclinedAt == nil && d.GateSettledAt != nil && text(d.QualityGate) == "UNMET"
+}
+
+// overBefore says whether d is a deployment that failed, or was refused or
+// declined, before the rerun at rerun: it says nothing of the deployment the
+// rerun waits for (qits-5295). A zero rerun is none.
 func overBefore(d DeploymentRequestView, rerun time.Time) bool {
 	switch {
 	case d.DeclinedAt != nil:
 		return parsed(sent(d.DeclinedAt)).Before(rerun)
+	case refused(d):
+		return parsed(sent(d.GateSettledAt)).Before(rerun)
 	case d.DeploymentStatus != nil && failedDeploymentStatus(*d.DeploymentStatus):
 		return parsed(sent(d.CreatedAt)).Before(rerun)
 	}
@@ -221,7 +231,10 @@ func (s *Service) standing(ctx context.Context, r store.ReleaseRequest, rel stor
 		}
 	}
 	if len(rows) > 0 {
-		if rows[0].DeploymentStatus == nil && rows[0].DeclinedAt == nil {
+		if d := rows[0]; d.DeploymentStatus == nil && d.DeclinedAt == nil && !refused(d) {
+			if d.GateSettledAt != nil {
+				return nil, "", errors.New("it accepted a deployment and names no status of it")
+			}
 			return &rows[0], "", nil
 		}
 		switch text(rows[0].DeploymentStatus) {
@@ -269,10 +282,13 @@ func (s *Service) deployAgain(ctx context.Context, r store.ReleaseRequest, rel s
 		return s.DeploymentVerdict(ctx, s.queries(), app, rel.Tag, PhasePassed, "Deployed: "+app+" "+rel.Tag+" is active.")
 	case stands != nil:
 		how := "which is under way already."
-		if stands.DeploymentStatus == nil {
+		switch {
+		case refused(*stands):
+			how = "which qits-deployments refused: " + text(stands.GateDetail)
+		case stands.DeploymentStatus == nil:
 			how = "which is held for a manual start in qits-deployments."
 		}
-		set.DeployDetail = ptr("Waits for the deployment of " + app + " " + rel.Tag + ", " + how)
+		set.DeployDetail = ptr(clip("Waits for the deployment of " + app + " " + rel.Tag + ", " + how))
 		return s.queries().SetReleaseRedeploy(ctx, set)
 	}
 	d := Redeployment{RepoID: r.RepoID, ProjectID: r.ProjectID, RepoName: text(r.RepoName), Application: app,
