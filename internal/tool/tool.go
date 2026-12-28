@@ -48,8 +48,19 @@ func Redact(s string) string { return bearer.ReplaceAllString(s, "<redacted>") }
 // that is kept shows, with several bearers in it.
 const maxStart = 16 << 10
 
-// cutBearer is a JWT without its end, at the end of a text.
-var cutBearer = regexp.MustCompile(`eyJ[A-Za-z0-9._-]*$`)
+// cutBearer is a JWT without its end, in the InBearer characters a text ends
+// with. Right behind a letter or a digit it is one only with the usual first
+// words of a header (alg, typ, kid): TestKeyJson is a name.
+var cutBearer = regexp.MustCompile(`(^|[._-])eyJ[A-Za-z0-9._-]*$|eyJ(?:hbGciO|0eXAiO|raWQiO)[A-Za-z0-9._-]*$`)
+
+// RedactCut is Redact for a text that may have been cut before it came here (a
+// name the step's container cut, a log whose read stopped inside a line): a
+// bearer that lost its end there is replaced too (qits-5561).
+func RedactCut(s string) string {
+	s = Redact(s)
+	before := strings.TrimRightFunc(s, InBearer)
+	return before + cutBearer.ReplaceAllString(s[len(before):], "${1}<redacted>")
+}
 
 // RedactStart is Redact for a text of which only the start is kept, so that it
 // is redacted before it is cut there. Of a longer text it is the first maxStart
@@ -59,7 +70,7 @@ func RedactStart(s string) string {
 	if len(s) <= maxStart {
 		return Redact(s)
 	}
-	return cutBearer.ReplaceAllString(Redact(strings.ToValidUTF8(s[:maxStart], "")), "<redacted>") + "…"
+	return RedactCut(strings.ToValidUTF8(s[:maxStart], "")) + "…"
 }
 
 // InBearer says whether r may stand in a bearer: a text cut between two

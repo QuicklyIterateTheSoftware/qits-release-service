@@ -138,7 +138,9 @@ func (t *Tally) goLine(l string) {
 		if json.Unmarshal([]byte(`"`+name+`"`), &name) != nil {
 			name = m[2]
 		}
-		t.name(m[1] + " " + name)
+		// The script cuts a long name. Its length does not tell: a bearer
+		// before the cut may be redacted by now, which made it shorter.
+		t.name(m[1] + " " + tool.RedactCut(name))
 	}
 }
 
