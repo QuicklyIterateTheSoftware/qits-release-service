@@ -49,6 +49,7 @@ func (f *fixture) waitOn(id int64) string {
 // has not taken, and any other failure. A failure's own words never make it
 // a wait for room.
 func TestAStepItsNodeDoesNotStartSaysSoAndNeverMoves(t *testing.T) {
+	parallel(t)
 	cases := []struct {
 		name, starts, says string
 		err                error
@@ -123,6 +124,7 @@ func TestAStepItsNodeDoesNotStartSaysSoAndNeverMoves(t *testing.T) {
 // request's volume is lost with its node moves the request, as before
 // (qits-4386): neither is a wait on the node.
 func TestAStartRefusedForGoodOrLostIsNoWaitOnTheNode(t *testing.T) {
+	parallel(t)
 	t.Run("permanent", func(t *testing.T) {
 		f, _, id := pipelined(t, 2, "echo refused-one")
 		f.refuseCommand("", system.Refusal("start a command", 400, "BAD_REQUEST"))

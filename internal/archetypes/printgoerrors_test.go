@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -122,7 +123,11 @@ func TestEveryGoArchetypePrintsTheFailedAssertions(t *testing.T) {
 // A long diff of one test leaves room for the others; sh runs it as bash does.
 func TestOneTestsLongDiffLeavesRoomForTheOthers(t *testing.T) {
 	event := func(test, kind string) string {
-		return `{"Action":"output","Package":"p","Test":"` + test + `","Output":"an \"Output\": x\n","OutputType":"` + kind + `"}` + "\n"
+		indent := "    x_test.go:2: "
+		if kind == "error-continue" {
+			indent = "        "
+		}
+		return `{"Action":"output","Package":"p","Test":"` + test + `","Output":"` + indent + `an \"Output\": x\n","OutputType":"` + kind + `"}` + "\n"
 	}
 	file := filepath.Join(t.TempDir(), "events")
 	if err := os.WriteFile(file, []byte(event("TestA", "error")+strings.Repeat(event("TestA", "error-continue"), 5000)+event("TestB", "error")), 0o644); err != nil {
@@ -225,5 +230,143 @@ func TestALineInPiecesIsPrintedAsOne(t *testing.T) {
 	}
 	if got := run("sh", wide); len(got) > 64<<10 || len(got) < 60<<10 || strings.Contains(tool.Redact(got), "Secret7") || !strings.HasSuffix(got, "}\n") {
 		t.Errorf("the 64 KiB: %d bytes", len(got))
+	}
+}
+
+// qits-5630: go test marks lines of parallel tests wrongly, or not at all. The
+// script prints each test's own error lines, and ReadGoErrors has them from the
+// script and from the marked events as they are. The file is recorded by
+// testdata/go-events-parallel/x_test.go; its lines say what they are.
+func TestParallelTestsHaveTheirOwnErrorLines(t *testing.T) {
+	const file = "testdata/go-events-parallel.json"
+	events, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type event struct{ Action, Package, Test, Output, OutputType string }
+	// parse has the test with its package.
+	parse := func(line string) event {
+		t.Helper()
+		var e event
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatalf("%v: %s", err, line)
+		}
+		if e.Test != "" {
+			e.Test = e.Package + " " + e.Test
+		}
+		return e
+	}
+
+	var asIs strings.Builder
+	var tests []string
+	want, output, seen := map[string][]string{}, map[string]string{}, map[string]bool{}
+	for line := range strings.Lines(string(events)) {
+		e := parse(line)
+		if strings.HasPrefix(e.OutputType, "error") {
+			asIs.WriteString(failures.GoErrorPrefix + line)
+		}
+		if e.Action == "run" && !strings.HasSuffix(e.Test, " TestP") {
+			tests = append(tests, e.Test)
+		}
+		if e.Action != "output" || e.Test == "" || e.OutputType == "frame" {
+			continue
+		}
+		output[e.Test] += e.Output
+		own := strings.Join(want[e.Test], "")
+		if strings.Contains(e.Output, "ERR") {
+			want[e.Test] = append(want[e.Test], e.Output)
+			if e.OutputType == "" {
+				seen["a line of the assertion without a mark"] = true
+			}
+		} else if e.OutputType != "" {
+			place := "inside a message"
+			switch {
+			case strings.HasSuffix(e.Test, " TestPanics"), strings.HasSuffix(e.Test, " TestFails"):
+				place = "in" + e.Test[strings.Index(e.Test, " "):]
+			case own == "":
+				place = "before the first"
+			case strings.HasSuffix(own, "ERR2.1 got 1\n"):
+				place = "after the last"
+			case strings.HasSuffix(own, "ERR0.2 want 2\n"), strings.HasSuffix(own, "ERR1.0 one line\n"):
+				place = "between two"
+			}
+			kind := "log"
+			if strings.Contains(e.Output, "OUT") {
+				kind = "stdout or stderr"
+			}
+			seen[kind+" marked "+place] = true
+		}
+	}
+	for _, shape := range []string{
+		"a line of the assertion without a mark", "log marked before the first", "log marked between two", "log marked after the last",
+		"stdout or stderr marked inside a message", "log marked in TestFails", "log marked in TestPanics",
+	} {
+		if !seen[shape] {
+			t.Errorf("the recorded events have no %s", shape)
+		}
+	}
+	out, err := exec.Command("sh", "-c", "set -eu\n"+printGoErrors+"print_go_errors '"+file+"'\n").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	printed := map[string][]string{}
+	for line := range strings.Lines(string(out)) {
+		e := parse(strings.TrimPrefix(line, failures.GoErrorPrefix))
+		if !strings.HasPrefix(e.OutputType, "error") {
+			t.Errorf("printed without a mark: %s", line)
+		}
+		printed[e.Test] = append(printed[e.Test], e.Output)
+	}
+	if !reflect.DeepEqual(printed, want) {
+		t.Errorf("the script printed\n%q\nwant\n%q", printed, want)
+	}
+
+	for name, log := range map[string]string{"the script's lines": string(out), "the marked events": asIs.String()} {
+		marked := failures.ReadGoErrors(log)
+		for _, id := range tests {
+			got := failures.SummarizeWith("=== Failed\n=== FAIL: "+id+" (0.00s)\n"+output[id]+"\nDONE 1 tests, 1 failure in 0.01s\n", marked)
+			if len(got.Failures) != 1 || got.Failures[0].Name != id {
+				t.Fatalf("%s: the failures of %s are %+v", name, id, got.Failures)
+			}
+			lines := strings.Join(got.Failures[0].Lines, "\n")
+			var ok bool
+			switch {
+			case strings.HasSuffix(id, " TestPanics"):
+				ok = strings.HasPrefix(lines, "panic: boom")
+			case strings.HasSuffix(id, " TestFails"): // It has no error line, so its first log lines are shown.
+				ok = strings.Count(lines, ": LOG two lines") == failures.MaxLines
+			case name == "the script's lines":
+				ok = strings.HasSuffix(lines, ": ERR0.0 values differ:\nERR0.1 got 1\nERR0.2 want 2")
+			default: // What had no mark is lost here.
+				ok = strings.Contains(lines, ": ERR0.0 values differ:") && !strings.Contains(lines, "LOG") && !strings.Contains(lines, "OUT")
+			}
+			if !ok {
+				t.Errorf("%s: %s shows\n%s", name, id, lines)
+			}
+		}
+	}
+}
+
+// A long line of stdout comes in pieces. What a later one starts with neither
+// belongs to the message around it nor ends it.
+func TestALongLineOfStdoutInsideAMessage(t *testing.T) {
+	event := func(output, kind string) string {
+		if kind != "" {
+			kind = `,"OutputType":"` + kind + `"`
+		}
+		return `{"Action":"output","Package":"p","Test":"TestA","Output":"` + output + `"` + kind + "}\n"
+	}
+	first, second, third := event(`    x_test.go:2: wrong:\n`, "error"), event(`        got 1\n`, "error-continue"), `        want 2\n`
+	fail := `{"Action":"fail","Package":"p","Test":"TestA","Elapsed":0}` + "\n"
+	file := filepath.Join(t.TempDir(), "events")
+	events := first + event("OUT start", "error-continue") + event("        OUT middle", "error-continue") + event(`    OUT end\n`, "") +
+		second + event("OUT start", "") + event(`        OUT end\n`, "") + event(third, "") + fail + event(`        OUT after the test\n`, "")
+	if err := os.WriteFile(file, []byte(events), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("sh", "-c", "set -eu\n"+printGoErrors+"print_go_errors '"+file+"'\n").CombinedOutput()
+	want := failures.GoErrorPrefix + first + failures.GoErrorPrefix + second + failures.GoErrorPrefix + event(third, "error-continue")
+	if err != nil || string(out) != want {
+		t.Errorf("%v\n%s\nwant\n%s", err, out, want)
 	}
 }

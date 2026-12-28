@@ -46,6 +46,7 @@ func between(log string, last int32) string {
 // could be read shows the log of its first one, between lines that say so, and
 // then why the last one's is missing. A log that was read is shown alone.
 func TestTheLogOfAnEarlierAttemptSaysSo(t *testing.T) {
+	parallel(t)
 	fold := apigen.ReleaseWorktreeKindFold.String()
 	// More than one page.
 	first := strings.Repeat(strings.Repeat("y", 1023)+"\n", 1536) + failedLog("TestA")
@@ -178,6 +179,7 @@ func TestAFlakyTicketPointsToALogThatIsStillThere(t *testing.T) {
 // The failure of a step that was ended with its log unread names the end, not
 // the note that the log could not be read.
 func TestAFailureNeverQuotesTheUnreadNote(t *testing.T) {
+	parallel(t)
 	t.Run("release commit", func(t *testing.T) {
 		f := newFixture(t)
 		r := f.open(requests.Pending)

@@ -197,6 +197,7 @@ func TestAFailedStepWhoseLogIsGoneStoresWhy(t *testing.T) {
 // at the commit the last run names. A log that was read and holds no summary
 // is no reason to run it again.
 func TestAnAutomationsPublishStepWhoseLogIsGoneRunsAgain(t *testing.T) {
+	parallel(t)
 	gone := fmt.Errorf("%w: the step daemon of c1 holds no log of it", system.ErrNoLog)
 	for _, c := range []struct {
 		name     string

@@ -531,6 +531,7 @@ func TestAnOwnBuildFindsItsDockerfileInDockerAsTheSharedBuilderDoes(t *testing.T
 // replace-registry-host=always finds every package; the node mirror's address
 // and every other platform's build args stand.
 func TestAnOwnBuildReadsTheSourcesLockfilesFromThePlatform(t *testing.T) {
+	parallel(t)
 	const own, mirror = "https://registry.qits.example.org/", "http://10.0.0.1:47380/artifacts/registry/"
 	for _, c := range []struct{ name, prefix, proxy, want string }{
 		{"untold", "", own + "artifacts/npm/npmjs/", own + "artifacts/npm/npmjs/"},
@@ -571,6 +572,7 @@ func TestAnOwnBuildReadsTheSourcesLockfilesFromThePlatform(t *testing.T) {
 // buildkitd with it. A container without them (an older runner) starts
 // buildkitd without a config, as before.
 func TestAnOwnBuildkitdStartsWithTheNodesRegistryConfigWhenTheRunnerGivesOne(t *testing.T) {
+	parallel(t)
 	registries := "[registry.\"registry.qits.example.eu\"]\n  mirrors = [\"172.31.0.1:47381/r\"]\n" +
 		"[registry.\"172.31.0.1:47381\"]\n  http = true\n"
 	for _, given := range []bool{true, false} {
@@ -666,6 +668,7 @@ func TestOnReleaseProgressFiresWhenOwnImageBuildExits(t *testing.T) {
 }
 
 func TestQABuildImageImportsPreviousReleaseCache(t *testing.T) {
+	parallel(t)
 	cases := []struct {
 		name       string
 		releaseYML string

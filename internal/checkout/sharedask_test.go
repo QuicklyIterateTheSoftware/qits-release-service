@@ -9,6 +9,7 @@ import (
 // qits-5447: a build on a target named in SharedBuilders asks for
 // the node's shared builder; one on any other target does not.
 func TestABuildAsksForTheSharedBuilderOnItsTargetsOnly(t *testing.T) {
+	parallel(t)
 	for name, want := range map[string]bool{"target-1": true, "elsewhere": false} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)

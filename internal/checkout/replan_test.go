@@ -127,6 +127,7 @@ func TestAnOlderVersionsStaleFailureIsPlannedAgain(t *testing.T) {
 // One this service finds waiting or asked for makes the move planned again,
 // without it; one that runs ends as any step, and the plan goes on.
 func TestAPlanThatStillFetchesTheQitsCLIGoesOn(t *testing.T) {
+	parallel(t)
 	const old = "fetch the qits CLI"
 	for _, state := range []string{apigen.ReleaseStepStateQueued.String(), apigen.ReleaseStepStateStarting.String(), apigen.ReleaseStepStateLeased.String()} {
 		t.Run(state, func(t *testing.T) {

@@ -16,6 +16,13 @@ import (
 // is stored of a log leaves them out (DropGoErrors).
 const GoErrorPrefix = "qits-release-go-error: "
 
+// The indent the package testing gives the first line of a message, of t.Log and
+// t.Errorf alike, and each further one.
+const (
+	messageIndent = "    "
+	furtherIndent = "        "
+)
+
 // goTestID is a Go test and its package.
 type goTestID struct{ pkg, name string }
 
@@ -40,6 +47,12 @@ func goErrorLine(line string) (event string, ok bool) {
 // again. Where it did not, the first piece stands for the line: the log is
 // redacted by now, and the half of a token that a later piece may start with
 // was not recognised as one.
+//
+// With parallel tests only the mark "error", the start of a message, is right:
+// go test also puts "error-continue" on lines of other tests (qits-5630). The
+// further lines of a message are told by their indent, as the script does. The
+// lines are looked at here too, as a repository's own steps may print every
+// marked event.
 func ReadGoErrors(log string) GoErrors {
 	if !strings.Contains(log, GoErrorPrefix) {
 		return nil
@@ -47,6 +60,8 @@ func ReadGoErrors(log string) GoErrors {
 	g := GoErrors{}
 	// The tests whose last event did not end its line.
 	open := map[goTestID]bool{}
+	// The tests inside a message.
+	message := map[goTestID]bool{}
 	for line := range strings.Lines(log) {
 		raw, ok := goErrorLine(line)
 		if !ok {
@@ -61,6 +76,17 @@ func ReadGoErrors(log string) GoErrors {
 		rest := open[id] && e.OutputType != "error" // "error" starts a message
 		open[id] = !ended
 		if rest {
+			continue
+		}
+		if e.OutputType == "error" {
+			message[id] = true
+		} else if !strings.HasPrefix(text, furtherIndent) {
+			// A log line ends the message; stdout and stderr may stand inside it.
+			if strings.HasPrefix(text, messageIndent) {
+				message[id] = false
+			}
+			continue
+		} else if !message[id] {
 			continue
 		}
 		text = ansi.ReplaceAllString(text, "")

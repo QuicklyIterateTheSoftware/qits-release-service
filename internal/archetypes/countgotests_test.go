@@ -86,7 +86,8 @@ func ended(t *testing.T, env []string) {
 }
 
 // twoParts writes the events in two parts and waits after each until the
-// counter told it.
+// counter told it. Those of the second module end at once: the counter may not
+// even have started when it is told to end.
 const twoParts = `tell() { n=0; until grep -q "$1" "$OUT" || [ $n = 400 ]; do sleep 0.05; n=$((n + 1)); done; }
 case "$events" in *go-tool.json) cp "$DATA/go-events-2.json" "$events"; exit 0 ;; esac
 cat "$DATA/go-events-1.json" > "$events"

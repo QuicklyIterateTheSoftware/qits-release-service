@@ -782,6 +782,7 @@ func TestAContainerEndsForAnApprovalNotGivenYet(t *testing.T) {
 // at the memory floor, past the old idle end (qits-4250): the build runs
 // in it once the gate opens, with no new container.
 func TestAGateKeepsTheContainerAtTheFloor(t *testing.T) {
+	parallel(t)
 	for _, hold := range []string{"the automations gate: lint runs", "the upstream-in-flight gate: qits-x-rr-3 releases"} {
 		t.Run(hold, func(t *testing.T) {
 			f := newFixture(t)
@@ -1571,6 +1572,7 @@ func (f *fixture) ranIn(id, name string) string {
 // flight, and a restart, each finish it in one attempt. What is handed a
 // token still runs in the preparer.
 func TestAStepInFlightKeepsItsPlaceThroughADeploy(t *testing.T) {
+	parallel(t)
 	for name, deploy := range map[string]func(f *fixture, id string){
 		"two replicas": func(f *fixture, id string) { f.overlap(id) },
 		"a restart": func(f *fixture, id string) {

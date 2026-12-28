@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
@@ -21,12 +22,27 @@ type Meter struct {
 	Cgroup, Proc, Sys string
 	// Work is the directory whose filesystem says how the disk is measured.
 	Work string
-	Now  func() time.Time
+	// Reaped is the disk use of this process and of every ended one it waited
+	// for, a step's whole tree among them. Its own file under /proc is closed
+	// to it: the daemon is not dumpable.
+	Reaped func() (read, written int64)
+	Now    func() time.Time
 }
 
 // NewMeter is the meter of the container it runs in.
 func NewMeter() *Meter {
-	return &Meter{Cgroup: "/sys/fs/cgroup", Proc: "/proc", Sys: "/sys", Work: "/workspace", Now: time.Now}
+	return &Meter{Cgroup: "/sys/fs/cgroup", Proc: "/proc", Sys: "/sys", Work: "/workspace", Reaped: reaped, Now: time.Now}
+}
+
+// reaped reads the kernel's counters, which are in blocks of 512 bytes.
+func reaped() (read, written int64) {
+	for _, who := range []int{syscall.RUSAGE_SELF, syscall.RUSAGE_CHILDREN} {
+		var u syscall.Rusage
+		if syscall.Getrusage(who, &u) == nil {
+			read, written = read+int64(u.Inblock)*512, written+int64(u.Oublock)*512
+		}
+	}
+	return read, written
 }
 
 // Read is the counters now; false where the container's CPU time or the
@@ -85,12 +101,16 @@ func (m *Meter) read(dir, name string) string {
 }
 
 // processes sums the disk use of every process. An ended one counts in the
-// process that waited for it.
+// process that waited for it; what this process waited for is in Reaped.
 func (m *Meter) processes() (read, written *int64) {
 	files, _ := filepath.Glob(filepath.Join(m.Proc, "[0-9]*", "io"))
-	var r, w int64
+	r, w := m.Reaped()
+	own := filepath.Join(m.Proc, strconv.Itoa(os.Getpid()), "io")
 	seen := false
 	for _, f := range files {
+		if f == own {
+			continue // Reaped has it
+		}
 		b, err := os.ReadFile(f)
 		if err != nil {
 			continue // it ended, or is another user's

@@ -137,6 +137,7 @@ func (f *fixture) runsOnce(tgt *targettest.Fake, id, step string) {
 // A step starts on the live state alone: no event, no tick. One process or the two of a deployment, it
 // starts once, and no state that comes twice, late or wrong takes it back.
 func TestAStepStartsOnTheLiveLeaseAlone(t *testing.T) {
+	parallel(t)
 	for name, processes := range map[string]int{"one process": 1, "two processes": 2} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)

@@ -341,33 +341,28 @@ func TestRunRefusesToStart(t *testing.T) {
 func TestStartExitCodes(t *testing.T) {
 	environment(t)
 	t.Setenv("QITS_RESOURCE_DB_URL", "")
-	if code := start(); code != 1 {
+	if code := start(nil); code != 1 {
 		t.Fatalf("a refused start: %d", code)
 	}
 	environment(t)
-	free, _ := net.Listen("tcp", "127.0.0.1:0")
-	addr := free.Addr().String()
-	free.Close()
-	t.Setenv("QITS_HTTP_ADDR", addr)
-	listening := func() bool {
-		res, err := http.Get("http://" + addr + "/release/q/health/live")
-		if err != nil {
-			return false
-		}
-		res.Body.Close()
-		return res.StatusCode == http.StatusOK
-	}
+	listening := make(chan string, 1)
 	done := make(chan int, 1)
-	go func() { done <- start() }()
-	for deadline := time.Now().Add(time.Minute); !listening(); time.Sleep(50 * time.Millisecond) {
-		select {
-		case code := <-done:
-			t.Fatalf("stopped early: %d", code)
-		default:
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("never served")
-		}
+	go func() { done <- start(func(plain, _ net.Addr) { listening <- plain.String() }) }()
+	var addr string
+	select {
+	case addr = <-listening:
+	case code := <-done:
+		t.Fatalf("stopped early: %d", code)
+	case <-time.After(time.Minute):
+		t.Fatal("never served")
+	}
+	res, err := http.Get("http://" + addr + "/release/q/health/live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("the health path answered %d, want 200", res.StatusCode)
 	}
 	_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
 	select {

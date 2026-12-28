@@ -253,6 +253,7 @@ func TestAStepThatRunsIsNotCutOffAfterARestart(t *testing.T) {
 // state is not answered, and one past its time limit hold the replacement up
 // for a bounded time only.
 func TestAStalePushHoldsNoPreparerForLong(t *testing.T) {
+	parallel(t)
 	for name, c := range map[string]struct {
 		stale func(p *pushing, ref string)
 		// waits is how long it still counts, on the fixture's clock.

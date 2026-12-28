@@ -81,6 +81,7 @@ func follow(t *testing.T, f *fixture, g *growingLog, requestID string, step int6
 // token that crosses the edge of a page, or the end of a log that still grows,
 // is shown in parts, and nothing else is lost or repeated.
 func TestNoTokenIsShownOverTwoPagesOfALiveLog(t *testing.T) {
+	parallel(t)
 	secret := "known secret"
 	log := "größe " + madeUpJWT + " über\n" + secret + " x=" + madeUpToken + "\nTestKeyJson …done\nlast " + madeUpJWT[:30]
 	masked := tool.RedactCut(strings.ReplaceAll(log, secret, stepdaemon.Redacted))

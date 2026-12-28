@@ -17,18 +17,18 @@ func TestMain(m *testing.M) {
 	os.Exit(pgtest.Run(m))
 }
 
-// Each pool is a schema of its own with the migrations applied.
+// Each pool is a database of its own with the migrations applied.
 func TestDatabase(t *testing.T) {
 	a, b := Database(t), Database(t)
 	ctx := context.Background()
 	var sa, sb string
-	if err := a.QueryRow(ctx, "select current_schema()").Scan(&sa); err != nil {
+	if err := a.QueryRow(ctx, "select current_database()").Scan(&sa); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.QueryRow(ctx, "select current_schema()").Scan(&sb); err != nil {
+	if err := b.QueryRow(ctx, "select current_database()").Scan(&sb); err != nil {
 		t.Fatal(err)
 	}
-	if sa == sb || !strings.HasPrefix(sa, "t_") {
+	if sa == sb {
 		t.Fatal(sa, sb)
 	}
 	var n int
@@ -50,12 +50,12 @@ func (f *fatal) Cleanup(fn func()) { f.cleanups = append(f.cleanups, fn) }
 
 // A database it cannot reach fails the test; it never skips.
 func TestADatabaseItCannotReach(t *testing.T) {
-	defer func(d func(testing.TB) string) { dsn = d }(dsn)
+	defer func(c func(testing.TB, func(context.Context, string) error) string) { copied = c }(copied)
 	for url, want := range map[string]string{
 		"::not a url": "cannot parse",
 		"postgres://x:y@127.0.0.1:1/none?sslmode=disable": "connect",
 	} {
-		dsn = func(testing.TB) string { return url }
+		copied = func(testing.TB, func(context.Context, string) error) string { return url }
 		f := &fatal{TB: t}
 		done := make(chan struct{})
 		go func() {
@@ -72,21 +72,11 @@ func TestADatabaseItCannotReach(t *testing.T) {
 	}
 }
 
-// A migration that fails fails the test.
+// A migration that fails is an error of the copy, which fails the test.
 func TestAMigrationThatFails(t *testing.T) {
 	defer func(m fs.FS) { schemaFS = m }(schemaFS)
-	schemaFS = fstest.MapFS{"V1__broken.sql": {Data: []byte("create tabel x;")}}
-	f := &fatal{TB: t}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		Database(f)
-	}()
-	<-done
-	for i := len(f.cleanups) - 1; i >= 0; i-- {
-		f.cleanups[i]()
-	}
-	if f.msg == "" {
-		t.Fatal("a broken migration passed")
+	schemaFS = fstest.MapFS{"V0001__broken.sql": {Data: []byte("create tabel x;")}}
+	if err := migrate(context.Background(), pgtest.Database(t, nil)); err == nil || !strings.Contains(err.Error(), "tabel") {
+		t.Fatal("a broken migration passed: ", err)
 	}
 }

@@ -246,15 +246,17 @@ build:
         # -timeout: go test's own default is 10m per package, which a database-heavy package
         # (qits-release-service's internal/checkout, about 8m30s) overran on a slow node
         # (qits-4044). 30m leaves headroom and still ends inside this step's 2400s.
-        rm -f "$reports/go-$tag.json" || :
+        rm -f "$reports/go-$tag.json" "$reports/go-$tag.json.end" "$reports/go-$tag.json.ready" || :
         count_go_tests "$reports/go-$tag.json" "$tag" 2>/dev/null &
         counter=$!
         (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" \
           --jsonfile "$reports/go-$tag.json" -- \
           -timeout 30m -skip "$skip" -vet=all -coverpkg=./... -coverprofile="$raw" ./...) || status=1
         merge_go_cover "$raw" "$reports/$cover"
-        kill "$counter" 2>/dev/null || :
+        : > "$reports/go-$tag.json.end" || :
+        [ ! -e "$reports/go-$tag.json.ready" ] || kill "$counter" 2>/dev/null || :
         wait "$counter" 2>/dev/null || :
+        rm -f "$reports/go-$tag.json.end" "$reports/go-$tag.json.ready" || :
         print_go_errors "$reports/go-$tag.json"
       done
       # Not a bare exit: the pacts-go check (check-outputs) runs after this script, on green only.

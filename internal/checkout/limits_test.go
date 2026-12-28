@@ -604,6 +604,7 @@ func TestASucceededStepWhoseLogNeverComes(t *testing.T) {
 
 // A log that is not there, or is withheld for good, holds no step that passed.
 func TestASucceededStepWithNoLogToReadHoldsNothing(t *testing.T) {
+	parallel(t)
 	for name, logErr := range map[string]error{"missing": system.ErrNoLog, "withheld": errWithheld} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)

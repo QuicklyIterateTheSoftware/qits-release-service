@@ -11,9 +11,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -249,6 +252,33 @@ func state(root *os.Root, p string) (id, mode, kind string, err error) {
 	return id, mode, "file", err
 }
 
+// readers is how many files states reads at once. The time goes into waiting
+// for the disk: the 13000 files of qits-landing-app took up to 34 s one by one.
+const readers = 16
+
+// held is what state answers for one path.
+type held struct {
+	id, mode, kind string
+	err            error
+}
+
+// states is state of each of paths, in their order.
+func states(root *os.Root, paths []string) []held {
+	out := make([]held, len(paths))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(readers, len(paths)) {
+		wg.Go(func() {
+			for i := int(next.Add(1)) - 1; i < len(paths); i = int(next.Add(1)) - 1 {
+				h := &out[i]
+				h.id, h.mode, h.kind, h.err = state(root, paths[i])
+			}
+		})
+	}
+	wg.Wait()
+	return out
+}
+
 // compare reads every path the fold tracks. One outside the allowlist that
 // differs fails the run, named; one inside it that differs is a change.
 // When useBaselines is true, a tracked baseline .ref modified in the worktree
@@ -260,16 +290,15 @@ func compare(root *os.Root, rules Rules, tree map[string]entry, useBaselines boo
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
+	// A submodule's checkout is git state, not a file: the gitlinks are the
+	// service's (Rules.Gitlinks), never read here.
+	paths = slices.DeleteFunc(paths, func(p string) bool { return tree[p].mode == "160000" })
+	held := states(root, paths)
 	var changes []change
 	var modifiedRefs []string
-	for _, p := range paths {
+	for i, p := range paths {
 		e := tree[p]
-		if e.mode == "160000" {
-			// A submodule's checkout is git state, not a file: the gitlinks
-			// are the service's (Rules.Gitlinks), never read here.
-			continue
-		}
-		id, mode, kind, err := state(root, p)
+		id, mode, kind, err := held[i].id, held[i].mode, held[i].kind, held[i].err
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s cannot be read: %v", p, err)
 		}

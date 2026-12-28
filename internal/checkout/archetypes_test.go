@@ -111,6 +111,7 @@ func (f *fixture) settled(id string) bool {
 // the first step nothing here runs, and why); any one of them failing is
 // RED naming that step.
 func TestEveryArchetypeEndToEnd(t *testing.T) {
+	parallel(t)
 	if got, want := len(archetypes.Names()), len(archetypeOutcomes); got != want {
 		t.Fatalf("%d archetypes, %d outcomes", got, want)
 	}

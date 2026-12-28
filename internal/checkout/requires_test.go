@@ -17,6 +17,7 @@ import (
 // on every RELEASE lease of its request: each step's lease without the
 // pipeline runner, and the request's container with it.
 func TestRequiresGoesOnEveryLeaseOfTheRequest(t *testing.T) {
+	parallel(t)
 	t.Run("step leases", func(t *testing.T) {
 		f := newFixture(t)
 		f.sys.reportsOn(map[string][]string{"target-1": {"kvm"}})
@@ -259,6 +260,7 @@ func TestNoRequestBehindTakesThePlaceTheKvmRequestWaitsFor(t *testing.T) {
 // and reads the room once more when a request that requires kvm is ahead of
 // one that does not, however many wait.
 func TestAFullPlatformIsNotAskedForEachWaitingRequest(t *testing.T) {
+	parallel(t)
 	for _, c := range []struct {
 		name         string
 		kvm, plain   int

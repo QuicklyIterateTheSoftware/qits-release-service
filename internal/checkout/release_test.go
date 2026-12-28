@@ -467,6 +467,7 @@ func TestImagesGoToTheBuildLease(t *testing.T) {
 // buildkit builds (a java-service's native "build image": NativeImageBuildMB,
 // what release-steps.yml's memory: says, or an app's "export sourcemaps").
 func TestAnImageAsksTheBuildMemoryItsPlanDeclares(t *testing.T) {
+	parallel(t)
 	for _, c := range []struct {
 		name, yml, steps, image string
 		want                    int

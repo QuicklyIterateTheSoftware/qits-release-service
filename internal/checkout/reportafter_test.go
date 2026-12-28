@@ -98,6 +98,7 @@ func TestAFailedBuildStepIsReported(t *testing.T) {
 // Whatever becomes of the report step, the verdict and the worktree's
 // failure stay the build step's, nothing is built again, and nothing is left.
 func TestWhateverTheReportStepDoesTheFailureStays(t *testing.T) {
+	parallel(t)
 	for name, c := range map[string]struct {
 		do    func(f *fixture, c *clock, id string)
 		state string
@@ -193,6 +194,7 @@ func TestABuildStepThatRanTooLongIsReported(t *testing.T) {
 // Where there is nothing to report on, the report step is skipped with the
 // rest.
 func TestNoReportWithoutABuildThatRan(t *testing.T) {
+	parallel(t)
 	fold := apigen.ReleaseWorktreeKindFold.String()
 	for name, do := range map[string]func(f *fixture) string{
 		"checkout failed": func(f *fixture) string {
@@ -242,6 +244,7 @@ func TestNoReportWithoutABuildThatRan(t *testing.T) {
 // A new fold supersedes the report step of the one before, wherever that
 // step is, and is built and green.
 func TestANewFoldSupersedesTheReportOfAFailedBuild(t *testing.T) {
+	parallel(t)
 	fold := apigen.ReleaseWorktreeKindFold.String()
 	for _, state := range []string{apigen.ReleaseStepStateQueued.String(), apigen.ReleaseStepStateLeased.String(), apigen.ReleaseStepStateRunning.String()} {
 		t.Run(state, func(t *testing.T) {
@@ -294,6 +297,7 @@ func TestANewFoldSupersedesTheReportOfAFailedBuild(t *testing.T) {
 // A rerun of the same commit ends the report step that still runs, and makes
 // its own report, also when the failed build's was collected.
 func TestARerunMakesItsOwnReport(t *testing.T) {
+	parallel(t)
 	fold := apigen.ReleaseWorktreeKindFold.String()
 	for name, collected := range map[string]bool{"while it runs": false, "after it": true} {
 		t.Run(name, func(t *testing.T) {
@@ -357,6 +361,7 @@ func TestARerunMakesItsOwnReport(t *testing.T) {
 // A build step that runs again for a failed test is reported once, after its
 // last attempt, whichever way that ends.
 func TestATestRepeatIsReportedOnceAtTheEnd(t *testing.T) {
+	parallel(t)
 	for name, green := range map[string]bool{"then green": true, "then red": false} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)

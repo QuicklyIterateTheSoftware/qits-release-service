@@ -221,6 +221,7 @@ func TestTheVolumeGoesWhenTheRequestEnds(t *testing.T) {
 // refusal, and no answer, is a warning at once. The tries and their backoff
 // are the same for all.
 func TestAVolumeInUseIsAWarningOnlyAfterMinutes(t *testing.T) {
+	parallel(t)
 	inUse := system.Refusal("purgeWorkVolume", 409, "WORK_VOLUME_IN_USE")
 	other := system.Refusal("purgeWorkVolume", 409, "TARGET_UNAVAILABLE")
 	down := system.Unreachable("purgeWorkVolume")
@@ -690,6 +691,7 @@ func TestABranchHasNoWorktree(t *testing.T) {
 // A lockfile, migration or Go module fault that a branch brings fails its
 // check on the fold, and the fold's verdict is red (qits-5504).
 func TestAFaultOfABranchFailsTheFold(t *testing.T) {
+	parallel(t)
 	for _, check := range []string{"check lockfile origins", "check migration versions", "check go module origins"} {
 		t.Run(check, func(t *testing.T) {
 			f := newFixture(t)
@@ -1111,6 +1113,7 @@ func TestThePlatformIsChecked(t *testing.T) {
 // or finished when qits-system never made one; while qits-system does not
 // answer, it stays ENDING.
 func TestAnEndingStepWithoutALease(t *testing.T) {
+	parallel(t)
 	for _, tc := range []struct {
 		name     string
 		ownerRef bool
