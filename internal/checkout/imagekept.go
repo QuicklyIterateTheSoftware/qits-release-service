@@ -151,7 +151,7 @@ func readImageLog(ctx context.Context, sys system.System, command string) (strin
 		}
 		if inside {
 			// The first line after the gap starts inside one.
-			_, p.Text, _ = strings.Cut(p.Text, "\n")
+			p.Text = fromLine(p.Text)
 			inside = false
 		}
 		k.write(p.Text)

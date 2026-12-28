@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // Prefix starts the lines of count-go-tests.sh. They are for this service
@@ -145,6 +146,7 @@ func (t *Tally) name(n string) {
 	if t.named == MaxNames {
 		return
 	}
+	n = tool.RedactStart(n)
 	if len(n) > maxName {
 		n = strings.ToValidUTF8(n[:maxName], "") + "…"
 	}

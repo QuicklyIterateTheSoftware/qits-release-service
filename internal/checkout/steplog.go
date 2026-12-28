@@ -7,6 +7,7 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/testcount"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // What a failed step keeps of its log (qits-3944). A tail alone loses what
@@ -106,10 +107,15 @@ func (k *logKeeper) write(text string) {
 		text = text[i+1:]
 	}
 	// A line longer than the tail is kept in pieces, so nothing held grows
-	// past its bound.
+	// past its bound; a piece ends where no bearer is cut in two, as text
+	// redacts it (qits-5561).
 	for tail := k.bounds.or().tail; len(text) > tail; {
-		k.add(text[:tail])
-		text = text[tail:]
+		piece := strings.TrimRightFunc(text[:tail], tool.InBearer)
+		if piece == "" {
+			piece = text[:tail]
+		}
+		k.add(piece)
+		text = text[len(piece):]
 	}
 	k.partial = text
 }

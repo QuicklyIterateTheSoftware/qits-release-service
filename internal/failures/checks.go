@@ -2,6 +2,7 @@ package failures
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
@@ -23,7 +24,9 @@ var (
 	sqlcMissing = regexp.MustCompile(`^sqlc: (this repository has sqlc configs and this step has no sqlc\b.*)$`)
 	// openapigenMissing: go.mod does not give the tool.
 	openapigenMissing = regexp.MustCompile(`^openapigen: (docs/openapi\.yml needs the openapigen of .*)$`)
-	goRunFailed       = regexp.MustCompile(`^(?:exit status \d+|signal: .+)$`)
+	// goPanic is how a Go program that crashed begins to say so, its stacks below.
+	goPanic     = regexp.MustCompile(`^(?:panic|fatal error): `)
+	goRunFailed = regexp.MustCompile(`^(?:exit status \d+|signal: .+)$`)
 	// openapigenReport is the end of a report that refuses nothing; the reasons
 	// of a red check stand below the last one.
 	openapigenReport = regexp.MustCompile(`^openapigen: (?:technical ids in answers|texts that become an enum): \d`)
@@ -31,13 +34,16 @@ var (
 
 // checks reads the red checks before the tests. A log without the line that
 // begins the tests has none: nothing says whose its lines are.
-func checks(lines []string, c *collector) {
+//
+// broken are the compiler errors of a check that did not compile: go run then
+// prints them and no exit status.
+func checks(lines []string, c *collector) (broken []string) {
 	end := 0
 	for end < len(lines) && !strings.HasPrefix(lines[end], testsBegin) {
 		end++
 	}
 	if end == len(lines) {
-		return
+		return nil
 	}
 	add := func(name string, lines ...string) {
 		c.add(apigen.ReleaseStepFailureDtoKindError.String(), name, lines)
@@ -67,15 +73,25 @@ func checks(lines []string, c *collector) {
 		}
 		out = nil
 	}
+	for _, l := range out {
+		if goCompile.MatchString(l) {
+			broken = append(broken, l)
+		}
+	}
+	return broken
 }
 
 // openapigenWhy are the reasons in the output of an openapigen that ended with
-// status; ok is false when it is another tool's output.
+// status; ok is false when it is another tool's output. A panic is openapigen's:
+// nothing else before the tests ends with go run's exit status.
 func openapigenWhy(out []string, status string) (why []string, ok bool) {
 	for _, l := range out {
 		switch {
 		case openapigenReport.MatchString(l):
 			ok, why = true, nil
+		case goPanic.MatchString(l):
+			ok = true
+			why = append(why, l)
 		case strings.HasPrefix(l, "openapigen: "):
 			ok = true
 			why = append(why, strings.TrimPrefix(l, "openapigen: "))
@@ -90,8 +106,12 @@ func openapigenWhy(out []string, status string) (why []string, ok bool) {
 }
 
 // lastOf are out's last lines, as a tool prints its reasons last: at most
-// MaxLines, the last of them then saying how many stand above.
+// MaxLines, the last of them then saying how many stand above. A panic
+// is the reason itself, and only its stacks stand below it.
 func lastOf(out []string) []string {
+	if i := slices.IndexFunc(out, goPanic.MatchString); i >= 0 && i < len(out)-1 {
+		return []string{out[i], "(" + itoa(len(out)-1-i) + " more lines below this one in the log)"}
+	}
 	if len(out) <= MaxLines {
 		return out
 	}
@@ -99,14 +119,19 @@ func lastOf(out []string) []string {
 	return append(append([]string{}, out[n:]...), "("+itoa(n)+" more lines above these in the log)")
 }
 
-// staleFiles are the files sqlc diff would change; when it printed no diff, it
-// failed, and its last lines say why.
+// staleFiles are the files sqlc diff would change, as many as there is room for
+// below the check's sentence, the last of them then saying how many more there
+// are. When it printed no diff, it failed, and its last lines say why.
 func staleFiles(out []string) []string {
 	var files []string
 	for _, l := range out {
 		if f, ok := strings.CutPrefix(l, "+++ b/"); ok {
 			files = append(files, f)
 		}
+	}
+	if most := MaxLines - 1; len(files) > most {
+		files[most-1] += " and " + itoa(len(files)-most) + " more"
+		files = files[:most]
 	}
 	if len(files) > 0 {
 		return files
@@ -116,8 +141,9 @@ func staleFiles(out []string) []string {
 
 var (
 	// passedTest is a line about passed or no tests: gotestsum's and vitest's
-	// (✓, ∅), go test's own, and its coverage.
-	passedTest = regexp.MustCompile(`^\s*(?:[✓∅]\s+\S|--- PASS: )|^(?:=== (?:RUN|PAUSE|CONT|NAME)\s|PASS$|ok\s+\S+\s+(?:\(cached\)|[\d.]+s)|\?\s+\S+\s+\[no test files\]|coverage: [\d.]+% of statements)`)
+	// (✓, ∅), go test's own, and its coverage, jest's file, Maven's class (its
+	// start and its count) and Playwright's test.
+	passedTest = regexp.MustCompile(`^\s*(?:[✓∅]\s+\S|--- PASS: |ok\s+\d+\s.* › )|^(?:=== (?:RUN|PAUSE|CONT|NAME)\s|PASS$|ok\s+\S+\s+(?:\(cached\)|[\d.]+s)|\?\s+\S+\s+\[no test files\]|coverage: [\d.]+% of statements|PASS\s+\S+\.[cm]?[jt]sx?(?:\s|$)|\[INFO\] Running \S+$|\[(?:INFO|WARNING)\] Tests run: \d+, Failures: 0, Errors: 0,)`)
 	// viteBuilt is what vite's build marks with ✓ too.
 	viteBuilt = regexp.MustCompile(`^\s*✓\s+(?:built in|\d+ modules? transformed)`)
 )

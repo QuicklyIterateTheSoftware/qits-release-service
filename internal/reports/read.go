@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // The report files are written by the repository's code, so each reader
@@ -424,8 +425,9 @@ func attr(e xml.StartElement, name string) string {
 	return ""
 }
 
-// clip bounds a name a report gives, in the summary.
+// clip bounds a name a report gives, redacted before it is cut.
 func clip(name string) string {
+	name = tool.RedactStart(name)
 	if len(name) > maxName {
 		return strings.ToValidUTF8(name[:maxName], "") + "…"
 	}

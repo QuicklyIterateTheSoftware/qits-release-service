@@ -44,6 +44,24 @@ var bearer = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-
 // report never carries one into the store.
 func Redact(s string) string { return bearer.ReplaceAllString(s, "<redacted>") }
 
+// maxStart is how much of a text RedactStart reads: more than a name or a line
+// that is kept shows, with several bearers in it.
+const maxStart = 16 << 10
+
+// cutBearer is a JWT without its end, at the end of a text.
+var cutBearer = regexp.MustCompile(`eyJ[A-Za-z0-9._-]*$`)
+
+// RedactStart is Redact for a text of which only the start is kept, so that it
+// is redacted before it is cut there. Of a longer text it is the first maxStart
+// bytes, with "…", and a bearer cut by that bound is replaced too: a line of
+// many megabytes costs no more than a short one.
+func RedactStart(s string) string {
+	if len(s) <= maxStart {
+		return Redact(s)
+	}
+	return cutBearer.ReplaceAllString(Redact(strings.ToValidUTF8(s[:maxStart], "")), "<redacted>") + "…"
+}
+
 // InBearer says whether r may stand in a bearer: a text cut between two
 // that may not holds no part of one.
 func InBearer(r rune) bool {
