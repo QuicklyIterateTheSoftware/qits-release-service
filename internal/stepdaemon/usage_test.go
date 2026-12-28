@@ -2,7 +2,9 @@ package stepdaemon
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -29,7 +31,7 @@ func fakeNode(t *testing.T, files map[string]string) *Meter {
 		}
 	}
 	return &Meter{Cgroup: filepath.Join(root, "cg"), Proc: filepath.Join(root, "proc"), Sys: filepath.Join(root, "sys"),
-		Work: "/workspace", Now: func() time.Time { return time.Unix(1000, 0) }}
+		Work: "/workspace", Reaped: func() (int64, int64) { return 1000, 2000 }, Now: func() time.Time { return time.Unix(1000, 0) }}
 }
 
 func node(fs string) map[string]string {
@@ -65,11 +67,36 @@ func TestMeterReadsTheContainerAndItsNode(t *testing.T) {
 	}
 }
 
-// On ZFS the kernel counts nothing for the container: its processes do.
+// On ZFS the kernel counts nothing for the container: its processes do, and
+// this one for those that ended.
 func TestMeterSumsTheProcessesOnZFS(t *testing.T) {
 	s, ok := fakeNode(t, node("zfs")).Read()
-	if !ok || !s.DiskEstimated || *s.Own.ReadBytes != 101 || *s.Own.WriteBytes != 202 || s.Node.WriteBytes != nil {
+	if !ok || !s.DiskEstimated || *s.Own.ReadBytes != 1101 || *s.Own.WriteBytes != 2202 || s.Node.WriteBytes != nil {
 		t.Fatalf("sample = %+v, %v", s, ok)
+	}
+}
+
+// A step's writes stay counted once it has ended and this process waited for
+// it, though its file under /proc is gone.
+func TestAnEndedStepsWritesStayCounted(t *testing.T) {
+	const size = 4 << 20
+	_, before := reaped()
+	file := filepath.Join(t.TempDir(), "written")
+	// Written by a grandchild, as a step's programs are.
+	cmd := exec.Command("sh", "-c", "(head -c 4194304 /dev/zero > \"$0\"; sync \"$0\"); true", file)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(file, &fs); err != nil {
+		t.Fatal(err)
+	}
+	want := int64(size)
+	if fs.Type == 0x01021994 { // tmpfs: nothing goes to a disk
+		want = 0
+	}
+	if _, after := reaped(); after-before < want {
+		t.Fatalf("the ended step's writes count %d bytes, want %d", after-before, want)
 	}
 }
 

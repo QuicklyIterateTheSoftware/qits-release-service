@@ -2,12 +2,32 @@ package failures
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 )
+
+// computing answers how long this test has computed since: the processor time of
+// its thread, which stays the same on a loaded node, where a step waits for its
+// turn (qits-5641).
+func computing(t *testing.T) func() time.Duration {
+	t.Helper()
+	runtime.LockOSThread()
+	t.Cleanup(runtime.UnlockOSThread)
+	used := func() time.Duration {
+		var u syscall.Rusage
+		if err := syscall.Getrusage(syscall.RUSAGE_THREAD, &u); err != nil {
+			t.Fatal(err)
+		}
+		return time.Duration(u.Utime.Nano() + u.Stime.Nano())
+	}
+	start := used()
+	return func() time.Duration { return used() - start }
+}
 
 // TestAHugeLogIsReadInBoundedTime: a log of 200,000 lines, with many
 // failure headings of every runner and long stretches between them, is read
@@ -37,7 +57,7 @@ func TestAHugeLogIsReadInBoundedTime(t *testing.T) {
 	if n := strings.Count(log, "\n"); n < 200000 {
 		t.Fatalf("the log has %d lines, want 200000", n)
 	}
-	start := time.Now()
+	took := computing(t)
 	s := Summarize(log)
 	// The readers themselves, on all the lines MaxRead lets through.
 	c := collector{}
@@ -47,9 +67,8 @@ func TestAHugeLogIsReadInBoundedTime(t *testing.T) {
 	for _, read := range []func([]string, *collector){maven, vitest, jest, playwright, compilers} {
 		read(lines, &collector{})
 	}
-	took := time.Since(start)
 	// Linear work takes well under a second; the quadratic readers took minutes.
-	if took > 5*time.Second {
+	if took := took(); took > 5*time.Second {
 		t.Errorf("reading the log took %s", took)
 	}
 	if len(s.Failures) != MaxFailures || !s.Cut || s.More < MaxSeen-MaxFailures {
@@ -100,7 +119,7 @@ func TestDeepSubtestsLeaveOnlyTheLeaf(t *testing.T) {
 // cut, at the cost of the start of a line and not of all of it (qits-5561).
 func TestAHugeLineIsRedactedInBoundedTime(t *testing.T) {
 	line := "Error: " + strings.Repeat("eyJabcd.", MaxRead/8)
-	start := time.Now()
+	took := computing(t)
 	for range 500 {
 		c := collector{}
 		c.add(apigen.ReleaseStepFailureDtoKindTest.String(), "a "+line, []string{line})
@@ -109,7 +128,7 @@ func TestAHugeLineIsRedactedInBoundedTime(t *testing.T) {
 		}
 	}
 	// Under a second; the whole lines took more than ten.
-	if took := time.Since(start); took > 5*time.Second {
+	if took := took(); took > 5*time.Second {
 		t.Errorf("keeping the line took %s", took)
 	}
 }
