@@ -81,7 +81,7 @@ func TestEveryGoArchetypePrintsTheFailedAssertions(t *testing.T) {
 					if c.awk != "" {
 						write(filepath.Join(bin, "awk"), c.awk)
 					}
-					out, _, err := tryStep(t, step, dir, bin)
+					out, _, err := tryStep(t, step, dir, bin, "QITS_CI_REPO_NAME=qits-x", "QITS_CI_SHA="+strings.Repeat("a", 40), dsl.RootEnv+"="+t.TempDir())
 					var exit *exec.ExitError
 					if err != nil && !errors.As(err, &exit) {
 						t.Fatal(err)

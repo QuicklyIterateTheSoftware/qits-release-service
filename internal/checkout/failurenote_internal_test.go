@@ -173,7 +173,7 @@ func TestATokenWhereAReadStoppedIsRedactedWhole(t *testing.T) {
 		if (err != nil) != (sys.failAt > 0) {
 			t.Fatalf("%s: %v", name, err)
 		}
-		note, _ := failureNote(got.Whole)
+		note, _ := failureNote(got.Whole, nil)
 		for where, text := range map[string]string{"the tail": got.Tail, "a failed step's log": got.Kept, "a step's whole log": got.Whole, "an image build's log": image, "the detail": note} {
 			noToken(t, name+", "+where, text)
 			if !strings.Contains(text, line+"<redacted>") {

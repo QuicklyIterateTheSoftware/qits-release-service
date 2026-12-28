@@ -21,6 +21,16 @@ type goTestID struct{ pkg, name string }
 // most MaxLines of them, by the test with its whole package path.
 type GoErrors map[goTestID][]string
 
+// goErrorLine is the event of a marked line; a lease's own log leads the line
+// with its time.
+func goErrorLine(line string) (event string, ok bool) {
+	i := strings.Index(line, GoErrorPrefix)
+	if i < 0 || stamp.ReplaceAllString(line[:i], "") != "" {
+		return "", false
+	}
+	return line[i+len(GoErrorPrefix):], true
+}
+
 // ReadGoErrors reads the marked lines of a log, nil without one. A line that is
 // no event is left out: the log is whatever the repository's code printed.
 func ReadGoErrors(log string) GoErrors {
@@ -29,7 +39,7 @@ func ReadGoErrors(log string) GoErrors {
 	}
 	g := GoErrors{}
 	for line := range strings.Lines(log) {
-		raw, ok := strings.CutPrefix(line, GoErrorPrefix)
+		raw, ok := goErrorLine(line)
 		if !ok {
 			continue
 		}
@@ -52,7 +62,7 @@ func DropGoErrors(log string) string {
 	}
 	var b strings.Builder
 	for line := range strings.Lines(log) {
-		if !strings.HasPrefix(line, GoErrorPrefix) {
+		if _, ok := goErrorLine(line); !ok {
 			b.WriteString(line)
 		}
 	}
