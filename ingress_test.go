@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-integrations-golib/live"
+	"qits.wohlben.eu/qits-integrations-golib/tlsserve"
 	"qits.wohlben.eu/qits-release-service/internal/config"
 	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
@@ -426,4 +428,99 @@ func TestTheDeployersEnvironmentDecidesDirectIngress(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A deployment (qits-5566, `update_order: start-first`): an open page's stream ends as soon as the service is
+// told to stop, so that it takes none of the linger, and the page's next try is answered by the new process.
+func TestALiveStreamDelaysNoDeployment(t *testing.T) {
+	idp := deployer(t)
+	client := insecure.Transport.(*http.Transport).Clone()
+
+	// One address for both processes, as the service's name is, and HTTP/2, as at the direct ingress.
+	var process atomic.Pointer[string]
+	client.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, *process.Load())
+	}
+	defer client.CloseIdleConnections()
+	bearer := idp.Mint(t, "qits:agent")
+
+	deploy := func() (stop func() time.Duration) {
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		up, done := make(chan string, 1), make(chan error, 1)
+		go func() { done <- run(ctx, func(_, secure net.Addr) { up <- secure.String() }) }()
+		select {
+		case address := <-up:
+			process.Store(&address)
+		case err := <-done:
+			t.Fatalf("run stopped at start: %v", err)
+		case <-time.After(time.Minute):
+			t.Fatal("run did not start")
+		}
+		return func() time.Duration {
+			began := time.Now()
+			cancel()
+			if err := within(t, done, "the end of run"); err != nil {
+				t.Fatalf("stop: %v", err)
+			}
+			return time.Since(began)
+		}
+	}
+
+	stopOld := deploy()
+	ready, lost := make(chan int, 100), make(chan time.Time, 100)
+	var protocol atomic.Int64
+	following, leave := context.WithCancel(t.Context())
+	followed := make(chan error, 1)
+	go func() {
+		followed <- live.Listen(following, live.ListenOptions{
+			URL: "https://" + host + "/release/api/live?project=00000000-0000-4000-8000-000000000001",
+			HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+				r = r.Clone(r.Context())
+				r.Header.Set("Authorization", "Bearer "+bearer)
+				res, err := client.RoundTrip(r)
+				if err == nil {
+					protocol.Store(int64(res.ProtoMajor))
+				}
+				return res, err
+			})},
+			Frame: func(live.Message) {},
+			Ready: func(live.State) { ready <- int(protocol.Load()) },
+			Lost:  func(error) { lost <- time.Now() },
+		})
+	}()
+	if got := within(t, ready, "the stream of the old process"); got != 2 {
+		t.Errorf("the stream runs over HTTP/%d, want 2", got)
+	}
+
+	stopNew := deploy()
+	began := time.Now()
+	// The old process answers for 5 s more (tlsserve), then waits for what is open.
+	if took := stopOld(); took > tlsserve.DefaultShutdownDelay+3*time.Second {
+		t.Errorf("the open stream held the stop up: %s", took)
+	}
+	if took := within(t, lost, "the end of the stream").Sub(began); took > 2*time.Second {
+		t.Errorf("the stream ended %s after the stop began", took)
+	}
+	within(t, ready, "the stream of the new process")
+
+	leave()
+	if err := within(t, followed, "the client's return"); err != nil {
+		t.Error(err)
+	}
+	stopNew()
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func within[T any](t *testing.T, c <-chan T, what string) (got T) {
+	t.Helper()
+	select {
+	case got = <-c:
+	case <-time.After(45 * time.Second):
+		t.Fatalf("never: %s", what)
+	}
+	return got
 }
