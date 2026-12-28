@@ -15,12 +15,14 @@ import (
 )
 
 // growingLog is a System with one command's log, paged by the step daemon's
-// own Page, of which each read finds grow bytes more (0: all of it).
+// own Page, of which each read finds grow bytes more (0: all of it). ended says
+// that the daemon knows its end.
 type growingLog struct {
 	system.System
 	log              string
 	limit, grow, has int
 	secrets          [][]byte
+	ended            bool
 }
 
 func (g *growingLog) Seekable(string) bool { return true }
@@ -36,7 +38,7 @@ func (g *growingLog) LogPage(_ context.Context, _, after string) (system.LogPage
 			return system.LogPage{}, target.ErrBadCursor
 		}
 	}
-	text, next, err := stepdaemon.Page(strings.NewReader(g.log[:g.has]), from, g.limit, int64(g.has), g.secrets)
+	text, next, err := stepdaemon.Page(strings.NewReader(g.log[:g.has]), from, g.limit, int64(g.has), g.secrets, !g.ended)
 	p := system.LogPage{Text: text, End: strconv.FormatInt(next, 10)}
 	if next > from && next < int64(g.has) {
 		p.Truncated, p.Next = true, p.End
@@ -68,7 +70,7 @@ func follow(t *testing.T, f *fixture, g *growingLog, requestID string, step int6
 			return all.String()
 		case idle && !ended:
 			end()
-			ended = true
+			ended, g.ended = true, true
 		}
 	}
 	t.Fatalf("the log has no end: %q", all.String())
@@ -81,16 +83,12 @@ func follow(t *testing.T, f *fixture, g *growingLog, requestID string, step int6
 func TestNoTokenIsShownOverTwoPagesOfALiveLog(t *testing.T) {
 	secret := "known secret"
 	log := "größe " + madeUpJWT + " über\n" + secret + " x=" + madeUpToken + "\nTestKeyJson …done\nlast " + madeUpJWT[:30]
-	// grows is the log of a step that knows no secret.
-	masked, grows := tool.RedactCut(strings.ReplaceAll(log, secret, stepdaemon.Redacted)), tool.RedactCut(log)
+	masked := tool.RedactCut(strings.ReplaceAll(log, secret, stepdaemon.Redacted))
 	if strings.Count(masked, "<redacted>") != 3 {
 		t.Fatal(masked)
 	}
 	read := func(sys system.System, limit, grow int) (*growingLog, string) {
-		if grow > 0 {
-			return &growingLog{System: sys, log: log, limit: limit, grow: grow}, grows
-		}
-		return &growingLog{System: sys, log: log, limit: limit, secrets: [][]byte{[]byte(secret)}}, masked
+		return &growingLog{System: sys, log: log, limit: limit, grow: grow, secrets: [][]byte{[]byte(secret)}}, masked
 	}
 	check := func(t *testing.T, got, want string) {
 		t.Helper()
@@ -102,7 +100,7 @@ func TestNoTokenIsShownOverTwoPagesOfALiveLog(t *testing.T) {
 			t.Errorf("got  %q\nwant %q", got, want)
 		}
 	}
-	modes := []struct{ limit, grow int }{{0, 0}, {7, 0}, {16, 0}, {33, 0}, {64, 0}, {100, 0}, {0, 5}, {0, 41}, {11, 13}}
+	modes := []struct{ limit, grow int }{{0, 0}, {7, 0}, {16, 0}, {33, 0}, {64, 0}, {100, 0}, {0, 1}, {0, 5}, {0, 41}, {11, 13}}
 	t.Run("step", func(t *testing.T) {
 		f := newFixture(t)
 		r, _ := f.building()
