@@ -1183,8 +1183,16 @@ step daemon").
   step lost to the node mirror) when it ends, each by a rename. With `secretFiles`, each secret variable (`IsSecret`) goes to
   `/dev/shm/qits-step.<key>/<KEY>` (0400 in 0700) as `<KEY>_FILE`; a `/dev/shm` that is no tmpfs
   refuses the step. A log page ends on a whole UTF-8 character and names `next`, where the next one starts (`next == size`: nothing more now); every secret of six
-  characters or more read as `***`, also across a page's edge. Cancel is TERM to the group, KILL
-  after 10 s. SIGTERM stops every running step the same way and exits 0.
+  characters or more read as `***`, also across a page's edge. SIGTERM ends every running step
+  as a cancel does and exits 0.
+- **Cancel** (qits-5576, `internal/stepdaemon/ending.go`). TERM once to each process of the step's
+  session, in whatever process group (`timeout` makes one of its own), and to all their descendants.
+  KILL after 10 s to what is left. The step is CANCELLED once none is left and RUNNING until then; a
+  second cancel does nothing. A process that KILL does not end hangs in the kernel: its step stays
+  RUNNING, without a time limit, and the daemon's log says "processes of a step do not end after KILL"
+  with pid, name and state, 10 s after the first KILL and then each minute. What a step leaves behind
+  when it ends by itself runs on. The daemon must not become a subreaper: the node's runner takes
+  every child of the daemon for a running step.
 - **The node mirror** (qits-5518, `internal/stepdaemon/mirror.go`). The node's runner waits for the
   running steps before it replaces the mirror, and says so in two files under `/run/qits-node-mirror`,
   mounted read-only.

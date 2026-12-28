@@ -1,0 +1,370 @@
+package stepdaemon
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	dp "qits.wohlben.eu/qits-release-service/internal/daemonproto"
+)
+
+const mark = "STEPDAEMON_TEST_MARK"
+
+// marked is the command lines of the processes that have dir as their mark:
+// everything a step of the test started, however it is grouped.
+func marked(t *testing.T, dir string) []string {
+	t.Helper()
+	files, _ := filepath.Glob("/proc/[0-9]*/environ")
+	if len(files) == 0 {
+		t.Fatal("no process at all")
+	}
+	var out []string
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		if bytes.Contains(append([]byte{0}, b...), []byte("\x00"+mark+"="+dir+"\x00")) {
+			cmd, _ := os.ReadFile(filepath.Join(filepath.Dir(f), "cmdline"))
+			out = append(out, filepath.Base(filepath.Dir(f))+" "+strings.ReplaceAll(string(cmd), "\x00", " "))
+		}
+	}
+	return out
+}
+
+// markedRun is a step whose processes marked finds. Its DIR is dir, and what is
+// left of it is killed when the test ends.
+func markedRun(t *testing.T, key, script, dir string) dp.Run {
+	t.Helper()
+	t.Cleanup(func() {
+		for _, p := range marked(t, dir) {
+			var pid int
+			if _, err := fmt.Sscan(p, &pid); err == nil {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	r := run(key, script)
+	r.Env = map[string]string{mark: dir, "DIR": dir}
+	return r
+}
+
+// written waits for a file with something in it.
+func written(t *testing.T, path string) string {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if b, _ := os.ReadFile(path); len(b) > 0 && b[len(b)-1] == '\n' {
+			return strings.TrimSpace(string(b))
+		}
+	}
+	t.Fatalf("nobody wrote %s", path)
+	return ""
+}
+
+// signals records what the daemon sends. onKill, when set, sends the KILLs.
+type signals struct {
+	mu   sync.Mutex
+	sent map[syscall.Signal][]int
+}
+
+func record(d *Daemon, onKill func(pid int) error) *signals {
+	s := &signals{sent: map[syscall.Signal][]int{}}
+	d.kill = func(pid int, sig syscall.Signal) error {
+		s.mu.Lock()
+		s.sent[sig] = append(s.sent[sig], pid)
+		s.mu.Unlock()
+		if sig == syscall.SIGKILL && onKill != nil {
+			return onKill(pid)
+		}
+		return syscall.Kill(pid, sig)
+	}
+	return s
+}
+
+func (s *signals) of(sig syscall.Signal) []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]int(nil), s.sent[sig]...)
+}
+
+func cancelOf(key string) dp.Cancel { return dp.Cancel{Type: dp.TypeCancel, Key: key} }
+
+// qits-5576: `timeout` puts buildctl into a group of its own, and what times
+// the lines ignores TERM. All of it ends on the TERM alone, before the step
+// counts as cancelled, and what buildctl says last is in the log.
+func TestACancelledImageBuildLeavesNoProcess(t *testing.T) {
+	for name, shared := range map[string]string{"the node's shared builder": "tcp://builder:1234", "its own builder": ""} {
+		t.Run(name, func(t *testing.T) {
+			dr := newDoor(t)
+			d := testDaemon(t, dr.url())
+			d.Grace = time.Minute
+			sent := record(d, nil)
+			serve(t, d)
+			p, _ := dr.accept(t)
+			bin, root := t.TempDir(), t.TempDir()
+			for name, body := range map[string]string{
+				"rootlesskit": `while [ "${1#--}" != "$1" ]; do shift; done; "$@" & c=$!; trap 'kill $c' TERM; wait; wait`,
+				"buildkitd":   `exec sleep 300`, "newuidmap": `exit 0`, "newgidmap": `exit 0`,
+				"buildctl": `[ "$3" != debug ] || exit 0
+trap 'sleep 0.3; echo "#9 CANCELED"; exit 1' TERM
+echo '#1 one'; echo $$ > "$DIR/builds"; while :; do sleep 0.1; done`,
+			} {
+				if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/bash\n"+body+"\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Mkdir(filepath.Join(root, "fold"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			r := markedRun(t, "step-1", checkout.OwnBuildScript, root)
+			for k, v := range map[string]string{"PATH": bin + ":" + os.Getenv("PATH"), "HOME": root,
+				"QITS_RELEASE_IMAGE_BUILDER": "rootless-buildkit", "QITS_RELEASE_ROOT": root,
+				"QITS_IMAGE_BUILD_WORKTREE": "fold", "QITS_IMAGE_BUILD_DOCKERFILE": "Dockerfile", dp.EnvSharedBuildHost: shared} {
+				r.Env[k] = v
+			}
+			p.send(t, r)
+			until[dp.Started](t, p, "step-1")
+			written(t, filepath.Join(root, "builds"))
+			if len(marked(t, root)) < 4 {
+				t.Fatalf("the build is not seen: %q", marked(t, root))
+			}
+			p.send(t, cancelOf("step-1"))
+			ex := until[dp.Exited](t, p, "step-1")
+			if left := marked(t, root); len(left) > 0 {
+				t.Fatalf("%s, and it runs on: %q", ex.State, left)
+			}
+			if ex.State != dp.StateCancelled || ex.ExitCode == nil || *ex.ExitCode == 0 {
+				t.Fatalf("exited = %#v", ex.Step)
+			}
+			if k := sent.of(syscall.SIGKILL); len(k) > 0 {
+				t.Fatalf("KILL to %v", k)
+			}
+			if b, _ := os.ReadFile(filepath.Join(d.State, "step-1", fileLog)); !strings.Contains(string(b), "#9 CANCELED\n") {
+				t.Fatalf("the last line is lost:\n%s", b)
+			}
+		})
+	}
+}
+
+// Processes that ignore TERM and outlive the step's shell. ready is written
+// once TERM is ignored.
+const ignores = `bash -c 'trap "" TERM; echo $$ > "$DIR/ready"; while :; do sleep 0.05; done'`
+
+var ignoring = map[string]string{
+	"in the shell's group": ignores + " & wait",
+	"in another group":     "timeout 60 " + ignores + "; true", // bash execs a last command
+	"in a session of its own, its parent ends at the TERM": "setsid " + ignores + " & wait",
+	"two sessions deep": "setsid bash -c 'setsid \"$@\" & wait' x " + ignores + " & wait",
+}
+
+func TestAStepIsCancelledOnceNothingOfItIsLeft(t *testing.T) {
+	for name, script := range ignoring {
+		t.Run(name, func(t *testing.T) {
+			dr := newDoor(t)
+			d := testDaemon(t, dr.url())
+			sent := record(d, nil)
+			serve(t, d)
+			p, _ := dr.accept(t)
+			dir := t.TempDir()
+			p.send(t, markedRun(t, "step-1", script, dir))
+			until[dp.Started](t, p, "step-1")
+			written(t, dir+"/ready")
+			p.send(t, cancelOf("step-1"))
+			ex := until[dp.Exited](t, p, "step-1")
+			if len(sent.of(syscall.SIGKILL)) == 0 {
+				t.Fatalf("%s before the KILL", ex.State)
+			}
+			if left := marked(t, dir); len(left) > 0 {
+				t.Fatalf("%s, and it runs on: %q", ex.State, left)
+			}
+			// The shell ended on the TERM: its code stays.
+			if ex.State != dp.StateCancelled || ex.ExitCode == nil || *ex.ExitCode != 128+15 {
+				t.Fatalf("exited = %#v", ex.Step)
+			}
+		})
+	}
+}
+
+// The daemon's own end leaves nothing behind either.
+func TestNothingOutlivesTheDaemon(t *testing.T) {
+	for name, script := range ignoring {
+		t.Run(name, func(t *testing.T) {
+			dr := newDoor(t)
+			d := testDaemon(t, dr.url())
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			served := make(chan error, 1)
+			go func() { served <- d.Serve(ctx) }()
+			p, _ := dr.accept(t)
+			dir := t.TempDir()
+			p.send(t, markedRun(t, "step-1", script, dir))
+			written(t, dir+"/ready")
+			stop()
+			if err := <-served; err != nil {
+				t.Fatal(err)
+			}
+			if left := marked(t, dir); len(left) > 0 {
+				t.Fatalf("it runs on: %q", left)
+			}
+		})
+	}
+}
+
+// A step from before the daemon's restart is not its child, and is cancelled
+// the same way.
+func TestAStepFromBeforeARestartIsCancelled(t *testing.T) {
+	dr := newDoor(t)
+	d := testDaemon(t, dr.url())
+	dir := t.TempDir()
+	r := markedRun(t, "step-1", ignoring["in another group"], dir)
+	cmd := exec.Command("bash", "-c", r.Script)
+	cmd.Env = append(os.Environ(), mark+"="+dir, "DIR="+dir)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = cmd.Wait() }()
+	written(t, dir+"/ready")
+	if err := os.MkdirAll(filepath.Join(d.State, "step-1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := fmt.Sprintf("%d %s\n", cmd.Process.Pid, time.Now().UTC().Format(time.RFC3339Nano))
+	if err := os.WriteFile(filepath.Join(d.State, "step-1", filePid), []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sent := record(d, nil)
+	serve(t, d)
+	p, h := dr.accept(t)
+	if s := stepsByKey(h)["step-1"]; s.State != dp.StateRunning {
+		t.Fatalf("held = %#v", s)
+	}
+	p.send(t, cancelOf("step-1"))
+	ex := until[dp.Exited](t, p, "step-1")
+	if left := marked(t, dir); len(left) > 0 || len(sent.of(syscall.SIGKILL)) == 0 || ex.State != dp.StateCancelled {
+		t.Fatalf("%s, left %q", ex.State, left)
+	}
+}
+
+// The door repeats a Cancel: a step that still cleans up gets no second TERM.
+func TestASecondCancelDoesNothing(t *testing.T) {
+	dr := newDoor(t)
+	d := testDaemon(t, dr.url())
+	d.Grace = time.Minute
+	sent := record(d, nil)
+	serve(t, d)
+	p, _ := dr.accept(t)
+	dir := t.TempDir()
+	p.send(t, markedRun(t, "step-1", `trap 'echo cleans; echo x > "$DIR/cleans"; until [ -e "$DIR/go" ]; do sleep 0.02; done; exit 4' TERM
+echo x > "$DIR/ready"; while :; do sleep 0.02; done`, dir))
+	written(t, dir+"/ready")
+	p.send(t, cancelOf("step-1"))
+	written(t, dir+"/cleans")
+	first := sent.of(syscall.SIGTERM)
+	p.send(t, cancelOf("step-1"))
+	p.send(t, readLog("step-1", 0)) // answered after the Cancel was taken
+	until[dp.LogPage](t, p, "step-1")
+	if err := os.WriteFile(dir+"/go", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ex := until[dp.Exited](t, p, "step-1")
+	if again := sent.of(syscall.SIGTERM); len(first) != 1 || len(again) != 1 {
+		t.Fatalf("TERM to %v, then to %v", first, again)
+	}
+	if ex.State != dp.StateCancelled || *ex.ExitCode != 4 {
+		t.Fatalf("exited = %#v", ex.Step)
+	}
+	if b, _ := os.ReadFile(filepath.Join(d.State, "step-1", fileLog)); strings.Count(string(b), "cleans\n") != 1 {
+		t.Fatalf("log = %q", b)
+	}
+}
+
+// warnings hands on each line of a log.
+type warnings chan string
+
+func (w warnings) Write(b []byte) (int, error) {
+	select {
+	case w <- string(b):
+	default:
+	}
+	return len(b), nil
+}
+
+func TestAProcessThatKillDoesNotEndKeepsItsStepRunning(t *testing.T) {
+	dr := newDoor(t)
+	d := testDaemon(t, dr.url())
+	d.Grace, d.stuckAfter = 100*time.Millisecond, 100*time.Millisecond
+	lines := make(warnings, 16)
+	d.Log = slog.New(slog.NewTextHandler(io.Writer(lines), &slog.HandlerOptions{Level: slog.LevelWarn}))
+	var works atomic.Bool
+	record(d, func(pid int) error {
+		if !works.Load() {
+			return nil
+		}
+		return syscall.Kill(pid, syscall.SIGKILL)
+	})
+	serve(t, d)
+	t.Cleanup(func() { works.Store(true) }) // before the daemon's stop
+	p, _ := dr.accept(t)
+	dir := t.TempDir()
+	p.send(t, markedRun(t, "step-1", ignoring["in another group"], dir))
+	until[dp.Started](t, p, "step-1")
+	pid := written(t, dir+"/ready")
+	p.send(t, cancelOf("step-1"))
+	select {
+	case line := <-lines:
+		if !regexp.MustCompile(`key=step-1 .*[\[ ]`+pid+` bash [SR]\b`).MatchString(line) || strings.Contains(line, "trap") {
+			t.Fatalf("log = %s", line)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("no word of it in the log")
+	}
+	d.mu.Lock()
+	state := d.steps["step-1"].state
+	d.mu.Unlock()
+	if state != dp.StateRunning {
+		t.Fatalf("the step is %s", state)
+	}
+	works.Store(true)
+	// The next frame: nothing said before that it ended.
+	if ex := nextIs[dp.Exited](t, p); ex.State != dp.StateCancelled {
+		t.Fatalf("exited = %#v", ex.Step)
+	}
+	if left := marked(t, dir); len(left) > 0 {
+		t.Fatalf("it runs on: %q", left)
+	}
+}
+
+func TestParseStat(t *testing.T) {
+	const rest = " 1 7 7 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 %d 0 4242 0 0"
+	for name, c := range map[string]struct {
+		state   string
+		threads int
+		ended   bool
+	}{
+		"it runs":                          {"S", 1, false},
+		"it hangs in the kernel":           {"D", 1, false},
+		"a zombie":                         {"Z", 1, true},
+		"a zombie whose threads still run": {"Z", 3, false},
+		"dead":                             {"X", 1, true},
+	} {
+		p, err := parseStat("12 (a) Z (b) " + c.state + fmt.Sprintf(rest, c.threads) + "\n")
+		if err != nil || p != (proc{pid: 12, ppid: 1, pgrp: 7, sid: 7, threads: c.threads, born: 4242, state: c.state, name: "a) Z (b"}) || p.ended() != c.ended {
+			t.Errorf("%s: %#v, %v", name, p, err)
+		}
+	}
+	for _, s := range []string{"", "12 (a", "12 (a) S 1 2", "x (a) S" + fmt.Sprintf(rest, 1)} {
+		if p, err := parseStat(s); err == nil {
+			t.Errorf("%q = %#v", s, p)
+		}
+	}
+}

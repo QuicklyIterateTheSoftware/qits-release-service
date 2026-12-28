@@ -229,7 +229,8 @@ build:
           exit 1
         }
         echo "deployed pacts: $repo is a pact provider; verifying every deployed consumer's pact"
-        cp -R -- "$fetched/." "$deployed_pacts_dir/"
+        # Not cp: it can wait for all the node's disks (it asks ZFS for holes, qits-5574).
+        (set -o pipefail && tar -C "$fetched" -cf - . | tar -C "$deployed_pacts_dir" --no-same-owner -xmf -)
         for consumer_dir in "$deployed_pacts_dir"/*/; do
           [ -d "$consumer_dir" ] || continue
           consumer=$(basename "$consumer_dir")

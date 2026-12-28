@@ -107,11 +107,13 @@ while IFS= read -r apk || [ -n "$apk" ]; do
   signed=$qits_sign_out/$n-signed.apk
   echo "qits-release: signing $apk"
   # Read and written from inside its directory, which no link planted meanwhile moves (qits_into,
-  # qits-4252). What is signed is this step's own copy: -P copies a link as a link, never what it
-  # names, and only a plain file is taken.
+  # qits-4252). What is signed is this step's own copy: tar copies a link as a link, never what it
+  # names, and only a plain file is taken. Not cp, which can wait for the disks (qits_copy).
   qits_into "$QITS_RELEASE_ROOT" "$(dirname -- "$qits_worktree/$apk")" || qits_refuse "$apk lies in a link"
   unsigned=$qits_sign_out/$n-unsigned.apk
-  cp -P -T -- "./${apk##*/}" "$unsigned" || { echo "qits-release: $apk cannot be read" >&2; exit 1; }
+  mkdir -- "$qits_sign_out/$n"
+  (set -o pipefail && tar -cf - -- "./${apk##*/}" | tar -C "$qits_sign_out/$n" --no-same-owner -xf -) &&
+    mv -T -- "$qits_sign_out/$n/${apk##*/}" "$unsigned" || { echo "qits-release: $apk cannot be read" >&2; exit 1; }
   [ -f "$unsigned" ] && [ ! -L "$unsigned" ] || qits_refuse "$apk is a link"
   "$zipalign" -p -f 4 "$unsigned" "$aligned" || { echo "qits-release: zipalign failed on $apk" >&2; exit 1; }
   rm -f -- "$unsigned"
@@ -139,7 +141,7 @@ while IFS= read -r apk || [ -n "$apk" ]; do
   fi
   # The signed APK goes back only to where the unsigned one was: a name that is a link by now is
   # replaced, never followed.
-  cp -T --remove-destination -- "$signed" "./${apk##*/}" || { echo "qits-release: the signed APK cannot replace $apk" >&2; exit 1; }
+  qits_copy "$signed" "./${apk##*/}" || { echo "qits-release: the signed APK cannot replace $apk" >&2; exit 1; }
   echo "qits-release: signed $apk (certificate SHA-256 $got)"
 done <<EOF
 $paths

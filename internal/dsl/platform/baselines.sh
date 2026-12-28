@@ -167,7 +167,7 @@ while IFS='	' read -r hex target_rel; do
   name=${target_rel##*/}
   [ ! -L "./$name" ] || qits_refuse "refusing to write baseline through symlink: $target_rel"
   # A name that is a link by now is replaced, never followed.
-  cp -T --remove-destination -- "$work/blobs/$hex" "./$name"
+  qits_copy "$work/blobs/$hex" "./$name"
 done < "$manifest"
 
 total=$(wc -l < "$manifest" | tr -d ' ')

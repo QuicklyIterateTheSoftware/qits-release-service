@@ -821,9 +821,10 @@ func (h *Hub) end(ctx context.Context, lease string, s daemonproto.Step) error {
 }
 
 // sendCancels sends Cancel down c for each running step of its lease whose
-// cancel was asked at least age ago (qits-5527). A step that still cleans up
-// after a Cancel would get TERM again from a second one, and run its trap twice;
-// after CancelGrace the daemon has killed it, and a repeat does nothing.
+// cancel was asked at least age ago (qits-5527). A daemon ignores a second
+// Cancel of a step (qits-5576). One from before that sends TERM again, and a
+// step that still cleans up would run its trap twice: after CancelGrace such a
+// daemon has killed it.
 func (h *Hub) sendCancels(ctx context.Context, c *conn, age time.Duration) {
 	rows, err := h.q().ListOpenDaemonSteps(ctx, c.lease)
 	if err != nil {

@@ -42,3 +42,12 @@ qits_into_link() {
   echo "qits-release: if a rerun meets this link again, move the request to a new volume on another node (qits release-request relocate --request <id>), then rerun the step" >&2
   return 2
 }
+# qits_copy SRC DST writes a new file DST with what is in SRC. A DST that is a link by now is
+# replaced, never followed. Not cp SRC DST (qits-5574): cp asks where SRC has holes, and for a file
+# written a moment ago ZFS answers only once the whole pool is on the disks, up to a minute later.
+# A pipe has no holes to ask for. It has the mode 0600, which DST would get too: --no-preserve=mode
+# gives DST the mode of any new file. A cat that fails says so past the pipe, as sh has no pipefail.
+qits_copy() {
+  qits_copy_failed=$({ { cat -- "$1" || echo cat >&3; } |
+    cp -T --no-preserve=mode --remove-destination -- /dev/stdin "$2"; } 3>&1) && [ -z "$qits_copy_failed" ]
+}

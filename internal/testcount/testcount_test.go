@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 func same(s string) string { return s }
@@ -82,5 +84,32 @@ func TestATokenInALongNameIsRedacted(t *testing.T) {
 	c, _ := Of(" ❯ a.spec.ts (2 tests | 1 failed) 1ms\n   × "+strings.Repeat("x ", 100)+jwt+strings.Repeat(" y", 100)+"\n").Count(1, nil, same)
 	if len(c.FailedTests) != 1 || strings.Contains(c.FailedTests[0], "eyJ") || !strings.Contains(c.FailedTests[0], "<redacted> y") {
 		t.Fatalf("%q", c.FailedTests)
+	}
+}
+
+// count-go-tests.sh cuts a name at 300 characters, in the step's container and
+// before anything redacts it (qits-5561).
+func TestATokenInANameTheScriptCutIsRedacted(t *testing.T) {
+	jwt := "eyJ" + strings.Repeat("aB3", 12) + "." + strings.Repeat("Pay1", 60) + "." + strings.Repeat("Sg", 20)
+	of := func(name string) string {
+		t.Helper()
+		c, _ := Of(tool.Redact(Prefix+"root failed p "+name[:min(300, len(name))]+"\n")).Count(1, nil, same)
+		if len(c.FailedTests) != 1 {
+			t.Fatalf("%q", c.FailedTests)
+		}
+		return c.FailedTests[0]
+	}
+	for name, want := range map[string]string{
+		"TestA/" + strings.Repeat("x/", 60) + jwt: "p TestA/" + strings.Repeat("x/", 60) + "<redacted>",
+		// The first one is whole and redacted in the log already.
+		"TestA/eyJhead.payload.sig/" + jwt: "p TestA/<redacted>/<redacted>",
+		// No token: a name that fills maxName with its package stays whole, and
+		// one that fills the script's 300 loses no more than maxName leaves out.
+		"TestKeyJson/" + strings.Repeat("y", 286): "p TestKeyJson/" + strings.Repeat("y", 286),
+		"TestKeyJson/" + strings.Repeat("y", 288): "p TestKeyJson/" + strings.Repeat("y", 286) + "…",
+	} {
+		if got := of(name); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
 	}
 }

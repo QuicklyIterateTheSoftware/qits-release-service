@@ -1958,9 +1958,10 @@ func logEndOf(ctx context.Context, sys system.System, leaseID string, from int64
 }
 
 // logTail is the newest whole lines of log, at most maxLogTail bytes,
-// every bearer redacted, with no NUL byte and nothing that is not UTF-8
-// (store.Text): a step's output is whatever its commands printed.
-func logTail(log string) string { return store.Text(rawTail(redact(log), maxLogTail)) }
+// every bearer redacted, one that log ends inside too, with no NUL byte and
+// nothing that is not UTF-8 (store.Text): a step's output is whatever its
+// commands printed.
+func logTail(log string) string { return store.Text(rawTail(tool.RedactCut(log), maxLogTail)) }
 
 // summaryTail is what a summary step that succeeded keeps of its log
 // (qits-3939): its output's tail, with every line that carries prefix
