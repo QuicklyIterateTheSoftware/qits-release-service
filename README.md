@@ -423,7 +423,8 @@ also keeps what its summary and failure are read from (`log_tail`). `GET …/ste
 pages the live log while the container lives and the kept one after (`stored:<offset>`); with
 `wait` (1 to 20 s) it holds an empty page of a live step until the step writes lines, so a reader
 follows the log by asking again. A live page never ends inside what may be a bearer: it ends before it, and
-`next` is there, so no two pages show one in parts (qits-5606). The `publish artifacts` step answers the running image build's log
+`next` is there, so no two pages show one in parts (qits-5606). The step daemon does the same for the
+secrets the step was given (qits-5628). The `publish artifacts` step answers the running image build's log
 while it waits for it (`image:<command>:<offset>`, qits-5234), and once it ended the kept logs of its
 image builds (`release_image_build_log`, about 1 MiB each, 14 days, 512 MiB in all) before its own. A step that took a secret has its log withheld by its step daemon for
 good once that daemon restarted (`target.ErrLogWithheld`, qits-4763): once it ended, the kept log
@@ -606,7 +607,14 @@ roles.
     `qits-release-go-error: `: at most 10 lines of one test and 64 KiB of one module. go test splits a line
     of more than about 1 KiB into several events; the script prints them as one, so that a token in it is
     whole when the log is redacted, and cuts a line at 4 KiB, not inside a token. It never changes the
-    step's exit code. A failure shows the first 3 marked lines of its test, at most 300 characters each.
+    step's exit code.
+    With parallel tests, `go test` marks only the first line of a message reliably, with `error`: lines
+    of other tests get `error-continue`, and lines of the message come without it (qits-5630). So the
+    script and the service tell the further lines by their indent: one of 8 spaces belongs to the open
+    message, and the script prints it even without a mark; one of 4 is a log line and ends the message;
+    any other is stdout or stderr and is left out. A line of 8 spaces that the test itself prints right
+    after an assertion counts as part of it.
+    A failure shows the first 3 marked lines of its test, at most 300 characters each.
     A test without one shows the lines from its panic on, else its first lines of the form
     `<file>.go:<line>:`, which may be log lines. The marked lines are for the service: the running step's
     log shows them, the kept one does not.
@@ -1206,8 +1214,12 @@ step daemon").
   starts, `pid` when it starts and `exit` (`<code|-> <oom 0|1> <ended> <state>`, then `mirror` for a
   step lost to the node mirror) when it ends, each by a rename. With `secretFiles`, each secret variable (`IsSecret`) goes to
   `/dev/shm/qits-step.<key>/<KEY>` (0400 in 0700) as `<KEY>_FILE`; a `/dev/shm` that is no tmpfs
-  refuses the step. A log page ends on a whole UTF-8 character and names `next`, where the next one starts (`next == size`: nothing more now); every secret of six
-  characters or more read as `***`, also across a page's edge. SIGTERM ends every running step
+  refuses the step. A log page ends on a whole UTF-8 character and names `next`, where the next one starts (`next == size`,
+  or a `next` that did not move: nothing more now); every secret of six
+  characters or more read as `***`, also across a page's edge. While the step runs, a page ends before
+  an end of the log that is the first part of a secret (one byte is enough) or of a character, until
+  more is written or the step ends (qits-5628). A log that ended inside a secret reads `***` there, from six
+  characters of it on. SIGTERM ends every running step
   as a cancel does and exits 0.
 - **Cancel** (qits-5576, `internal/stepdaemon/ending.go`). TERM once to each process of the step's
   session, in whatever process group (`timeout` makes one of its own), and to all their descendants.

@@ -507,6 +507,14 @@ func TestAStepRunsThroughTheDaemon(t *testing.T) {
 	if p := <-lc; p.err != nil || p.p.Next != "" || p.p.End != "20" {
 		t.Fatal(p)
 	}
+	// The daemon holds the log's end back (qits-5628): no next page, so a reader
+	// that takes page after page ends here.
+	lc = read("20")
+	rl = d.next().(*daemonproto.ReadLog)
+	d.send(daemonproto.LogPage{Type: daemonproto.TypeLogPage, RequestID: rl.RequestID, Key: x.ID, Offset: 20, Next: 20, Size: 25})
+	if p := <-lc; p.err != nil || p.p.Text != "" || p.p.Next != "" || p.p.End != "20" {
+		t.Fatal(p)
+	}
 	if _, err := e.dt.Log(t.Context(), c.ID, x.ID, "x"); !errors.Is(err, target.ErrBadCursor) {
 		t.Fatal(err)
 	}

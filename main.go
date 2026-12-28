@@ -73,7 +73,7 @@ func main() {
 	if code, ok := command(os.Args[1:], os.Getenv); ok {
 		os.Exit(code)
 	}
-	os.Exit(start())
+	os.Exit(start(nil))
 }
 
 // tools are the binary's commands, each a check a release step runs in a
@@ -124,9 +124,10 @@ func command(args []string, getenv func(string) string) (code int, ok bool) {
 }
 
 // start runs the service until SIGINT or SIGTERM and returns its exit code.
-func start() int {
+// listening, when set, is told the bound addresses.
+func start(listening func(plain, secure net.Addr)) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	err := run(ctx, nil)
+	err := run(ctx, listening)
 	stop()
 	if err != nil {
 		slog.Error("qits-release-service stopped", "error", err)

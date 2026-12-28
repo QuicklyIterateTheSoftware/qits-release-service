@@ -490,7 +490,7 @@ func TestPageRedactsAcrossTheEdge(t *testing.T) {
 	size := int64(len(log))
 	var got []string
 	for off := int64(0); off < size; {
-		text, next, err := Page(bytes.NewReader(log), off, 8, size, secrets)
+		text, next, err := Page(bytes.NewReader(log), off, 8, size, secrets, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -506,10 +506,10 @@ func TestPageRedactsAcrossTheEdge(t *testing.T) {
 	if want := []string{"aaaa***", "***b", "bbb\n***", "***"}; strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("pages = %q, want %q", got, want)
 	}
-	if text, next, _ := Page(bytes.NewReader(log), 0, 0, size, secrets); text != "aaaa***bbbb\n***" || next != size {
+	if text, next, _ := Page(bytes.NewReader(log), 0, 0, size, secrets, false); text != "aaaa***bbbb\n***" || next != size {
 		t.Fatalf("whole = %q, %d", text, next)
 	}
-	if text, next, _ := Page(bytes.NewReader(log), size+5, 0, size, secrets); text != "" || next != size+5 {
+	if text, next, _ := Page(bytes.NewReader(log), size+5, 0, size, secrets, false); text != "" || next != size+5 {
 		t.Fatalf("past the end = %q, %d", text, next)
 	}
 }
@@ -522,7 +522,7 @@ func pages(t *testing.T, log []byte, limit int) ([]string, []int64) {
 	var offs []int64
 	size := int64(len(log))
 	for off := int64(0); off < size; {
-		text, next, err := Page(bytes.NewReader(log), off, limit, size, nil)
+		text, next, err := Page(bytes.NewReader(log), off, limit, size, nil, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -570,11 +570,11 @@ func TestPageCutsOnWholeCharacters(t *testing.T) {
 	// A character the log's end cuts off is left for the next page, unless
 	// nothing else would fit.
 	cut := []byte("ab\xe2\x82")
-	text, next, _ := Page(bytes.NewReader(cut), 0, 10, int64(len(cut)), nil)
+	text, next, _ := Page(bytes.NewReader(cut), 0, 10, int64(len(cut)), nil, false)
 	if text != "ab" || next != 2 {
 		t.Fatalf("page = %q, %d", text, next)
 	}
-	text, next, _ = Page(bytes.NewReader(cut), 2, 10, int64(len(cut)), nil)
+	text, next, _ = Page(bytes.NewReader(cut), 2, 10, int64(len(cut)), nil, false)
 	if text != "\uFFFD" || next != 3 {
 		t.Fatalf("page = %q, %d", text, next)
 	}

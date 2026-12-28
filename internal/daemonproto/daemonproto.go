@@ -268,10 +268,13 @@ type Refused struct {
 // Max (PageBytes when 0), with every secret of the step redacted (so Text's
 // length says nothing of the bytes it covers). A page ends on a whole UTF-8
 // character, so Next may be less than Offset+Max; an invalid byte reads as
-// U+FFFD. The next ReadLog asks from Next; Next == Size means there is
-// nothing more now. Next is Offset on a page with Missing or Error, and on
-// one asked at or past Size. Size is the log's size now; Missing says the
-// daemon holds no such step or no log of it.
+// U+FFFD. The next ReadLog asks from Next. There is nothing more now when
+// Next == Size, or when Next == Offset: while the step runs, a page ends before
+// an end of the log that may be the first part of a secret, or of a character,
+// and comes empty when nothing is before it (qits-5628). Next is Offset also
+// on a page with Missing or Error, and on one asked at or past Size.
+// Size is the log's size now; Missing says the daemon holds no such step or no
+// log of it.
 type LogPage struct {
 	Type      string `json:"type"`
 	RequestID string `json:"requestId"`

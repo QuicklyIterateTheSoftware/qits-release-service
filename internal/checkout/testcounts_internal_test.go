@@ -29,7 +29,7 @@ func (p *pagedLog) LogPage(_ context.Context, _, after string) (system.LogPage, 
 	}
 	at, _ := strconv.Atoi(after)
 	size := len(p.log)
-	text, next, err := stepdaemon.Page(strings.NewReader(p.log), int64(at), p.page, int64(size), nil)
+	text, next, err := stepdaemon.Page(strings.NewReader(p.log), int64(at), p.page, int64(size), nil, true)
 	if err != nil || next >= int64(size) {
 		return system.LogPage{Text: text}, err
 	}
