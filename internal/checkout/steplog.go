@@ -187,7 +187,8 @@ func (k *logKeeper) text() string {
 			b.WriteByte('\n')
 		}
 	}
-	b.WriteString(k.partial)
+	// The read may have stopped inside this line.
+	b.WriteString(tool.RedactCut(k.partial))
 	if k.unread {
 		if k.partial != "" {
 			b.WriteByte('\n')

@@ -2,6 +2,7 @@ package checkout
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -105,12 +106,19 @@ func TestATokenAtACutIsRedactedWhole(t *testing.T) {
 type seekLog struct {
 	system.System
 	log string
+	// opaque: its cursors are no byte offsets. failAt, when set, is the offset
+	// from which on no page can be read.
+	opaque bool
+	failAt int
 }
 
-func (s seekLog) Seekable(string) bool { return true }
+func (s seekLog) Seekable(string) bool { return !s.opaque }
 
 func (s seekLog) LogPage(_ context.Context, _, after string) (system.LogPage, error) {
 	from, _ := strconv.Atoi(after)
+	if s.failAt > 0 && from >= s.failAt {
+		return system.LogPage{}, errors.New("the runner is away")
+	}
 	rest := s.log[min(from, len(s.log)):]
 	if len(rest) <= logPageBytes {
 		return system.LogPage{Text: rest}, nil
@@ -142,4 +150,35 @@ func TestATokenAtAPageOfALogsEndIsRedactedWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	noToken(t, "an image build's last lines", last)
+}
+
+// A read that ends early, inside a token, stores no part of it (qits-5561).
+func TestATokenWhereAReadStoppedIsRedactedWhole(t *testing.T) {
+	const line = "an ordinary line\n"
+	// The token starts 150 bytes before the end of the last page read.
+	log := func(pages int) string {
+		n := pages*logPageBytes - 150
+		fill := strings.Repeat(line, n/len(line))
+		return strings.Repeat("w", n-len(fill)-1) + "\n" + fill + madeUpJWT + "\n" + strings.Repeat(line, logPageBytes)
+	}
+	for name, sys := range map[string]seekLog{
+		"a later page fails":         {log: log(2), failAt: 2 * logPageBytes},
+		"too many pages, no offsets": {log: log(maxLogPages), opaque: true},
+	} {
+		got, err := (&Service{System: sys}).readLog(context.Background(), "a")
+		if (err != nil) != (sys.failAt > 0) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		image, err := readImageLog(context.Background(), sys, "a")
+		if (err != nil) != (sys.failAt > 0) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		note, _ := failureNote(got.Whole)
+		for where, text := range map[string]string{"the tail": got.Tail, "a failed step's log": got.Kept, "a step's whole log": got.Whole, "an image build's log": image, "the detail": note} {
+			noToken(t, name+", "+where, text)
+			if !strings.Contains(text, line+"<redacted>") {
+				t.Errorf("%s, %s: it ends %q", name, where, text[max(len(text)-200, 0):])
+			}
+		}
+	}
 }
