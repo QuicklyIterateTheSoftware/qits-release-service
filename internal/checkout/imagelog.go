@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -303,7 +302,7 @@ func lastLogLines(ctx context.Context, sys system.System, ref string, n int) (st
 		text := p.Text
 		if inside {
 			// The first line read starts inside one.
-			_, text, _ = strings.Cut(text, "\n")
+			text = fromLine(text)
 			inside = false
 		}
 		tail = rawTail(tail+text, maxLogTail)

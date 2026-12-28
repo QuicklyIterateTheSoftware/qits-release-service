@@ -27,6 +27,7 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/enum"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // Bounds: a summary is read on a request's page, not scrolled.
@@ -168,7 +169,10 @@ func Summarize(log string) Summary {
 	}
 	var c collector
 	// First, so that many failed tests do not push them out of the kept ones.
-	checks(lines, &c)
+	broken := checks(lines, &c)
+	// A few of a check that did not compile, for the same reason; the others
+	// follow the failed tests.
+	compilers(broken[:min(len(broken), MaxLines)], &c)
 	// gotestsum's summary repeats what go test printed: one of the two.
 	if !gotestsum(lines, &c) {
 		goTest(lines, &c)
@@ -178,9 +182,12 @@ func Summarize(log string) Summary {
 	}
 	// Compiler errors count only when no test failed: a test run that
 	// failed does not compile what it did not reach, and a test log can
-	// quote a file and line in an assertion.
+	// quote a file and line in an assertion. The errors of a check that did not
+	// compile stand above the tests, so they are none of a test's.
 	if !c.has(apigen.ReleaseStepFailureDtoKindTest.String()) {
 		compilers(lines, &c)
+	} else {
+		compilers(broken, &c)
 	}
 	return c.summary()
 }
@@ -197,7 +204,8 @@ func shownLine(l string) string {
 }
 
 // bounded is the part of log that is read: all of it up to MaxRead bytes,
-// else its first ReadHead bytes and its last bytes, each cut at a line end.
+// else its first ReadHead bytes and its last bytes, each cut at a line end,
+// and inside a longer line where no bearer is cut in two.
 func bounded(log string) string {
 	if len(log) <= MaxRead {
 		return log
@@ -205,10 +213,14 @@ func bounded(log string) string {
 	head := log[:ReadHead]
 	if i := strings.LastIndexByte(head, '\n'); i >= 0 {
 		head = head[:i]
+	} else {
+		head = strings.TrimRightFunc(head, tool.InBearer)
 	}
 	tail := log[len(log)-(MaxRead-ReadHead):]
 	if i := strings.IndexByte(tail, '\n'); i >= 0 {
 		tail = tail[i+1:]
+	} else {
+		tail = strings.TrimLeftFunc(tail, tool.InBearer)
 	}
 	return head + "\n" + tail
 }
@@ -227,6 +239,8 @@ type collector struct {
 // full reports that MaxSeen failures were found: the readers stop.
 func (c *collector) full() bool { return c.seen >= MaxSeen }
 
+// add takes a failure. What is kept of it is redacted before it is cut, as half
+// a bearer is not recognised as one (qits-5561).
 func (c *collector) add(kind, name string, lines []string) {
 	name = strings.TrimSpace(name)
 	if name == "" || c.full() {
@@ -241,7 +255,7 @@ func (c *collector) add(kind, name string, lines []string) {
 		if l == "" {
 			continue
 		}
-		kept = append(kept, cut(l, MaxLineLength))
+		kept = append(kept, l)
 		if len(kept) == MaxLines {
 			break
 		}
@@ -250,7 +264,7 @@ func (c *collector) add(kind, name string, lines []string) {
 		// A second report of the same failure (a runner's list after its
 		// blocks): it replaces the lines only where it has more.
 		if i >= 0 && len(kept) > len(c.failures[i].Lines) {
-			c.failures[i].Lines = kept
+			c.failures[i].Lines = shorten(kept)
 		}
 		return
 	}
@@ -262,7 +276,15 @@ func (c *collector) add(kind, name string, lines []string) {
 		return
 	}
 	c.byName[name] = len(c.failures)
-	c.failures = append(c.failures, Failure{Kind: kind, Name: cut(name, MaxLineLength), Lines: kept})
+	c.failures = append(c.failures, Failure{Kind: kind, Name: cut(tool.RedactStart(name), MaxLineLength), Lines: shorten(kept)})
+}
+
+// shorten redacts and cuts each of lines.
+func shorten(lines []string) []string {
+	for i, l := range lines {
+		lines[i] = cut(tool.RedactStart(l), MaxLineLength)
+	}
+	return lines
 }
 
 func (c *collector) has(kind string) bool {

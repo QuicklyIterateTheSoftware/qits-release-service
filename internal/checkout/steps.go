@@ -1881,12 +1881,8 @@ func (s *Service) readLog(ctx context.Context, leaseID string) (stepLog, error) 
 		}
 		text := p.Text
 		if i == 0 && start > from {
-			// It starts inside a line: the line goes with the middle.
-			if nl := strings.IndexByte(text, '\n'); nl >= 0 {
-				text = text[nl+1:]
-			} else {
-				text = ""
-			}
+			// It starts inside a line: a line that ends on this page goes with the middle.
+			text = fromLine(text)
 		}
 		b.WriteString(text)
 		k.write(text)
@@ -2016,11 +2012,17 @@ func rawTail(log string, limit int) string {
 	if len(log) <= limit {
 		return log
 	}
-	log = log[len(log)-limit:]
-	if i := strings.IndexByte(log, '\n'); i >= 0 {
-		log = log[i+1:]
+	return fromLine(log[len(log)-limit:])
+}
+
+// fromLine is text, which may start inside a line, from its first whole line
+// on. Without one it starts behind what may be the rest of a bearer, which
+// nothing would recognise as one (qits-5561).
+func fromLine(text string) string {
+	if _, rest, ok := strings.Cut(text, "\n"); ok {
+		return rest
 	}
-	return log
+	return strings.TrimLeftFunc(text, tool.InBearer)
 }
 
 // tokenQueue is the part of a step token's life kept for its lease's wait

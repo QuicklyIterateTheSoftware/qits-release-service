@@ -1,9 +1,14 @@
 package checkout
 
 import (
+	"context"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
+
+	"qits.wohlben.eu/qits-release-service/internal/failures"
+	"qits.wohlben.eu/qits-release-service/internal/system"
 )
 
 // qrels-rr-446, step 513181: the detail named passed tests, not the red check.
@@ -39,4 +44,102 @@ func TestAFailureNamesTheRedCheckNotThePassedTests(t *testing.T) {
 	if note, _ := failureNote("one\ntwo\n"); note != "; its log ends:\none\ntwo" {
 		t.Fatalf("%q", note)
 	}
+}
+
+// madeUpJWT has the shape of a JWT; cut before its second dot it is not
+// recognised as one.
+var madeUpJWT = "eyJ" + strings.Repeat("aB3", 12) + "." + strings.Repeat("Pay1", 60) + "." + strings.Repeat("Sg", 20)
+
+func noToken(t *testing.T, where, text string) {
+	t.Helper()
+	if text == "" || strings.Contains(text, "eyJ") || strings.Contains(text, "aB3") || strings.Contains(text, "Pay1") || strings.Contains(text, "SgSg") {
+		t.Errorf("%s: %d bytes, ending %q", where, len(text), text[max(len(text)-400, 0):])
+	}
+}
+
+// What is redacted after a cut keeps the part of a token the cut left
+// (qits-5561).
+func TestATokenAtACutIsRedactedWhole(t *testing.T) {
+	pad := strings.Repeat("x ", 100)
+	const tests = "go vet and go test in .\n"
+	for name, log := range map[string]string{
+		"a test's line":  "=== FAIL: p TestA (0.00s)\n    a_test.go:1: " + pad + madeUpJWT + "\n",
+		"a test's name":  "=== FAIL: p TestA/" + strings.Repeat("x/", 100) + madeUpJWT + " (0.00s)\n    a_test.go:1: a\n",
+		"a check's line": "openapigen: " + pad + madeUpJWT + "\nexit status 1\n" + tests,
+	} {
+		note, sum := failureNote(log)
+		if sum == nil {
+			t.Fatalf("%s: nothing found", name)
+		}
+		noToken(t, name+", the detail", clip("it exited with 1"+note))
+		stored := strings.Join(append([]string{sum.Failures[0].Name}, sum.Failures[0].Lines...), "\n")
+		noToken(t, name+", stored", stored)
+		if !strings.Contains(stored, "<redacted>") {
+			t.Errorf("%s: %q", name, stored)
+		}
+	}
+
+	// One very long line, the cut inside its token.
+	after := func(limit int) string { return madeUpJWT + strings.Repeat(" z", (limit-100)/2) }
+	noToken(t, "rawTail", redact(rawTail(strings.Repeat("y ", maxLogTail)+after(maxLogTail), maxLogTail)))
+	rest, _ := failures.WithoutPassed(strings.Repeat("w ", failures.MaxRead) + after(failures.MaxRead-failures.ReadHead))
+	noToken(t, "WithoutPassed, the tail", redact(rest))
+	rest, _ = failures.WithoutPassed(strings.Repeat("w", failures.ReadHead-101) + " " + madeUpJWT + strings.Repeat(" z", failures.MaxRead))
+	noToken(t, "WithoutPassed, the head", redact(rest))
+	var k logKeeper
+	k.write(strings.Repeat("w ", (failedLogTail-100)/2) + madeUpJWT)
+	k.write(" end\n")
+	noToken(t, "logKeeper", k.text())
+	if !strings.HasSuffix(k.text(), "\n<redacted> end\n") {
+		t.Errorf("logKeeper lost the end of the line: %q", k.text()[len(k.text())-50:])
+	}
+	// A line with no place to cut is still kept in pieces.
+	k = logKeeper{}
+	k.write(strings.Repeat("w", 3*failedLogTail) + " end")
+	if got := k.text(); len(k.partial) > failedLogTail || !strings.HasSuffix(got, " end") {
+		t.Errorf("%d bytes held", len(k.partial))
+	}
+}
+
+// seekLog is a System with one log, paged by byte offset.
+type seekLog struct {
+	system.System
+	log string
+}
+
+func (s seekLog) Seekable(string) bool { return true }
+
+func (s seekLog) LogPage(_ context.Context, _, after string) (system.LogPage, error) {
+	from, _ := strconv.Atoi(after)
+	rest := s.log[min(from, len(s.log)):]
+	if len(rest) <= logPageBytes {
+		return system.LogPage{Text: rest}, nil
+	}
+	return system.LogPage{Text: rest[:logPageBytes], Truncated: true, Next: strconv.Itoa(from + logPageBytes)}, nil
+}
+
+// The end of a long log is read by seeking to it. Where the first page there has
+// no line end, the second one starts inside the line too, and perhaps inside a
+// token (qits-5561).
+func TestATokenAtAPageOfALogsEndIsRedactedWhole(t *testing.T) {
+	// A token over every page's end, wherever the seek begins.
+	unit := madeUpJWT + " "
+	sys := seekLog{log: "start\n" + strings.Repeat(unit, 12<<20/len(unit)) + "end"}
+	got, err := (&Service{System: sys}).readLog(context.Background(), "a")
+	if err != nil || !got.Cut || !strings.HasSuffix(got.Whole, " end") {
+		t.Fatalf("%v, cut %v", err, got.Cut)
+	}
+	noToken(t, "a step's tail", got.Tail)
+	noToken(t, "a failed step's log", got.Kept)
+	noToken(t, "a step's whole log", got.Whole)
+	image, err := readImageLog(context.Background(), sys, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	noToken(t, "an image build's log", image)
+	last, err := lastLogLines(context.Background(), sys, "a", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noToken(t, "an image build's last lines", last)
 }

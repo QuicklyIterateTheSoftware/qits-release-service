@@ -119,3 +119,18 @@ func TestWorktreeOpensNoLinkOutOfTheVolume(t *testing.T) {
 	}
 	root.Close()
 }
+
+// The start of a text is redacted before it is cut, a bearer at the bound too,
+// and a huge text costs no more than its start.
+func TestRedactStart(t *testing.T) {
+	jwt := "eyJ" + strings.Repeat("aB3", 12) + "." + strings.Repeat("Pay1", 60) + "." + strings.Repeat("Sg", 20)
+	if got := RedactStart("a " + jwt + " b"); got != "a <redacted> b" {
+		t.Fatalf("%q", got)
+	}
+	for _, before := range []int{20, 100, len(jwt) - 10} {
+		start := strings.Repeat("é", (maxStart-before)/2-1) + "  "
+		if got := RedactStart(start + jwt + strings.Repeat(" x", 1<<20)); got != start+"<redacted>…" {
+			t.Fatalf("cut %d bytes into the bearer: it ends %q", before, got[len(start):])
+		}
+	}
+}

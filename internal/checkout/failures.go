@@ -19,7 +19,7 @@ const endWidth = 800
 
 // failureNote is how a failed step's detail ends: what failed, read from its
 // log (qits-4026), else the log's last 20 lines (logEnd). sum is nil when the log names
-// no failure. Every line is redacted, as clip redacts the detail.
+// no failure. Summarize redacts what it keeps, before it cuts it.
 func failureNote(log string) (note string, sum *failures.Summary) {
 	found := failures.Summarize(log)
 	if found.Empty() {
@@ -27,9 +27,9 @@ func failureNote(log string) (note string, sum *failures.Summary) {
 	}
 	for i := range found.Failures {
 		f := &found.Failures[i]
-		f.Name = store.Text(redact(f.Name))
+		f.Name = store.Text(f.Name)
 		for j := range f.Lines {
-			f.Lines[j] = store.Text(redact(f.Lines[j]))
+			f.Lines[j] = store.Text(f.Lines[j])
 		}
 	}
 	return "; " + found.Text(failureWidth), &found

@@ -75,3 +75,12 @@ func TestACountIsBounded(t *testing.T) {
 		t.Errorf("shown %+v", v)
 	}
 }
+
+// A bearer in a long name is redacted before the name is cut (qits-5561).
+func TestATokenInALongNameIsRedacted(t *testing.T) {
+	jwt := "eyJ" + strings.Repeat("aB3", 12) + "." + strings.Repeat("Pay1", 60) + "." + strings.Repeat("Sg", 20)
+	c, _ := Of(" ❯ a.spec.ts (2 tests | 1 failed) 1ms\n   × "+strings.Repeat("x ", 100)+jwt+strings.Repeat(" y", 100)+"\n").Count(1, nil, same)
+	if len(c.FailedTests) != 1 || strings.Contains(c.FailedTests[0], "eyJ") || !strings.Contains(c.FailedTests[0], "<redacted> y") {
+		t.Fatalf("%q", c.FailedTests)
+	}
+}
