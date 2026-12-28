@@ -146,21 +146,6 @@ func (q *Queries) SetStepBroken(ctx context.Context, arg SetStepBrokenParams) (i
 	return result.RowsAffected(), nil
 }
 
-const setStepHeapRetries = `-- name: SetStepHeapRetries :exec
-update release_step_run set heap_retries = $2 where id = $1
-`
-
-type SetStepHeapRetriesParams struct {
-	ID          int64
-	HeapRetries int32
-}
-
-// How often the step ran again because node reached its own heap limit (qits-5647).
-func (q *Queries) SetStepHeapRetries(ctx context.Context, arg SetStepHeapRetriesParams) error {
-	_, err := q.db.Exec(ctx, setStepHeapRetries, arg.ID, arg.HeapRetries)
-	return err
-}
-
 const setStepMemoryProbe = `-- name: SetStepMemoryProbe :exec
 update release_step_run set memory_probe = $2 where id = $1
 `

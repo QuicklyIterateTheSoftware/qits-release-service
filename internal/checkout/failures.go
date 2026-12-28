@@ -3,6 +3,7 @@ package checkout
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"qits.wohlben.eu/qits-release-service/internal/failures"
@@ -18,9 +19,20 @@ const failureWidth = 160
 const endWidth = 800
 
 // nodeHeapWhy is why a step failed in which node reached the limit of its own
-// JavaScript heap (qits-5647), once it ran again and did so too (heapAgain).
-const nodeHeapWhy = ": out of memory inside the process: node reached its own JavaScript heap limit, not the container's memory limit. " +
-	"Raise the heap limit of that process or worker (--max-old-space-size, or a worker's resourceLimits), not the step's memory"
+// JavaScript heap (qits-5647), and whether it ran again for that (heapAgain).
+// Whether that limit was set or came from the container's memory is not known.
+func nodeHeapWhy(run store.ReleaseStepRun) string {
+	why := ": out of memory inside the process: node reached its own JavaScript heap limit, and no kill by the kernel was seen. " +
+		"Raise the heap limit of that process or worker (--max-old-space-size, or a worker's resourceLimits). " +
+		"Where none is set, node takes it from the container's memory, up to a cap, so more memory for the step may help too"
+	switch {
+	case run.HeapRetries > 0 && run.MemoryRetries > 0 && run.MemoryDeclaredMb != nil:
+		why += fmt.Sprintf(". It ran again once, at the %d MB it declares, and ended the same way", *run.MemoryDeclaredMb)
+	case run.HeapRetries > 0:
+		why += ". It ran again once with the same memory and ended the same way"
+	}
+	return why
+}
 
 // failureNote is how a failed step's detail ends: what failed, read from its
 // log (qits-4026), else the log's last 20 lines (logEnd). sum is nil when the log names

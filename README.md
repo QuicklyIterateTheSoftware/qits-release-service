@@ -57,10 +57,12 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   build on the node's shared builder is measured by nothing and asks its declared figure.
 - **Node's own heap** (qits-5647). A step that fails with node's own line of a full JavaScript heap
   (`FATAL ERROR: … JavaScript heap out of memory`, `Worker terminated due to reaching memory limit:
-  JS heap out of memory`), and with no failed test or compiler error, runs again once with the same
-  memory. That is its one repeat in all, beside those for its memory and its tests, and it teaches
-  the step's figure nothing. If it ends so again it fails with `MEMORY`, and its detail says that
-  the heap limit has to be raised, not the step's memory.
+  JS heap out of memory`), and with no failed test or compiler error, runs again once. That is its
+  one repeat in all, beside those for its memory and its tests. Without a heap limit of its own node
+  takes one from the container's memory, up to a cap; so a step that ran below its declared figure
+  runs again at that, and raises what it learned, as after a kill. Any other runs again with the
+  same memory and teaches the step's figure nothing. If it ends so again it fails with `MEMORY`, and
+  its detail names both ways out: the heap limit, and the step's memory where no limit is set.
 - **A kill while a step runs** (qits-5462). When the kernel kills a process of the container for its
   memory, the command says so in its log within about a second (`qits-release: the kernel killed a
   process of the container for its memory`), and once more when it ends. `RunTestCounts` looks for

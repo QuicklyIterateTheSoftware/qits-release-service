@@ -1088,7 +1088,10 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		starved := !heap && ranOutOfMemory(l, read.Tail, read.Kept) || *l.ExitCode != 0 && brokenByKill(run)
 		// qits-5462: one that exited 0 after a kill passed, and is not run
 		// again, but its limit was too small: it teaches that.
-		killed := starved || lostToMemory(l, peakLog)
+		// qits-5647: node without a heap limit of its own takes one from the
+		// container's memory, so out of heap below the declared figure
+		// teaches that too. At the declared figure it teaches nothing.
+		killed := starved || heap && underLearned(run) || lostToMemory(l, peakLog)
 		// qits-4007: only a command that ran to its end teaches. One that
 		// ran again at its declared figure after it ran out of memory is
 		// no sample: a JVM sizes its heap from that limit, so it shows
@@ -1097,8 +1100,8 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		// needs, which raises the figure for the next few runs (Learned);
 		// before, it was lost and the next run was killed again.
 		raise := *l.ExitCode == 0 && run.MemoryRetries > 0 && !killed
-		// qits-5647: nor is one that ran again for node's heap, which changes
-		// nothing in what the step asks.
+		// qits-5647: nor is one that ran again for node's heap with the same
+		// memory, which changes nothing in what the step asks.
 		if *l.ExitCode == 0 && run.MemoryRetries == 0 && run.HeapRetries == 0 || killed || raise {
 			if err := s.learn(ctx, r, run, peakLog, killed, raise); err != nil {
 				s.log().Warn("a step's memory peak was not recorded", "step run", run.ID, "error", err)
@@ -1283,10 +1286,7 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 			return true, s.heapAgain(ctx, run)
 		}
 		if heap {
-			why, failure = why+nodeHeapWhy, FailMemory
-			if run.HeapRetries > 0 {
-				why += ". It ran again once and ended the same way"
-			}
+			why, failure = why+nodeHeapWhy(run), FailMemory
 		}
 		why += note
 		if err := s.saveFailures(ctx, run.ID, sum); err != nil {
@@ -1389,7 +1389,7 @@ func (s *Service) lost(ctx context.Context, w *store.ReleaseWorktree, run store.
 	}
 	// The attempts asked again for a lease that never started, or for a
 	// new token, do not count.
-	if lostTimes := run.Attempt - run.StartTimeouts - run.TokenRenewals - run.MemoryRetries - run.BorrowRetries - run.TestRetries - run.HeapRetries; lostTimes >= s.maxAttempts() {
+	if lostTimes := run.Attempt - run.StartTimeouts - run.TokenRenewals - repeatsForMemory(run) - run.BorrowRetries - run.TestRetries; lostTimes >= s.maxAttempts() {
 		return false, s.fail(ctx, w, run, FailLeaseLost, fmt.Sprintf("the runner lost the step %d times; the last time %s", lostTimes, why))
 	}
 	run.Detail = ptr(clip(fmt.Sprintf("Attempt %d was lost (%s); it runs again.", run.Attempt, why)))
@@ -1588,6 +1588,7 @@ func (s *Service) saveStep(ctx context.Context, run store.ReleaseStepRun) error 
 		FinishedAt: run.FinishedAt, UpdatedAt: run.UpdatedAt, GrantedAt: run.GrantedAt, StartTimeouts: run.StartTimeouts,
 		TimeoutSeconds: run.TimeoutSeconds, TokenExpiresAt: run.TokenExpiresAt, TokenRenewals: run.TokenRenewals,
 		ExitedAt: run.ExitedAt, WaitOn: run.WaitOn, VolumeRefusedAt: run.VolumeRefusedAt,
+		MemoryRetries: run.MemoryRetries, HeapRetries: run.HeapRetries,
 	}); err != nil {
 		return err
 	}

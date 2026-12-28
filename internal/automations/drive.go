@@ -156,7 +156,7 @@ func (s *Service) follow(ctx context.Context, a store.ReleaseAutomation, r store
 		switch o.Failure.Reason {
 		case "MEMORY":
 			if o.Failure.NodeHeap {
-				why += ": node ran out of its own JavaScript heap; its heap limit has to be raised, not the step's memory"
+				why += ": node ran out of its own JavaScript heap; raise its heap limit or, where none is set, the step's memory"
 			} else {
 				why += ": the kernel killed it for its memory"
 			}

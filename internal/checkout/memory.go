@@ -168,12 +168,13 @@ func (s *Service) sized(ctx context.Context, r store.ReleaseRequest, run *store.
 		}
 		run.MemoryDeclaredMb = &n
 	}
-	if run.HeapRetries > 0 && run.MemoryMb != nil {
-		// Node ran out of its own heap: again with the same memory (qits-5647).
-		return commandMB(int(*run.MemoryMb)), nil
-	}
 	if run.MemoryRetries > 0 {
 		return declared, s.probing(ctx, run, false)
+	}
+	if run.HeapRetries > 0 && run.MemoryMb != nil {
+		// Node ran out of its own heap at the declared figure: again with the
+		// same memory (qits-5647).
+		return commandMB(int(*run.MemoryMb)), nil
 	}
 	history, err := s.queries().ListStepMemory(ctx, store.ListStepMemoryParams{
 		RepoID: r.RepoID, Phase: run.Phase, Step: run.Step, Owner: run.Owner, Limit: LearnWindow})
@@ -205,8 +206,9 @@ func (s *Service) memoryProbe(ctx context.Context, r store.ReleaseRequest, sha s
 }
 
 // underLearned says whether run ran under less memory than its step
-// declares, so an OOM kill may be its learned figure's fault. One that ran
-// again for node's heap has had its one repeat (qits-5647).
+// declares, so an OOM kill, or node out of its heap, may be its learned
+// figure's fault. One that ran again for node's heap has had its one repeat
+// (qits-5647).
 func underLearned(run store.ReleaseStepRun) bool {
 	return run.MemoryRetries == 0 && run.HeapRetries == 0 && run.MemoryMb != nil && run.MemoryDeclaredMb != nil &&
 		int32(commandMB(int(*run.MemoryMb))) < *run.MemoryDeclaredMb
@@ -375,15 +377,27 @@ func OutOfMemory(log string) bool {
 }
 
 // heapAgain runs a step again in which node reached its own heap limit
-// (qits-5647): with the same memory, as the limit is node's, and once in all,
-// whatever made it run again before or would after.
+// (qits-5647): once in all, whatever made it run again before or would after.
+// Without a limit of its own node takes one from the container's memory, so a
+// step that ran below its declared figure runs again at that, and counts as a
+// repeat for its memory too (raise). Any other runs again with the same memory.
+// The counts are written with the state (UpdateStepRun): a process that stops
+// here leaves the step without both or with both.
 func (s *Service) heapAgain(ctx context.Context, run store.ReleaseStepRun) error {
-	run.HeapRetries++
-	if err := s.queries().SetStepHeapRetries(ctx, store.SetStepHeapRetriesParams{ID: run.ID, HeapRetries: run.HeapRetries}); err != nil {
-		return err
+	how := "It runs again once, with the same memory."
+	if underLearned(run) {
+		how = fmt.Sprintf("It had the %d MB it learned; it runs again once, at the %d MB it declares.", commandMB(int(*run.MemoryMb)), *run.MemoryDeclaredMb)
+		run.MemoryRetries++
 	}
-	run.Detail = ptr(fmt.Sprintf("Attempt %d ran out of memory inside the process: node reached its own JavaScript heap limit. It runs again once, with the same memory.", run.Attempt))
+	run.HeapRetries++
+	run.Detail = ptr(fmt.Sprintf("Attempt %d ran out of memory inside the process: node reached its own JavaScript heap limit. %s", run.Attempt, how))
 	return s.again(ctx, run)
+}
+
+// repeatsForMemory is how often run ran again for its memory or node's heap. A
+// repeat for the heap at the declared figure is counted as both (heapAgain).
+func repeatsForMemory(run store.ReleaseStepRun) int32 {
+	return max(run.MemoryRetries, run.HeapRetries)
 }
 
 // mayHeapAgain says whether run may run again for node's heap: it never ran
