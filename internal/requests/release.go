@@ -181,7 +181,79 @@ func (s *Service) ReleasePass(ctx context.Context) error {
 			errs = append(errs, err)
 		}
 	}
+	stopped, err := q.ListReadyWithStoppedRelease(ctx)
+	if err != nil {
+		return err
+	}
+	for _, r := range stopped {
+		if err := s.noteStoppedRelease(ctx, r); err != nil && !errors.Is(err, errMoved) {
+			if ctx.Err() != nil {
+				return err
+			}
+			s.log().Error("a stopped release's detail could not be recorded; the next pass tries again", "request", r.QualifiedID, "error", err)
+			errs = append(errs, err)
+		}
+	}
 	return errors.Join(errs...)
+}
+
+// isStoppedRelease reports whether rel is in a terminal or refused stage that
+// neither ListLiveReleases nor ListReleasesToRetry will drive again for a
+// READY request at rel.FoldSha (qits-5794).
+func isStoppedRelease(rel store.ReleaseRelease) bool {
+	postTag := rel.ReleaseSha != nil || rel.TaggedAt != nil
+	switch rel.Stage {
+	case StageFailed:
+		return text(rel.Failure) == FailureRefused || postTag
+	case StageSuperseded, StageFinalized:
+		return postTag
+	default:
+		return false
+	}
+}
+
+// stoppedReleaseDetail is the reason a stopped release row gives for not
+// going on.
+func stoppedReleaseDetail(rel store.ReleaseRelease) string {
+	for _, d := range []*string{rel.Detail, rel.PublishDetail, rel.DeployDetail} {
+		if d != nil && *d != "" {
+			return clip(*d)
+		}
+	}
+	return fmt.Sprintf("The release of %s stopped (%s) and will not run automatically.", short(rel.FoldSha), rel.Stage)
+}
+
+// noteStoppedRelease ensures a READY request whose current fold's release
+// cannot go on records why in release_request.detail (qits-5794).
+func (s *Service) noteStoppedRelease(ctx context.Context, r store.ReleaseRequest) error {
+	var box outbox
+	err := s.tx(ctx, r.RepoID, func(q *store.Queries) error {
+		cur, err := q.GetRequest(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		if cur.State != Ready || cur.MergedSha == nil {
+			return nil
+		}
+		rel, err := q.GetReleaseOfFold(ctx, store.GetReleaseOfFoldParams{RequestID: cur.ID, FoldSha: *cur.MergedSha})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !isStoppedRelease(rel) {
+			return nil
+		}
+		after := cur
+		after.Detail = ptr(stoppedReleaseDetail(rel))
+		return s.moveState(ctx, q, cur, after, &box)
+	})
+	if err != nil {
+		return err
+	}
+	box.send(ctx)
+	return nil
 }
 
 // drive moves the release of a request's fold on, stage after stage, until
@@ -268,6 +340,10 @@ func (s *Service) advance(ctx context.Context, rel store.ReleaseRelease) error {
 	switch rel.Stage {
 	case StagePlanned, StageCutting, StageFailed:
 		return s.tag(ctx, r, rel)
+	case StageSuperseded:
+		if r.State == Ready && rel.ReleaseSha == nil && rel.TaggedAt == nil {
+			return s.tag(ctx, r, rel)
+		}
 	case StageTagged, StagePublishing:
 		return s.publish(ctx, r, rel)
 	case StageDeploying:
@@ -337,8 +413,18 @@ func githostOr(why string, again bool) *halt {
 // release's. A tag of the name on another commit is never moved; a new
 // version is stamped instead.
 func (s *Service) tag(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) error {
-	if rel.Stage == StageFailed && r.State != Failed {
-		return nil
+	switch rel.Stage {
+	case StageFailed:
+		if rel.ReleaseSha != nil || rel.TaggedAt != nil {
+			return nil
+		}
+		if r.State != Failed && !(r.State == Ready && text(rel.Failure) != FailureRefused) {
+			return nil
+		}
+	case StageSuperseded:
+		if r.State != Ready || rel.ReleaseSha != nil || rel.TaggedAt != nil {
+			return nil
+		}
 	}
 	restamp := false
 	if rel.Stage == StageCutting || rel.TaggingSha != nil {
@@ -398,14 +484,14 @@ func (s *Service) stamp(ctx context.Context, rel *store.ReleaseRelease, mainHead
 	liveRed := s.liveRedDeployments(ctx, r.RepoID, r.ID)
 	var stop *halt
 	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
-		cur, why, err := s.checked(ctx, q, rel, mainHead)
+		cur, why, superseded, err := s.checked(ctx, q, rel, mainHead)
 		if err != nil || why != "" {
 			if why != "" {
 				stop = &halt{why, true, FailureGate}
 			}
 			return err
 		}
-		if rel.Stage == StageSuperseded {
+		if superseded {
 			return nil
 		}
 		holder, err := s.heldBy(ctx, q, cur, liveRed)
@@ -417,14 +503,19 @@ func (s *Service) stamp(ctx context.Context, rel *store.ReleaseRelease, mainHead
 		}
 		if holder != nil {
 			from := rel.Stage
+			if rel.Stage == StageFailed || rel.Stage == StageSuperseded {
+				rel.Stage = StagePlanned
+			}
 			rel.Detail, rel.DueAt = ptr(inFlight(*holder)), ptr(now().Add(releaseRetry))
 			return s.saveRelease(ctx, q, from, *rel)
 		}
 		in := release.Input{RepoID: cur.RepoID, RepoName: repoName(cur), QualifiedID: cur.QualifiedID, FoldSha: rel.FoldSha, At: s.stampedAt()}
-		if rel.Attempts > 0 || rel.Stage == StageFailed {
+		if rel.Attempts > 0 || rel.Stage == StageFailed || rel.Stage == StageSuperseded || rel.Failure != nil {
 			in.At = laterThan(rel.Version, s.stampedAt())
 		}
 		fresh, err := release.Make(ctx, s.Releases, in)
+		planned := planOf(*rel)
+		hasPlan := rel.Version != "" && planned.Edits != nil && planned.Artifacts != nil
 		switch {
 		case errors.Is(err, release.ErrRead):
 			stop = &halt{"the githost could not be read: " + err.Error(), true, FailureGithost}
@@ -432,7 +523,7 @@ func (s *Service) stamp(ctx context.Context, rel *store.ReleaseRelease, mainHead
 		case err != nil:
 			stop = &halt{err.Error(), false, FailureRefused}
 			return nil
-		case !sameEdits(planOf(*rel), fresh) && rel.Attempts == 0 && rel.Stage == StagePlanned:
+		case hasPlan && !sameEdits(planned, fresh) && rel.Attempts == 0 && rel.Stage == StagePlanned:
 			stop = &halt{"the fold's manifests read differently than when the release was planned", false, FailureRefused}
 			return nil
 		}
@@ -447,19 +538,20 @@ func (s *Service) stamp(ctx context.Context, rel *store.ReleaseRelease, mainHead
 }
 
 // checked reads the request in q and says why rel may not release now; ""
-// lets it. A request that moved to another fold supersedes rel (saved).
-func (s *Service) checked(ctx context.Context, q *store.Queries, rel *store.ReleaseRelease, mainHead string) (store.ReleaseRequest, string, error) {
+// lets it. A request that moved to another fold supersedes rel (saved) and
+// returns superseded = true.
+func (s *Service) checked(ctx context.Context, q *store.Queries, rel *store.ReleaseRelease, mainHead string) (store.ReleaseRequest, string, bool, error) {
 	cur, err := q.GetRequest(ctx, rel.RequestID)
 	if err != nil {
-		return cur, "", err
+		return cur, "", false, err
 	}
 	if cur.MergedSha == nil || *cur.MergedSha != rel.FoldSha {
 		from := rel.Stage
 		rel.Stage, rel.Detail = StageSuperseded, ptr("The request moved to another fold before the tag.")
-		return cur, "", s.saveRelease(ctx, q, from, *rel)
+		return cur, "", true, s.saveRelease(ctx, q, from, *rel)
 	}
 	why, err := s.bound(ctx, q, cur, *rel, mainHead)
-	return cur, why, err
+	return cur, why, false, err
 }
 
 // cut writes the release commit of a CUTTING release and stores its SHA,
@@ -477,9 +569,11 @@ func (s *Service) cut(ctx context.Context, rel store.ReleaseRelease, mainHead st
 	var stop *halt
 	var wait string
 	var commitWait string
+	var superseded bool
 	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
-		cur, why, err := s.checked(ctx, q, &rel, mainHead)
-		if err != nil || why != "" || rel.Stage == StageSuperseded {
+		cur, why, sup, err := s.checked(ctx, q, &rel, mainHead)
+		superseded = sup
+		if err != nil || why != "" || superseded {
 			if why != "" {
 				stop = &halt{why, true, FailureGate}
 			}
@@ -507,7 +601,7 @@ func (s *Service) cut(ctx context.Context, rel store.ReleaseRelease, mainHead st
 		return s.saveRelease(ctx, q, from, rel)
 	})
 	switch {
-	case err != nil || rel.Stage == StageSuperseded:
+	case err != nil || superseded:
 		return false, err
 	case stop != nil:
 		return false, s.failRelease(ctx, rel, *stop)
@@ -526,8 +620,9 @@ func (s *Service) cut(ctx context.Context, rel store.ReleaseRelease, mainHead st
 		if stored.Stage != StageCutting || text(stored.TaggingSha) != text(rel.TaggingSha) {
 			return errMoved
 		}
-		cur, why, err := s.checked(ctx, q, &rel, mainHead)
-		if err != nil || why != "" || rel.Stage == StageSuperseded {
+		cur, why, sup, err := s.checked(ctx, q, &rel, mainHead)
+		superseded = sup
+		if err != nil || why != "" || superseded {
 			if why != "" {
 				stop = &halt{why, true, FailureGate}
 			}
@@ -553,7 +648,7 @@ func (s *Service) cut(ctx context.Context, rel store.ReleaseRelease, mainHead st
 	switch {
 	case errors.Is(err, errMoved):
 		return false, err
-	case err != nil || taken || rel.Stage == StageSuperseded:
+	case err != nil || taken || superseded:
 		return taken, err
 	case stop != nil:
 		return false, s.failRelease(ctx, rel, *stop)
@@ -656,8 +751,17 @@ func (s *Service) tagged(ctx context.Context, rel store.ReleaseRelease, commit s
 		}
 		if why != "" {
 			from := rel.Stage
-			rel.Detail, rel.DueAt = ptr(clip("The tag "+rel.Tag+" of this release is out at "+short(commit)+", and it is not released: "+why+".")), ptr(now().Add(releaseRetry))
-			return s.saveRelease(ctx, q, from, rel)
+			detail := clip("The tag " + rel.Tag + " of this release is out at " + short(commit) + ", and it is not released: " + why + ".")
+			rel.Detail, rel.DueAt = ptr(detail), ptr(now().Add(releaseRetry))
+			if err := s.saveRelease(ctx, q, from, rel); err != nil {
+				return err
+			}
+			if cur.State == Ready {
+				after := cur
+				after.Detail = ptr(detail)
+				return s.moveState(ctx, q, cur, after, &box)
+			}
+			return nil
 		}
 		released = true
 		return s.release(ctx, q, cur, rel, commit, liveRed, &box)
@@ -1630,7 +1734,7 @@ func (s *Service) pendingRelease(ctx context.Context, rel store.ReleaseRelease, 
 // A row that reached its tag never goes back: it is left as it is.
 func (s *Service) failRelease(ctx context.Context, rel store.ReleaseRelease, stop halt) error {
 	why, retryable := stop.why, stop.retryable
-	if rel.TaggedAt != nil || rel.ReleaseSha != nil || !slices.Contains([]string{StagePlanned, StageCutting, StageFailed}, rel.Stage) {
+	if rel.TaggedAt != nil || rel.ReleaseSha != nil || !slices.Contains([]string{StagePlanned, StageCutting, StageFailed, StageSuperseded}, rel.Stage) {
 		s.log().Error("a release past its tag is not failed", "release", rel.ID, "stage", rel.Stage, "reason", why)
 		return nil
 	}

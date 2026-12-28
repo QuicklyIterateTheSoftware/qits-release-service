@@ -101,6 +101,7 @@ select distinct repo_id from release_request where state = any(@states::text[]) 
 update release_request
 set state = $2, detail = $3, conflict = $4, merged_sha = $5, queued_behind = $6, updated_at = $7,
     attempt_started_at = $8, attempt_finished_at = $9,
+    retryable = case when $2::varchar <> 'FAILED' then false else retryable end,
     state_since = case when state is distinct from $2::varchar or merged_sha is distinct from $5::varchar then $7 else state_since end,
     stalled_at = case when state is distinct from $2::varchar or merged_sha is distinct from $5::varchar then null else stalled_at end
 where id = $1;
@@ -310,13 +311,23 @@ update release_request set refs_attempts = refs_attempts + 1, refs_due_at = $2 w
 -- name: ClaimStalled :many
 -- Marks the requests that have stood in their state past its threshold and
 -- whose stay is not announced yet, and answers them: the claim is the
--- announcement's once, across passes and replicas (qits-4035).
-update release_request set stalled_at = @now::timestamptz
-where stalled_at is null
-  and ((state in ('PENDING', 'FOLDED') and @pending_on::bool and state_since < @pending_before::timestamptz)
-    or (state = 'READY' and @ready_on::bool and state_since < @ready_before::timestamptz)
-    or (state = 'RELEASED' and not deploy_hold and @released_on::bool and state_since < @released_before::timestamptz))
-returning *;
+-- announcement's once, across passes and replicas (qits-4035). A READY
+-- request whose current fold has a stopped release row is claimed at once
+-- (qits-5794).
+update release_request r set stalled_at = @now::timestamptz
+where r.stalled_at is null
+  and ((r.state in ('PENDING', 'FOLDED') and @pending_on::bool and r.state_since < @pending_before::timestamptz)
+    or (r.state = 'READY' and @ready_on::bool and (
+          r.state_since < @ready_before::timestamptz
+          or (r.merged_sha is not null and exists (
+            select 1 from release_release rr
+            where rr.request_id = r.id and rr.fold_sha = r.merged_sha
+              and ((rr.stage = 'FAILED' and (rr.failure = 'REFUSED' or rr.release_sha is not null or rr.tagged_at is not null))
+                or (rr.stage in ('SUPERSEDED', 'FINALIZED') and (rr.release_sha is not null or rr.tagged_at is not null)))
+          ))
+       ))
+    or (r.state = 'RELEASED' and not r.deploy_hold and @released_on::bool and r.state_since < @released_before::timestamptz))
+returning r.*;
 
 -- name: ProjectIDOf :one
 -- The id of the project its id or slug names, from its newest request or

@@ -145,8 +145,8 @@ func (a API) rerunReleaseRequestStep(ctx context.Context, call apigen.RerunRelea
 		}
 	case apigen.ReleaseWorktreeKindRelease.String(), apigen.ReleaseWorktreeKindReleaseCommit.String():
 		scope, detail = apigen.ReleaseStepRerunDtoScopePublish, "The release's publish phase runs again if it failed or if qits-artifacts lacks what it published; one that runs is left as it is."
-		if v.State == requests.Failed && v.Version == nil {
-			// The release failed before its tag (qits-3966): the release
+		if (v.State == requests.Failed || v.State == requests.Ready) && v.Version == nil {
+			// The release failed before its tag (qits-3966, qits-5794): the release
 			// commit and the tag are tried again.
 			detail = "The release is tried again: the request is READY again, and its release commit and tag run anew."
 		}

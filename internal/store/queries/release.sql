@@ -36,11 +36,28 @@ where stage not in ('FINALIZED', 'FAILED', 'SUPERSEDED') and (due_at is null or 
 order by id limit 100;
 
 -- name: ListReleasesToRetry :many
--- The failed releases of FAILED requests that a pass tries again.
+-- The failed releases of FAILED requests that a pass tries again, and the
+-- pre-tag retryable FAILED or SUPERSEDED releases of READY requests that
+-- returned to the same fold (qits-5794).
 select rr.* from release_release rr join release_request r on r.id = rr.request_id
-where rr.stage = 'FAILED' and r.state = 'FAILED' and r.retryable and r.merged_sha = rr.fold_sha
+where r.merged_sha = rr.fold_sha
   and (rr.due_at is null or rr.due_at <= @now::timestamptz)
+  and (
+    (rr.stage = 'FAILED' and r.state = 'FAILED' and r.retryable)
+    or (r.state = 'READY' and rr.release_sha is null and rr.tagged_at is null
+        and ((rr.stage = 'FAILED' and coalesce(rr.failure, '') <> 'REFUSED')
+             or rr.stage = 'SUPERSEDED'))
+  )
 order by rr.id limit 100;
+
+-- name: ClearRetryableReleaseDueAt :exec
+-- Clears due_at on a pre-tag retryable FAILED or SUPERSEDED release of a fold
+-- so recovery runs immediately once the request returns to READY (qits-5794).
+update release_release
+set due_at = null
+where request_id = $1 and fold_sha = $2
+  and release_sha is null and tagged_at is null
+  and ((stage = 'FAILED' and coalesce(failure, '') <> 'REFUSED') or stage = 'SUPERSEDED');
 
 -- name: SaveRelease :execrows
 -- Saves a release row only while it stands at the stage its writer read
@@ -97,6 +114,16 @@ update release_request set deploy_hold = $2, deploy_hold_by = $3, deploy_hold_at
 select r.* from release_request r
 where r.state = 'READY' and r.merged_sha is not null
   and not exists (select 1 from release_release rr where rr.request_id = r.id and rr.fold_sha = r.merged_sha)
+order by r.updated_at, r.id limit 100;
+
+-- name: ListReadyWithStoppedRelease :many
+-- The READY requests whose current fold has a release row that will not be
+-- driven automatically (qits-5794): refused, or ended after tagging.
+select r.* from release_request r
+join release_release rr on rr.request_id = r.id and rr.fold_sha = r.merged_sha
+where r.state = 'READY' and r.merged_sha is not null
+  and ((rr.stage = 'FAILED' and (rr.failure = 'REFUSED' or rr.release_sha is not null or rr.tagged_at is not null))
+    or (rr.stage in ('SUPERSEDED', 'FINALIZED') and (rr.release_sha is not null or rr.tagged_at is not null)))
 order by r.updated_at, r.id limit 100;
 
 -- name: ListReleasesDeploying :many

@@ -189,6 +189,9 @@ func (s *Service) Evaluate(ctx context.Context, id string) error {
 			return err
 		}
 		if after.State == Ready && cur.State != Ready {
+			if err := q.ClearRetryableReleaseDueAt(ctx, store.ClearRetryableReleaseDueAtParams{RequestID: id, FoldSha: sha}); err != nil {
+				return err
+			}
 			ready = &View{}
 		}
 		return nil
@@ -367,11 +370,21 @@ func (s *Service) afterBuild(ctx context.Context, q *store.Queries, r store.Rele
 		return wait("Waiting for the fold to be made again: a source changed.")
 	}
 	// Preserve a READY request's release-hold detail written by noteHold
-	// (qits-3954); noteHold clears it once the holder finishes.
+	// (qits-3954); noteHold clears it once the holder finishes. If the current
+	// fold's release already stopped, surface why instead of clearing detail
+	// (qits-5794).
 	after.State = Ready
-	if r.State == Ready && strings.Contains(text(r.Detail), holdSuffix) {
+	rel, err := q.GetReleaseOfFold(ctx, store.GetReleaseOfFoldParams{RequestID: r.ID, FoldSha: sha})
+	switch {
+	case err == nil && isStoppedRelease(rel):
+		after.Detail = ptr(stoppedReleaseDetail(rel))
+	case err != nil && !errors.Is(err, pgx.ErrNoRows):
+		return r, err
+	case r.State == Ready && strings.Contains(text(r.Detail), holdSuffix):
 		after.Detail = r.Detail
-	} else {
+	case err == nil && r.State == Ready && text(r.Detail) != "" && text(r.Detail) == text(rel.Detail):
+		after.Detail = r.Detail
+	default:
 		after.Detail = nil
 	}
 	return after, nil

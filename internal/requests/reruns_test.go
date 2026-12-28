@@ -1070,3 +1070,146 @@ func TestADeployRerunWithoutItsImageIsRefused(t *testing.T) {
 		t.Fatal(d.asks)
 	}
 }
+
+// qits-5794 AC 4: `rerun --phase PUBLISH` retries a pre-tag failed or
+// superseded release on a READY request (for both REFUSED — including an
+// initial planRelease refusal with empty Plan — and GATE failures, and
+// adopting an already-cut tag at TaggingSha without double-stamping), while
+// continuing to return 409 on a healthy READY request.
+func TestPublishRerunOnReadyPreTagFailedRelease(t *testing.T) {
+	t.Run("READY with REFUSED from planRelease", func(t *testing.T) {
+		_, s, gh := releasing(t)
+		s.Releaser = &releaser{}
+		gh.SetFile(repo, "pom.xml", "<project><version>1</version></project>")
+		v := toReady(t, s, gh)
+		pass(t, s)
+		// Move back to READY at the same fold (refused release row stays FAILED/REFUSED with partial/empty Plan).
+		if err := store.Open(s.DB).OweFold(ctx, v.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Fold(ctx, v.ID); err != nil {
+			t.Fatal(err)
+		}
+		ready := evaluate(t, s, v)
+		if ready.State != requests.Ready || ready.Release == nil || ready.Release.Stage != requests.StageFailed {
+			t.Fatalf("expected READY with FAILED/REFUSED release: %s %+v", ready.State, ready.Release)
+		}
+		// Repair manifest on githost and rerun PUBLISH on the READY request.
+		gh.SetFile(repo, "pom.xml", pomOnMain)
+		got, err := s.RerunPublish(ctx, repo, v.ID, sysCaller)
+		if err != nil || got.State != requests.Ready || got.Detail != nil || got.Retryable || got.Release.Stage != requests.StagePlanned {
+			t.Fatalf("RerunPublish on READY/REFUSED: %s %q %+v err=%v", got.State, text(got.Detail), got.Release, err)
+		}
+		pass(t, s)
+		fin := get(t, s, v.ID)
+		if fin.State != requests.Finalized || fin.Version == nil || len(tags(t, s)) != 1 {
+			t.Fatalf("expected FINALIZED with 1 tag: %s %q %v", fin.State, text(fin.Detail), tags(t, s))
+		}
+	})
+
+	t.Run("READY with pre-tag GATE failure", func(t *testing.T) {
+		_, s, gh := releasing(t)
+		s.Releaser = &releaser{}
+		v := toReady(t, s, gh)
+		if _, err := s.DB.Exec(ctx, `insert into release_request (id, repo_id, project_id, short_slug, number, qualified_id, fold_branch, main_branch, state, version, created_at, updated_at)
+			values ('prior', $1, 'p1', 'ci', 99, 'ci-rr-99', 'rel/ci-rr-99/fold', 'main', 'RELEASED', '2026.1.1', now(), now())`, repo); err != nil {
+			t.Fatal(err)
+		}
+		pass(t, s)
+		// Force FAILED/GATE with future due_at while request stays READY.
+		if _, err := s.DB.Exec(ctx, `update release_release set stage = 'FAILED', failure = 'GATE', due_at = now() + interval '1 hour', detail = 'gate failed' where request_id = $1`, v.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.DB.Exec(ctx, `update release_request set state = 'FINALIZED' where id = 'prior'`); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.RerunPublish(ctx, repo, v.ID, sysCaller)
+		if err != nil || got.State != requests.Ready || got.Release.Stage != requests.StagePlanned {
+			t.Fatalf("RerunPublish on READY/GATE: %s %+v err=%v", got.State, got.Release, err)
+		}
+		pass(t, s)
+		if fin := get(t, s, v.ID); fin.State != requests.Finalized || len(tags(t, s)) != 1 {
+			t.Fatalf("expected FINALIZED with 1 tag: %s %v", fin.State, tags(t, s))
+		}
+	})
+
+	t.Run("READY with pre-tag SUPERSEDED", func(t *testing.T) {
+		_, s, gh := releasing(t)
+		s.Releaser = &releaser{}
+		v := toReady(t, s, gh)
+		if _, err := s.DB.Exec(ctx, `insert into release_request (id, repo_id, project_id, short_slug, number, qualified_id, fold_branch, main_branch, state, version, created_at, updated_at)
+			values ('prior', $1, 'p1', 'ci', 99, 'ci-rr-99', 'rel/ci-rr-99/fold', 'main', 'RELEASED', '2026.1.1', now(), now())`, repo); err != nil {
+			t.Fatal(err)
+		}
+		pass(t, s)
+		if _, err := s.DB.Exec(ctx, `update release_release set stage = 'SUPERSEDED', detail = 'The request moved to another fold before the tag.' where request_id = $1`, v.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.DB.Exec(ctx, `update release_request set state = 'FINALIZED' where id = 'prior'`); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.RerunPublish(ctx, repo, v.ID, sysCaller)
+		if err != nil || got.State != requests.Ready || got.Release.Stage != requests.StagePlanned {
+			t.Fatalf("RerunPublish on READY/SUPERSEDED: %s %+v err=%v", got.State, got.Release, err)
+		}
+		pass(t, s)
+		if fin := get(t, s, v.ID); fin.State != requests.Finalized || len(tags(t, s)) != 1 {
+			t.Fatalf("expected FINALIZED with 1 tag: %s %v", fin.State, tags(t, s))
+		}
+	})
+
+	t.Run("READY with TaggingSha adopts already-cut tag without double-stamping", func(t *testing.T) {
+		_, s, gh := releasing(t)
+		s.Releaser = &releaser{}
+		s.Committer = &committer{s: s, state: requests.PhasePassed, write: true}
+		gh.Answer(testkit.WriteTag, http.StatusServiceUnavailable, map[string]string{})
+		v := toReady(t, s, gh)
+		pass(t, s)
+		cutting := get(t, s, v.ID)
+		commit := gh.Head(repo, "rel/ci-rr-1/fold")
+		// Mark release FAILED (REFUSED so automatic retry won't touch it) while request is READY and tag landed.
+		if _, err := s.DB.Exec(ctx, `update release_release set stage = 'FAILED', failure = 'REFUSED', detail = 'refused after tag attempt' where request_id = $1`, v.ID); err != nil {
+			t.Fatal(err)
+		}
+		gh.Answer(testkit.WriteTag, 0, nil)
+		gh.MoveTag(repo, cutting.Release.Version, commit)
+		got, err := s.RerunPublish(ctx, repo, v.ID, sysCaller)
+		if err != nil || got.State != requests.Ready || got.Release.Stage != requests.StagePlanned {
+			t.Fatalf("RerunPublish on READY/TaggingSha: %s %+v err=%v", got.State, got.Release, err)
+		}
+		pass(t, s)
+		fin := get(t, s, v.ID)
+		if fin.State != requests.Finalized || text(fin.Version) != cutting.Release.Version || text(fin.ReleasedSha) != commit {
+			t.Fatalf("expected adopted tag %s at %s: %s ver=%v sha=%v", cutting.Release.Version, commit, fin.State, fin.Version, fin.ReleasedSha)
+		}
+		if all := tags(t, s); len(all) != 1 || all[cutting.Release.Version] != commit {
+			t.Fatalf("expected single tag %s: %v", cutting.Release.Version, all)
+		}
+	})
+
+	t.Run("healthy READY still returns 409", func(t *testing.T) {
+		_, s, gh := releasing(t)
+		s.Releaser = &releaser{}
+		v := toReady(t, s, gh)
+		// No release row yet -> 409.
+		_, err := s.RerunPublish(ctx, repo, v.ID, sysCaller)
+		conflict(t, err, "has not released, so there is no version to publish")
+		// Live PLANNED release (held behind prior) -> 409.
+		if _, err := s.DB.Exec(ctx, `insert into release_request (id, repo_id, project_id, short_slug, number, qualified_id, fold_branch, main_branch, state, version, created_at, updated_at)
+			values ('prior', $1, 'p1', 'ci', 99, 'ci-rr-99', 'rel/ci-rr-99/fold', 'main', 'RELEASED', '2026.1.1', now(), now())`, repo); err != nil {
+			t.Fatal(err)
+		}
+		pass(t, s)
+		if got := get(t, s, v.ID); got.Release.Stage != requests.StagePlanned {
+			t.Fatalf("expected PLANNED: %+v", got.Release)
+		}
+		_, err = s.RerunPublish(ctx, repo, v.ID, sysCaller)
+		conflict(t, err, "has not released, so there is no version to publish")
+		// Live CUTTING release -> 409.
+		if _, err := s.DB.Exec(ctx, `update release_release set stage = 'CUTTING' where request_id = $1`, v.ID); err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.RerunPublish(ctx, repo, v.ID, sysCaller)
+		conflict(t, err, "has not released, so there is no version to publish")
+	})
+}

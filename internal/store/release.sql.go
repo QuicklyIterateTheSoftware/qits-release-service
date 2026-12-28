@@ -27,6 +27,26 @@ func (q *Queries) AddDeployedPacts(ctx context.Context, arg AddDeployedPactsPara
 	return err
 }
 
+const clearRetryableReleaseDueAt = `-- name: ClearRetryableReleaseDueAt :exec
+update release_release
+set due_at = null
+where request_id = $1 and fold_sha = $2
+  and release_sha is null and tagged_at is null
+  and ((stage = 'FAILED' and coalesce(failure, '') <> 'REFUSED') or stage = 'SUPERSEDED')
+`
+
+type ClearRetryableReleaseDueAtParams struct {
+	RequestID string
+	FoldSha   string
+}
+
+// Clears due_at on a pre-tag retryable FAILED or SUPERSEDED release of a fold
+// so recovery runs immediately once the request returns to READY (qits-5794).
+func (q *Queries) ClearRetryableReleaseDueAt(ctx context.Context, arg ClearRetryableReleaseDueAtParams) error {
+	_, err := q.db.Exec(ctx, clearRetryableReleaseDueAt, arg.RequestID, arg.FoldSha)
+	return err
+}
+
 const getLaterRelease = `-- name: GetLaterRelease :one
 select r.qualified_id, rr.version from release_release rr join release_request r on r.id = rr.request_id
 where r.repo_id = $1 and rr.request_id <> $2 and rr.tagged_at > $3
@@ -419,6 +439,73 @@ func (q *Queries) ListLiveReleases(ctx context.Context, now time.Time) ([]Releas
 	return items, nil
 }
 
+const listReadyWithStoppedRelease = `-- name: ListReadyWithStoppedRelease :many
+select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at, r.state_since, r.stalled_at, r.timing_valid, r.superseded_by, r.legacy, r.deploy_hold_by_agent_id from release_request r
+join release_release rr on rr.request_id = r.id and rr.fold_sha = r.merged_sha
+where r.state = 'READY' and r.merged_sha is not null
+  and ((rr.stage = 'FAILED' and (rr.failure = 'REFUSED' or rr.release_sha is not null or rr.tagged_at is not null))
+    or (rr.stage in ('SUPERSEDED', 'FINALIZED') and (rr.release_sha is not null or rr.tagged_at is not null)))
+order by r.updated_at, r.id limit 100
+`
+
+// The READY requests whose current fold has a release row that will not be
+// driven automatically (qits-5794): refused, or ended after tagging.
+func (q *Queries) ListReadyWithStoppedRelease(ctx context.Context) ([]ReleaseRequest, error) {
+	rows, err := q.db.Query(ctx, listReadyWithStoppedRelease)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseRequest
+	for rows.Next() {
+		var i ReleaseRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.RepoID,
+			&i.ProjectID,
+			&i.ProjectSlug,
+			&i.RepoName,
+			&i.ShortSlug,
+			&i.Number,
+			&i.QualifiedID,
+			&i.FoldBranch,
+			&i.MainBranch,
+			&i.State,
+			&i.QueuedBehind,
+			&i.MergedSha,
+			&i.Detail,
+			&i.Conflict,
+			&i.FoldOwedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.RefsDeletedAt,
+			&i.RefsAttempts,
+			&i.RefsDueAt,
+			&i.Version,
+			&i.Retryable,
+			&i.DeployHold,
+			&i.DeployHoldBy,
+			&i.DeployHoldAt,
+			&i.DeployHoldReason,
+			&i.AttemptStartedAt,
+			&i.AttemptFinishedAt,
+			&i.StateSince,
+			&i.StalledAt,
+			&i.TimingValid,
+			&i.SupersededBy,
+			&i.Legacy,
+			&i.DeployHoldByAgentID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReadyWithoutRelease = `-- name: ListReadyWithoutRelease :many
 select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at, r.state_since, r.stalled_at, r.timing_valid, r.superseded_by, r.legacy, r.deploy_hold_by_agent_id from release_request r
 where r.state = 'READY' and r.merged_sha is not null
@@ -594,12 +681,20 @@ func (q *Queries) ListReleasesOfRequest(ctx context.Context, requestID string) (
 
 const listReleasesToRetry = `-- name: ListReleasesToRetry :many
 select rr.id, rr.request_id, rr.fold_sha, rr.mode, rr.stage, rr.version, rr.go_version, rr.tag, rr.plan, rr.attempts, rr.release_sha, rr.tagged_at, rr.publish_state, rr.publish_detail, rr.deploy_state, rr.deploy_detail, rr.merged_sha, rr.merged_at, rr.detail, rr.due_at, rr.created_at, rr.updated_at, rr.application, rr.tagging_sha, rr.failure, rr.redeploy from release_release rr join release_request r on r.id = rr.request_id
-where rr.stage = 'FAILED' and r.state = 'FAILED' and r.retryable and r.merged_sha = rr.fold_sha
+where r.merged_sha = rr.fold_sha
   and (rr.due_at is null or rr.due_at <= $1::timestamptz)
+  and (
+    (rr.stage = 'FAILED' and r.state = 'FAILED' and r.retryable)
+    or (r.state = 'READY' and rr.release_sha is null and rr.tagged_at is null
+        and ((rr.stage = 'FAILED' and coalesce(rr.failure, '') <> 'REFUSED')
+             or rr.stage = 'SUPERSEDED'))
+  )
 order by rr.id limit 100
 `
 
-// The failed releases of FAILED requests that a pass tries again.
+// The failed releases of FAILED requests that a pass tries again, and the
+// pre-tag retryable FAILED or SUPERSEDED releases of READY requests that
+// returned to the same fold (qits-5794).
 func (q *Queries) ListReleasesToRetry(ctx context.Context, now time.Time) ([]ReleaseRelease, error) {
 	rows, err := q.db.Query(ctx, listReleasesToRetry, now)
 	if err != nil {

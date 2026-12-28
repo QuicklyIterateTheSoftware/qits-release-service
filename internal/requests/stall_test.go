@@ -1,6 +1,7 @@
 package requests_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -222,5 +223,105 @@ func TestStallThresholdZeroTurnsItOff(t *testing.T) {
 	s.StallPending = time.Hour
 	if err := s.StallPass(ctx); err != nil || len(stalls(env)) != 1 {
 		t.Fatalf("FOLDED with its check on: %v %v", err, env.Bus.Names())
+	}
+}
+
+// qits-5794 AC 3: a READY request whose current fold has a stopped release
+// (e.g. failure = REFUSED, or a post-tag FAILED release) surfaces why in
+// detail (via both Evaluate and ReleasePass) and triggers
+// ReleaseRequestStalled immediately without waiting StallReady (1h), once
+// per stay. A healthy READY request or one with a retryable pre-tag release
+// still waits for StallReady.
+func TestReadyWithStoppedReleaseSurfacesDetailAndStallsImmediately(t *testing.T) {
+	env, s, gh := releasing(t)
+	s.StallPending, s.StallReady, s.StallReleased = 2*time.Hour, time.Hour, time.Hour
+	s.Releaser = &releaser{}
+
+	// Unstampable pom -> planRelease inserts FAILED/REFUSED release row.
+	gh.SetFile(repo, "pom.xml", "<project><version>1</version></project>")
+	v := toReady(t, s, gh)
+	pass(t, s)
+	if got := get(t, s, v.ID); got.State != requests.Failed || got.Retryable || got.Release.Stage != requests.StageFailed {
+		t.Fatalf("expected FAILED/REFUSED: %s retryable=%v %+v", got.State, got.Retryable, got.Release)
+	}
+
+	// Simulate the request returning to READY at the same fold (e.g. via refold + Evaluate).
+	if err := store.Open(env.Deps.DB).OweFold(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Fold(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	back := evaluate(t, s, v)
+	if back.State != requests.Ready || back.Detail == nil || !strings.Contains(*back.Detail, "could not be stamped") {
+		t.Fatalf("Evaluate did not surface stopped release reason on READY: %s %q", back.State, text(back.Detail))
+	}
+
+	// Even if detail was cleared, ReleasePass restores it without resetting state_since.
+	sinceBefore, _ := clock(t, env, v.ID)
+	if _, err := env.Deps.DB.Exec(ctx, `update release_request set detail = null where id = $1`, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	pass(t, s)
+	noted := get(t, s, v.ID)
+	sinceAfter, _ := clock(t, env, v.ID)
+	if noted.State != requests.Ready || noted.Detail == nil || !strings.Contains(*noted.Detail, "could not be stamped") || !sinceAfter.Equal(sinceBefore) {
+		t.Fatalf("ReleasePass did not restore detail cleanly: %s %q since %v->%v", noted.State, text(noted.Detail), sinceBefore, sinceAfter)
+	}
+
+	// StallPass claims and announces immediately (even though state_since is seconds old).
+	env.Bus.Reset()
+	if err := s.StallPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := stalls(env)
+	if len(got) != 1 || got[0].State != requests.Ready || got[0].Detail == nil || !strings.Contains(*got[0].Detail, "could not be stamped") {
+		t.Fatalf("expected immediate ReleaseRequestStalled with detail: %+v", got)
+	}
+	// A second pass does not announce again (once per stay).
+	if err := s.StallPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(stalls(env)) != 1 {
+		t.Fatalf("announced %d times", len(stalls(env)))
+	}
+
+	// announceStalled also falls back to currentRelease's detail when READY has empty detail.
+	if _, err := env.Deps.DB.Exec(ctx, `update release_request set detail = null, stalled_at = null where id = $1`, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	env.Bus.Reset()
+	if err := s.StallPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got = stalls(env); len(got) != 1 || got[0].Detail == nil || !strings.Contains(*got[0].Detail, "could not be stamped") {
+		t.Fatalf("expected READY releaseDetail fallback: %+v", got)
+	}
+
+	// A healthy READY request with a retryable pre-tag FAILED row does NOT stall before StallReady.
+	if _, err := env.Deps.DB.Exec(ctx, `update release_request set stalled_at = null, state_since = now() where id = $1`, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.Deps.DB.Exec(ctx, `update release_release set failure = 'GATE' where request_id = $1`, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	env.Bus.Reset()
+	if err := s.StallPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(stalls(env)) != 0 {
+		t.Fatalf("retryable pre-tag FAILED release stalled immediately: %+v", stalls(env))
+	}
+
+	// Post-tag FAILED row on a READY request ALSO stalls immediately and surfaces detail.
+	if _, err := env.Deps.DB.Exec(ctx, `update release_release set release_sha = 'deadbeef', detail = 'post-tag failure' where request_id = $1`, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	env.Bus.Reset()
+	if err := s.StallPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got = stalls(env); len(got) != 1 || got[0].Detail == nil || *got[0].Detail != "post-tag failure" {
+		t.Fatalf("expected post-tag FAILED on READY to stall immediately: %+v", got)
 	}
 }

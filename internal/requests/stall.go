@@ -57,8 +57,8 @@ func (s *Service) announceStalled(ctx context.Context, r store.ReleaseRequest) e
 		return err
 	}
 	detail := r.Detail
-	if r.State == Released && (detail == nil || *detail == "") {
-		if detail, err = releaseDetail(ctx, q, r.ID); err != nil {
+	if (r.State == Released || r.State == Ready) && (detail == nil || *detail == "") {
+		if detail, err = releaseDetail(ctx, q, r); err != nil {
 			return err
 		}
 	}
@@ -76,10 +76,14 @@ func (s *Service) announceStalled(ctx context.Context, r store.ReleaseRequest) e
 	return s.Events.Publish(ctx, events.NameStalled, at, e)
 }
 
-// releaseDetail is what the request's newest release says of itself: its
-// detail, else its publish's, else its deploy's; nil without a release.
-func releaseDetail(ctx context.Context, q *store.Queries, requestID string) (*string, error) {
-	rel, err := q.GetLatestRelease(ctx, requestID)
+// releaseDetail is what the request's current fold's release (or else its
+// newest release) says of itself: its detail, else its publish's, else its
+// deploy's; nil without a release.
+func releaseDetail(ctx context.Context, q *store.Queries, r store.ReleaseRequest) (*string, error) {
+	rel, err := currentRelease(ctx, q, r)
+	if errors.Is(err, pgx.ErrNoRows) {
+		rel, err = q.GetLatestRelease(ctx, r.ID)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

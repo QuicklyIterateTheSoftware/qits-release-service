@@ -198,10 +198,24 @@ func (s *Service) RerunPublish(ctx context.Context, repoID, ref string, c Caller
 	}
 	var box outbox
 	err = s.act(ctx, r, c, func(q *store.Queries) error {
-		if cur, err := q.GetRequest(ctx, r.ID); err != nil {
+		cur, err := q.GetRequest(ctx, r.ID)
+		if err != nil {
 			return err
-		} else if cur.State == Failed && cur.Version == nil {
-			return s.retryRelease(ctx, q, cur, c, &box)
+		}
+		if cur.Version == nil {
+			if cur.State == Failed {
+				return s.retryRelease(ctx, q, cur, c, &box)
+			}
+			if cur.State == Ready && cur.MergedSha != nil {
+				rel, err := q.GetReleaseOfFold(ctx, store.GetReleaseOfFoldParams{RequestID: cur.ID, FoldSha: *cur.MergedSha})
+				if err == nil && rel.ReleaseSha == nil && rel.TaggedAt == nil &&
+					(rel.Stage == StageFailed || rel.Stage == StageSuperseded) {
+					return s.retryRelease(ctx, q, cur, c, &box)
+				}
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+			}
 		}
 		r, rel, err := rerunTarget(ctx, q, r.ID, "PUBLISH")
 		if err != nil {
@@ -389,11 +403,11 @@ func (s *Service) retryRelease(ctx context.Context, q *store.Queries, r store.Re
 	if err != nil {
 		return err
 	}
-	if rel.ReleaseSha != nil || rel.TaggedAt != nil || !slices.Contains([]string{StagePlanned, StageCutting, StageFailed}, rel.Stage) {
+	if rel.ReleaseSha != nil || rel.TaggedAt != nil || !slices.Contains([]string{StagePlanned, StageCutting, StageFailed, StageSuperseded}, rel.Stage) {
 		return refuse("its release is " + rel.Stage)
 	}
 	from := rel.Stage
-	if rel.Stage == StageFailed {
+	if rel.Stage == StageFailed || rel.Stage == StageSuperseded {
 		rel.Stage = StagePlanned
 	}
 	rel.Failure, rel.DueAt = nil, nil

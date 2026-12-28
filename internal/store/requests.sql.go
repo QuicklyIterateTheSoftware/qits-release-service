@@ -37,12 +37,20 @@ func (q *Queries) AddParticipant(ctx context.Context, arg AddParticipantParams) 
 }
 
 const claimStalled = `-- name: ClaimStalled :many
-update release_request set stalled_at = $1::timestamptz
-where stalled_at is null
-  and ((state in ('PENDING', 'FOLDED') and $2::bool and state_since < $3::timestamptz)
-    or (state = 'READY' and $4::bool and state_since < $5::timestamptz)
-    or (state = 'RELEASED' and not deploy_hold and $6::bool and state_since < $7::timestamptz))
-returning id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by, legacy, deploy_hold_by_agent_id
+update release_request r set stalled_at = $1::timestamptz
+where r.stalled_at is null
+  and ((r.state in ('PENDING', 'FOLDED') and $2::bool and r.state_since < $3::timestamptz)
+    or (r.state = 'READY' and $4::bool and (
+          r.state_since < $5::timestamptz
+          or (r.merged_sha is not null and exists (
+            select 1 from release_release rr
+            where rr.request_id = r.id and rr.fold_sha = r.merged_sha
+              and ((rr.stage = 'FAILED' and (rr.failure = 'REFUSED' or rr.release_sha is not null or rr.tagged_at is not null))
+                or (rr.stage in ('SUPERSEDED', 'FINALIZED') and (rr.release_sha is not null or rr.tagged_at is not null)))
+          ))
+       ))
+    or (r.state = 'RELEASED' and not r.deploy_hold and $6::bool and r.state_since < $7::timestamptz))
+returning r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at, r.state_since, r.stalled_at, r.timing_valid, r.superseded_by, r.legacy, r.deploy_hold_by_agent_id
 `
 
 type ClaimStalledParams struct {
@@ -57,7 +65,9 @@ type ClaimStalledParams struct {
 
 // Marks the requests that have stood in their state past its threshold and
 // whose stay is not announced yet, and answers them: the claim is the
-// announcement's once, across passes and replicas (qits-4035).
+// announcement's once, across passes and replicas (qits-4035). A READY
+// request whose current fold has a stopped release row is claimed at once
+// (qits-5794).
 func (q *Queries) ClaimStalled(ctx context.Context, arg ClaimStalledParams) ([]ReleaseRequest, error) {
 	rows, err := q.db.Query(ctx, claimStalled,
 		arg.Now,
@@ -2143,6 +2153,7 @@ const updateRequest = `-- name: UpdateRequest :exec
 update release_request
 set state = $2, detail = $3, conflict = $4, merged_sha = $5, queued_behind = $6, updated_at = $7,
     attempt_started_at = $8, attempt_finished_at = $9,
+    retryable = case when $2::varchar <> 'FAILED' then false else retryable end,
     state_since = case when state is distinct from $2::varchar or merged_sha is distinct from $5::varchar then $7 else state_since end,
     stalled_at = case when state is distinct from $2::varchar or merged_sha is distinct from $5::varchar then null else stalled_at end
 where id = $1

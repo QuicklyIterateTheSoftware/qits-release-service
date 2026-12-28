@@ -538,3 +538,371 @@ func TestActivePublishAndCommitHaveNoRetryWait(t *testing.T) {
 		t.Fatalf("after PhasePassed without forceDue: %s %+v", got.State, got.Release)
 	}
 }
+
+// qits-5794 Path A (qdegs-rr-183): a READY request waiting behind a prior
+// release becomes CONFLICTED when a branch joins, its planned release fails
+// the READY gate check, then the conflicting branch moves away and the request
+// refolds to the same commit and returns to READY. Once the prior release
+// finalizes, it releases automatically without stamping the failed version
+// twice.
+func TestReadyRecoversAfterConflictedSameFold(t *testing.T) {
+	_, s, gh := releasing(t)
+	s.Releaser = &releaser{}
+	v := toReady(t, s, gh)
+	fold := *v.MergedSha
+	if _, err := s.DB.Exec(ctx, `insert into release_request (id, repo_id, project_id, short_slug, number, qualified_id, fold_branch, main_branch, state, version, created_at, updated_at)
+		values ('prior', $1, 'p1', 'ci', 99, 'ci-rr-99', 'rel/ci-rr-99/fold', 'main', 'RELEASED', '2026.1.1', now(), now())`, repo); err != nil {
+		t.Fatal(err)
+	}
+	pass(t, s)
+	held := get(t, s, v.ID)
+	if held.State != requests.Ready || held.Release == nil || held.Release.Stage != requests.StagePlanned ||
+		!strings.Contains(text(held.Detail), "Waiting for ci-rr-99") {
+		t.Fatalf("expected held PLANNED release: %s %q %+v", held.State, text(held.Detail), held.Release)
+	}
+	failedVersion := held.Release.Version
+
+	// A conflicting branch joins -> CONFLICTED keeping merged_sha = fold.
+	bad := branch(gh, "ticket/qits-conflict")
+	gh.Conflict(repo, bad, true)
+	if _, err := s.Join(ctx, repo, v.ID, bad, "", system); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Fold(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if conf := get(t, s, v.ID); conf.State != requests.Conflicted || text(conf.MergedSha) != fold {
+		t.Fatalf("expected CONFLICTED at same fold %s: %s %q", fold, conf.State, text(conf.MergedSha))
+	}
+
+	// ReleasePass runs while CONFLICTED -> release_release becomes FAILED (GATE).
+	forceDue(t, s, v.ID)
+	pass(t, s)
+	conf := get(t, s, v.ID)
+	if conf.State != requests.Conflicted || conf.Retryable || conf.Release == nil || conf.Release.Stage != requests.StageFailed {
+		t.Fatalf("expected CONFLICTED with FAILED release: %s retryable=%v %+v", conf.State, conf.Retryable, conf.Release)
+	}
+
+	// Conflicting branch moves away -> refolds to the exact same fold -> READY.
+	if _, err := s.Move(ctx, repo, v.ID, bad, "unblock", system); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Fold(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	back := evaluate(t, s, v)
+	if back.State != requests.Ready || text(back.MergedSha) != fold || back.Retryable {
+		t.Fatalf("expected READY at same fold %s: %s %q retryable=%v", fold, back.State, text(back.MergedSha), back.Retryable)
+	}
+
+	// While prior is still in flight, ReleasePass (without forceDue!) moves
+	// the FAILED row back to PLANNED and restores the hold detail.
+	pass(t, s)
+	reheld := get(t, s, v.ID)
+	if reheld.State != requests.Ready || reheld.Release.Stage != requests.StagePlanned ||
+		!strings.Contains(text(reheld.Detail), "Waiting for ci-rr-99") {
+		t.Fatalf("expected re-held PLANNED release: %s %q %+v", reheld.State, text(reheld.Detail), reheld.Release)
+	}
+
+	// Prior finalizes -> next pass releases automatically at a fresh version.
+	if _, err := s.DB.Exec(ctx, `update release_request set state = 'FINALIZED' where id = 'prior'`); err != nil {
+		t.Fatal(err)
+	}
+	forceDue(t, s, v.ID)
+	pass(t, s)
+	got := get(t, s, v.ID)
+	if got.State != requests.Finalized || got.Version == nil || *got.Version == failedVersion {
+		t.Fatalf("expected FINALIZED at fresh version (not %s): %s ver=%v %+v", failedVersion, got.State, got.Version, got.Release)
+	}
+	if all := tags(t, s); len(all) != 1 || all[*got.Version] != text(got.ReleasedSha) {
+		t.Fatalf("expected single tag for %s: %v", *got.Version, all)
+	}
+}
+
+// qits-5794 Path B (qdegs-rr-184): a READY request whose fold already contains
+// the prior release's commit sees main move when the prior release finalizes,
+// fails its release check ("main moved since the fold took it"), refolds to
+// the exact same commit, returns to READY (clearing stale retryable), and
+// releases automatically without stamping the failed version twice.
+func TestReadyRecoversAfterMainMovedSameFold(t *testing.T) {
+	_, s, gh := releasing(t)
+	gh.SkipContained(true)
+	gh.SetFile(repo, ".config/qits/deployments.yml", "application: qits-ci\n")
+	s.Releaser = &releaser{}
+
+	// First request releases and waits for deployment (holding an implicit tag).
+	rr1 := toReady(t, s, gh)
+	pass(t, s)
+	rr1 = get(t, s, rr1.ID)
+	if rr1.State != requests.Released || rr1.Release.Stage != requests.StageDeploying {
+		t.Fatalf("expected rr1 RELEASED/DEPLOYING: %s %+v", rr1.State, rr1.Release)
+	}
+	v1 := *rr1.Version
+
+	// Second request opens while rr1 is RELEASED; its fold takes rr1's tag.
+	rr2 := open(t, s, branch(gh, "ticket/qits-2")).Request
+	fold2 := *rr2.MergedSha
+	verdict(t, s, rr2, requests.VerdictGreen, "")
+	rr2 = evaluate(t, s, rr2)
+	pass(t, s)
+	rr2 = get(t, s, rr2.ID)
+	if rr2.State != requests.Ready || rr2.Release == nil || rr2.Release.Stage != requests.StagePlanned {
+		t.Fatalf("expected rr2 READY/PLANNED waiting behind rr1: %s %+v", rr2.State, rr2.Release)
+	}
+	failedV2 := rr2.Release.Version
+
+	// rr1 finalizes and moves main to rr1's release commit (which fold2 already contains).
+	deployed(t, s, requests.NameDeploymentActive, map[string]any{"applicationName": "qits-ci", "version": v1})
+	if got1 := get(t, s, rr1.ID); got1.State != requests.Finalized {
+		t.Fatalf("expected rr1 FINALIZED: %s", got1.State)
+	}
+
+	// Before rr2 refolds, ReleasePass fails rr2 on main moving -> FAILED (retryable=true).
+	forceDue(t, s, rr2.ID)
+	pass(t, s)
+	failed2 := get(t, s, rr2.ID)
+	if failed2.State != requests.Failed || !failed2.Retryable || failed2.Release.Stage != requests.StageFailed ||
+		!strings.Contains(text(failed2.Detail), "main moved since the fold took it") {
+		t.Fatalf("expected rr2 FAILED/retryable on main moved: %s retryable=%v %q %+v", failed2.State, failed2.Retryable, text(failed2.Detail), failed2.Release)
+	}
+
+	// SCMBranchMoved owes a fold on rr2; rr2 refolds to the exact same commit
+	// and stale retryable is cleared on FOLDED.
+	if err := s.BranchMoved(ctx, repo, "main"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Fold(ctx, rr2.ID); err != nil {
+		t.Fatal(err)
+	}
+	folded2 := get(t, s, rr2.ID)
+	if folded2.State != requests.Folded || text(folded2.MergedSha) != fold2 || folded2.Retryable {
+		t.Fatalf("expected rr2 FOLDED at same commit %s with retryable=false: %s %q retryable=%v", fold2, folded2.State, text(folded2.MergedSha), folded2.Retryable)
+	}
+
+	// Evaluate moves rr2 back to READY and clears due_at; ReleasePass releases
+	// immediately (no forceDue!) without double-stamping failedV2.
+	ready2 := evaluate(t, s, rr2)
+	if ready2.State != requests.Ready || ready2.Retryable {
+		t.Fatalf("expected rr2 READY with retryable=false: %s retryable=%v", ready2.State, ready2.Retryable)
+	}
+	pass(t, s)
+	rel2 := get(t, s, rr2.ID)
+	if rel2.State != requests.Released || rel2.Version == nil || *rel2.Version == failedV2 || *rel2.Version == v1 {
+		t.Fatalf("expected rr2 RELEASED at fresh version (not %s): %s ver=%v %+v", failedV2, rel2.State, rel2.Version, rel2.Release)
+	}
+	deployed(t, s, requests.NameDeploymentActive, map[string]any{"applicationName": "qits-ci", "version": *rel2.Version})
+	if fin2 := get(t, s, rr2.ID); fin2.State != requests.Finalized {
+		t.Fatalf("expected rr2 FINALIZED: %s", fin2.State)
+	}
+	all := tags(t, s)
+	if len(all) != 2 || all[v1] == "" || all[*rel2.Version] == "" || (failedV2 != v1 && all[failedV2] != "") {
+		t.Fatalf("expected tags for %s and %s only (failed %s): %v", v1, *rel2.Version, failedV2, all)
+	}
+}
+
+// qits-5794 AC 2: a green fold returning to READY after another transient
+// non-READY detour (an unresolved review thread, an upstream-in-flight gate,
+// or a pre-tag SUPERSEDED fold detour) releases once automatically without
+// double-stamping.
+func TestReadyRecoversAfterTransientDetoursSameFold(t *testing.T) {
+	t.Run("unresolved review thread", func(t *testing.T) {
+		_, s, gh := releasing(t)
+		s.Releaser = &releaser{}
+		v := toReady(t, s, gh)
+		fold := *v.MergedSha
+		if _, err := s.DB.Exec(ctx, `insert into release_request (id, repo_id, project_id, short_slug, number, qualified_id, fold_branch, main_branch, state, version, created_at, updated_at)
+			values ('prior', $1, 'p1', 'ci', 99, 'ci-rr-99', 'rel/ci-rr-99/fold', 'main', 'RELEASED', '2026.1.1', now(), now())`, repo); err != nil {
+			t.Fatal(err)
+		}
+		pass(t, s)
+		failedVersion := get(t, s, v.ID).Release.Version
+
+		// Opening a thread moves the READY request back to FOLDED; ReleasePass fails the release row.
+		th, err := s.StartThread(ctx, repo, v.ID, "please check this", nil, alice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cur := get(t, s, v.ID); cur.State != requests.Folded {
+			t.Fatalf("expected FOLDED with open thread: %s", cur.State)
+		}
+		forceDue(t, s, v.ID)
+		pass(t, s)
+		if cur := get(t, s, v.ID); cur.Release.Stage != requests.StageFailed {
+			t.Fatalf("expected FAILED release row: %+v", cur.Release)
+		}
+
+		// Prior finishes; resolving the thread returns the request to READY at the same fold.
+		if _, err := s.DB.Exec(ctx, `update release_request set state = 'FINALIZED' where id = 'prior'`); err != nil {
+			t.Fatal(err)
+		}
+		yes := true
+		if _, err := s.SetResolved(ctx, repo, v.ID, th.ID, &yes, alice); err != nil {
+			t.Fatal(err)
+		}
+		if cur := get(t, s, v.ID); cur.State != requests.Ready || text(cur.MergedSha) != fold {
+			t.Fatalf("expected READY at %s: %s %q", fold, cur.State, text(cur.MergedSha))
+		}
+		// No forceDue needed: ClearRetryableReleaseDueAt cleared due_at on return to READY.
+		pass(t, s)
+		got := get(t, s, v.ID)
+		if got.State != requests.Finalized || got.Version == nil || *got.Version == failedVersion {
+			t.Fatalf("expected FINALIZED at fresh version (not %s): %s ver=%v %+v", failedVersion, got.State, got.Version, got.Release)
+		}
+		if all := tags(t, s); len(all) != 1 || all[*got.Version] != text(got.ReleasedSha) {
+			t.Fatalf("tags %v", all)
+		}
+	})
+
+	t.Run("upstream gate", func(t *testing.T) {
+		env, s, gh := releasing(t)
+		s.Releaser = &releaser{}
+		v := toReady(t, s, gh)
+		fold := *v.MergedSha
+		if _, err := s.DB.Exec(ctx, `insert into release_request (id, repo_id, project_id, short_slug, number, qualified_id, fold_branch, main_branch, state, version, created_at, updated_at)
+			values ('prior', $1, 'p1', 'ci', 99, 'ci-rr-99', 'rel/ci-rr-99/fold', 'main', 'RELEASED', '2026.1.1', now(), now())`, repo); err != nil {
+			t.Fatal(err)
+		}
+		pass(t, s)
+		failedVersion := get(t, s, v.ID).Release.Version
+
+		// An upstream repository opens an in-flight request while v's build verdict
+		// resets to WAITING (e.g. a QA rerun) -> Evaluate moves v to FOLDED on upstream gate.
+		env.Githost.AddRepository(testkit.Repo{ID: "r2", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-lib", ShortSlug: "lib"})
+		gh.Push("r2", "ticket/qits-up")
+		up, err := s.Open(ctx, "r2", "ticket/qits-up", "", system)
+		if err != nil {
+			t.Fatal(err)
+		}
+		verdict(t, s, up.Request, requests.VerdictRunning, "")
+		s.Downstream = layered{"r2": {{"qits-ci-service"}}, repo: {}}
+		verdict(t, s, v, requests.VerdictWaiting, "")
+		if cur := evaluate(t, s, v); cur.State != requests.Folded {
+			t.Fatalf("expected FOLDED on upstream gate: %s", cur.State)
+		}
+		forceDue(t, s, v.ID)
+		pass(t, s)
+		if cur := get(t, s, v.ID); cur.Release.Stage != requests.StageFailed {
+			t.Fatalf("expected FAILED release row: %+v", cur.Release)
+		}
+
+		// Prior finishes; overriding the upstream gate and passing the build returns v to READY at the same fold.
+		if _, err := s.DB.Exec(ctx, `update release_request set state = 'FINALIZED' where id = 'prior'`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Override(ctx, repo, v.ID, up.Request.ID, nil, alice); err != nil {
+			t.Fatal(err)
+		}
+		verdict(t, s, v, requests.VerdictGreen, "")
+		if cur := evaluate(t, s, v); cur.State != requests.Ready || text(cur.MergedSha) != fold {
+			t.Fatalf("expected READY at %s: %s %q", fold, cur.State, text(cur.MergedSha))
+		}
+		pass(t, s)
+		got := get(t, s, v.ID)
+		if got.State != requests.Finalized || got.Version == nil || *got.Version == failedVersion {
+			t.Fatalf("expected FINALIZED at fresh version (not %s): %s ver=%v %+v", failedVersion, got.State, got.Version, got.Release)
+		}
+		if all := tags(t, s); len(all) != 1 || all[*got.Version] != text(got.ReleasedSha) {
+			t.Fatalf("tags %v", all)
+		}
+	})
+
+	t.Run("pre-tag superseded fold detour", func(t *testing.T) {
+		_, s, gh := releasing(t)
+		s.Releaser = &releaser{}
+		v := toReady(t, s, gh)
+		f1 := *v.MergedSha
+		if _, err := s.DB.Exec(ctx, `insert into release_request (id, repo_id, project_id, short_slug, number, qualified_id, fold_branch, main_branch, state, version, created_at, updated_at)
+			values ('prior', $1, 'p1', 'ci', 99, 'ci-rr-99', 'rel/ci-rr-99/fold', 'main', 'RELEASED', '2026.1.1', now(), now())`, repo); err != nil {
+			t.Fatal(err)
+		}
+		pass(t, s)
+		v1 := get(t, s, v.ID).Release.Version
+
+		// Another branch joins cleanly and folds to F2; ReleasePass marks rel(F1) SUPERSEDED (pre-tag).
+		extra := branch(gh, "ticket/qits-extra")
+		if _, err := s.Join(ctx, repo, v.ID, extra, "", system); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Fold(ctx, v.ID); err != nil {
+			t.Fatal(err)
+		}
+		if cur := get(t, s, v.ID); text(cur.MergedSha) == f1 {
+			t.Fatalf("expected a new fold F2, still at %s", f1)
+		}
+		forceDue(t, s, v.ID)
+		pass(t, s)
+		var stage string
+		if err := s.DB.QueryRow(ctx, `select stage from release_release where request_id = $1 and fold_sha = $2`, v.ID, f1).Scan(&stage); err != nil {
+			t.Fatal(err)
+		}
+		if stage != requests.StageSuperseded {
+			t.Fatalf("expected pre-tag SUPERSEDED for %s, got %s", f1, stage)
+		}
+
+		// The extra branch moves away -> refolds back to F1 -> READY; prior finishes.
+		if _, err := s.Move(ctx, repo, v.ID, extra, "defer", system); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Fold(ctx, v.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.DB.Exec(ctx, `update release_request set state = 'FINALIZED' where id = 'prior'`); err != nil {
+			t.Fatal(err)
+		}
+		back := evaluate(t, s, v)
+		if back.State != requests.Ready || text(back.MergedSha) != f1 {
+			t.Fatalf("expected READY at %s: %s %q", f1, back.State, text(back.MergedSha))
+		}
+		// No forceDue needed: ClearRetryableReleaseDueAt cleared due_at on return to READY.
+		pass(t, s)
+		got := get(t, s, v.ID)
+		if got.State != requests.Finalized || got.Version == nil || *got.Version == v1 {
+			t.Fatalf("expected FINALIZED at fresh version (not %s): %s ver=%v %+v", v1, got.State, got.Version, got.Release)
+		}
+		if all := tags(t, s); len(all) != 1 || all[*got.Version] != text(got.ReleasedSha) {
+			t.Fatalf("tags %v", all)
+		}
+	})
+}
+
+// qits-5794 AC 3: an adopted tag held back by an in-flight sibling reflects
+// why in release_request.detail on a READY request (and Evaluate preserves it)
+// until the holder finishes and the request releases.
+func TestAdoptedTagHeldBackSurfacesDetailOnReady(t *testing.T) {
+	_, s, gh := releasing(t)
+	s.Releaser = &releaser{}
+	s.Committer = &committer{s: s, state: requests.PhasePassed, write: true}
+	gh.Answer(testkit.WriteTag, http.StatusServiceUnavailable, map[string]string{})
+	v := toReady(t, s, gh)
+	pass(t, s)
+	cutting := get(t, s, v.ID)
+	commit := gh.Head(repo, "rel/ci-rr-1/fold")
+	// Lost tag landed on the githost, while a prior sibling is now in flight.
+	gh.Answer(testkit.WriteTag, 0, nil)
+	gh.MoveTag(repo, cutting.Release.Version, commit)
+	if _, err := s.DB.Exec(ctx, `insert into release_request (id, repo_id, project_id, short_slug, number, qualified_id, fold_branch, main_branch, state, version, created_at, updated_at)
+		values ('prior', $1, 'p1', 'ci', 99, 'ci-rr-99', 'rel/ci-rr-99/fold', 'main', 'RELEASED', '2026.1.1', now(), now())`, repo); err != nil {
+		t.Fatal(err)
+	}
+	forceDue(t, s, v.ID)
+	pass(t, s)
+	held := get(t, s, v.ID)
+	if held.State != requests.Ready || !strings.Contains(text(held.Detail), "The tag "+cutting.Release.Version+" of this release is out") ||
+		!strings.Contains(text(held.Detail), "Waiting for ci-rr-99") {
+		t.Fatalf("expected adopted-tag hold detail on READY: %s %q", held.State, text(held.Detail))
+	}
+	// Re-evaluating preserves the detail instead of wiping it to nil.
+	if re := evaluate(t, s, v); re.State != requests.Ready || text(re.Detail) != text(held.Detail) {
+		t.Fatalf("Evaluate clobbered detail: %q vs %q", text(re.Detail), text(held.Detail))
+	}
+	// Once prior finalizes, the tag is adopted and the request finalizes.
+	if _, err := s.DB.Exec(ctx, `update release_request set state = 'FINALIZED' where id = 'prior'`); err != nil {
+		t.Fatal(err)
+	}
+	forceDue(t, s, v.ID)
+	pass(t, s)
+	got := get(t, s, v.ID)
+	if got.State != requests.Finalized || text(got.Version) != cutting.Release.Version || text(got.ReleasedSha) != commit {
+		t.Fatalf("expected FINALIZED adopting %s at %s: %s ver=%v sha=%v", cutting.Release.Version, commit, got.State, got.Version, got.ReleasedSha)
+	}
+}
