@@ -429,7 +429,7 @@ while it waits for it (`image:<command>:<offset>`, qits-5234), and once it ended
 image builds (`release_image_build_log`, about 1 MiB each, 14 days, 512 MiB in all) before its own. A step that took a secret has its log withheld by its step daemon for
 good once that daemon restarted (`target.ErrLogWithheld`, qits-4763): once it ended, the kept log
 is answered though the container lives; while it runs, a 503 says it is withheld, and with none kept
-the answer is 410 `LOG_GONE`. A step that ends while its log is withheld keeps a log that says so.
+the answer is 410 `LOG_GONE`. A step that ends while its log is withheld keeps a note that says so.
 The container is asked first, since it can have more than what was kept. When it cannot be asked (its step
 daemon is not connected, as during a rollout), an ended step answers its kept log too (qits-5602); a step
 that still runs, or one with none kept, answers a 503 that says to ask again.
@@ -439,8 +439,14 @@ step waits for its log too, though its verdict needs none (qits-5578). After tha
 except where the lost summary decides: the platform's deployed pacts, stage and automation publish steps
 run again, and for `publish artifacts` qits-artifacts is asked what it holds (qits-5285). The detail of a
 step that passed so says that its log could not be read and why. If nothing of the log was read, the log
-that `GET …/log` answers says it too: it is in `release_step_log` for a step whose verdict needs no log,
-and in `log_tail` for a report, publish or failed step, which may have no row in `release_step_log`.
+that `GET …/log` answers says it too, also for a step that was cancelled or ran past its time limit: the
+note is in `log_tail`, never in `release_step_log`.
+A step run keeps one log, and `release_step_log.attempt` says of which attempt (`V0075`, qits-5622; null
+for an older row, which is answered as it is). A later attempt's log replaces it once it was read. When it
+was not, or that attempt ended before it ran, the ended step answers the earlier log between two lines of
+`qits-release:` that name its attempt and say that the last one's was not kept, then the note why, or that
+the step's detail says how the attempt ended. `log_tail` and `failures` are of the last attempt alone: a new
+attempt clears them, and a failure's excerpt never quotes the note but the step's detail.
 
 **The tests of a running step** (qits-5228, `internal/testcount`, `internal/checkout/testcounts.go`).
 `tests` on a step, and on a request's `placement` for its running step, says how many tests ran and

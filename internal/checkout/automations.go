@@ -111,10 +111,7 @@ func (s *Service) Outcome(ctx context.Context, requestID, kind string, generatio
 	for _, run := range runs {
 		switch run.State {
 		case apigen.ReleaseStepStateFailed.String(), apigen.ReleaseStepStateSuperseded.String(), apigen.ReleaseStepStateOwed.String():
-			f := &automations.Failure{Step: run.Phase + "/" + run.Step, Excerpt: lastLines(text(run.LogTail), 20)}
-			if f.Excerpt == "" {
-				f.Excerpt = text(run.Detail)
-			}
+			f := &automations.Failure{Step: run.Phase + "/" + run.Step, Excerpt: failureExcerpt(run, 20)}
 			if run.ExitCode != nil {
 				code := *run.ExitCode
 				f.ExitCode = &code

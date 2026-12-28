@@ -351,8 +351,10 @@ var ErrLogLost = errors.New("the step's log is withheld and none was kept")
 // qits-5602), an ended step is answered from the store as well, though its
 // container lives (a preparer's does for hours). Without that a withheld log
 // is ErrLogWithheld while the step has not ended, and ErrLogLost when it
-// ended with none stored; any other error goes out as it is. Every page is
-// redacted here as well (livePage).
+// ended with none stored; any other error goes out as it is. The stored log of
+// an ended step can be an earlier attempt's, when the last one's was never
+// read: it is then answered between lines that say so (qits-5622, earlierLog).
+// Every page is redacted here as well (livePage).
 func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64, after string) (LogPage, error) {
 	run, err := s.queries().GetStepRun(ctx, stepRunID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && run.RequestID != requestID {
@@ -370,10 +372,14 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 		switch {
 		case err == nil:
 			k.own, k.hasOwn, k.cut = whole.Text, true, whole.Cut
+			if a := whole.Attempt; a != nil && *a < run.Attempt && !slices.Contains(liveStates, run.State) {
+				k.own = earlierLog(run, *a, whole.Text)
+			}
 		case !errors.Is(err, pgx.ErrNoRows):
 			return k, err
 		case run.LogTail != nil:
-			// A step that ended before qits-4008: the tail kept when it failed.
+			// The note that its log could not be read, or, of a step that ended
+			// before qits-4008, the tail kept when it failed.
 			k.own, k.hasOwn, k.cut = *run.LogTail, true, logCut(*run.LogTail)
 		}
 		k.cut = k.cut || logCut(k.images)
@@ -463,6 +469,10 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 		// Queued or granted at qits-system: no container yet. Not an error.
 		return LogPage{}, ErrNoLogYet
 	case errors.Is(err, system.ErrNoLog):
+		// The step may have ended since it was read, and its container gone with it.
+		if run, err = s.queries().GetStepRun(ctx, stepRunID); err != nil {
+			return LogPage{}, err
+		}
 		return stored()
 	case badLogCursor(err):
 		return LogPage{}, fmt.Errorf("%w: %v", ErrBadCursor, err)
@@ -473,4 +483,22 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 		text = "\n" + imageLogLine(run.Phase+"/"+run.Step+": the step's own output") + text
 	}
 	return LogPage{StepRunID: run.ID, Text: text, Truncated: p.Truncated, Next: p.Next, Source: apigen.ReleaseStepLogPageDtoSourceLease, Cut: false}, nil
+}
+
+// earlierLog is what an ended step shows whose last attempt left no log of its
+// own while log, of the earlier attempt, is stored (qits-5622): log between
+// lines that name its attempt, then why the last one's is missing. It is said
+// at both ends, as a reader may take only the last lines.
+func earlierLog(run store.ReleaseStepRun, attempt int32, log string) string {
+	if log != "" && !strings.HasSuffix(log, "\n") {
+		log += "\n"
+	}
+	why := ""
+	if tail := text(run.LogTail); strings.HasPrefix(tail, UnreadLogPrefix) {
+		why = tail
+	} else if text(run.Detail) != "" {
+		why = "qits-release: the step's detail says how that attempt ended.\n"
+	}
+	return fmt.Sprintf("qits-release: this is the log of attempt %d. No log of attempt %d, the last one, was kept.\n%s"+
+		"qits-release: end of the log of attempt %d. No log of attempt %d was kept.\n%s", attempt, run.Attempt, log, attempt, run.Attempt, why)
 }

@@ -473,6 +473,7 @@ type ReleaseStepLog struct {
 	Text      string
 	Cut       bool
 	StoredAt  time.Time
+	Attempt   *int32
 }
 
 type ReleaseStepMemory struct {

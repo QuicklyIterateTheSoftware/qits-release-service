@@ -146,6 +146,18 @@ func TestStepsOfMove(t *testing.T) {
 	if err != nil || *got.Failure != "MEMORY" || *got.LogTail != "line" {
 		t.Fatalf("%v %+v", err, got)
 	}
+	// They go with the attempt, not before (qits-5622).
+	if err := q.SetStepFailures(ctx, store.SetStepFailuresParams{ID: a.ID, Failures: store.JSON([]byte(`{}`))}); err != nil {
+		t.Fatal(err)
+	}
+	for _, attempt := range []int32{got.Attempt, got.Attempt + 1} {
+		if err := q.UpdateStepRun(ctx, store.UpdateStepRunParams{ID: a.ID, State: "RUNNING", Attempt: attempt, UpdatedAt: got.UpdatedAt}); err != nil {
+			t.Fatal(err)
+		}
+		if now, err := q.GetStepRun(ctx, a.ID); err != nil || (now.LogTail != nil) != (attempt == got.Attempt) || (now.Failures != nil) != (attempt == got.Attempt) {
+			t.Fatalf("attempt %d: %v %+v", attempt, err, now)
+		}
+	}
 	if other, _ := q.GetStepRun(ctx, b.ID); other.Failure != nil || other.LogTail != nil {
 		t.Fatalf("another step changed: %+v", other)
 	}

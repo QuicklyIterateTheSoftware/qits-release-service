@@ -122,7 +122,7 @@ func (s *Service) overran(ctx context.Context, w *store.ReleaseWorktree, run sto
 	// Its log so far, read while the container is still there.
 	tail := ""
 	read, readErr := s.readLog(ctx, l.ID)
-	if err := s.keepLog(ctx, run.ID, l.ID, read.Whole, readErr); err != nil {
+	if err := s.keepLog(ctx, run, l.ID, read.Whole, readErr); err != nil {
 		return err
 	}
 	s.keepTests(ctx, run, read)

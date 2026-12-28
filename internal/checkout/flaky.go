@@ -285,13 +285,24 @@ func (s *Service) reportFlaky(ctx context.Context, f store.ReleaseTestFailure) e
 }
 
 // logKept says whether the stored log of f's step run is of the attempt that
-// failed: a run keeps the log of its last attempt alone, so a retry replaces it.
+// failed: a run keeps one log, so a retry whose log was read replaces it. A log
+// that does not say its attempt counts as the last one's.
 func (s *Service) logKept(ctx context.Context, f store.ReleaseTestFailure) (bool, error) {
 	run, err := s.queries().GetStepRun(ctx, f.StepRunID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
-	return err == nil && run.Attempt == f.Attempt, err
+	if err != nil {
+		return false, err
+	}
+	kept, err := s.queries().GetStepLog(ctx, run.ID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
+	if kept.Attempt != nil {
+		return *kept.Attempt == f.Attempt, nil
+	}
+	return run.Attempt == f.Attempt, nil
 }
 
 // flakyRun is one failure as a ticket shows it; logKept says whether its log can

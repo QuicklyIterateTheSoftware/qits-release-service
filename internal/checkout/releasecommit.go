@@ -64,11 +64,7 @@ func (s *Service) CommitRelease(ctx context.Context, r store.ReleaseRequest, rel
 	for _, run := range runs {
 		switch run.State {
 		case apigen.ReleaseStepStateFailed.String(), apigen.ReleaseStepStateSuperseded.String(), apigen.ReleaseStepStateOwed.String():
-			excerpt := lastLines(text(run.LogTail), 10)
-			if excerpt == "" {
-				excerpt = text(run.Detail)
-			}
-			return failed(run.Phase + "/" + run.Step + " failed: " + excerpt)
+			return failed(run.Phase + "/" + run.Step + " failed: " + failureExcerpt(run, 10))
 		case apigen.ReleaseStepStateSucceeded.String(), apigen.ReleaseStepStateSkipped.String():
 		default:
 			return pending("The release commit step is " + strings.ToLower(run.State) + ".")

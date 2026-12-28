@@ -90,7 +90,8 @@ func TestAWithheldCommandLogIsReadFromTheStore(t *testing.T) {
 }
 
 // A running step whose log is withheld says so, never an earlier attempt's
-// stored log; when it ends, its log is one that says why there is none.
+// stored log; when it ends, that log is shown as what it is (qits-5622), and why
+// its own is missing.
 func TestAWithheldLogOfARunningStep(t *testing.T) {
 	f := newFixture(t)
 	r, _ := f.building()
@@ -117,7 +118,7 @@ func TestAWithheldLogOfARunningStep(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	p, err := f.s.StepLog(f.ctx, r.ID, s.ID, "")
-	if err != nil || p.Source.String() != "STORED" || !strings.HasPrefix(p.Text, checkout.UnreadLogPrefix) || !strings.Contains(p.Text, daemonproto.Withheld) {
+	if err != nil || p.Source.String() != "STORED" || !strings.HasPrefix(untimed(p.Text), between(failedLog("TestA"), 2)+checkout.UnreadLogPrefix) || !strings.Contains(p.Text, daemonproto.Withheld) {
 		t.Fatalf("%+v %v", p, err)
 	}
 }

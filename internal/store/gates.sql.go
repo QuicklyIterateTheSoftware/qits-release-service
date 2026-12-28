@@ -97,18 +97,19 @@ func (q *Queries) GetRequirementsReading(ctx context.Context, arg GetRequirement
 }
 
 const getStepLog = `-- name: GetStepLog :one
-select text, cut from release_step_log where step_run_id = $1
+select text, cut, attempt from release_step_log where step_run_id = $1
 `
 
 type GetStepLogRow struct {
-	Text string
-	Cut  bool
+	Text    string
+	Cut     bool
+	Attempt *int32
 }
 
 func (q *Queries) GetStepLog(ctx context.Context, stepRunID int64) (GetStepLogRow, error) {
 	row := q.db.QueryRow(ctx, getStepLog, stepRunID)
 	var i GetStepLogRow
-	err := row.Scan(&i.Text, &i.Cut)
+	err := row.Scan(&i.Text, &i.Cut, &i.Attempt)
 	return i, err
 }
 
@@ -1056,8 +1057,9 @@ func (q *Queries) SetStepFailures(ctx context.Context, arg SetStepFailuresParams
 }
 
 const setStepLog = `-- name: SetStepLog :exec
-insert into release_step_log (step_run_id, text, cut, stored_at) values ($1, $2, $3, $4)
-on conflict (step_run_id) do update set text = excluded.text, cut = excluded.cut, stored_at = excluded.stored_at
+insert into release_step_log (step_run_id, text, cut, stored_at, attempt) values ($1, $2, $3, $4, $5)
+on conflict (step_run_id) do update set text = excluded.text, cut = excluded.cut, stored_at = excluded.stored_at,
+    attempt = excluded.attempt
 `
 
 type SetStepLogParams struct {
@@ -1065,6 +1067,7 @@ type SetStepLogParams struct {
 	Text      string
 	Cut       bool
 	StoredAt  time.Time
+	Attempt   *int32
 }
 
 func (q *Queries) SetStepLog(ctx context.Context, arg SetStepLogParams) error {
@@ -1073,6 +1076,7 @@ func (q *Queries) SetStepLog(ctx context.Context, arg SetStepLogParams) error {
 		arg.Text,
 		arg.Cut,
 		arg.StoredAt,
+		arg.Attempt,
 	)
 	return err
 }

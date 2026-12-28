@@ -393,12 +393,7 @@ func (s *Service) stepsOutcome(ctx context.Context, w store.ReleaseWorktree, m p
 		what := run.Phase + "/" + run.Step
 		switch run.State {
 		case apigen.ReleaseStepStateFailed.String(), apigen.ReleaseStepStateSuperseded.String():
-			excerpt := lastLines(text(run.LogTail), 10)
-			if excerpt == "" || strings.HasPrefix(text(run.LogTail), UnreadLogPrefix) {
-				// Its log says nothing of why: the detail does.
-				excerpt = text(run.Detail)
-			}
-			return requests.PublishOutcome{State: requests.PhaseFailed, Detail: clip(what + " failed: " + excerpt)}, nil
+			return requests.PublishOutcome{State: requests.PhaseFailed, Detail: clip(what + " failed: " + failureExcerpt(run, 10))}, nil
 		case apigen.ReleaseStepStateOwed.String():
 			return requests.PublishOutcome{State: requests.PhaseBlocked, Detail: clip(what + ": " + text(run.Detail))}, nil
 		case apigen.ReleaseStepStateSucceeded.String(), apigen.ReleaseStepStateSkipped.String():

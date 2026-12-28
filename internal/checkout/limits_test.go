@@ -597,8 +597,8 @@ func TestASucceededStepWhoseLogNeverComes(t *testing.T) {
 		!strings.Contains(detail(s.Detail), "read the step log") || f.sys.endCount(lease) != 1 {
 		t.Fatalf("%+v %s %v", s, detail(s.Detail), f.sys.ended)
 	}
-	if kept, err := f.q.GetStepLog(f.ctx, s.ID); err != nil || !strings.HasPrefix(kept.Text, checkout.UnreadLogPrefix) || !strings.Contains(kept.Text, "read the step log") {
-		t.Fatalf("%+v %v", kept, err)
+	if p, err := f.s.StepLog(f.ctx, r.ID, s.ID, ""); err != nil || p.Source.String() != "STORED" || !strings.HasPrefix(p.Text, checkout.UnreadLogPrefix) || !strings.Contains(p.Text, "read the step log") {
+		t.Fatalf("%+v %v", p, err)
 	}
 }
 

@@ -168,8 +168,9 @@ order by id
 limit 200;
 
 -- name: SetStepLog :exec
-insert into release_step_log (step_run_id, text, cut, stored_at) values ($1, $2, $3, $4)
-on conflict (step_run_id) do update set text = excluded.text, cut = excluded.cut, stored_at = excluded.stored_at;
+insert into release_step_log (step_run_id, text, cut, stored_at, attempt) values ($1, $2, $3, $4, $5)
+on conflict (step_run_id) do update set text = excluded.text, cut = excluded.cut, stored_at = excluded.stored_at,
+    attempt = excluded.attempt;
 
 -- name: GetStepLog :one
-select text, cut from release_step_log where step_run_id = $1;
+select text, cut, attempt from release_step_log where step_run_id = $1;

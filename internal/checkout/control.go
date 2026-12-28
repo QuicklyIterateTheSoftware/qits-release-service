@@ -88,7 +88,7 @@ func (s *Service) Cancel(ctx context.Context, requestID string, stepRunID int64,
 		}
 		keep = func() error {
 			s.keepTests(ctx, run, read)
-			return s.keepLog(ctx, run.ID, *ref, read.Whole, err)
+			return s.keepLog(ctx, run, *ref, read.Whole, err)
 		}
 		if s.pipe != nil && stepOwnerRef.MatchString(*ref) && s.seekable(*ref) && (strings.Contains(read.Whole, OOMKillMarker) || brokenByKill(run)) {
 			// It lost a process for its memory (qits-5462): a person who

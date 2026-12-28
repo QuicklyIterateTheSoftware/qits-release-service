@@ -1068,12 +1068,7 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		run.StartedAt = ptr(s.now())
 	}
 	defer s.end(ctx, l.ID, ReasonExited)
-	keep := whole
-	if unreadExtra && keep == "" {
-		// Never an empty log: the step may have printed something (qits-5578).
-		keep = unreadLogTail(l.ID, extraErr)
-	}
-	if err := s.keepLog(ctx, run.ID, l.ID, keep, errors.Join(logErr, extraErr)); err != nil {
+	if err := s.keepLog(ctx, run, l.ID, whole, errors.Join(logErr, extraErr)); err != nil {
 		return false, err
 	}
 	if need {
@@ -1081,9 +1076,9 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 	} else {
 		s.keepTests(ctx, run, extra)
 	}
-	if logErr != nil && read.Kept == "" {
-		// A log that cannot be read is stored as a step log that says
-		// which command and what the answer was, never as none (qits-3969).
+	if errors.Is(logErr, system.ErrNoLog) && read.Kept == "" {
+		// keepLog notes no log that is not there; a step whose verdict reads
+		// it says which command and what the answer was (qits-3969).
 		if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(unreadLogTail(l.ID, logErr))}); err != nil {
 			return false, err
 		}
@@ -1283,7 +1278,7 @@ const LogUnreadNote = "It exited 0; its log could not be read, so it succeeded o
 // artifact of its release (qits-5285).
 const HeldNote = "It exited 0; its log could not be read, and qits-artifacts holds every artifact of the release: "
 
-// UnreadLogPrefix starts the step log stored for a step whose log could
+// UnreadLogPrefix starts the note stored (log_tail) for a step whose log could
 // not be read (qits-3969).
 const UnreadLogPrefix = "qits-release: the log of this step could not be read before its lease ended"
 
@@ -1296,17 +1291,17 @@ func unreadLogTail(ref string, err error) string {
 // keepLog stores what a step that ends keeps of its log (qits-4008): whole,
 // as the read of command ref's log gave it, with the error it ended with. A
 // log read to its end is stored though it is empty: the step wrote nothing.
-// One withheld (qits-4763) is stored as a log that says so, in the place of an
-// earlier attempt's: nothing can read it any more. With any other error and
-// nothing read, nothing is stored.
-func (s *Service) keepLog(ctx context.Context, runID int64, ref, whole string, readErr error) error {
+// With nothing read, a note that says why goes to log_tail, and the stored log
+// of an earlier attempt stays (qits-5622, StepLog); a log that is not there
+// (system.ErrNoLog) gets no note.
+func (s *Service) keepLog(ctx context.Context, run store.ReleaseStepRun, ref, whole string, readErr error) error {
 	if whole == "" && readErr != nil {
-		if !errors.Is(readErr, target.ErrLogWithheld) {
+		if errors.Is(readErr, system.ErrNoLog) {
 			return nil
 		}
-		whole = unreadLogTail(ref, readErr)
+		return s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(unreadLogTail(ref, readErr))})
 	}
-	return s.queries().SetStepLog(ctx, store.SetStepLogParams{StepRunID: runID, Text: whole, Cut: logCut(whole), StoredAt: s.now()})
+	return s.queries().SetStepLog(ctx, store.SetStepLogParams{StepRunID: run.ID, Attempt: &run.Attempt, Text: whole, Cut: logCut(whole), StoredAt: s.now()})
 }
 
 // unreadLog is the note on a step that exited 0 with its log unread.
@@ -1398,7 +1393,8 @@ func (s *Service) lacksBorrowed(ctx context.Context, w *store.ReleaseWorktree, r
 }
 
 // again queues run to run as a new attempt, under a new owner ref. The store
-// clears memory_broken_at with the attempt (UpdateStepRun).
+// clears memory_broken_at, log_tail and failures with the attempt
+// (UpdateStepRun).
 func (s *Service) again(ctx context.Context, run store.ReleaseStepRun) error {
 	run.State, run.Attempt, run.LeaseID, run.OwnerRef, run.StartedAt, run.GrantedAt = apigen.ReleaseStepStateQueued.String(), run.Attempt+1, nil, nil, nil, nil
 	run.TokenExpiresAt, run.ExitedAt, run.MemoryBrokenAt = nil, nil, nil
@@ -1748,6 +1744,17 @@ func redact(s string) string { return tool.Redact(s) }
 var buildTime = regexp.MustCompile(`^\[\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\] `)
 
 const buildQuiet = "qits-release: no output for "
+
+// failureExcerpt is why run failed: the last n lines of what its last attempt
+// printed, or its detail when nothing of that was kept. A note that the log
+// could not be read says nothing of why (UnreadLogPrefix).
+func failureExcerpt(run store.ReleaseStepRun, n int) string {
+	tail := text(run.LogTail)
+	if lines := lastLines(tail, n); lines != "" && !strings.HasPrefix(tail, UnreadLogPrefix) {
+		return lines
+	}
+	return text(run.Detail)
+}
 
 // lastLines are the last n lines of a log as a failure quotes them. An image
 // build's come without their times, as a detail is cut after 1000 bytes

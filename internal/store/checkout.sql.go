@@ -2627,7 +2627,9 @@ set state = $2, owner_ref = $3, lease_id = $4, attempt = $5, exit_code = $6, oom
     started_at = $9, finished_at = $10, updated_at = $11, granted_at = $12, start_timeouts = $13,
     timeout_seconds = $14, token_expires_at = $15, token_renewals = $16, exited_at = $17,
     wait_on = $18, volume_refused_at = $19,
-    memory_broken_at = case when attempt = $5 then memory_broken_at end
+    memory_broken_at = case when attempt = $5 then memory_broken_at end,
+    log_tail = case when attempt = $5 then log_tail end,
+    failures = case when attempt = $5 then failures end
 where id = $1
 `
 
@@ -2654,7 +2656,8 @@ type UpdateStepRunParams struct {
 }
 
 // memory_broken_at is another writer's (SetStepBroken): it is kept while the
-// attempt stays the same, and goes with it.
+// attempt stays the same, and goes with it. So do log_tail and failures, which
+// say what that attempt printed (qits-5622).
 func (q *Queries) UpdateStepRun(ctx context.Context, arg UpdateStepRunParams) error {
 	_, err := q.db.Exec(ctx, updateStepRun,
 		arg.ID,

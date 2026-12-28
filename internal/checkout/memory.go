@@ -297,7 +297,7 @@ func (s *Service) endBroken(ctx context.Context, run store.ReleaseStepRun) error
 	if !told {
 		// Read before the end, which may take the log with it.
 		read, readErr := s.readLog(ctx, *run.LeaseID)
-		if err := s.keepLog(ctx, run.ID, *run.LeaseID, read.Whole, readErr); err != nil {
+		if err := s.keepLog(ctx, run, *run.LeaseID, read.Whole, readErr); err != nil {
 			return err
 		}
 		s.keepTests(ctx, run, read)
