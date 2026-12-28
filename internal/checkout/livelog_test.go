@@ -83,12 +83,13 @@ func follow(t *testing.T, f *fixture, g *growingLog, requestID string, step int6
 func TestNoTokenIsShownOverTwoPagesOfALiveLog(t *testing.T) {
 	parallel(t)
 	secret := "known secret"
-	log := "größe " + madeUpJWT + " über\n" + secret + " x=" + madeUpToken + "\nTestKeyJson …done\nlast " + madeUpJWT[:30]
-	masked := tool.RedactCut(strings.ReplaceAll(log, secret, stepdaemon.Redacted))
-	if strings.Count(masked, "<redacted>") != 3 {
-		t.Fatal(masked)
-	}
-	read := func(sys system.System, limit, grow int) (*growingLog, string) {
+	start := "größe " + madeUpJWT + " über\n" + secret + " x=" + madeUpToken + "\nTestKeyJson …done\nlast "
+	read := func(sys system.System, limit, grow int, last string) (*growingLog, string) {
+		log := start + last
+		masked := tool.RedactCut(strings.ReplaceAll(log, secret, stepdaemon.Redacted))
+		if want := map[bool]int{true: 2, false: 3}[last == "TestKeyJson"]; strings.Count(masked, "<redacted>") != want {
+			t.Fatal(masked)
+		}
 		return &growingLog{System: sys, log: log, limit: limit, grow: grow, secrets: [][]byte{[]byte(secret)}}, masked
 	}
 	check := func(t *testing.T, got, want string) {
@@ -101,7 +102,15 @@ func TestNoTokenIsShownOverTwoPagesOfALiveLog(t *testing.T) {
 			t.Errorf("got  %q\nwant %q", got, want)
 		}
 	}
-	modes := []struct{ limit, grow int }{{0, 0}, {7, 0}, {16, 0}, {33, 0}, {64, 0}, {100, 0}, {0, 1}, {0, 5}, {0, 41}, {11, 13}}
+	type mode struct {
+		limit, grow int
+		last        string
+	}
+	var modes []mode
+	for _, m := range []mode{{}, {limit: 7}, {limit: 16}, {limit: 33}, {limit: 64}, {limit: 100}, {grow: 1}, {grow: 5}, {grow: 41}, {limit: 11, grow: 13}} {
+		// A token cut by the end of the log, and a name that looks like one.
+		modes = append(modes, mode{m.limit, m.grow, madeUpJWT[:30]}, mode{m.limit, m.grow, "TestKeyJson"})
+	}
 	t.Run("step", func(t *testing.T) {
 		f := newFixture(t)
 		r, _ := f.building()
@@ -112,9 +121,9 @@ func TestNoTokenIsShownOverTwoPagesOfALiveLog(t *testing.T) {
 			}
 		}
 		for _, m := range modes {
-			t.Run(fmt.Sprintf("%d,%d", m.limit, m.grow), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%d,%d,%.4s", m.limit, m.grow, m.last), func(t *testing.T) {
 				state("RUNNING")
-				g, want := read(f.sys, m.limit, m.grow)
+				g, want := read(f.sys, m.limit, m.grow, m.last)
 				f.s.System = g
 				check(t, follow(t, f, g, r.ID, s.ID, func() { state("SUCCEEDED") }), want)
 			})
@@ -124,9 +133,9 @@ func TestNoTokenIsShownOverTwoPagesOfALiveLog(t *testing.T) {
 		f := newImageLogs(t)
 		f.builds("qits/a", buildA)
 		for _, m := range modes {
-			t.Run(fmt.Sprintf("%d,%d", m.limit, m.grow), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%d,%d,%.4s", m.limit, m.grow, m.last), func(t *testing.T) {
 				f.built(buildA, "BUILDING")
-				g, want := read(f.sys, m.limit, m.grow)
+				g, want := read(f.sys, m.limit, m.grow, m.last)
 				f.s.System = g
 				got := follow(t, f.fixture, g, f.r.ID, f.step, func() { f.built(buildA, "BUILT") })
 				got, ok := strings.CutPrefix(got, buildLine("qits/a", buildA))

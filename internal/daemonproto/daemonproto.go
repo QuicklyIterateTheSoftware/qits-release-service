@@ -76,6 +76,9 @@ const PageBytes = 256 * 1024
 // redacts.
 const MinSecret = 6
 
+// Redacted is what a secret reads as in a log page.
+const Redacted = "***"
+
 // CancelGrace is how long a cancelled step has after TERM before KILL.
 const CancelGrace = 10 * time.Second
 

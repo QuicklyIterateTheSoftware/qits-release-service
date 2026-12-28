@@ -12,6 +12,7 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // The kept logs of a release's image builds (qits-5234): the log of each
@@ -136,7 +137,9 @@ func (sb *SystemImageBuilds) log() *slog.Logger {
 func readImageLog(ctx context.Context, sys system.System, command string) (string, error) {
 	k := logKeeper{bounds: keepBounds{head: imageLogHead, tail: imageLogTail, marks: imageLogMarks}}
 	seekable := seekableOf(sys, command)
+	var pages tool.Pages
 	text := func() string {
+		k.write(pages.End())
 		if seekable {
 			return k.text()
 		}
@@ -151,10 +154,10 @@ func readImageLog(ctx context.Context, sys system.System, command string) (strin
 		}
 		if inside {
 			// The first line after the gap starts inside one.
-			p.Text = fromLine(p.Text)
+			pages, p.Text = pagesFromLine(p.Text)
 			inside = false
 		}
-		k.write(p.Text)
+		k.write(pages.Next(p.Text))
 		if !p.Truncated || p.Next == "" || p.Next == after {
 			return text(), nil
 		}
