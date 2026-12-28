@@ -288,6 +288,50 @@ echo x > "$DIR/ready"; while :; do sleep 0.02; done`, dir))
 	}
 }
 
+// The time until the KILL counts from the first Cancel, however many follow and
+// also when the daemon connected again meanwhile (qits-5608).
+func TestRepeatedCancelsDoNotPutOffTheKill(t *testing.T) {
+	dr := newDoor(t)
+	d := testDaemon(t, dr.url())
+	sent := record(d, nil)
+	serve(t, d)
+	p, _ := dr.accept(t)
+	dir := t.TempDir()
+	p.send(t, markedRun(t, "step-1", `trap 'echo cleans; echo x > "$DIR/cleans"' TERM
+echo x > "$DIR/ready"; while :; do sleep 0.02; done`, dir))
+	written(t, dir+"/ready")
+	first := time.Now()
+	p.send(t, cancelOf("step-1"))
+	written(t, dir+"/cleans")
+	p.close()
+	p, h := dr.accept(t)
+	if s := stepsByKey(h)["step-1"]; s.State != dp.StateRunning {
+		t.Fatalf("held = %#v", s)
+	}
+	// The Cancels end only with the step: if one put the KILL off, none came.
+	var ex *dp.Exited
+	for ex == nil {
+		if time.Since(first) > 15*time.Second {
+			t.Fatal("the step never ended")
+		}
+		p.send(t, cancelOf("step-1"))
+		select {
+		case f := <-p.frames:
+			ex, _ = f.(*dp.Exited)
+		case <-time.After(d.Grace / 20):
+		}
+	}
+	if took := time.Since(first); took < d.Grace || ex.State != dp.StateCancelled {
+		t.Fatalf("%s after %s", ex.State, took)
+	}
+	if terms := sent.of(syscall.SIGTERM); len(terms) != 1 || len(sent.of(syscall.SIGKILL)) == 0 {
+		t.Fatalf("TERM to %v, KILL to %v", terms, sent.of(syscall.SIGKILL))
+	}
+	if b, _ := os.ReadFile(filepath.Join(d.State, "step-1", fileLog)); strings.Count(string(b), "cleans\n") != 1 {
+		t.Fatalf("log = %q", b)
+	}
+}
+
 // warnings hands on each line of a log.
 type warnings chan string
 
