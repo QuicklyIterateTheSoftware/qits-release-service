@@ -431,9 +431,12 @@ is answered though the container lives; while it runs, a 503 says it is withheld
 the answer is 410 `LOG_GONE`. A step that ends while its log is withheld keeps a log that says so.
 A log that cannot be read when the step ended (its step daemon is away) is read again on the next passes,
 the lease held: for 2 minutes at most, or 10 for a passed step whose summary the release needs. A passed
-step waits for its log too, though its verdict needs none (qits-5578). After that it passes all the same;
-its detail and its kept log say that the log could not be read and why, so a log is never empty for that
-reason.
+step waits for its log too, though its verdict needs none (qits-5578). After that it passes all the same,
+except where the lost summary decides: the platform's deployed pacts, stage and automation publish steps
+run again, and for `publish artifacts` qits-artifacts is asked what it holds (qits-5285). The detail of a
+step that passed so says that its log could not be read and why. If nothing of the log was read, the log
+that `GET …/log` answers says it too: it is in `release_step_log` for a step whose verdict needs no log,
+and in `log_tail` for a report, publish or failed step, which may have no row in `release_step_log`.
 
 **The tests of a running step** (qits-5228, `internal/testcount`, `internal/checkout/testcounts.go`).
 `tests` on a step, and on a request's `placement` for its running step, says how many tests ran and
