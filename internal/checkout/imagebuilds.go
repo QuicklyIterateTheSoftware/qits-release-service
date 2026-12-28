@@ -1599,7 +1599,7 @@ func (sb *SystemImageBuilds) learn(ctx context.Context, b ImageBuild, l system.L
 		asks = DefaultImageBuildMB
 	}
 	log := lastPageOf(ctx, sb.System, l.ID)
-	oom := ranOutOfMemory(l, log)
+	oom := ranOutOfMemory(l, log) || *l.ExitCode != 0 && OutOfMemory(log)
 	killed := oom || lostToMemory(l, log)
 	raise := *l.ExitCode == 0 && limit > asks && !killed
 	if sb.DB != nil && b.Repository != "" && (*l.ExitCode == 0 && limit <= asks || killed || raise) {

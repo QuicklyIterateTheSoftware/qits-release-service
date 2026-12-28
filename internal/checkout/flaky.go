@@ -95,7 +95,7 @@ func (s *Service) testsFailed(ctx context.Context, r store.ReleaseRequest, run s
 			failedBefore[f.Name] = true
 		}
 	}
-	again = sum.More == 0 && !sum.Cut && run.TestRetries < maxTestRetries
+	again = sum.More == 0 && !sum.Cut && run.TestRetries < maxTestRetries && run.HeapRetries == 0
 	for _, f := range sum.Failures {
 		if f.Kind != apigen.ReleaseStepFailureDtoKindTest.String() {
 			again = false

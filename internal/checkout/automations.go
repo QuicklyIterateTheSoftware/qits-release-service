@@ -118,6 +118,7 @@ func (s *Service) Outcome(ctx context.Context, requestID, kind string, generatio
 			}
 			if run.Failure != nil && *run.Failure == FailMemory {
 				f.Reason = FailMemory
+				f.NodeHeap = run.OomKilled == nil || !*run.OomKilled
 			}
 			if run.State == apigen.ReleaseStepStateOwed.String() && run.Failure != nil && *run.Failure == FailBuildkit {
 				// Owed a builder, not failed: the step never ran (qits-3750).

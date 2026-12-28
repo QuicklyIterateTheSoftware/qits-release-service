@@ -539,6 +539,7 @@ type ReleaseStepRun struct {
 	Tests            []byte
 	MemoryBrokenAt   *time.Time
 	Usage            []byte
+	HeapRetries      int32
 }
 
 type ReleaseTestFailure struct {

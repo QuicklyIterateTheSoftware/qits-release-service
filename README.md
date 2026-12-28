@@ -55,6 +55,12 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   the fold's layers, and one that compiles again needs what the step needs (qits-4369).
   Out of memory under that, it runs once more at its declared figure, under a new command id. A
   build on the node's shared builder is measured by nothing and asks its declared figure.
+- **Node's own heap** (qits-5647). A step that fails with node's own line of a full JavaScript heap
+  (`FATAL ERROR: … JavaScript heap out of memory`, `Worker terminated due to reaching memory limit:
+  JS heap out of memory`), and with no failed test or compiler error, runs again once with the same
+  memory. That is its one repeat in all, beside those for its memory and its tests, and it teaches
+  the step's figure nothing. If it ends so again it fails with `MEMORY`, and its detail says that
+  the heap limit has to be raised, not the step's memory.
 - **A kill while a step runs** (qits-5462). When the kernel kills a process of the container for its
   memory, the command says so in its log within about a second (`qits-release: the kernel killed a
   process of the container for its memory`), and once more when it ends. `RunTestCounts` looks for
@@ -669,7 +675,8 @@ roles.
 - **The verdict** is stored per fold commit (`release_build_verdict`): `GREEN` only when every
   step of the plan has a run of this fold that passed (a dependency step skipped as unchanged
   counts). An owed step makes it `BLOCKED`, a failed one `RED` with its reason (`MEMORY` when the
-  kernel killed it for its memory, `STEP_FAILED`, `LEASE_REFUSED`, `LEASE_LOST`, `PLAN`). A new fold
+  kernel killed it for its memory or node reached its own heap limit, `STEP_FAILED`,
+  `LEASE_REFUSED`, `LEASE_LOST`, `PLAN`). A new fold
   ends the old fold's running build and supersedes its verdict; it starts again from the dependency
   key check, so nothing unchanged is fetched again.
 - **The gates** of each fold, in Java's order, each with its own state per fold

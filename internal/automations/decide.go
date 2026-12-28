@@ -101,8 +101,10 @@ type Failure struct {
 	Image    string `json:"image"`
 	ExitCode *int32 `json:"exitCode"`
 	Excerpt  string `json:"excerpt"`
-	// Reason is MEMORY when the kernel killed it for its memory.
-	Reason string `json:"reason,omitempty"`
+	// Reason is MEMORY when the kernel killed it for its memory, or node ran
+	// out of its own JavaScript heap (NodeHeap).
+	Reason   string `json:"reason,omitempty"`
+	NodeHeap bool   `json:"-"`
 }
 
 // Folder is owed a fold when an automation committed (requests.Service).
