@@ -17,8 +17,8 @@ const (
 	goRelease = "archetype: go-service\ncontracts:\n  entities: docs/entities.json\n  pacts:\n    qits-idp-service: {}\n"
 )
 
-// onboarding is a Go service that pins golib at version: the bump, pacts-go
-// and entity-exposure apply.
+// onboarding was a Go service that pinned golib at version (retired, qits-5483): the bump, pacts-go
+// and entity-exposure applied.
 func onboarding(version string) map[string]string {
 	return map[string]string{
 		"go.mod":                   "module qits.wohlben.eu/qits-onboarding-goservice\n\ngo 1.26\n\nrequire " + golib + " " + version + "\n",
