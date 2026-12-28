@@ -146,7 +146,7 @@ with exit 2. It stays on the volume, so a rerun may meet it again: the step's lo
 `qits release-request relocate`, which gives the request a new volume on another node, and then a
 rerun of the step. The one link a step goes through is `rel/<version>`, and only as `../fold`: it then
 stands in the request's own `fold`. The platform's checkout replaces a link in place of its
-worktree itself. `fetch baselines`, `sign apk` and `fetch deployed pacts` write to
+worktree itself. `sign apk` and `fetch deployed pacts` write to
 the volume the same way, and replace a file's name that became a link rather than write through it.
 
 The checkout, the submodules' steps and a release's move write and delete in a worktree that a
@@ -217,7 +217,7 @@ that cap a queued lease is renewed once its 30 minutes of queue are spent, not o
 asked for without the fallback below: an idp that refuses the `repository` claim gives no token, and
 the step waits. A step fetches only within its own lease, so no fetch outlives its token: a later
 fetch is a later step with a token of its own. Every other step with a token (`fetch deployed
-pacts`, the baselines fetch, `publish artifacts`, an automation's publish and
+pacts`, `publish artifacts`, an automation's publish and
 the release commit) reads or writes the registry or pushes a ref, which `repo-read` cannot, and
 keeps context kind `ci-run` (at most 24 hours; an idp older than the `repository` claim refuses
 it, and the token is then asked once more without it). That token can clone and fetch any
@@ -418,7 +418,7 @@ written only by the platform's code, so the place follows who writes it (qits-35
   the store read-write: checkout, submodules, the platform checks, the CLI and deployed-pacts
   fetch, and each automation's publish step (it fetches the fold into the store, commits there and
   pushes). Also the publish phase's platform steps that hold a credential (qits-4249, owner
-  decision (a) on qits-3601): `fetch baselines` and `publish artifacts` (a token) and `sign apk`
+  decision (a) on qits-3601): `publish artifacts` (a token) and `sign apk`
   (the Android key), and the push of each release image (qits-4259, its push token; see "Where an
   image builds and who pushes it" under "Image builds"). They read the repository's output on the
   volume as data and refuse a link out of the request's directory (the prologue too, see "The
