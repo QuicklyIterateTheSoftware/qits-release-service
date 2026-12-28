@@ -48,3 +48,9 @@ resources: postgresql:db, postgresql:eventstream:qits_release_eventstream, idp:c
 # the stored values once no version of the last 24 hours reads them (qits-5378). This line can go once
 # they are gone.
 retired-settings: QITS_RELEASE_STEP_DAEMON, QITS_RELEASE_STEP_DAEMON_TARGETS
+
+# Not a fixed floor at 2026.1228.52710 (qits-5558): before rolling back below 2026.1228.52710,
+# check for open requests DECLINED by admin-agent (GET .../approvals) and withdraw or hold them
+# first.
+rollback_floor: 2026.1226.142558
+rollback_floor_reason: qits-events refuses events without declared retention (qits-5391) and drops them; supersedes 2026.1225.105633
