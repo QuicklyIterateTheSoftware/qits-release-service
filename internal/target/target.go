@@ -230,6 +230,9 @@ type LogPage struct {
 	Text string
 	// Next is where the next page starts; "" when there is no more now.
 	Next string
+	// End is where this page ends, also when there is no more now. "" when
+	// the target does not say: Text is then as long as what it stands for.
+	End string
 }
 
 // Ranker is a Target that re-ranks a request's work (qits-3950).

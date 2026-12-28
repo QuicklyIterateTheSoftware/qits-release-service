@@ -106,7 +106,7 @@ func (s *Service) imageLog(ctx context.Context, run store.ReleaseStepRun, after 
 	lost := "" // said before the next command when this one's end was not read
 	unread := false
 	if readable && at.offset != imageWithheld {
-		p, err := s.imagePage(ctx, at)
+		p, err := s.imagePage(ctx, at, !current)
 		switch {
 		case err == nil && (current || p.Text != "" || p.Truncated):
 			return answer(p.Text, p.Truncated || follows, imageCursor{at.command, p.Next})
@@ -211,7 +211,7 @@ func imageLogHeading(name, version, command string) string {
 func (s *Service) imageLogStart(ctx context.Context, b store.ReleaseImageBuild) (text string, more bool, next imageCursor, err error) {
 	next = imageCursor{command: *b.LeaseID, offset: ""}
 	text = imageLogHeading(b.Name, b.Version, next.command)
-	p, err := s.imagePage(ctx, next)
+	p, err := s.imagePage(ctx, next, false)
 	switch {
 	case errors.Is(err, target.ErrLogWithheld):
 		next.offset = imageWithheld
@@ -230,21 +230,17 @@ func (s *Service) imageLogStart(ctx context.Context, b store.ReleaseImageBuild) 
 var lineStamp = regexp.MustCompile(`(?m)^(\d{4}-\d{2}-\d{2}T[0-9:.]+(?:Z|[+-]\d{2}:\d{2}))( |$)`)
 
 // imagePage reads the page of an image build's command at c, redacted. Its
-// Next is never one that would answer the same lines again.
-func (s *Service) imagePage(ctx context.Context, c imageCursor) (system.LogPage, error) {
-	p, err := s.System.LogPage(ctx, c.command, c.offset)
+// Next is never one that would answer the same lines again. ended says that
+// the command has ended.
+func (s *Service) imagePage(ctx context.Context, c imageCursor, ended bool) (system.LogPage, error) {
+	p, err := s.livePage(ctx, c.command, c.offset, ended)
 	if err != nil {
 		return system.LogPage{}, err
 	}
-	seekable := s.seekable(c.command)
 	if p.Next == "" {
 		p.Next = c.offset
-		if from, ok := byteCursor(c.offset); seekable && (ok || c.offset == "") {
-			p.Next = strconv.FormatInt(from+int64(len(p.Text)), 10)
-		}
 	}
-	p.Text = redact(p.Text)
-	if !seekable {
+	if !s.seekable(c.command) {
 		// The shared builder's lines carry their time. A client that saw one
 		// at the start of a line (`qits release-request step --follow`)
 		// leaves out every line without a time of the log stored at the end,

@@ -3,6 +3,7 @@ package tool
 import (
 	"bytes"
 	"errors"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -153,6 +154,39 @@ func TestRedactCut(t *testing.T) {
 	for _, s := range []string{"", "a line\n", "TestKeyJson", "TestMonkeyJ", "p TestA/KeyJar.go", "eyJ of a word", strings.Repeat("x", 300)} {
 		if got := RedactCut(s); got != s {
 			t.Errorf("%q became %q", s, got)
+		}
+	}
+}
+
+// Cut where Unfinished says, a text and what follows it are redacted as the
+// whole is, wherever the edge is (qits-5606).
+func TestUnfinishedCutsNoBearer(t *testing.T) {
+	parts := []string{"eyJ", "e", "y", "J", "qits_tok_", "qits_", "q", "tok_", ".", ".", ".", "abcd", "a", "-", "_", " ", "\n", "é"}
+	rnd := rand.New(rand.NewPCG(5606, 1))
+	bearers := 0
+	for range 20000 {
+		var b strings.Builder
+		for range 1 + rnd.IntN(14) {
+			b.WriteString(parts[rnd.IntN(len(parts))])
+		}
+		s := b.String()
+		if Redact(s) != s {
+			bearers++
+		}
+		for edge := range len(s) + 1 {
+			cut := Unfinished(s[:edge])
+			if got, want := Redact(s[:cut])+Redact(s[cut:]), Redact(s); got != want {
+				t.Fatalf("%q at %d, cut at %d: %q, want %q", s, edge, cut, got, want)
+			}
+		}
+	}
+	if bearers < 1000 {
+		t.Fatalf("only %d texts had a bearer", bearers)
+	}
+	// What cannot be the start of one is not held back.
+	for _, s := range []string{"", "a line\n", "50.", "......", "ok pkg/a", "eyJ of a word", "eyJab.x", "eyJabcd.abcd.abcd.x"} {
+		if got := Unfinished(s); got != len(s) {
+			t.Errorf("%q is cut at %d", s, got)
 		}
 	}
 }

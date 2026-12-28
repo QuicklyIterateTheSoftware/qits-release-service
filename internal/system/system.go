@@ -139,6 +139,9 @@ type LogPage struct {
 	Truncated bool
 	// Next is the after of the next page.
 	Next string
+	// End is the after of what comes behind this page, also when nothing is
+	// there now; "" when unknown. Only a command's log has it.
+	End string
 }
 
 // System is what this service asks qits-system.

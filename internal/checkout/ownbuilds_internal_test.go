@@ -168,3 +168,19 @@ func TestUnavailableWhyReadsTheScriptsLine(t *testing.T) {
 		t.Fatalf("why = %q, want none", got)
 	}
 }
+
+// A command's page keeps the target's word where it ends, which its text with
+// a masked secret does not tell: the live log goes on there (qits-5606).
+func TestALivePageEndsWhereTheTargetSays(t *testing.T) {
+	const ref = "imgr-00000000000000aa-6000"
+	p := &pipeline{started: map[string]string{ref: "c"}, t: logTarget{pages: map[string]target.LogPage{"": {Text: "***\nend qits_t", End: "50"}}}}
+	s := &Service{System: p}
+	for ended, want := range map[bool]system.LogPage{
+		false: {Text: "***\nend ", Next: "44", End: "50"},
+		true:  {Text: "***\nend qits_t", Next: "50", End: "50"},
+	} {
+		if got, err := s.livePage(context.Background(), ref, "", ended); err != nil || got != want {
+			t.Errorf("ended %t: %+v %v, want %+v", ended, got, err, want)
+		}
+	}
+}
