@@ -9,3 +9,9 @@ exceptions:
     reason: a health probe
   - route: /release/daemon
     reason: the step daemon's door, a WebSocket (qits-5338, internal/daemonhost)
+
+# The technical ids that stay beside a readable one (openapigen ids); internal/apispec holds every
+# id of an answer to the same list.
+technicalIds:
+  - field: FamilyDelivery.projectId
+    reason: an old row has no projectSlug, and qits-projects then finds the project by its id

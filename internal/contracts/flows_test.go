@@ -178,7 +178,7 @@ func (s *states) flows() map[string]func() params {
 			asked := s.call("POST", requestPath(""), `{"branch":"`+bumpBranch+`","changes":[{"ecosystem":"npm",`+
 				`"manifestPath":"package.json","name":"@qits/ui-components","from":"2026.1201.90000","to":"2026.1209.120000"}]}`)
 			request, _ := asked["request"].(map[string]any)
-			id, sha := request["id"].(string), request["mergedSha"].(string)
+			id, sha := s.idOf(request), request["mergedSha"].(string)
 			s.exec(`insert into release_automation_fold (request_id, sha, automation_only, decided_at) values ($1, $2, false, $3)`, id, sha, at)
 			s.exec(`insert into release_automation (id, request_id, sha, kind, state, detail, trigger, created_at, updated_at)
 				values ($1, $2, $3, 'cli-tapes', 'FAILED', 'The tapes differ from the recorded ones.', 'FOLD', $4, $4)`, automationID, id, sha, at)
@@ -443,11 +443,11 @@ func (s *states) contained() params {
 	for i, b := range []string{branchA, branchB, branchC} {
 		path := requestPath("")
 		if i > 0 {
-			path = requestPath(request["id"].(string)) + "/sources"
+			path = requestPath(s.idOf(request)) + "/sources"
 		}
 		request, _ = s.call("POST", path, `{"branch":"`+b+`"}`)["request"].(map[string]any)
 	}
-	id := request["id"].(string)
+	id := s.idOf(request)
 	// refolded folds the request again and answers its fold.
 	refolded := func() string {
 		s.exec(`update release_request set fold_owed_at = clock_timestamp() where id = $1`, id)
@@ -498,11 +498,21 @@ func (s *states) upstreamHeld() params {
 	s.env.Githost.Push(upstreamRepoID, branchA)
 	upAsked := s.call("POST", "/release/api/repositories/"+upstreamRepoID+"/release-requests", `{"branch":"`+branchA+`"}`)
 	upReq, _ := upAsked["request"].(map[string]any)
-	upID, upQID, upSHA := upReq["id"].(string), upReq["qualifiedId"].(string), upReq["mergedSha"].(string)
+	upID, upQID, upSHA := s.idOf(upReq), upReq["qualifiedId"].(string), upReq["mergedSha"].(string)
 	s.exec(`insert into release_build_verdict (request_id, sha, state, created_at, updated_at) values ($1, $2, $3, $4, $5)`,
 		upID, upSHA, requests.VerdictRunning, at, at)
 	id, _ := s.open(branchA)
 	return params{"projectId": projectID, "repoId": repoID, "requestId": id, "upstreamRequestId": upQID}
+}
+
+// idOf is the stored id of an answered request, which no answer has (qits-4928).
+func (s *states) idOf(request map[string]any) (id string) {
+	s.t.Helper()
+	if err := s.env.Deps.DB.QueryRow(context.Background(), `select id from release_request where qualified_id = $1`,
+		request["qualifiedId"]).Scan(&id); err != nil {
+		s.t.Fatalf("contracts: the request of %v: %v", request, err)
+	}
+	return id
 }
 
 // requestPath is the path of request id of the repository; "" the
@@ -554,7 +564,7 @@ func (s *states) open(branches ...string) (string, string) {
 		s.env.Githost.Push(repoID, b)
 		path := requestPath("")
 		if i > 0 {
-			path = requestPath(request["id"].(string)) + "/sources"
+			path = requestPath(s.idOf(request)) + "/sources"
 		}
 		request, _ = s.call("POST", path, `{"branch":"`+b+`"}`)["request"].(map[string]any)
 	}
@@ -562,7 +572,7 @@ func (s *states) open(branches ...string) (string, string) {
 	if request["state"] != requests.Folded || sha == "" {
 		s.t.Fatalf("contracts: the request did not fold: %v", request)
 	}
-	return request["id"].(string), sha
+	return s.idOf(request), sha
 }
 
 // passed is the fold's build passed, as the checkout records it, and the

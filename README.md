@@ -1427,6 +1427,14 @@ from qits-projects by that slug: the first request of a repository is 503 `PROJE
 without it, and 409 when neither knows the project. That is the one read of a project's id
 (`projects.Client.ProjectID`, qits-4962). A pushed branch is then not recorded, and a warning says so.
 
+The answers name a thing by its readable id alone (qits-4928): a request by `qualifiedId`, a project by
+`projectSlug`, a repository by `repoName` or `repository`, a target by `targetName` or `node`. Where a
+name is not known the answer says so with null, with `""` in a step's `repository`, and with the
+repository's id in a branch delivery's `repository`. One technical id stays beside a readable one: `projectId`
+of `GET …/branch-deliveries/family`, by which qits-projects finds the project of an old row without a
+slug. A step's `logPath` holds the ids, as a path that every caller can follow as it is.
+`internal/apispec` (`TestNoAnswerNamesAThingByItsTechnicalID`) has the list of the ids an answer may have.
+
 A name that nobody has is 404 and the message has it; a name of several is 409 and the message has
 the choices. A text that has not the form of a name goes into no query and no call: it is 404. With ids alone the service asks nobody.
 `mergedSha: current` approves or declines the fold the request is on when the call arrives, and the

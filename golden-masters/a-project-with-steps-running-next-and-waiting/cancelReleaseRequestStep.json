@@ -1,11 +1,9 @@
 {
   "step": {
     "id": 322,
-    "requestId": "00000000-0000-4000-8000-000000000023",
     "requestQualifiedId": "csa-rr-3",
     "requestState": "FOLDED",
     "projectSlug": "contract",
-    "repoId": "00000000-0000-4000-8000-000000000002",
     "repository": "contract-suite-app",
     "worktreeId": 33,
     "worktreeKind": "FOLD",
@@ -27,7 +25,6 @@
       "predictedStartAt": null,
       "predictedFinishAt": null
     },
-    "targetId": "00000000-0000-4000-8000-000000000001",
     "targetName": "lab",
     "memoryMb": 6000,
     "memoryHeldMb": 0,

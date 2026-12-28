@@ -618,7 +618,6 @@ func (e *ReleasePlacementDtoWait) UnmarshalText(text []byte) (err error) {
 // RELEASE, DEPLOY, PUSH (a push or rerun after a failure), RETRY (a failed release tried
 // again).
 type ReleasePlacementDto struct {
-	TargetID *string `json:"targetId"`
 	// The target's name at qits-system; null when not placed or not known.
 	Node *string `json:"node"`
 	// Its work volume's state; null while it has none.
@@ -762,14 +761,12 @@ type CancelReleaseStep struct {
 // the same repository.
 type ReleaseProjectStepRunDto struct {
 	ID                 int64  `json:"id"`
-	RequestID          string `json:"requestId"`
 	RequestQualifiedID string `json:"requestQualifiedId"`
 	// The request's state: a STOPPED step's request is one that does not move by itself
 	// (qits-3973).
 	RequestState ReleaseRequestState `json:"requestState"`
 	// The project's slug; null when it is not known.
 	ProjectSlug *string `json:"projectSlug"`
-	RepoID      string  `json:"repoId"`
 	// The repository's name as its request has it; empty when it had none at the githost.
 	Repository   string              `json:"repository"`
 	WorktreeID   int64               `json:"worktreeId"`
@@ -793,7 +790,6 @@ type ReleaseProjectStepRunDto struct {
 	State      ReleaseStepState  `json:"state"`
 	Attempt    int32             `json:"attempt"`
 	Queue      ReleaseQueueDto   `json:"queue"`
-	TargetID   *string           `json:"targetId"`
 	// The target's name as qits-system names it; null when not placed or not known.
 	TargetName   *string `json:"targetName"`
 	MemoryMb     *int32  `json:"memoryMb"`
@@ -828,9 +824,6 @@ type ReleasePreparersDto struct {
 // checks out code and runs the platform's own steps for every request there. An idle one is
 // RUNNING, holds 0 MB and has no commands.
 type ReleasePreparerDto struct {
-	// The target it runs on, or is pinned to while it waits; empty while it waits for a target
-	// qits-system does not name (gone, or not known just now).
-	TargetID string `json:"targetId"`
 	// The target's name as qits-system names it; null when the target is gone or not known.
 	TargetName *string `json:"targetName"`
 	LeaseID    string  `json:"leaseId"`
@@ -1470,14 +1463,11 @@ type BranchDeliveries struct {
 type BranchDelivery struct {
 	// The project's slug; null when it is not known.
 	ProjectSlug *string `json:"projectSlug"`
-	RepoID      string  `json:"repoId"`
 	// The repository's name when the step was written; its id when it had none then.
 	Repository string `json:"repository"`
 	// PUSHED, JOINED, MOVED, FAILED, CONFLICTED, WITHDRAWN, RELEASED or LIVE
 	Step string `json:"step"`
-	// The request carrying the branch; null on PUSHED
-	RequestID *string `json:"requestId"`
-	// That request's qualified id; null exactly when requestId is
+	// The qualified id of the request carrying the branch; null on PUSHED
 	QualifiedID *string `json:"qualifiedId"`
 	// The request's fold at the step; null before its first fold
 	FoldSha *string `json:"foldSha"`
@@ -1506,7 +1496,6 @@ type FamilyDelivery struct {
 	ProjectID string `json:"projectId"`
 	// The project's slug; null when it is not known.
 	ProjectSlug *string `json:"projectSlug"`
-	RepoID      string  `json:"repoId"`
 	// The repository's name when the step was written; its id when it had none then.
 	Repository string `json:"repository"`
 	Branch     string `json:"branch"`
@@ -2303,7 +2292,6 @@ func (e *ContractLeftOutReason) UnmarshalText(text []byte) (err error) {
 
 // RepositoryParityDto is the document's schema.
 type RepositoryParityDto struct {
-	RepoID string `json:"repoId"`
 	// The repository's name as the release that wrote the report has it; null when it had none at
 	// the githost.
 	RepoName      *string              `json:"repoName"`
@@ -2704,11 +2692,9 @@ type ReleaseRequestState = json.RawMessage
 
 // ReleaseRequestDto is the document's schema.
 type ReleaseRequestDto struct {
-	ID          string `json:"id"`
 	QualifiedID string `json:"qualifiedId"`
 	// The slug of the repository's project; null for an old request that does not have it.
 	ProjectSlug *string `json:"projectSlug"`
-	RepoID      string  `json:"repoId"`
 	// The repository's name at the githost, followed when it is renamed or archived; a deleted
 	// repository keeps its last one. Null when it had none.
 	RepoName      *string                   `json:"repoName"`
@@ -2719,11 +2705,10 @@ type ReleaseRequestDto struct {
 	State         ReleaseRequestState       `json:"state"`
 	Detail        *string                   `json:"detail"`
 	Conflict      *MergeConflictDto         `json:"conflict"`
-	QueuedBehind  *string                   `json:"queuedBehind"`
-	// The qualified id of the request queuedBehind names; null when that is.
+	// The qualified id of the request it waits behind, frozen before it; null when it waits
+	// behind none.
 	QueuedBehindQualifiedID *string `json:"queuedBehindQualifiedId"`
-	QueuedNext              *string `json:"queuedNext"`
-	// The qualified id of the request queuedNext names; null when that is.
+	// The qualified id of the request that waits behind this one; null when none does.
 	QueuedNextQualifiedID *string `json:"queuedNextQualifiedId"`
 	// The qualified id of the later request that supersedes this one; left out when none does.
 	SupersededByQualifiedID string           `json:"supersededByQualifiedId,omitempty"`

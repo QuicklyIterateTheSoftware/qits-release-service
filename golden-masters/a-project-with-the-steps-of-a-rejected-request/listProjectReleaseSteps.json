@@ -2,11 +2,9 @@
   "steps": [
     {
       "id": 512,
-      "requestId": "00000000-0000-4000-8000-000000000003",
       "requestQualifiedId": "csa-rr-5",
       "requestState": "REJECTED",
       "projectSlug": "contract",
-      "repoId": "00000000-0000-4000-8000-000000000002",
       "repository": "contract-suite-app",
       "worktreeId": 51,
       "worktreeKind": "FOLD",
@@ -28,7 +26,6 @@
         "predictedStartAt": null,
         "predictedFinishAt": null
       },
-      "targetId": null,
       "targetName": null,
       "memoryMb": 0,
       "memoryHeldMb": 0,
@@ -47,11 +44,9 @@
     },
     {
       "id": 513,
-      "requestId": "00000000-0000-4000-8000-000000000003",
       "requestQualifiedId": "csa-rr-5",
       "requestState": "REJECTED",
       "projectSlug": "contract",
-      "repoId": "00000000-0000-4000-8000-000000000002",
       "repository": "contract-suite-app",
       "worktreeId": 51,
       "worktreeKind": "FOLD",
@@ -73,7 +68,6 @@
         "predictedStartAt": null,
         "predictedFinishAt": null
       },
-      "targetId": null,
       "targetName": null,
       "memoryMb": 0,
       "memoryHeldMb": 0,
@@ -92,11 +86,9 @@
     },
     {
       "id": 511,
-      "requestId": "00000000-0000-4000-8000-000000000003",
       "requestQualifiedId": "csa-rr-5",
       "requestState": "REJECTED",
       "projectSlug": "contract",
-      "repoId": "00000000-0000-4000-8000-000000000002",
       "repository": "contract-suite-app",
       "worktreeId": 51,
       "worktreeKind": "FOLD",
@@ -118,7 +110,6 @@
         "predictedStartAt": null,
         "predictedFinishAt": null
       },
-      "targetId": "00000000-0000-4000-8000-000000000001",
       "targetName": "lab",
       "memoryMb": 0,
       "memoryHeldMb": 0,

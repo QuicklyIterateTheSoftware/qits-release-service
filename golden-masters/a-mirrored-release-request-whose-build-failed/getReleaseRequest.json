@@ -1,9 +1,7 @@
 {
   "request": {
-    "id": "00000000-0000-4000-8000-000000000011",
     "qualifiedId": "csa-rr-1",
     "projectSlug": "contract",
-    "repoId": "00000000-0000-4000-8000-000000000002",
     "repoName": "contract-suite-app",
     "backingBranch": "rel/csa-rr-1/fold",
     "sources": [
@@ -37,9 +35,7 @@
     "state": "REJECTED",
     "detail": "The build of a1b2c3d4e5 failed (MEMORY): build/npm test failed: The kernel stopped the step: it used more than 2048 MB.",
     "conflict": null,
-    "queuedBehind": null,
     "queuedBehindQualifiedId": null,
-    "queuedNext": null,
     "queuedNextQualifiedId": null,
     "featureFreeze": {
       "features": 1,
@@ -189,7 +185,6 @@
       "predictedFinishAt": null
     },
     "placement": {
-      "targetId": "00000000-0000-4000-8000-000000000001",
       "node": "lab",
       "volume": "HELD",
       "containerId": null,

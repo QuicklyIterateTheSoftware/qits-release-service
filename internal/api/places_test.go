@@ -35,7 +35,7 @@ func TestPlacesAreTheLists(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("open: %d %v", code, body)
 		}
-		id, sha := field(body, "request", "id"), field(body, "request", "mergedSha")
+		id, sha := requestID(t, env, body), field(body, "request", "mergedSha")
 		names = append(names, field(body, "request", "qualifiedId").(string))
 		exec(`update release_request set state = $2, detail = 'why it is so' where id = $1`, id, state)
 		if state == requests.Queued {

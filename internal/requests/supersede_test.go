@@ -68,7 +68,7 @@ func TestOpenSupersedesRedPublishFailedRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(deliv.Deliveries) != 1 || text(deliv.Deliveries[0].RequestID) != second.ID || deliv.Deliveries[0].Step != requests.DeliveryJoined {
+	if len(deliv.Deliveries) != 1 || text(deliv.Deliveries[0].QualifiedID) != second.QualifiedID || deliv.Deliveries[0].Step != requests.DeliveryJoined {
 		t.Fatalf("shared branch delivery clobbered: %+v", deliv.Deliveries)
 	}
 
@@ -184,7 +184,7 @@ func TestSupersededRedReleaseCarriesBranchesAndParticipants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(delivA.Deliveries) != 1 || text(delivA.Deliveries[0].RequestID) != second.ID || delivA.Deliveries[0].Step != requests.DeliveryMoved {
+	if len(delivA.Deliveries) != 1 || text(delivA.Deliveries[0].QualifiedID) != second.QualifiedID || delivA.Deliveries[0].Step != requests.DeliveryMoved {
 		t.Fatalf("carried branch delivery not moved to successor: %+v", delivA.Deliveries)
 	}
 
@@ -200,7 +200,7 @@ func TestSupersededRedReleaseCarriesBranchesAndParticipants(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(d.Deliveries) != 1 || d.Deliveries[0].Step != requests.DeliveryLive || text(d.Deliveries[0].RequestID) != second.ID {
+		if len(d.Deliveries) != 1 || d.Deliveries[0].Step != requests.DeliveryLive || text(d.Deliveries[0].QualifiedID) != second.QualifiedID {
 			t.Fatalf("branch %s not LIVE on successor: %+v", b, d.Deliveries)
 		}
 		if gh.Head(repo, b) != "" {
@@ -279,7 +279,7 @@ func TestInFlightReleasedTagIsImplicitSource(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(d.Deliveries) != 1 || d.Deliveries[0].Step != requests.DeliveryLive || text(d.Deliveries[0].RequestID) != second.ID {
+		if len(d.Deliveries) != 1 || d.Deliveries[0].Step != requests.DeliveryLive || text(d.Deliveries[0].QualifiedID) != second.QualifiedID {
 			t.Fatalf("branch %s not LIVE on successor: %+v", b, d.Deliveries)
 		}
 	}

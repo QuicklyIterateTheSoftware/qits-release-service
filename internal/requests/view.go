@@ -26,9 +26,11 @@ type View struct {
 	// State is the stored state, which the code compares; the DTO's is the
 	// same one as JSON. render sets both.
 	State string `json:"-"`
-	// ProjectID is for this service only: the answer names the project by its
-	// slug.
-	ProjectID string
+	// These are for this service only: the answer names the request, its
+	// project, its repository and the request it waits behind by readable ids
+	// (qits-4928).
+	ID, ProjectID, RepoID string
+	QueuedBehind          *string
 	// created and updated order the lists.
 	created, updated time.Time
 	// rank is the request's place among those with live steps; live says
@@ -569,7 +571,7 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 			}
 		}
 		if n, ok := nextOf[r.ID]; ok {
-			v.QueuedNext, v.QueuedNextQualifiedID = &n.ID, &n.QualifiedID
+			v.QueuedNextQualifiedID = &n.QualifiedID
 		}
 		if len(r.Conflict) > 0 {
 			var c conflictView

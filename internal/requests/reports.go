@@ -136,6 +136,7 @@ func closedEntry(e parity.Entry, now apigen.ParityClosedEntryDtoNow) apigen.Pari
 // parity view (qits-3721 actions).
 type repositoryParity struct {
 	apigen.RepositoryParityDto
+	repoID  string // for this service only: the answer has the name
 	entries []parityEntryView
 }
 
@@ -180,7 +181,7 @@ func (s *Service) ProjectParity(ctx context.Context, project, repository string,
 	}
 	out := apigen.ProjectParityDto{Repositories: []apigen.RepositoryParityDto{}, Entries: []apigen.ParityEntryViewDto{}}
 	for _, r := range repositories {
-		if repository != "" && r.RepoID != repository && !strings.EqualFold(text(r.RepoName), repository) {
+		if repository != "" && r.repoID != repository && !strings.EqualFold(text(r.RepoName), repository) {
 			continue
 		}
 		r.Entries = []apigen.ParityEntryViewDto{}
@@ -262,7 +263,7 @@ func (s *Service) projectParity(ctx context.Context, project string) ([]reposito
 	for i, row := range rows {
 		report := reports[i]
 		var rp repositoryParity
-		rp.RepoID, rp.RepoName, rp.Version, rp.Sha = row.RepoID, row.RepoName, row.Version, row.Sha
+		rp.repoID, rp.RepoName, rp.Version, rp.Sha = row.RepoID, row.RepoName, row.Version, row.Sha
 		rp.Counterpart, rp.CounterpartAt = report.Counterpart, report.CounterpartAt
 		for _, e := range report.Entries {
 			if e.MadeBy != report.Repository {

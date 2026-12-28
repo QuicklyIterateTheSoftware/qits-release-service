@@ -47,7 +47,7 @@ func TestTheUsageOfARequestIsServed(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("open: %d %v", code, body)
 		}
-		id := field(body, "request", "id").(string)
+		id := requestID(t, env, body)
 		exec(`insert into release_container (request_id, owner_ref, container_id, image, fold_generation, state, created_at, updated_at)
 			values ($1, $2, $2, 'i', 1, 'ENDED', now(), now())`, id, lease)
 		run := stepRun(t, env, id, "FAILED", "")

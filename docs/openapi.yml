@@ -413,10 +413,9 @@ components:
     ReleasePlacementDto:
       description: "Where an open release request runs and what it does there (qits-3961). Flat: every field a value or null; every field is null once the request ended. The node is the qits-system target that holds its work volume, else the one its running step or container runs on. While a step runs, wait is null and phase, step and since name it; while the request waits, wait is the kind of what it waits for and detail says it, and phase and step name the step that waits, if one does. While a release image builds, step names that build and stepRunId the publish artifacts step that waits for it, whose log read answers the build's log (qits-5234). wait: MEMORY (release memory on waitNode, or on any node when it is null), NODE (a node to hold its volume, place its container or start its command), BUILDER (an image builder), PREPARER (its node's preparer), TURN (its turn in the scheduler's queue), STEP (the step before it), REQUEST (a request it is queued behind), FOLD, SOURCES (a source conflicts or is missing), BUILD (its build has not started), GATE (a gate pending or failed), UPSTREAM (an upstream request in flight), APPROVAL (a person), RELEASE, DEPLOY, PUSH (a push or rerun after a failure), RETRY (a failed release tried again)."
       type: object
-      required: [targetId, node, volume, containerId, containerState, memoryMb, requestedMb,
+      required: [node, volume, containerId, containerState, memoryMb, requestedMb,
         stepRunId, phase, step, since, tests, wait, waitNode, detail]
       properties:
-        targetId: {type: [string, "null"]}
         node: {type: [string, "null"], description: "The target's name at qits-system; null when not placed or not known."}
         volume:
           oneOf:
@@ -499,20 +498,18 @@ components:
     ReleaseProjectStepRunDto:
       description: "One step run with its request, repository and place in the queue (qits-3953). memoryMb is what its lease asks for, memoryHeldMb what it holds now (memoryMb while it runs, else 0). durationSeconds is finished minus started, or now minus started while it runs. expectedSeconds is the median of the last five good runs of the same step of the same repository."
       type: object
-      required: [id, requestId, requestQualifiedId, requestState, projectSlug, repoId,
-        repository, worktreeId, worktreeKind, worktree, jobId, place, generation, position, phase,
-        step, owner, sha, state, attempt, queue, targetId, targetName, memoryMb, memoryHeldMb,
+      required: [id, requestQualifiedId, requestState, projectSlug, repository, worktreeId,
+        worktreeKind, worktree, jobId, place, generation, position, phase,
+        step, owner, sha, state, attempt, queue, targetName, memoryMb, memoryHeldMb,
         exitCode, oomKilled, failure, detail, failures, tests, queuedAt, startedAt, finishedAt,
         durationSeconds, expectedSeconds, logPath]
       properties:
         id: {type: integer, format: int64}
-        requestId: {type: string}
         requestQualifiedId: {type: string}
         requestState:
           $ref: "#/components/schemas/ReleaseRequestState"
           description: "The request's state: a STOPPED step's request is one that does not move by itself (qits-3973)."
         projectSlug: {type: [string, "null"], description: "The project's slug; null when it is not known."}
-        repoId: {type: string}
         repository: {type: string, description: "The repository's name as its request has it; empty when it had none at the githost."}
         worktreeId: {type: integer, format: int64}
         worktreeKind:
@@ -535,7 +532,6 @@ components:
         attempt: {type: integer, format: int32}
         queue:
           $ref: "#/components/schemas/ReleaseQueueDto"
-        targetId: {type: [string, "null"]}
         targetName: {type: [string, "null"], description: "The target's name as qits-system names it; null when not placed or not known."}
         memoryMb: {type: [integer, "null"], format: int32}
         memoryHeldMb: {type: integer, format: int32}
@@ -570,10 +566,9 @@ components:
     ReleasePreparerDto:
       description: "One target's standing release preparer (qits-4253): the container that checks out code and runs the platform's own steps for every request there. An idle one is RUNNING, holds 0 MB and has no commands."
       type: object
-      required: [targetId, targetName, leaseId, state, detail, memoryHeldMb, memoryAskedMb,
+      required: [targetName, leaseId, state, detail, memoryHeldMb, memoryAskedMb,
         memoryLimitMb, startedAt, commands, lastCommand]
       properties:
-        targetId: {type: string, description: "The target it runs on, or is pinned to while it waits; empty while it waits for a target qits-system does not name (gone, or not known just now)."}
         targetName: {type: [string, "null"], description: "The target's name as qits-system names it; null when the target is gone or not known."}
         leaseId: {type: string}
         state: {type: string, description: "The lease's state at qits-system: QUEUED, GRANTED, RUNNING, ENDING, …"}
@@ -1033,28 +1028,21 @@ components:
     BranchDelivery:
       type: object
       description: The last delivery step one branch reached in one repository.
-      required: [projectSlug, repoId, repository, step, requestId, qualifiedId, foldSha, runId,
+      required: [projectSlug, repository, step, qualifiedId, foldSha, runId,
         version, changedAt, givenUpCommit]
       properties:
         projectSlug: {type: [string, "null"], description: "The project's slug; null when it is not known."}
-        repoId:
-          type: string
         repository:
           type: string
           description: "The repository's name when the step was written; its id when it had none then."
         step:
           type: string
           description: "PUSHED, JOINED, MOVED, FAILED, CONFLICTED, WITHDRAWN, RELEASED or LIVE"
-        requestId:
-          type:
-            - string
-            - "null"
-          description: The request carrying the branch; null on PUSHED
         qualifiedId:
           type:
             - string
             - "null"
-          description: That request's qualified id; null exactly when requestId is
+          description: The qualified id of the request carrying the branch; null on PUSHED
         foldSha:
           type:
             - string
@@ -1094,13 +1082,11 @@ components:
     FamilyDelivery:
       type: object
       description: The last delivery step one branch of the family reached in one repository.
-      required: [projectId, projectSlug, repoId, repository, branch, step, qualifiedId]
+      required: [projectId, projectSlug, repository, branch, step, qualifiedId]
       properties:
         projectId:
           type: string
         projectSlug: {type: [string, "null"], description: "The project's slug; null when it is not known."}
-        repoId:
-          type: string
         repository:
           type: string
           description: "The repository's name when the step was written; its id when it had none then."
@@ -1851,11 +1837,9 @@ components:
       description: "Of the file in the fold or in the base. TOO_LARGE: it is over 2 MiB. NOT_JSON: it is no JSON. NOT_A_CONTRACT: it is JSON, but not a pact or not the index of golden masters, or its path is none the githost reads. TOO_MANY_FILES: past the number of pacts one read compares. TIME: the time of one read ran out. TOO_MANY_STATES: it was compared, but not every state's name is in the answer. CHANGES_CUT: the githost did not list every changed file, so other contracts may have changed."
     RepositoryParityDto:
       type: object
-      required: [repoId, repoName, version, sha, counterpart, counterpartAt, unmatched, ignored,
+      required: [repoName, version, sha, counterpart, counterpartAt, unmatched, ignored,
         entries]
       properties:
-        repoId:
-          type: string
         repoName:
           type: [string, "null"]
           description: "The repository's name as the release that wrote the report has it; null when it had none at the githost."
@@ -2284,24 +2268,20 @@ components:
       description: "Where a release request stands. QUEUED: it waits behind a frozen request and folds nothing. PENDING: no fold has landed since its sources changed. FOLDED: its fold is made. CONFLICTED: its branches do not merge. SOURCE_MISSING: one of its branches is not in the githost; a push of it folds again. REJECTED: a build or an automation of its fold failed, or an approver declined it. READY: its fold passed every gate and waits for its release. FAILED: its release failed. RELEASED: its tag is cut; publish, deploy or the merge into main are still to come. FINALIZED: it is in main, done. OBSOLETE: a later request of the repository superseded it. WITHDRAWN: taken back. A later version may add a state: take one you do not know as it comes."
     ReleaseRequestDto:
       type: object
-      required: [id, qualifiedId, projectSlug, repoId, repoName, backingBranch, sources, priority,
-        mergedSha, state, detail, conflict, queuedBehind, queuedBehindQualifiedId, queuedNext,
-        queuedNextQualifiedId, featureFreeze, participants, participantDetails, automatic, sourceMoves, createdAt, updatedAt,
+      required: [qualifiedId, projectSlug, repoName, backingBranch, sources, priority,
+        mergedSha, state, detail, conflict, queuedBehindQualifiedId, queuedNextQualifiedId,
+        featureFreeze, participants, participantDetails, automatic, sourceMoves, createdAt, updatedAt,
         attemptStartedAt, attemptFinishedAt, releaseSeconds, p95ReleaseSeconds, timing,
         qualityGates, buildVerdict, approvalRequired, approvalState, approvedBy, approvedByAgentId, approvedAt,
         approvalNote, approvalRequirements, version, releasedSha, mergedToMainAt, retryable,
         deployHold, deployHoldBy, deployHoldByAgentId, deployHoldAt, deployHoldReason, release, pipeline, queue,
         placement, now]
       properties:
-        id:
-          type: string
         qualifiedId:
           type: string
         projectSlug:
           type: [string, "null"]
           description: "The slug of the repository's project; null for an old request that does not have it."
-        repoId:
-          type: string
         repoName:
           type: [string, "null"]
           description: "The repository's name at the githost, followed when it is renamed or archived; a deleted repository keeps its last one. Null when it had none."
@@ -2323,16 +2303,12 @@ components:
           oneOf:
             - $ref: "#/components/schemas/MergeConflictDto"
             - type: "null"
-        queuedBehind:
-          type: [string, "null"]
         queuedBehindQualifiedId:
           type: [string, "null"]
-          description: "The qualified id of the request queuedBehind names; null when that is."
-        queuedNext:
-          type: [string, "null"]
+          description: "The qualified id of the request it waits behind, frozen before it; null when it waits behind none."
         queuedNextQualifiedId:
           type: [string, "null"]
-          description: "The qualified id of the request queuedNext names; null when that is."
+          description: "The qualified id of the request that waits behind this one; null when none does."
         supersededByQualifiedId:
           type: string
           description: "The qualified id of the later request that supersedes this one; left out when none does."

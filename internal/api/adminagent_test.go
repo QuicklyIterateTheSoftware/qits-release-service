@@ -104,7 +104,7 @@ func TestAnAdminAgentDecidesNothingAPersonDoes(t *testing.T) {
 			if code != http.StatusOK {
 				t.Fatalf("open: %d %v", code, body)
 			}
-			return field(body, "request", "id").(string), field(body, "request", "mergedSha").(string)
+			return requestID(t, env, body), field(body, "request", "mergedSha").(string)
 		}
 		verdict := func(id, sha, state string) {
 			if _, err := q.UpsertVerdict(ctx, store.UpsertVerdictParams{RequestID: id, Sha: sha, State: state, CreatedAt: time.Now()}); err != nil {

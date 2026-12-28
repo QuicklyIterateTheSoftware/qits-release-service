@@ -100,8 +100,12 @@ func (r *Reader) ReadPreparers(ctx context.Context) (PreparersAnswer, error) {
 			Phase: c.Phase, Step: c.Step, State: enum.Of(apigen.ParseReleasePreparerCommandDtoState, c.State), Detail: c.Detail, StartedAt: c.StartedAt, FinishedAt: c.FinishedAt, MemoryMb: c.MemoryMb}
 	}
 	names := r.targetNames(ctx)
+	// By target, so that those without a name keep their order below; a copy,
+	// as got is kept for the next read.
+	got = slices.Clone(got)
+	slices.SortStableFunc(got, func(a, b system.Preparer) int { return cmp.Compare(a.TargetID, b.TargetID) })
 	for _, p := range got {
-		v := PreparerView{TargetID: p.TargetID, LeaseID: p.LeaseID, State: p.State, Detail: text0(p.Detail),
+		v := PreparerView{LeaseID: p.LeaseID, State: p.State, Detail: text0(p.Detail),
 			MemoryHeldMb: int32(p.HeldMB), MemoryAskedMb: int32(p.AskedMB), MemoryLimitMb: limitOf(p.LimitMB), StartedAt: p.StartedAt,
 			Commands:   []PreparerCommand{},
 			TargetName: nil, LastCommand: nil}
@@ -124,7 +128,7 @@ func (r *Reader) ReadPreparers(ctx context.Context) (PreparersAnswer, error) {
 	}
 	slices.SortStableFunc(out.Preparers, func(a, b PreparerView) int {
 		// Those whose target has no name last.
-		return cmp.Or(cmp.Compare(unnamed(a), unnamed(b)), cmp.Compare(text(a.TargetName), text(b.TargetName)), cmp.Compare(a.TargetID, b.TargetID))
+		return cmp.Or(cmp.Compare(unnamed(a), unnamed(b)), cmp.Compare(text(a.TargetName), text(b.TargetName)))
 	})
 	return out, nil
 }

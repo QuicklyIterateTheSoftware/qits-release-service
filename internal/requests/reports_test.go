@@ -117,7 +117,7 @@ func TestTheParityReportAndItsDeltaAgainstMain(t *testing.T) {
 		t.Fatalf("%+v %v", pp, err)
 	}
 	rp := pp.Repositories[0]
-	if rp.RepoID != repo || rp.Version != "1.2.4" || rp.Unmatched != 2 || rp.Ignored != 1 || len(rp.Entries) != 3 || rp.Counterpart != "qits-platform-access-monorepo" {
+	if text(rp.RepoName) != "qits-ci-service" || rp.Version != "1.2.4" || rp.Unmatched != 2 || rp.Ignored != 1 || len(rp.Entries) != 3 || rp.Counterpart != "qits-platform-access-monorepo" {
 		t.Fatalf("%+v", rp)
 	}
 	if pp, err = s.ProjectParity(ctx, "another", "", false); err != nil || len(pp.Repositories) != 0 {

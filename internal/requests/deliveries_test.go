@@ -271,10 +271,10 @@ func TestBranchDeliveriesOfTwoProjects(t *testing.T) {
 		repository, project, everywhere string
 		repos                           []string
 	}{
-		{"", "", requests.DeliveryJoined, []string{"r1", "r2"}},
-		{"qits-alpha-service", "", requests.DeliveryJoined, []string{"r1"}},
-		{"", "p1", requests.DeliveryLive, []string{"r1"}},
-		{"", "p2", requests.DeliveryJoined, []string{"r2"}},
+		{"", "", requests.DeliveryJoined, []string{"public-public", "qits-alpha-service"}},
+		{"qits-alpha-service", "", requests.DeliveryJoined, []string{"qits-alpha-service"}},
+		{"", "p1", requests.DeliveryLive, []string{"qits-alpha-service"}},
+		{"", "p2", requests.DeliveryJoined, []string{"public-public"}},
 	} {
 		got, err := s.BranchDeliveries(ctx, branch, tc.repository, tc.project)
 		if err != nil {
@@ -282,7 +282,7 @@ func TestBranchDeliveriesOfTwoProjects(t *testing.T) {
 		}
 		var repos []string
 		for _, d := range got.Deliveries {
-			repos = append(repos, d.RepoID)
+			repos = append(repos, d.Repository)
 		}
 		slices.Sort(repos)
 		if got.Everywhere == nil || *got.Everywhere != tc.everywhere || !slices.Equal(repos, tc.repos) {

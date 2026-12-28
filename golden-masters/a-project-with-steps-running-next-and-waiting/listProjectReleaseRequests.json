@@ -1,10 +1,8 @@
 {
   "requests": [
     {
-      "id": "00000000-0000-4000-8000-000000000024",
       "qualifiedId": "csa-rr-2",
       "projectSlug": "contract",
-      "repoId": "00000000-0000-4000-8000-000000000002",
       "repoName": "contract-suite-app",
       "backingBranch": "rel/csa-rr-2/fold",
       "sources": [
@@ -38,9 +36,7 @@
       "state": "FOLDED",
       "detail": null,
       "conflict": null,
-      "queuedBehind": null,
       "queuedBehindQualifiedId": null,
-      "queuedNext": null,
       "queuedNextQualifiedId": null,
       "featureFreeze": {
         "features": 1,
@@ -135,7 +131,6 @@
         "predictedFinishAt": null
       },
       "placement": {
-        "targetId": "00000000-0000-4000-8000-000000000001",
         "node": "lab",
         "volume": "HELD",
         "containerId": "lease-csa-rr-2",
@@ -154,10 +149,8 @@
       "now": "build/npm test"
     },
     {
-      "id": "00000000-0000-4000-8000-000000000023",
       "qualifiedId": "csa-rr-3",
       "projectSlug": "contract",
-      "repoId": "00000000-0000-4000-8000-000000000002",
       "repoName": "contract-suite-app",
       "backingBranch": "rel/csa-rr-3/fold",
       "sources": [
@@ -191,9 +184,7 @@
       "state": "FOLDED",
       "detail": null,
       "conflict": null,
-      "queuedBehind": null,
       "queuedBehindQualifiedId": null,
-      "queuedNext": "00000000-0000-4000-8000-000000000025",
       "queuedNextQualifiedId": "csa-rr-4",
       "featureFreeze": {
         "features": 1,
@@ -280,7 +271,6 @@
         "predictedFinishAt": "2026-01-01T00:00:00Z"
       },
       "placement": {
-        "targetId": "00000000-0000-4000-8000-000000000001",
         "node": "lab",
         "volume": "HELD",
         "containerId": "lease-csa-rr-3",
@@ -299,10 +289,8 @@
       "now": "MEMORY on lab: build/npm test: Waiting: target lab has 4000 of 10000 MB free"
     },
     {
-      "id": "00000000-0000-4000-8000-000000000025",
       "qualifiedId": "csa-rr-4",
       "projectSlug": "contract",
-      "repoId": "00000000-0000-4000-8000-000000000002",
       "repoName": "contract-suite-app",
       "backingBranch": "rel/csa-rr-4/fold",
       "sources": [
@@ -336,9 +324,7 @@
       "state": "QUEUED",
       "detail": null,
       "conflict": null,
-      "queuedBehind": "00000000-0000-4000-8000-000000000023",
       "queuedBehindQualifiedId": "csa-rr-3",
-      "queuedNext": null,
       "queuedNextQualifiedId": null,
       "featureFreeze": {
         "features": 1,
@@ -396,7 +382,6 @@
         "predictedFinishAt": null
       },
       "placement": {
-        "targetId": null,
         "node": null,
         "volume": null,
         "containerId": null,
@@ -415,10 +400,8 @@
       "now": "REQUEST: Queued behind csa-rr-3: it folds when that request ends or takes no more branches."
     },
     {
-      "id": "00000000-0000-4000-8000-000000000026",
       "qualifiedId": "csa-rr-1",
       "projectSlug": "contract",
-      "repoId": "00000000-0000-4000-8000-000000000002",
       "repoName": "contract-suite-app",
       "backingBranch": "rel/csa-rr-1/fold",
       "sources": [
@@ -452,9 +435,7 @@
       "state": "FINALIZED",
       "detail": null,
       "conflict": null,
-      "queuedBehind": null,
       "queuedBehindQualifiedId": null,
-      "queuedNext": null,
       "queuedNextQualifiedId": null,
       "featureFreeze": {
         "features": 1,
@@ -532,7 +513,6 @@
         "predictedFinishAt": null
       },
       "placement": {
-        "targetId": null,
         "node": null,
         "volume": null,
         "containerId": null,
