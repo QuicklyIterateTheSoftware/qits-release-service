@@ -118,7 +118,16 @@ type conn struct {
 	unstored atomic.Bool
 	// samples wait to be stored; only the goroutine that reads ws has them.
 	samples []daemonproto.UsageSample
+	// heard counts the frames that arrived.
+	heard atomic.Int64
+	// over is closed once no answer can come here any more: the connection
+	// ended or is no longer its lease's (qits-5578). By then the hub does not
+	// hold it.
+	over     chan struct{}
+	overOnce sync.Once
 }
+
+func (c *conn) gone() { c.overOnce.Do(func() { close(c.over) }) }
 
 // Conn is a daemon's connection.
 type Conn = conn
@@ -288,20 +297,70 @@ func (h *Hub) Cancel(ctx context.Context, lease, key string) error {
 	return h.send(ctx, lease, daemonproto.Cancel{Type: daemonproto.TypeCancel, Key: key})
 }
 
+// answerWait is how long a log read waits for its page.
+const answerWait = 10 * time.Second
+
+// errOver: the connection was over before the page came.
+var errOver = errors.New("daemonhost: the connection ended before the log page came")
+
+// errNoAnswer: the daemon sent no page in time.
+var errNoAnswer = errors.New("daemonhost: no answer to a log read")
+
 // ReadLog asks lease's daemon for a page of key's log from offset, at most
-// max bytes, and waits at most 10 s for it.
+// max bytes, and waits at most 10 s for it. A daemon does not send a page again
+// after it reconnected, so when the connection ends or is replaced meanwhile,
+// the lease's newer one is asked within the same 10 s; without one the answer is
+// ErrNotConnected at once (qits-5578).
+//
+// A connection that brought nothing at all in 10 s after the question is
+// dropped: the next read answers at once, until the daemon is back.
 func (h *Hub) ReadLog(ctx context.Context, lease, key string, offset int64, max int) (daemonproto.LogPage, error) {
-	c := h.conn(lease)
-	if c == nil {
-		return daemonproto.LogPage{}, ErrNotConnected
+	timer := time.NewTimer(answerWait)
+	defer timer.Stop()
+	for asked := 0; ; asked++ {
+		c := h.conn(lease)
+		if c == nil {
+			return daemonproto.LogPage{}, ErrNotConnected
+		}
+		heard := c.heard.Load()
+		p, err := h.page(ctx, c, timer.C, func(id string) error {
+			return c.send(ctx, daemonproto.ReadLog{Type: daemonproto.TypeReadLog, RequestID: id, Key: key, Offset: offset, Max: max})
+		})
+		switch {
+		case errors.Is(err, errOver):
+			continue
+		case errors.Is(err, errNoAnswer):
+			// Only a connection that had the whole time to answer is judged.
+			if asked == 0 && c.heard.Load() == heard {
+				h.dropSilent(c)
+			}
+			return daemonproto.LogPage{}, fmt.Errorf("daemonhost: the step daemon of %s did not answer a log read of %s in %s", lease, key, answerWait)
+		}
+		return p, err
 	}
-	return h.page(ctx, lease, key, func(id string) error {
-		return c.send(ctx, daemonproto.ReadLog{Type: daemonproto.TypeReadLog, RequestID: id, Key: key, Offset: offset, Max: max})
-	})
 }
 
-// page waits at most 10 s for the page that ask asks for.
-func (h *Hub) page(ctx context.Context, lease, key string, ask func(id string) error) (daemonproto.LogPage, error) {
+// dropSilent forgets c and closes it: it carries nothing any more. The daemon
+// connects again once it notices.
+func (h *Hub) dropSilent(c *conn) {
+	h.mu.Lock()
+	held := h.conns[c.lease] == c
+	if held {
+		delete(h.conns, c.lease)
+		h.leftNow(c.lease)
+	}
+	h.mu.Unlock()
+	if !held {
+		return
+	}
+	c.gone()
+	h.log().Info("a step daemon's connection was silent after a log read; it is dropped", "lease", c.lease)
+	go c.ws.Close(websocket.StatusTryAgainLater, "it brought nothing, not even the answer to a log read")
+}
+
+// page waits for the page that ask asks for on c: until late, or errOver once c
+// is over.
+func (h *Hub) page(ctx context.Context, c *conn, late <-chan time.Time, ask func(id string) error) (daemonproto.LogPage, error) {
 	id := strconv.FormatInt(h.seq.Add(1), 10)
 	ch := make(chan daemonproto.LogPage, 1)
 	h.mu.Lock()
@@ -316,15 +375,26 @@ func (h *Hub) page(ctx context.Context, lease, key string, ask func(id string) e
 		h.mu.Unlock()
 	}()
 	if err := ask(id); err != nil {
-		return daemonproto.LogPage{}, err
+		select {
+		case <-c.over:
+			return daemonproto.LogPage{}, errOver
+		default:
+			return daemonproto.LogPage{}, err
+		}
 	}
-	timer := time.NewTimer(10 * time.Second)
-	defer timer.Stop()
 	select {
 	case p := <-ch:
 		return p, nil
-	case <-timer.C:
-		return daemonproto.LogPage{}, fmt.Errorf("daemonhost: the step daemon of %s did not answer a log read of %s in 10s", lease, key)
+	case <-late:
+		return daemonproto.LogPage{}, errNoAnswer
+	case <-c.over:
+		select {
+		case p := <-ch:
+			// It came right before the end.
+			return p, nil
+		default:
+			return daemonproto.LogPage{}, errOver
+		}
 	case <-ctx.Done():
 		return daemonproto.LogPage{}, ctx.Err()
 	}
@@ -346,7 +416,9 @@ func (h *Hub) settleRefused(ctx context.Context, c *conn, key string) { h.Settle
 // Settle does that for any step whose row is OFFERED. offer is one that nobody
 // sends any more; "" takes the newest one sent on c.
 func (h *Hub) Settle(ctx context.Context, c *Conn, key, offer string) {
-	p, err := h.page(ctx, c.lease, key, func(id string) error {
+	timer := time.NewTimer(answerWait)
+	defer timer.Stop()
+	p, err := h.page(ctx, c, timer.C, func(id string) error {
 		c.wmu.Lock()
 		defer c.wmu.Unlock()
 		if offer == "" {
@@ -390,6 +462,7 @@ func (h *Hub) Drop(lease string) {
 	delete(h.binding, lease)
 	h.mu.Unlock()
 	if c != nil {
+		c.gone()
 		go c.ws.Close(websocket.StatusNormalClosure, "the container ended")
 	}
 }
@@ -504,13 +577,14 @@ func (h *Hub) serve(ctx context.Context, ws *websocket.Conn, row store.ReleaseDa
 		refuse(ws, code, why)
 		return
 	}
-	c := &conn{ws: ws, order: order, lease: lease, since: since, peer: Peer{Spec: hello.Spec, At: at}}
+	c := &conn{ws: ws, order: order, lease: lease, since: since, peer: Peer{Spec: hello.Spec, At: at}, over: make(chan struct{})}
 	defer func() {
 		h.mu.Lock()
 		if h.conns[lease] == c {
 			delete(h.conns, lease)
 		}
 		h.mu.Unlock()
+		c.gone()
 		_ = ws.CloseNow()
 		// The request's context has ended with the connection.
 		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -530,6 +604,9 @@ func (h *Hub) serve(ctx context.Context, ws *websocket.Conn, row store.ReleaseDa
 	defer h.left(lease)
 	for {
 		f, err := h.read(ctx, ws)
+		if err == nil || errors.Is(err, daemonproto.ErrUnknown) {
+			c.heard.Add(1)
+		}
 		if errors.Is(err, daemonproto.ErrUnknown) {
 			h.log().Info("a step daemon sent a frame of an unknown type; skipped", "lease", lease, "error", err)
 			continue
@@ -594,6 +671,7 @@ func (h *Hub) takeOver(ctx context.Context, c *conn, hello *daemonproto.Hello) (
 	h.conns[c.lease] = c
 	h.mu.Unlock()
 	if older != nil {
+		older.gone()
 		go older.ws.Close(websocket.StatusPolicyViolation, newerConnection)
 	}
 	return false, nil

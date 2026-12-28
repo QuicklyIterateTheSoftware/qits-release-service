@@ -543,21 +543,78 @@ func TestALogThatNeverComesStillEndsTheLease(t *testing.T) {
 	}
 }
 
-// A step that succeeds and prints nothing the platform reads ends its
-// lease even when its log cannot be read: it reads it once to keep it
-// (qits-4008), and that read holds nothing.
-func TestASucceededStepsUnreadLogHoldsNothing(t *testing.T) {
+// A step that succeeds and prints nothing the platform reads waits for its log
+// too (qits-5578): a read that failed holds the lease, and the next pass keeps
+// the whole log.
+func TestASucceededStepsUnreadLogIsReadAgain(t *testing.T) {
 	f := newFixture(t)
-	r, _ := f.folded()
-	f.pass()
-	f.pass()
-	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
+	c := f.clock()
+	r, _ := f.building()
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
+	lease := f.leaseOf(s)
+	f.sys.logs[lease] = "what the build printed\n"
 	f.sys.logErr = system.Unreachable("read the step log")
-	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout", 0, false)
-	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); s.State.String() != apigen.ReleaseStepStateSucceeded.String() {
-		t.Fatalf("%+v", s)
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 0, false)
+	s = f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
+	if s.State.String() == apigen.ReleaseStepStateSucceeded.String() || !strings.Contains(detail(s.Detail), "its log is read again before its lease ends") {
+		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
-	if f.sys.endCount(*s.LeaseID) != 1 {
-		t.Fatalf("%v", f.sys.ended)
+	if n := f.sys.endCount(lease); n != 0 {
+		t.Fatalf("the lease was ended before its log was read: %d", n)
+	}
+	// A restart keeps the hold.
+	c.add(time.Minute)
+	f.restart()
+	f.sys.logErr = nil
+	f.pass()
+	s = f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
+	if s.State.String() != apigen.ReleaseStepStateSucceeded.String() || detail(s.Detail) != "" || f.sys.endCount(lease) != 1 {
+		t.Fatalf("%+v %s %v", s, detail(s.Detail), f.sys.ended)
+	}
+	if kept, err := f.q.GetStepLog(f.ctx, s.ID); err != nil || !strings.Contains(kept.Text, "what the build printed") {
+		t.Fatalf("%+v %v", kept, err)
+	}
+}
+
+// One whose log never comes succeeds all the same after two minutes, and says
+// that its log is lost, on the step and in the place of the log (qits-5578).
+func TestASucceededStepWhoseLogNeverComes(t *testing.T) {
+	f := newFixture(t)
+	c := f.clock()
+	r, _ := f.building()
+	lease := f.leaseOf(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build"))
+	f.sys.logErr = system.Unreachable("read the step log")
+	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 0, false)
+	c.add(110 * time.Second)
+	f.pass()
+	if n := f.sys.endCount(lease); n != 0 {
+		t.Fatalf("ended within the patience: %d", n)
+	}
+	c.add(11 * time.Second)
+	f.pass()
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
+	if s.State.String() != apigen.ReleaseStepStateSucceeded.String() || *s.ExitCode != 0 || !strings.HasPrefix(detail(s.Detail), checkout.LogUnreadNote) ||
+		!strings.Contains(detail(s.Detail), "read the step log") || f.sys.endCount(lease) != 1 {
+		t.Fatalf("%+v %s %v", s, detail(s.Detail), f.sys.ended)
+	}
+	if kept, err := f.q.GetStepLog(f.ctx, s.ID); err != nil || !strings.HasPrefix(kept.Text, checkout.UnreadLogPrefix) || !strings.Contains(kept.Text, "read the step log") {
+		t.Fatalf("%+v %v", kept, err)
+	}
+}
+
+// A log that is not there, or is withheld for good, holds no step that passed.
+func TestASucceededStepWithNoLogToReadHoldsNothing(t *testing.T) {
+	for name, logErr := range map[string]error{"missing": system.ErrNoLog, "withheld": errWithheld} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			r, _ := f.building()
+			lease := f.leaseOf(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build"))
+			f.sys.logErr = logErr
+			f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 0, false)
+			s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
+			if s.State.String() != apigen.ReleaseStepStateSucceeded.String() || detail(s.Detail) != "" || f.sys.endCount(lease) != 1 {
+				t.Fatalf("%+v %s %v", s, detail(s.Detail), f.sys.ended)
+			}
+		})
 	}
 }

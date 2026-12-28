@@ -432,6 +432,11 @@ image builds (`release_image_build_log`, about 1 MiB each, 14 days, 512 MiB in a
 good once that daemon restarted (`target.ErrLogWithheld`, qits-4763): once it ended, the kept log
 is answered though the container lives; while it runs, a 503 says it is withheld, and with none kept
 the answer is 410 `LOG_GONE`. A step that ends while its log is withheld keeps a log that says so.
+A log that cannot be read when the step ended (its step daemon is away) is read again on the next passes,
+the lease held: for 2 minutes at most, or 10 for a passed step whose summary the release needs. A passed
+step waits for its log too, though its verdict needs none (qits-5578). After that it passes all the same;
+its detail and its kept log say that the log could not be read and why, so a log is never empty for that
+reason.
 
 **The tests of a running step** (qits-5228, `internal/testcount`, `internal/checkout/testcounts.go`).
 `tests` on a step, and on a request's `placement` for its running step, says how many tests ran and
@@ -1160,6 +1165,7 @@ step daemon").
   without a close handshake, and so is one that did not take a frame within 10 s. The daemon then
   connects again, within 90 s in all. Frames wait in a queue that one goroutine writes, so a blocked
   write holds up no step. The log says "the connection brought nothing" or "a write failed".
+  A log page is not sent again after that: the door asks anew ("The door").
 - **Steps.** A key runs at most once for the life of the container: a held key, also a forgotten
   one, answers its state. Beyond 4 running steps a Run is refused Busy and not remembered. A step
   is `bash -c` (`sh -c` without bash) in a session of its own, stdin `/dev/null`, its output to
@@ -1213,6 +1219,12 @@ target `internal/checkout` drives: its containers are `systemtarget`'s (qits-sys
   connection was accepted, by the clock of the database; a later row may be about a newer connection and stays.
   Started, Exited and Refused are stored idempotently and acked. Forget is never sent. A
   step's end, once stored, wakes the checkout at once (`Hub.OnEnded`).
+- **A log read** waits 10 s for its page (qits-5578, `Hub.ReadLog`). When its connection ends or is
+  replaced meanwhile, the lease's newer one is asked within the same 10 s; with none, the read answers
+  "not connected" at once. A connection that brought no frame at all in the 10 s after the question is
+  dropped, so that the next read does not hold up the checkout again; the daemon connects anew once it
+  notices. One that still brings frames is kept. The checkout reads a log again that it could not read
+  ("Every step … keeps its log" above).
 - **A step.** A step is offered to its container's daemon (row OFFERED) and Run waits 10 s:
   Started is RUNNING, Refused Busy `target.ErrBusy`, another refusal or no answer
   `target.ErrNotReady` (the step waits and is offered again).
