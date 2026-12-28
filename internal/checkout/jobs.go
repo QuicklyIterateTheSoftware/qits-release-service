@@ -37,10 +37,10 @@ func placeOf(step dsl.PlanStep) string {
 //     store;
 //   - the publish phase's platform steps that hold a credential run in the
 //     preparer (qits-4249, owner decision (a) on qits-3601: a request's
-//     container holds no platform credential): publish artifacts and fetch
-//     baselines (a token), and sign apk (the platform's Android key). They
-//     read the repository's output on the volume as data, through no link
-//     out of the request's own directory;
+//     container holds no platform credential): publish artifacts (a token)
+//     and sign apk (the platform's Android key). They read the repository's
+//     output on the volume as data, through no link out of the request's own
+//     directory;
 //   - the build phase's preparerChecks run in the preparer (qits-4252):
 //     what a dependency step left running in the request's container is
 //     the same user there, and could write a check's log and exit code;
@@ -80,7 +80,7 @@ var preparerChecks = []string{dsl.ConsistencyStep, dsl.PactParityStep}
 // credentialStep says whether the publish phase's platform step name holds
 // a platform credential: a token or the signing key (qits-4249).
 func credentialStep(name string) bool {
-	return name == dsl.PublishArtifactsStep || name == dsl.FetchBaselinesStep || name == dsl.SignApkStep
+	return name == dsl.PublishArtifactsStep || name == dsl.SignApkStep
 }
 
 // credentialed says whether a step is handed a platform credential: a token

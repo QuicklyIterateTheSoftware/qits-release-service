@@ -48,7 +48,7 @@ func TestNoPublishStepThatPushesRunsInARequestsContainer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		plan, err := dsl.Compose(&a, nil, dsl.Inputs{HasSourcemaps: true, HasDaemon: true, HasDaemonSbom: true, DaemonSbomDir: "x", RoutesFrom: "routes", HasOciMaven: true})
+		plan, err := dsl.Compose(&a, nil, dsl.Inputs{HasSourcemaps: true, HasDaemon: true, HasDaemonSbom: true, DaemonSbomDir: "x", HasOciMaven: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,7 +71,7 @@ func TestNoPublishStepThatPushesRunsInARequestsContainer(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{dsl.PublishArtifactsStep, dsl.FetchBaselinesStep, dsl.SignApkStep, "publish entity-diagram"} {
+	for _, name := range []string{dsl.PublishArtifactsStep, dsl.SignApkStep, "publish entity-diagram"} {
 		if !pushes[name] {
 			t.Errorf("%s was not looked at", name)
 		}

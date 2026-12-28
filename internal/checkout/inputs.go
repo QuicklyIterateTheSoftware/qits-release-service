@@ -195,7 +195,7 @@ func getsToken(s dsl.PlanStep) bool {
 	return dsl.IsCheckout(string(s.Phase), s.Name, string(s.Owner)) ||
 		s.Phase == dsl.Dependencies && s.Name == dsl.DeployedPactsStep ||
 		s.Phase == dsl.Automation && publish ||
-		s.Phase == dsl.Publish && (s.Name == dsl.PublishArtifactsStep || s.Name == dsl.FetchBaselinesStep) ||
+		s.Phase == dsl.Publish && s.Name == dsl.PublishArtifactsStep ||
 		isReleaseCommit(s) ||
 		dsl.IsSubmoduleStep(s) && s.Repository != ""
 }

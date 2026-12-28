@@ -1412,8 +1412,9 @@ build:
 // fixturesAtOnce is how many tests of this package run at once (qits-4045).
 // One at a time, the package took 6.5 minutes on the workstation and passed
 // go test's 10-minute timeout on qits-laptop (qrels-rr-152, qrels-rr-154).
-// More at once would ask more of the step's memory.
-const fixturesAtOnce = 4
+// Eight take a quarter less time than four and about 100 MB more of the
+// step's memory; twelve are no faster (qits-5641).
+const fixturesAtOnce = 8
 
 // parallelTests are the tests parallel ran beside the others already.
 var parallelTests sync.Map

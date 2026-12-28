@@ -7,8 +7,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-
-	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
 
 // linkCopies are the only cp calls the steps' scripts may hold: cp -al makes
@@ -133,31 +131,6 @@ if [ "${!#}" = ./1.2.3 ]; then ln -s `+other+` ./1.2.3/`+pact+` && : > `+f.seen+
 		t.Fatalf("(%d):\n%s", code, out)
 	}
 	replacedPlantedLink(t, f.seen+"/planted", f.dest()+"/qits-landing-app/1.2.3/"+pact, `{"provider":{"name":"qits-x-goservice"}}`, other)
-}
-
-// A link planted at a baseline's path after the step looked for one is
-// replaced by the baseline, and what it names stays as it is. The trap
-// plants it right before the first command that names the path and is not
-// that look, whatever that command copies with.
-func TestBaselinesReplaceAPlantedLink(t *testing.T) {
-	v := newVolume(t, gitserver.New(t))
-	curl := newFakeCurl(t)
-	baselineRef(t, v, "app/shot.png", curl.serve("a baseline\n"))
-	other, planted := t.TempDir()+"/other.png", t.TempDir()+"/planted"
-	write(t, other, "another request's file\n", 0o644)
-	step := baselinesStep(nil)
-	step.Script = `plant() {
-  case "$1" in
-    "[ "*) ;;
-    *'./$name'*) [ -e ` + planted + ` ] || { ln -s ` + other + ` "./$name" && : > ` + planted + `; } ;;
-  esac
-}
-trap 'plant "$BASH_COMMAND"' DEBUG
-` + step.Script
-	if out, code := v.run(step, baselinesEnv(curl.bin, false)); code != 0 {
-		t.Fatalf("(%d):\n%s", code, out)
-	}
-	replacedPlantedLink(t, planted, v.root+"/rel/1.0/routes/app/shot.png", "a baseline\n", other)
 }
 
 // replacedPlantedLink fails the test unless the link was planted (the file

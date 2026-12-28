@@ -173,10 +173,8 @@ func TestPlaceOf(t *testing.T) {
 		{dsl.PlanStep{Phase: dsl.Publish, Name: "stage artifacts", Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlaceContainer.String()},
 		// qits-4249: the publish steps that hold a credential.
 		{dsl.PlanStep{Phase: dsl.Publish, Name: dsl.PublishArtifactsStep, Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlacePreparer.String()},
-		{dsl.PlanStep{Phase: dsl.Publish, Name: dsl.FetchBaselinesStep, Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlacePreparer.String()},
 		{dsl.PlanStep{Phase: dsl.Publish, Name: dsl.SignApkStep, Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlacePreparer.String()},
 		{dsl.PlanStep{Phase: dsl.Publish, Name: dsl.PublishArtifactsStep, Owner: dsl.OwnerRepository}, apigen.ReleaseStepPlaceContainer.String()},
-		{dsl.PlanStep{Phase: dsl.Build, Name: dsl.FetchBaselinesStep, Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlaceContainer.String()},
 		// qits-4252: the build's checks, by phase, name and owner alone;
 		// the reports stay (qits-4365).
 		{dsl.PlanStep{Phase: dsl.Build, Name: "check application consistency", Owner: dsl.OwnerPlatform}, apigen.ReleaseStepPlacePreparer.String()},
@@ -227,7 +225,6 @@ func TestAStoredStepRunsWhereItsJobSays(t *testing.T) {
 		{dsl.Dependencies, dsl.DeployedPactsStep, dsl.OwnerPlatform, out, apigen.ReleaseStepPlacePreparer.String()},
 		{dsl.Automation, "publish openapi", dsl.OwnerPlatform, out, apigen.ReleaseStepPlacePreparer.String()},
 		{dsl.Publish, dsl.PublishArtifactsStep, dsl.OwnerPlatform, out, apigen.ReleaseStepPlacePreparer.String()},
-		{dsl.Publish, dsl.FetchBaselinesStep, dsl.OwnerPlatform, out, apigen.ReleaseStepPlacePreparer.String()},
 		{dsl.Publish, dsl.SignApkStep, dsl.OwnerPlatform, out, apigen.ReleaseStepPlacePreparer.String()},
 		// A repository's step of the same name is handed none.
 		{dsl.Publish, dsl.SignApkStep, dsl.OwnerRepository, out, apigen.ReleaseStepPlaceContainer.String()},
