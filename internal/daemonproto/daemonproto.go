@@ -312,8 +312,10 @@ type Run struct {
 	SecretFiles bool              `json:"secretFiles,omitempty"`
 }
 
-// Cancel stops Key: TERM to its process group, KILL after CancelGrace. One
-// ended or unknown is no error.
+// Cancel stops Key: TERM to each process of its session and their descendants,
+// KILL after CancelGrace to what is left. Key is CANCELLED once none is left,
+// and RUNNING until then. A repeat does nothing; one ended or unknown is no
+// error.
 type Cancel struct {
 	Type string `json:"type"`
 	Key  string `json:"key"`

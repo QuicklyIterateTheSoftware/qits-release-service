@@ -76,13 +76,17 @@ type step struct {
 	startedAt *time.Time
 	endedAt   *time.Time
 	pid       int
+	born      uint64 // its shell's start (proc.born)
 	secrets   [][]byte
 	withheld  bool
 	forgotten bool
 	cancelled bool
 	shm       string
-	done      chan struct{}
-	usage     *daemonproto.StepUsage
+	done      chan struct{} // closed once it has ended
+	// ending is there once the step is being ended, closed when no process of
+	// it is left.
+	ending chan struct{}
+	usage  *daemonproto.StepUsage
 }
 
 func (s *step) report() daemonproto.Step {
@@ -303,6 +307,9 @@ func (d *Daemon) startLocked(s *step, r *daemonproto.Run, acc accepted, secretFi
 	}
 	now := time.Now().UTC()
 	s.pid, s.startedAt = cmd.Process.Pid, &now
+	if p, err := readProc(s.pid); err == nil { // there until cmd.Wait, also when it has ended
+		s.born = p.born
+	}
 	if err := writeAtomic(filepath.Join(s.dir, filePid), fmt.Appendf(nil, "%d %s\n", s.pid, now.Format(time.RFC3339Nano))); err != nil {
 		d.Log.Warn("step daemon: the pid file was not written", "key", s.key, "error", err)
 	}
@@ -315,10 +322,10 @@ func (d *Daemon) startLocked(s *step, r *daemonproto.Run, acc accepted, secretFi
 		ended := time.Now()
 		logf.Close()
 		code := exitCode(cmd.ProcessState, err)
+		d.lockEnded(s)
+		defer d.mu.Unlock()
 		oom := oomKills(d.MemoryEvents) > oom0
 		last, measured := d.Meter.Read()
-		d.mu.Lock()
-		defer d.mu.Unlock()
 		if s.usage != nil && measured {
 			s.usage.End = last
 		} else {
@@ -439,28 +446,6 @@ func exitCode(ps *os.ProcessState, err error) int {
 	return ps.ExitCode()
 }
 
-// cancel TERMs key's group and KILLs it after Grace. Unknown or ended: nothing.
-func (d *Daemon) cancel(key string) {
-	d.mu.Lock()
-	s, ok := d.steps[key]
-	if !ok || s.state != daemonproto.StateRunning || s.pid <= 0 {
-		d.mu.Unlock()
-		return
-	}
-	s.cancelled = true
-	pid, done := s.pid, s.done
-	d.mu.Unlock()
-	d.Log.Info("step daemon: cancelling", "key", key)
-	signalGroup(pid, sigTERM)
-	go func() {
-		select {
-		case <-done:
-		case <-time.After(d.Grace):
-			signalGroup(pid, sigKILL)
-		}
-	}()
-}
-
 // forget drops an ended step's log and files and keeps its key, its exit and
 // a forgotten marker.
 func (d *Daemon) forget(key string) {
@@ -526,6 +511,9 @@ func (d *Daemon) Recover() error {
 		}
 		if pid > 0 && alive(pid, started) {
 			s.state = daemonproto.StateRunning
+			if p, err := readProc(pid); err == nil {
+				s.born = p.born
+			}
 			d.Log.Info("step daemon: a step from before runs on", "key", s.key, "pid", pid)
 			d.wg.Add(1)
 			go d.poll(s)
@@ -547,7 +535,7 @@ func (d *Daemon) poll(s *step) {
 	for alive(s.pid, started) {
 		time.Sleep(500 * time.Millisecond)
 	}
-	d.mu.Lock()
+	d.lockEnded(s)
 	defer d.mu.Unlock()
 	state := daemonproto.StateLost
 	if s.cancelled {
@@ -744,11 +732,3 @@ const (
 	sigTERM = syscall.SIGTERM
 	sigKILL = syscall.SIGKILL
 )
-
-// signalGroup signals the process group pid leads (every step is the leader
-// of its own session).
-func signalGroup(pid int, sig syscall.Signal) {
-	if pid > 0 {
-		syscall.Kill(-pid, sig)
-	}
-}

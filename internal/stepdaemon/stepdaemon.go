@@ -19,6 +19,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
@@ -75,6 +76,9 @@ type Daemon struct {
 	BackoffCap   time.Duration
 	Client       *http.Client
 	Log          *slog.Logger
+	// kill is syscall.Kill, and stuckAfter the constant.
+	kill       func(pid int, sig syscall.Signal) error
+	stuckAfter time.Duration
 
 	mu     sync.Mutex
 	steps  map[string]*step
@@ -116,6 +120,8 @@ func New(url, token string) *Daemon {
 		BackoffCap:   BackoffCap,
 		Client:       &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone()},
 		Log:          slog.Default(),
+		kill:         syscall.Kill,
+		stuckAfter:   stuckAfter,
 		steps:        map[string]*step{},
 	}
 }
@@ -127,7 +133,7 @@ func (d *Daemon) Backoff(n int) time.Duration {
 }
 
 // Serve recovers the state directory, then dials and serves until ctx ends;
-// then it stops every running step (TERM, KILL after Grace) and returns.
+// then it ends every running step (stopAll) and returns.
 func (d *Daemon) Serve(ctx context.Context) error {
 	if err := d.Recover(); err != nil {
 		return err
@@ -278,43 +284,4 @@ func (d *Daemon) heldLocked() []daemonproto.Step {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
-}
-
-// stopAll TERMs every running step's group and waits up to Grace for them,
-// then KILLs what is left.
-func (d *Daemon) stopAll() {
-	d.mu.Lock()
-	var running []*step
-	for _, s := range d.steps {
-		if s.state == daemonproto.StateRunning && s.pid > 0 {
-			running = append(running, s)
-		}
-	}
-	d.mu.Unlock()
-	for _, s := range running {
-		signalGroup(s.pid, sigTERM)
-	}
-	deadline := time.NewTimer(d.Grace)
-	defer deadline.Stop()
-	for _, s := range running {
-		select {
-		case <-s.done:
-			continue
-		case <-deadline.C:
-		}
-		break
-	}
-	for _, s := range running {
-		select {
-		case <-s.done:
-		default:
-			signalGroup(s.pid, sigKILL)
-		}
-	}
-	done := make(chan struct{})
-	go func() { d.wg.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-	}
 }

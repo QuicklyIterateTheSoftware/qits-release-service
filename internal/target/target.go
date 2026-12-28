@@ -305,7 +305,7 @@ type Steps interface {
 	State(ctx context.Context, containerID, execID string) (ExecState, error)
 	// Log reads one page of a step's log after after ("" from its start).
 	Log(ctx context.Context, containerID, execID, after string) (LogPage, error)
-	// Cancel stops a step (its process group); one already done is no
+	// Cancel stops a step with all its processes; one already done is no
 	// error.
 	Cancel(ctx context.Context, containerID, execID string) error
 }

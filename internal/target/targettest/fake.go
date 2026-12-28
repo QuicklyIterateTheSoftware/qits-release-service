@@ -847,7 +847,7 @@ func (f *Fake) LogReads() int {
 	return f.logReads
 }
 
-// Cancel kills a command.
+// Cancel kills a command, which is CANCELLED once no process of its session is left.
 func (f *Fake) Cancel(_ context.Context, id, execID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -857,16 +857,16 @@ func (f *Fake) Cancel(_ context.Context, id, execID string) error {
 		return nil
 	}
 	if r, ok := b.execs[execID]; ok && r.state.State == target.ExecRunning {
-		r.state.State = target.ExecCancelled
-		if cmd := f.procs[id+"/"+execID]; cmd != nil && cmd.Process != nil {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if cmd := f.procs[id+"/"+execID]; cmd != nil {
+			killSessions(map[int]bool{cmd.Process.Pid: true})
 		}
+		r.state.State = target.ExecCancelled
 	}
 	return nil
 }
 
 // Forget makes the runner forget a command, as one that restarted and lost
-// it: its process is killed, and the command is unknown from then on.
+// it: its processes are killed, and the command is unknown from then on.
 func (f *Fake) Forget(id, execID string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -875,8 +875,8 @@ func (f *Fake) Forget(id, execID string) {
 	if !ok {
 		return
 	}
-	if cmd := f.procs[id+"/"+execID]; cmd != nil && cmd.Process != nil {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	if cmd := f.procs[id+"/"+execID]; cmd != nil {
+		killSessions(map[int]bool{cmd.Process.Pid: true})
 	}
 	delete(b.execs, execID)
 }
