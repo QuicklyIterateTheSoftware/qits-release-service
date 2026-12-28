@@ -38,13 +38,14 @@ func TestTheEventsOfARequestWithoutARepositoryName(t *testing.T) {
 	}
 }
 
-// An event names its project by the slug alone, and by the id where the request
-// knows no slug, so that it always names one (qits-4928).
-func TestAnEventNamesItsProjectOneWay(t *testing.T) {
-	for _, tc := range []struct{ slug, id any }{{"qits", nil}, {nil, "p1"}} {
+// An event names its project by the slug and its repository by the name alone,
+// and by the id where the request knows none and a reader needs one (qits-4928).
+func TestAnEventNamesItsProjectAndRepositoryOneWay(t *testing.T) {
+	for _, tc := range []struct{ slug, project, name, repo any }{{"qits", nil, "qits-ci-service", nil}, {nil, "p1", nil, repo}} {
 		env, s, gh := stallSetup(t)
 		v := open(t, s, branch(gh, "ticket/qits-1")).Request
-		if _, err := env.Deps.DB.Exec(ctx, "update release_request set project_slug = $2 where id = $1", v.ID, tc.slug); err != nil {
+		open(t, s, branch(gh, "ticket/qits-2"))
+		if _, err := env.Deps.DB.Exec(ctx, "update release_request set project_slug = $2, repo_name = $3 where id = $1", v.ID, tc.slug, tc.name); err != nil {
 			t.Fatal(err)
 		}
 		standIn(t, env, v.ID, requests.Ready, 3*time.Hour)
@@ -55,21 +56,41 @@ func TestAnEventNamesItsProjectOneWay(t *testing.T) {
 		if _, err := s.StartThread(ctx, repo, v.ID, "Why?", nil, alice); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := s.Move(ctx, repo, v.QualifiedID, "ticket/qits-2", "later", system); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := s.Withdraw(ctx, repo, v.ID, "", system); err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{events.NameStalled, events.NameThreadCommented, events.NameStateChanged, events.NameBranchDeliveryChanged} {
-			got := env.Bus.Of(name)
-			if len(got) == 0 {
-				t.Fatalf("no %s in %v", name, env.Bus.Names())
-			}
-			for _, ev := range got {
+		for _, name := range []string{events.NameStalled, events.NameThreadCommented, events.NameStateChanged, events.NameBranchDeliveryChanged,
+			events.NameChanged, events.NameSourceMoved, events.NameThreadResolved} {
+			seen := false
+			for _, ev := range env.Bus.Of(name) {
 				raw, _ := json.Marshal(ev.Payload)
 				var e map[string]any
 				_ = json.Unmarshal(raw, &e)
-				if e["projectSlug"] != tc.slug || e["projectId"] != tc.id {
+				if of := e["releaseRequestQualifiedId"]; of != nil && of != v.QualifiedID || e["qualifiedId"] != nil && e["qualifiedId"] != v.QualifiedID {
+					continue // the queued request's
+				}
+				seen = true
+				if e["projectSlug"] != tc.slug || e["projectId"] != tc.project {
 					t.Errorf("%s of a request with the slug %v: %s", name, tc.slug, raw)
 				}
+				id := tc.repo
+				if name != events.NameChanged {
+					id = nil
+				}
+				if e["repoId"] != id || name != events.NameBranchDeliveryChanged && name != events.NameThreadCommented && e["repoName"] != tc.name {
+					t.Errorf("%s of a request with the repository name %v: %s", name, tc.name, raw)
+				}
+				for _, technical := range []string{"releaseRequestId", "requestId", "fromRequestId", "toRequestId"} {
+					if e[technical] != nil {
+						t.Errorf("%s has %s: %s", name, technical, raw)
+					}
+				}
+			}
+			if !seen {
+				t.Fatalf("no %s in %v", name, env.Bus.Names())
 			}
 		}
 	}

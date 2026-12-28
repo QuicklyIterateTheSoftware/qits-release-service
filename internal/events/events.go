@@ -1,33 +1,26 @@
 // Package events is the one place this service publishes events.
 //
-// A payload names a thing by its readable id beside its technical one
-// (qits-4876): projectSlug, repoName, releaseRequestQualifiedId, targetName.
-// Such a field is left out when the service does not know it, never sent
-// empty, and an event of before qits-4876 may lack it: a reader lives with
-// its absence. A slug and a qualified id never change; repoName and
-// targetName are the names the service held when the event was written. In
-// SCMRelease, SoftwareRelease and ApprovalRequirementChanged projectId is
-// itself the project's slug (its id where the slug is not known), so they
-// carry no projectSlug.
+// A payload names a thing by its readable id (qits-4876): projectSlug,
+// repoName, releaseRequestQualifiedId, targetName. Such a field is left out when
+// the service does not know it, never sent empty, and an event of before
+// qits-4876 may lack it: a reader lives with its absence. A slug and a qualified
+// id never change; repoName and targetName are the names the service held when
+// the event was written. In SCMRelease, SoftwareRelease and
+// ApprovalRequirementChanged projectId is itself the project's slug (its id
+// where the slug is not known), so they carry no projectSlug.
 //
-// A technical id that nobody reads any more is dropped (qits-4928): the
-// request's in ReleaseRequestStateChanged, ReleaseRequestStalled,
-// ApprovalRequirementChanged, SCMRelease, BranchDeliveryChanged and
-// ReleaseRequestThreadCommented, the repository's in
-// ReleaseRequestStateChanged, SCMRelease, SoftwareRelease (whose repoId
-// stays), BranchDeliveryChanged and ReleaseRequestThreadCommented. The last
-// two always name their repository, by its id where the name is not known.
-// The other three leave the name out then, and must: their consumers store it
-// as a real name. Only a request from before the githost named every
-// repository can lack one.
+// No technical id stands beside the readable one (qits-4928), but for the repoId
+// of SoftwareRelease, which qits-artifacts reads, and the ids of
+// ReleaseRequestStepChanged and ReleaseRequestAutomationChanged. Where the
+// readable id is not known, a technical one stands in for it if a reader needs
+// it then (IDUnnamed): projectId for projectSlug in every event that has one,
+// and repoId for repoName in ReleaseRequestChanged. TestNoEventNamesAThingByItsTechnicalID
+// holds the events to this.
 //
-// ReleaseRequestStateChanged, ReleaseRequestStalled, BranchDeliveryChanged
-// and ReleaseRequestThreadCommented name their project by projectSlug alone,
-// and by projectId only where the slug is not known (IDWithoutSlug): each
-// names it exactly one way. ReleaseRequestChanged, ReleaseRequestSourceMoved,
-// ReleaseRequestStepChanged and ReleaseRequestThreadResolved still send both:
-// qits-workspaces accepts a wait that names their projectId, and such a wait
-// would never fire without it.
+// Only a request from before the githost named every repository can lack a
+// repoName. BranchDeliveryChanged and ReleaseRequestThreadCommented then have the
+// repository's id for a name. The others leave the name out, and must: some of
+// their consumers store it as a real name.
 package events
 
 import (
@@ -250,11 +243,10 @@ func (p *Publisher) log() *slog.Logger {
 // Changed is ReleaseRequestChanged: the request's fold has a new tip.
 // Fields and names are the Java record's; a nil field is left out.
 type Changed struct {
-	ProjectID                 string  `json:"projectId"`
+	ProjectID                 string  `json:"projectId,omitempty"`
 	ProjectSlug               string  `json:"projectSlug,omitempty"`
-	RepoID                    string  `json:"repoId"`
+	RepoID                    string  `json:"repoId,omitempty"`
 	RepoName                  *string `json:"repoName,omitempty"`
-	ReleaseRequestID          string  `json:"releaseRequestId"`
 	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId"`
 	BackingBranch             string  `json:"backingBranch"`
 	MergedSha                 string  `json:"mergedSha"`
@@ -292,7 +284,6 @@ type Stalled struct {
 	ReleaseRequestQualifiedID string   `json:"releaseRequestQualifiedId"`
 	ProjectID                 string   `json:"projectId,omitempty"`
 	ProjectSlug               string   `json:"projectSlug,omitempty"`
-	RepoID                    string   `json:"repoId"`
 	RepoName                  *string  `json:"repoName,omitempty"`
 	BackingBranch             string   `json:"backingBranch"`
 	Branches                  []string `json:"branches"`
@@ -307,14 +298,11 @@ type Stalled struct {
 // SourceMoved is ReleaseRequestSourceMoved: a source moved to the request
 // queued behind its own.
 type SourceMoved struct {
-	ProjectID       string  `json:"projectId"`
+	ProjectID       string  `json:"projectId,omitempty"`
 	ProjectSlug     string  `json:"projectSlug,omitempty"`
-	RepoID          string  `json:"repoId"`
 	RepoName        *string `json:"repoName,omitempty"`
 	Branch          string  `json:"branch"`
-	FromRequestID   string  `json:"fromRequestId"`
 	FromQualifiedID string  `json:"fromQualifiedId"`
-	ToRequestID     string  `json:"toRequestId"`
 	ToQualifiedID   string  `json:"toQualifiedId"`
 	Minted          bool    `json:"minted"`
 	MovedBy         string  `json:"movedBy,omitempty"`
@@ -400,7 +388,6 @@ type AutomationChanged struct {
 type ApprovalRequirementChanged struct {
 	ReleaseRequestQualifiedID string   `json:"releaseRequestQualifiedId"`
 	ProjectID                 string   `json:"projectId"`
-	RepoID                    string   `json:"repoId"`
 	RepoName                  *string  `json:"repoName,omitempty"`
 	MergedSha                 string   `json:"mergedSha"`
 	RequirementID             string   `json:"requirementId"`
@@ -467,11 +454,9 @@ type AnchorBranch struct {
 // opened again (By is the principal, "" for the platform), or its request
 // ended while it was unresolved (RequestEnded, Resolved false).
 type ThreadResolved struct {
-	ProjectID                 string `json:"projectId"`
+	ProjectID                 string `json:"projectId,omitempty"`
 	ProjectSlug               string `json:"projectSlug,omitempty"`
-	RepoID                    string `json:"repoId"`
 	RepoName                  string `json:"repoName,omitempty"`
-	RequestID                 string `json:"requestId"`
 	ReleaseRequestQualifiedID string `json:"releaseRequestQualifiedId"`
 	ThreadID                  string `json:"threadId"`
 	StartedBy                 string `json:"startedBy"`
@@ -504,12 +489,12 @@ type BranchDeliveryChanged struct {
 	AddedBy             *string `json:"addedBy,omitempty"`
 }
 
-// IDWithoutSlug is the projectId of an event that names its project by
-// projectSlug: "", which leaves it out, or the project's id where the slug is
-// not known, since the event would name no project at all then. Consumers read
-// projectId where projectSlug is missing.
-func IDWithoutSlug(id, slug string) string {
-	if slug != "" {
+// IDUnnamed is the technical id of a thing that an event names by its readable
+// id: "", which leaves it out, or id where readable is not known, since the
+// event would not name the thing at all then. Consumers read the technical id
+// where the readable one is missing.
+func IDUnnamed(id, readable string) string {
+	if readable != "" {
 		return ""
 	}
 	return id

@@ -207,15 +207,15 @@ id, its project and repository, `backingBranch`, `branches`, `state`, `mergedSha
 RELEASED, the newest release's detail, else its publish or deploy detail), `version`, `since` and
 `stalledAt`. All go out through `internal/events` under their bare names.
 
-An event names a thing by its readable id, beside its technical one where that is still read
-(qits-4876); the payloads and their fields are the structs of `internal/events`:
+An event names a thing by its readable id (qits-4876); the payloads and their fields are the structs
+of `internal/events`:
 
-| Beside | Field | In |
+| Thing | Field | Instead of |
 |---|---|---|
-| `projectId` | `projectSlug` | `ReleaseRequestChanged`, `…SourceMoved`, `…StepChanged`, `…ThreadResolved`; alone in `BranchDeliveryChanged`, `…PhaseEnded`, `…Stalled`, `…StateChanged`, `…ThreadCommented` (below) |
-| `releaseRequestId`, `requestId` | `releaseRequestQualifiedId` (`qualifiedId` in `BranchDeliveryChanged`) | every event about a request |
-| `repoId` | `repoName` (`repository` in `BranchDeliveryChanged`, `repositoryName` in `SCMRelease`) | every event that names its repository |
-| `targetId` | `targetName` | `ReleaseRequestStepChanged` |
+| project | `projectSlug` | `projectId` |
+| release request | `releaseRequestQualifiedId` (`qualifiedId` in `BranchDeliveryChanged`; `fromQualifiedId`, `toQualifiedId` in `ReleaseRequestSourceMoved`) | `releaseRequestId`, `requestId`, `fromRequestId`, `toRequestId` |
+| repository | `repoName` (`repository` in `BranchDeliveryChanged`, `repositoryName` in `SCMRelease`) | `repoId` |
+| target | `targetName` | `targetId` |
 
 In `SCMRelease`, `SoftwareRelease` and `ApprovalRequirementChanged` `projectId` is itself the slug.
 The fields qits-4876 added are absent in older events, and left out, never sent empty, when the
@@ -223,13 +223,16 @@ service does not know the value. `repoName` is the name the request was opened u
 the name as the step pass last read it from qits-system (about a minute old at most, and absent for a
 target it has not read yet).
 
-Technical ids that nobody needs any more are gone (qits-4928); an older event still has them:
+The technical ids are gone (qits-4928); an older event still has them:
 
 | Event | Without |
 |---|---|
 | `ReleaseRequestStateChanged` | `releaseRequestId`, `repoId`, `projectId` |
-| `ReleaseRequestStalled` | `releaseRequestId`, `projectId` |
-| `ApprovalRequirementChanged` | `releaseRequestId` |
+| `ReleaseRequestChanged` | `releaseRequestId`; `repoId`, `projectId` beside the name |
+| `ReleaseRequestSourceMoved` | `fromRequestId`, `toRequestId`, `repoId`, `projectId` |
+| `ReleaseRequestStalled` | `releaseRequestId`, `repoId`, `projectId` |
+| `ReleaseRequestThreadResolved` | `requestId`, `repoId`, `projectId` |
+| `ApprovalRequirementChanged` | `releaseRequestId`, `repoId` |
 | `SCMRelease` | `releaseRequestId`, `repository` |
 | `SoftwareRelease` | `repository`, which was `repoId` again; `repoId` stays |
 | `BranchDeliveryChanged` | `requestId`, `previousRequestId`, `repoId`, `projectId` |
@@ -237,16 +240,17 @@ Technical ids that nobody needs any more are gone (qits-4928); an older event st
 
 Every repository has a name in the githost, so only a request from before that can lack one.
 `BranchDeliveryChanged` (`repository`) and `ReleaseRequestThreadCommented` (`repoName`) then have the
-repository's id for a name. `ReleaseRequestStateChanged`, `SCMRelease` and `SoftwareRelease` leave the
-name out: qits-maintenance and qits-artifacts would store the id as a name.
+repository's id for a name. The others leave the name out: qits-maintenance and qits-artifacts would
+store the id as a name. `ReleaseRequestChanged` sends `repoId` then, by which the web app's pages of a
+repository know that the event may be about it.
 
-A project's slug is missing only when the githost knew none as the request opened. The five events
-without `projectId` then send it, with the project's id, so that an event always names its project; their
+A project's slug is missing only when the githost knew none as the request opened. The events without
+`projectId` then send it, with the project's id, so that an event always names its project; their
 readers take `projectId` where `projectSlug` is missing. qits-events finds a project's events by either
 (`?attr=projectid=`, qits-5439); the web app's event lists and `qits checkout-daemon` ask that way.
 
-`ReleaseRequestChanged`, `…SourceMoved`, `…StepChanged` and `…ThreadResolved` keep `projectId` beside
-the slug: qits-workspaces accepts a wait that names it there, and such a wait would never fire without it.
+`ReleaseRequestStepChanged` and `ReleaseRequestAutomationChanged` still send the technical ids beside the
+readable ones.
 
 ### The live API
 
