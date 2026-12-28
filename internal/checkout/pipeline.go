@@ -1604,7 +1604,7 @@ func (p *pipeline) LogPage(ctx context.Context, ref, after string) (system.LogPa
 	if err != nil {
 		return system.LogPage{}, err
 	}
-	return system.LogPage{Text: pg.Text, Truncated: pg.Next != "", Next: pg.Next}, nil
+	return system.LogPage{Text: pg.Text, Truncated: pg.Next != "", Next: pg.Next, End: pg.End}, nil
 }
 
 // endContainer ends a request's container and its row.

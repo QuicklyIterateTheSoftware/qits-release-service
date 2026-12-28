@@ -571,7 +571,7 @@ func (t *Target) Log(ctx context.Context, containerID, execID, after string) (ta
 	// The page is the log's bytes [offset, Next), redacted: the next one
 	// starts at Next, which the redacted text's length does not tell. A
 	// Next that does not move on is no next page.
-	out := target.LogPage{Text: p.Text}
+	out := target.LogPage{Text: p.Text, End: strconv.FormatInt(p.Next, 10)}
 	if p.Next > offset && p.Next < p.Size {
 		out.Next = strconv.FormatInt(p.Next, 10)
 	}

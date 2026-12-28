@@ -495,7 +495,7 @@ func TestAStepRunsThroughTheDaemon(t *testing.T) {
 	}
 	d.send(daemonproto.LogPage{Type: daemonproto.TypeLogPage, RequestID: rl.RequestID, Key: x.ID, Offset: 0, Text: "hi ***\n",
 		Next: 3, Size: daemonproto.PageBytes + 10})
-	if p := <-lc; p.err != nil || p.p.Text != "hi ***\n" || p.p.Next != "3" {
+	if p := <-lc; p.err != nil || p.p.Text != "hi ***\n" || p.p.Next != "3" || p.p.End != "3" {
 		t.Fatal(p)
 	}
 	lc = read("3")
@@ -503,8 +503,8 @@ func TestAStepRunsThroughTheDaemon(t *testing.T) {
 	if rl.Offset != 3 {
 		t.Fatal(rl.Offset)
 	}
-	d.send(daemonproto.LogPage{Type: daemonproto.TypeLogPage, RequestID: rl.RequestID, Key: x.ID, Offset: 3, Text: "", Next: 3, Size: 3})
-	if p := <-lc; p.err != nil || p.p.Next != "" {
+	d.send(daemonproto.LogPage{Type: daemonproto.TypeLogPage, RequestID: rl.RequestID, Key: x.ID, Offset: 3, Text: "***\n", Next: 20, Size: 20})
+	if p := <-lc; p.err != nil || p.p.Next != "" || p.p.End != "20" {
 		t.Fatal(p)
 	}
 	if _, err := e.dt.Log(t.Context(), c.ID, x.ID, "x"); !errors.Is(err, target.ErrBadCursor) {

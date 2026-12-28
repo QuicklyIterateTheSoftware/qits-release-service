@@ -423,7 +423,8 @@ to 8 MiB, past that its head, its error lines and its end, a line marking each c
 also keeps what its summary and failure are read from (`log_tail`). `GET …/steps/{stepRunId}/log`
 pages the live log while the container lives and the kept one after (`stored:<offset>`); with
 `wait` (1 to 20 s) it holds an empty page of a live step until the step writes lines, so a reader
-follows the log by asking again. The `publish artifacts` step answers the running image build's log
+follows the log by asking again. A live page never ends inside what may be a bearer: it ends before it, and
+`next` is there, so no two pages show one in parts (qits-5606). The `publish artifacts` step answers the running image build's log
 while it waits for it (`image:<command>:<offset>`, qits-5234), and once it ended the kept logs of its
 image builds (`release_image_build_log`, about 1 MiB each, 14 days, 512 MiB in all) before its own. A step that took a secret has its log withheld by its step daemon for
 good once that daemon restarted (`target.ErrLogWithheld`, qits-4763): once it ended, the kept log

@@ -352,7 +352,7 @@ var ErrLogLost = errors.New("the step's log is withheld and none was kept")
 // container lives (a preparer's does for hours). Without that a withheld log
 // is ErrLogWithheld while the step has not ended, and ErrLogLost when it
 // ended with none stored; any other error goes out as it is. Every page is
-// redacted here as well.
+// redacted here as well (livePage).
 func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64, after string) (LogPage, error) {
 	run, err := s.queries().GetStepRun(ctx, stepRunID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && run.RequestID != requestID {
@@ -431,7 +431,7 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 		return stored()
 	}
 	lease := *run.LeaseID
-	p, err := s.System.LogPage(ctx, lease, after)
+	p, err := s.livePage(ctx, lease, after, ended)
 	if unread := err; unread != nil && !errors.Is(unread, system.ErrNoLog) && !badLogCursor(unread) {
 		withheld := errors.Is(unread, target.ErrLogWithheld)
 		// The step may have ended, or run again, since it was read.
@@ -467,17 +467,7 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 	case badLogCursor(err):
 		return LogPage{}, fmt.Errorf("%w: %v", ErrBadCursor, err)
 	}
-	if !p.Truncated && p.Next == "" && s.seekable(lease) {
-		// The end of a command's log so far: its step daemon names no next
-		// page, but a reader that follows the log asks from here
-		// (qits-4008). The offset counts the bytes the command wrote,
-		// before redaction.
-		from, ok := byteCursor(after)
-		if after == "" || ok {
-			p.Next = strconv.FormatInt(from+int64(len(p.Text)), 10)
-		}
-	}
-	text := redact(p.Text)
+	text := p.Text
 	if images && p.Next != "" {
 		// Without a next this page is answered again, and so would the line be.
 		text = "\n" + imageLogLine(run.Phase+"/"+run.Step+": the step's own output") + text
