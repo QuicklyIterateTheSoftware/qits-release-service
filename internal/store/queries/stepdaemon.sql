@@ -110,8 +110,7 @@ where lease_id = @lease_id
 -- The step is about to ask for the shared builder: its first ask, the same one
 -- again, or a new one after the last ended. Nothing is answered for a step
 -- that is no longer only offered, was cancelled, or whose build is being ended.
--- build_offered stays true, its default: an older version, which may run beside
--- this one or after a rollback, runs a step without it as an exec (V0071).
+-- build_offered (V0071) stays true, its default, and nothing reads it.
 -- A new row is unheld: nothing was offered yet.
 insert into release_daemon_step (lease_id, key, state, build_seq, build_begun_at, unheld_at)
 values (@lease_id, @key, 'OFFERED', 1, @begun_at::timestamptz, now())

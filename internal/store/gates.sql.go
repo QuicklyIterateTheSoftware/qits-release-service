@@ -534,6 +534,66 @@ func (q *Queries) ListGates(ctx context.Context, arg ListGatesParams) ([]Release
 	return items, nil
 }
 
+const listMovesWithPhasesEnded = `-- name: ListMovesWithPhasesEnded :many
+select w.id, w.request_id, w.kind, w.name, w.path, w.branch, w.wanted_sha, w.generation, w.planned, w.sha, w.state, w.detail, w.updated_at, w.replanned_from, w.asked_generation from release_request r
+join release_worktree w on w.request_id = r.id
+where not r.legacy and (r.state <> all($1::text[]) or r.updated_at >= $2) and w.state = any($3::text[])
+  and exists (select 1 from release_step_run s where s.worktree_id = w.id and s.generation = w.generation
+    and s.phase = any($4::text[]) and s.updated_at >= $2)
+order by w.id
+`
+
+type ListMovesWithPhasesEndedParams struct {
+	Ended   []string
+	Since   time.Time
+	Settled []string
+	Phases  []string
+}
+
+// The worktrees whose newest move is done and ran a step of one of phases
+// that ended since then (qits-5566). By request, as release_step_run has no
+// index on its times.
+func (q *Queries) ListMovesWithPhasesEnded(ctx context.Context, arg ListMovesWithPhasesEndedParams) ([]ReleaseWorktree, error) {
+	rows, err := q.db.Query(ctx, listMovesWithPhasesEnded,
+		arg.Ended,
+		arg.Since,
+		arg.Settled,
+		arg.Phases,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseWorktree
+	for rows.Next() {
+		var i ReleaseWorktree
+		if err := rows.Scan(
+			&i.ID,
+			&i.RequestID,
+			&i.Kind,
+			&i.Name,
+			&i.Path,
+			&i.Branch,
+			&i.WantedSha,
+			&i.Generation,
+			&i.Planned,
+			&i.Sha,
+			&i.State,
+			&i.Detail,
+			&i.UpdatedAt,
+			&i.ReplannedFrom,
+			&i.AskedGeneration,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNoticesAt = `-- name: ListNoticesAt :many
 select distinct requirement_id from release_approval_notice
 where request_id = $1 and sha = $2 and requirement_id <> ''

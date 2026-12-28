@@ -76,7 +76,7 @@ func WithAppImage(p Plan) Plan {
 		case Build:
 			steps := slices.Clone(ph.Steps)
 			at := slices.IndexFunc(steps, func(s PlanStep) bool { return s.Name == ReportsStep && s.Owner == OwnerPlatform })
-			if j := slices.IndexFunc(steps, func(s PlanStep) bool { return s.Name == "build and test" }); j >= 0 {
+			if j := slices.IndexFunc(steps, func(s PlanStep) bool { return s.Name == BuildAndTestStep }); j >= 0 {
 				at = j + 1
 			}
 			out.Phases[i].Steps = slices.Insert(steps, max(at, 0), platformFileStep(Build, AppKeepStep, "app-keep.sh", checkTimeout))

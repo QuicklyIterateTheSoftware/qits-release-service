@@ -92,7 +92,7 @@ func TestTheWayOutOfATaggedRelease(t *testing.T) {
 		t.Error(got)
 	}
 	r.Version = &version
-	if got := wayOut(r, run, true); got != "a publish step takes no cancel, the end of its request ends it (its version is tagged, so only a person or an admin agent may): "+command {
+	if got := wayOut(r, run, true); got != "a publish step takes no cancel, the end of its request ends it (its version is tagged, so only a person may): "+command {
 		t.Error(got)
 	}
 }

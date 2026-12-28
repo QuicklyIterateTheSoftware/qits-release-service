@@ -13,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
-	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/pglock"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -566,9 +565,6 @@ func (s *Service) RerunAutomations(ctx context.Context, repoID, ref string, c Ca
 	})
 	if err != nil || len(again) == 0 {
 		return 0, err
-	}
-	for _, row := range again {
-		_ = s.Events.Publish(ctx, events.NameAutomationChanged, row.UpdatedAt, automations.AutomationEvent(row, r.QualifiedID))
 	}
 	if s.KickAutomations != nil {
 		s.KickAutomations()

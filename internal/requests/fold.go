@@ -241,8 +241,8 @@ func (s *Service) Fold(ctx context.Context, id string) (retry bool, err error) {
 		if after.MergedSha != nil && (cur.MergedSha == nil || *cur.MergedSha != *after.MergedSha) {
 			landed = *after.MergedSha
 			e := events.Changed{
-				ProjectID: after.ProjectID, ProjectSlug: text(after.ProjectSlug), RepoID: after.RepoID, RepoName: after.RepoName, ReleaseRequestID: after.ID,
-				ReleaseRequestQualifiedID: after.QualifiedID, BackingBranch: after.FoldBranch, MergedSha: *after.MergedSha,
+				ProjectID: events.IDUnnamed(after.ProjectID, text(after.ProjectSlug)), ProjectSlug: text(after.ProjectSlug),
+				RepoID: after.RepoID, RepoName: after.RepoName, ReleaseRequestQualifiedID: after.QualifiedID, BackingBranch: after.FoldBranch, MergedSha: *after.MergedSha,
 				ChangedAt: events.Instant(finished), Priority: priorityOfSources(current), PreRun: "PENDING",
 			}
 			box.add(func(ctx context.Context) { _ = s.Events.Publish(ctx, events.NameChanged, finished, e) })

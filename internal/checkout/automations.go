@@ -55,7 +55,6 @@ func (s *Service) RunAutomation(ctx context.Context, requestID, kind, sha string
 		return 0, err
 	}
 	moved.AskedGeneration = &moved.Generation
-	s.worktreeChanged(ctx, moved)
 	if err := s.supersede(ctx, moved, false); err != nil {
 		return 0, err
 	}

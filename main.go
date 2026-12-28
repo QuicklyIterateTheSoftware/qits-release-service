@@ -44,6 +44,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/deployments"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/feed"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/holdings"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
@@ -349,17 +350,26 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		co.Kick()
 		au.Kick()
 	}
+	wake := func() {
+		co.Kick()
+		au.Kick()
+	}
 	go events.Watch(ctx, events.WatchOptions{
-		Domain:   cfg.Domain,
-		Tokens:   tokens,
-		OwnerApp: "qits-release",
-		Logger:   log,
-		OnWake: func() {
-			co.Kick()
-			au.Kick()
-		},
+		Domain:        cfg.Domain,
+		Tokens:        tokens,
+		OwnerApp:      "qits-release",
+		Logger:        log,
+		OnWake:        wake,
 		OnReleaseWake: rr.Kick,
 	})
+	// The same from qits-system itself (qits-5566): every state of a lease,
+	// while the events are for its outcome.
+	go events.FollowLeases(ctx, sys.Leases, events.LeaseOptions{OnWake: wake, OnReleaseWake: rr.Kick, Logger: log})
+	// The live streams (qits-5566). They end with ctx, so a deployment waits
+	// for no open page.
+	streams := feed.New(ctx, pool, rr, co, log)
+	rr.OnChange, co.OnChange, au.OnChange = streams.Changed, streams.Changed, streams.Changed
+	go streams.Run(ctx)
 	go rr.Run(ctx, cfg.FoldInterval)
 	go co.Run(ctx, cfg.StepInterval)
 	go co.RunFlaky(ctx)
@@ -379,6 +389,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		SigningKeys: keys,
 		// The step daemon's door (qits-5338).
 		Daemon: daemons,
+		Live:   streams,
 	}
 
 	var probes health.Registry

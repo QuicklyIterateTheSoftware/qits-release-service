@@ -138,6 +138,9 @@ type Service struct {
 	// Lifetime is the process's lifetime; once it ends, a cancelled pass is
 	// the shutdown and is logged at INFO. Nil: never shutting down.
 	Lifetime context.Context
+	// OnChange, when set, is called after each commit of a request's rows
+	// (internal/feed); it must not wait.
+	OnChange func()
 	// GoModulePrefix is what the Go modules a bump moves start with.
 	GoModulePrefix string
 	// The seams of the gates (qits-3377); each is a stand-in when nil:
@@ -425,7 +428,13 @@ func (s *Service) tx(ctx context.Context, repoID string, fn func(q *store.Querie
 	if err := fn(q); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if s.OnChange != nil {
+		s.OnChange()
+	}
+	return nil
 }
 
 // act is tx for a write of c on r.

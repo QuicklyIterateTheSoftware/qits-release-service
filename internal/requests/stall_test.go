@@ -66,7 +66,7 @@ func TestStallPassAnnouncesAStayOnce(t *testing.T) {
 		t.Fatalf("at %v, stalled %v, %+v", got[0].OccurredAt, stalled, e)
 	}
 	if e.ReleaseRequestQualifiedID != "ci-rr-1" || e.State != requests.Ready || e.ProjectID != "" || e.ProjectSlug != "qits" ||
-		e.RepoID != repo || e.BackingBranch != "rel/ci-rr-1/fold" || e.MergedSha == nil || *e.MergedSha != *r.MergedSha ||
+		e.RepoID != repo || e.RepoName == nil || *e.RepoName != "qits-ci-service" || e.BackingBranch != "rel/ci-rr-1/fold" || e.MergedSha == nil || *e.MergedSha != *r.MergedSha ||
 		len(e.Branches) != 2 || e.Branches[0] != "main" || e.Branches[1] != "ticket/qits-1" {
 		t.Fatalf("%+v", e)
 	}

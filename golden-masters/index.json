@@ -173,28 +173,7 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          },
-          "publishes": [
-            "ReleaseRequestCheckoutChanged"
-          ],
-          "events": [
-            {
-              "name": "ReleaseRequestCheckoutChanged",
-              "file": "a-mirrored-release-request-whose-build-failed/rerunReleasePipelinePhase.ReleaseRequestCheckoutChanged.json",
-              "frozen": {
-                "ids": [
-                  "$.releaseRequestId"
-                ],
-                "instants": [
-                  "$.changedAt"
-                ],
-                "strings": [
-                  "$.sha",
-                  "$.wantedSha"
-                ]
-              }
-            }
-          ]
+          }
         },
         {
           "operationId": "rerunReleaseRequestStep",
@@ -218,28 +197,7 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          },
-          "publishes": [
-            "ReleaseRequestCheckoutChanged"
-          ],
-          "events": [
-            {
-              "name": "ReleaseRequestCheckoutChanged",
-              "file": "a-mirrored-release-request-whose-build-failed/rerunReleaseRequestStep.ReleaseRequestCheckoutChanged.json",
-              "frozen": {
-                "ids": [
-                  "$.releaseRequestId"
-                ],
-                "instants": [
-                  "$.changedAt"
-                ],
-                "strings": [
-                  "$.sha",
-                  "$.wantedSha"
-                ]
-              }
-            }
-          ]
+          }
         },
         {
           "operationId": "cancelReleaseRequestStep",
@@ -874,8 +832,6 @@
               "file": "a-repository-with-a-branch-to-release/createReleaseRequest.ReleaseRequestChanged.json",
               "frozen": {
                 "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
                   "$.repoId"
                 ],
                 "instants": [
@@ -991,8 +947,6 @@
               "file": "a-repository-with-a-dependency-bump-to-release/createReleaseRequest.ReleaseRequestChanged.json",
               "frozen": {
                 "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
                   "$.repoId"
                 ],
                 "instants": [
@@ -1167,8 +1121,6 @@
               "file": "a-folded-release-request-with-two-branches/addReleaseRequestSource.ReleaseRequestChanged.json",
               "frozen": {
                 "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
                   "$.repoId"
                 ],
                 "instants": [
@@ -1283,8 +1235,6 @@
               "file": "a-folded-release-request-with-two-branches/moveReleaseRequestSource.ReleaseRequestChanged.json",
               "frozen": {
                 "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
                   "$.repoId"
                 ],
                 "instants": [
@@ -1300,10 +1250,7 @@
               "file": "a-folded-release-request-with-two-branches/moveReleaseRequestSource.ReleaseRequestSourceMoved.json",
               "frozen": {
                 "ids": [
-                  "$.fromRequestId",
-                  "$.projectId",
-                  "$.repoId",
-                  "$.toRequestId"
+                  "$.repoId"
                 ],
                 "instants": [
                   "$.movedAt"
@@ -1597,8 +1544,6 @@
               "file": "a-folded-release-request-with-two-branches/startReleaseRequestThread.ReleaseRequestChanged.json",
               "frozen": {
                 "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
                   "$.repoId"
                 ],
                 "instants": [
@@ -2325,9 +2270,7 @@
               "file": "a-release-request-with-a-review-thread/setReleaseRequestThreadResolved.ReleaseRequestThreadResolved.json",
               "frozen": {
                 "ids": [
-                  "$.projectId",
                   "$.repoId",
-                  "$.requestId",
                   "$.threadId"
                 ],
                 "instants": [],
@@ -2395,9 +2338,7 @@
               "file": "a-release-request-with-a-resolved-review-thread/setReleaseRequestThreadResolved.ReleaseRequestThreadResolved.json",
               "frozen": {
                 "ids": [
-                  "$.projectId",
                   "$.repoId",
-                  "$.requestId",
                   "$.threadId"
                 ],
                 "instants": [],
@@ -2523,8 +2464,6 @@
               "file": "a-release-request-carrying-a-dependency-bump/waiveReleaseRequestAutomations.ReleaseRequestChanged.json",
               "frozen": {
                 "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
                   "$.repoId"
                 ],
                 "instants": [
@@ -3075,8 +3014,6 @@
               "file": "a-release-request-held-by-an-upstream-request/overrideReleaseRequestUpstream.ReleaseRequestChanged.json",
               "frozen": {
                 "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
                   "$.repoId"
                 ],
                 "instants": [
@@ -3259,23 +3196,20 @@
             "listFilteredTo": null
           },
           "publishes": [
-            "ReleaseRequestCheckoutChanged",
+            "ReleaseRequestPhaseEnded",
             "ReleaseRequestStepChanged"
           ],
           "events": [
             {
-              "name": "ReleaseRequestCheckoutChanged",
-              "file": "a-project-with-steps-running-next-and-waiting/cancelReleaseRequestStep.ReleaseRequestCheckoutChanged.json",
+              "name": "ReleaseRequestPhaseEnded",
+              "file": "a-project-with-steps-running-next-and-waiting/cancelReleaseRequestStep.ReleaseRequestPhaseEnded.json",
               "frozen": {
-                "ids": [
-                  "$.releaseRequestId"
-                ],
+                "ids": [],
                 "instants": [
                   "$.changedAt"
                 ],
                 "strings": [
-                  "$.sha",
-                  "$.wantedSha"
+                  "$.sha"
                 ]
               }
             },
@@ -3285,8 +3219,6 @@
               "frozen": {
                 "ids": [
                   "$.leaseId",
-                  "$.projectId",
-                  "$.releaseRequestId",
                   "$.repoId",
                   "$.targetId"
                 ],
@@ -3299,6 +3231,35 @@
               }
             }
           ]
+        },
+        {
+          "operationId": "streamReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/live",
+          "query": {
+            "request": "csa-rr-99"
+          },
+          "status": 404,
+          "file": "a-project-with-steps-running-next-and-waiting/streamReleaseRequests.json"
+        },
+        {
+          "operationId": "listReleaseRequestPlaces",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/places",
+          "query": {
+            "requests": "csa-rr-2,csa-rr-3,csa-rr-4"
+          },
+          "status": 200,
+          "file": "a-project-with-steps-running-next-and-waiting/listReleaseRequestPlaces.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.requests[*].queue.predictedStartAt",
+              "$.requests[*].queue.predictedFinishAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -3655,8 +3616,6 @@
               "file": "a-project-whose-mirrored-apps-released-parity-reports/ignoreParityEntry.ReleaseRequestChanged.json",
               "frozen": {
                 "ids": [
-                  "$.projectId",
-                  "$.releaseRequestId",
                   "$.repoId"
                 ],
                 "instants": [
@@ -4942,8 +4901,6 @@
           "file": "events/approval-required.ReleaseRequestChanged.json",
           "frozen": {
             "ids": [
-              "$.projectId",
-              "$.releaseRequestId",
               "$.repoId"
             ],
             "instants": [

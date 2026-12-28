@@ -36,6 +36,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
+	"qits.wohlben.eu/qits-release-service/internal/testkit/memtmp"
 )
 
 // TestMain removes the service binary binDir built: it is 37 MB, and
@@ -48,8 +49,9 @@ func TestMain(m *testing.M) {
 	if !given {
 		_ = flag.Set("test.parallel", strconv.Itoa(min(fixturesAtOnce, runtime.GOMAXPROCS(0))))
 	}
+	remove := memtmp.Use()
 	buildBin()
-	testkit.Main(m, func() {
+	testkit.Main(m, remove, func() {
 		if bin != "" {
 			_ = os.RemoveAll(bin)
 		}

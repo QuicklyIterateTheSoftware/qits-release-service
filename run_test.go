@@ -201,6 +201,37 @@ func TestRunWithoutTelemetry(t *testing.T) {
 	}
 }
 
+// The service follows its leases on qits-system's live stream (qits-5566), and
+// an open stream holds up no stop.
+func TestRunFollowsTheLeases(t *testing.T) {
+	environment(t)
+	dialled := make(chan struct{}, 1)
+	atSystem := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/system/api/live" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_ = http.NewResponseController(w).Flush()
+		select {
+		case dialled <- struct{}{}:
+		default:
+		}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(atSystem.Close)
+	t.Setenv("QITS_SYSTEM_URL", atSystem.URL)
+	_, stop := serve(t)
+	select {
+	case <-dialled:
+	case <-time.After(20 * time.Second):
+		t.Error("the live stream was not asked for")
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A migration's phases are logged as it raises them, and its failure names the
 // statement Postgres was in, also one a function ran (qrels-rr-245).
 func TestAFailedMigrationNamesItsStatement(t *testing.T) {

@@ -80,7 +80,6 @@ func (s *Service) releaseWorktree(ctx context.Context, r store.ReleaseRequest, r
 	if err := tx.Commit(ctx); err != nil {
 		return w, err
 	}
-	s.worktreeChanged(ctx, fold)
 	// A taken fold's queued steps never run.
 	return w, s.supersede(ctx, fold, true)
 }

@@ -30,6 +30,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/config"
 	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/feed"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/server"
@@ -253,6 +254,8 @@ type Env struct {
 	Idp     *Idp
 	Bus     *Bus
 	Githost *Githost
+	// StopStreams ends the live streams, as SIGTERM does.
+	StopStreams context.CancelFunc
 	// Register registers the service's routes, as the running server has
 	// them, on another mux: the OpenAPI check's recorder.
 	Register func(mux app.Mux)
@@ -297,12 +300,19 @@ func Start(t testing.TB) *Env {
 		// The signing key (qits-4180), sealed under SealingKey.
 		SigningKeys: &signingkeys.Service{DB: pool, Sealer: mustSealer(SealingKey), Events: pub, Domain: "wohlben.eu"},
 	}
+	// The live streams, as main wires them.
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	d.Live = feed.New(ctx, pool, d.Requests, d.Checkout, log)
+	d.Requests.OnChange, d.Checkout.OnChange = d.Live.Changed, d.Live.Changed
+	go d.Live.Run(ctx)
 	var probes health.Registry
 	probes.AddReadiness("database", d.DB.Ping)
 	srv := httptest.NewServer(server.New(d, &probes))
 	t.Cleanup(srv.Close)
 	return &Env{
-		URL: srv.URL, Deps: d, Idp: idp, Bus: bus, Githost: gh,
+		StopStreams: stop,
+		URL:         srv.URL, Deps: d, Idp: idp, Bus: bus, Githost: gh,
 		Register: func(mux app.Mux) { server.Register(mux, d, &probes) },
 	}
 }

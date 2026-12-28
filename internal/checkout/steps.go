@@ -1428,7 +1428,11 @@ func (s *Service) fail(ctx context.Context, w *store.ReleaseWorktree, run store.
 		s.stepChanged(ctx, sk)
 	}
 	w.State, w.Detail = Failed, ptr(clip(run.Phase+"/"+run.Step+" failed: "+why))
-	return s.setWorktree(ctx, *w)
+	if err := s.setWorktree(ctx, *w); err != nil {
+		return err
+	}
+	s.phasesEnded(*w, run.Generation)
+	return nil
 }
 
 // BootstrapSkipNote starts the detail of a bootstrap release's stage or
@@ -1490,10 +1494,18 @@ func (s *Service) finish(ctx context.Context, run store.ReleaseStepRun, state, d
 	if detail != "" {
 		run.Detail = ptr(clip(detail))
 	}
-	return s.saveStep(ctx, run)
+	if err := s.saveStep(ctx, run); err != nil {
+		return err
+	}
+	if isReport(run) {
+		// It may be the last step of a build that failed before it.
+		s.reportEnded(ctx, run)
+	}
+	return nil
 }
 
-// saveStep stores a step run and announces it.
+// saveStep stores a step run and tells it: the live API always, qits-events if
+// it is an event (stepIsTold).
 func (s *Service) saveStep(ctx context.Context, run store.ReleaseStepRun) error {
 	run.UpdatedAt, run.Detail = s.now(), safe(run.Detail)
 	if !waitsForLease(run) {
@@ -1542,7 +1554,13 @@ func (s *Service) settle(ctx context.Context, w store.ReleaseWorktree) error {
 		return nil
 	}
 	w.State, w.Detail = state, nil
-	return s.setWorktree(ctx, w)
+	if err := s.setWorktree(ctx, w); err != nil {
+		return err
+	}
+	if state == Ready {
+		s.phasesEnded(w, w.Generation)
+	}
+	return nil
 }
 
 // unchanged says whether a step can be skipped:

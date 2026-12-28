@@ -136,12 +136,16 @@ type Service struct {
 	// MemoryLimits reads qits-maintenance's memory-limit decisions
 	// (qits-3831); unset, a memory-limit run is refused.
 	MemoryLimits MemoryLimits
-	// Events publishes each row's change (ReleaseRequestAutomationChanged).
+	// Events publishes an automation that ended (ReleaseRequestAutomationChanged).
 	Events *events.Publisher
 	// OnSettled, when set, is called when an automation settles (FRESH or FAILED)
 	// or a fold is decided with no owed automations, so checkout unblocks gated
 	// build steps without waiting for StepInterval.
 	OnSettled func()
+
+	// OnChange, when set, is called after an automation is written
+	// (internal/feed); it must not wait.
+	OnChange func()
 
 	kick chan struct{}
 	once sync.Once
@@ -149,11 +153,23 @@ type Service struct {
 	qualifiedIDs sync.Map
 }
 
+func (s *Service) written() {
+	if s.OnChange != nil {
+		s.OnChange()
+	}
+}
+
 func (s *Service) settled() {
 	if s.OnSettled != nil {
 		s.OnSettled()
 	}
 }
+
+// Ended says whether an automation in state ended its run: with nothing to
+// change, with a commit the next fold takes in, or with a failure. Only an
+// end is an event (qits-5566); what a kind does before it is on the
+// live API (internal/feed) and in the request's automations.
+func Ended(state string) bool { return state == Fresh || state == Committed || state == Failed }
 
 // changed publishes a's row as it now stands, its detail redacted.
 func (s *Service) changed(ctx context.Context, a store.ReleaseAutomation) {
@@ -186,7 +202,7 @@ func AutomationEvent(a store.ReleaseAutomation, qualifiedID string) events.Autom
 		d := redact(*a.Detail)
 		detail = &d
 	}
-	return events.AutomationChanged{ReleaseRequestID: a.RequestID, ReleaseRequestQualifiedID: qualifiedID, AutomationID: a.ID, Kind: a.Kind, FoldSha: a.Sha,
+	return events.AutomationChanged{ReleaseRequestID: events.IDUnnamed(a.RequestID, qualifiedID), ReleaseRequestQualifiedID: qualifiedID, AutomationID: a.ID, Kind: a.Kind, FoldSha: a.Sha,
 		State: a.State, Detail: detail, ResultSha: a.ResultSha, ChangedAt: events.Instant(a.UpdatedAt)}
 }
 
@@ -279,8 +295,8 @@ func (s *Service) resume(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, a := range rows {
-		s.changed(ctx, a)
+	if len(rows) > 0 {
+		s.written()
 	}
 	return nil
 }
@@ -433,9 +449,16 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 	}); err != nil {
 		return err
 	}
+	if len(written)+len(ended) > 0 {
+		s.written()
+	}
 	owed := false
 	for _, a := range written {
-		s.changed(ctx, a)
+		// A decision ends no run, but it can refuse one: the outputs do not
+		// converge. A kind that carries over ran at an earlier fold.
+		if a.State == Failed {
+			s.changed(ctx, a)
+		}
 		if a.State == Requested || a.State == Waiting || a.State == Running {
 			owed = true
 		}
@@ -444,7 +467,6 @@ func (s *Service) decide(ctx context.Context, r store.ReleaseRequest) error {
 		s.settled()
 	}
 	for _, a := range ended {
-		s.changed(ctx, a)
 		if err := s.Runner.Stop(ctx, r.ID, a.Kind); err != nil {
 			return err
 		}

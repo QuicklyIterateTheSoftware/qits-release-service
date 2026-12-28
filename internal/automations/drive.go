@@ -257,7 +257,8 @@ func (s *Service) update(ctx context.Context, a store.ReleaseAutomation, state, 
 	if err != nil {
 		return err
 	}
-	if row.State != a.State || text(row.Detail) != text(a.Detail) {
+	s.written()
+	if row.State != a.State && Ended(row.State) {
 		s.changed(ctx, row)
 	}
 	if row.State != a.State && (row.State == Fresh || row.State == Failed) {

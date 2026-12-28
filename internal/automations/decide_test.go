@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -695,44 +694,85 @@ func TestTheCommitIsProvenFromTheGithost(t *testing.T) {
 	}
 }
 
-// Every change of a row goes out as ReleaseRequestAutomationChanged: thin,
-// its detail redacted; an update that changes nothing publishes nothing.
-func TestAutomationChangesArePublished(t *testing.T) {
+// ReleaseRequestAutomationChanged tells an automation that ended (qits-5566):
+// thin, its detail redacted. A decision tells nothing of the kinds that do
+// not concern the repository, are owed a run, carry over or are superseded,
+// and a run that starts tells nothing either.
+func TestOnlyAnEndedAutomationIsPublished(t *testing.T) {
 	w := newWorld(t)
 	bus := &captured{}
 	w.s.Events = &events.Publisher{Bus: bus}
 	w.fold(sha1Fold, map[string]string{"tapes/prepare.sh": ""})
-	got := map[string]events.AutomationChanged{}
-	for _, e := range bus.Events {
-		if e.Name != events.NameAutomationChanged {
-			t.Fatalf("%s", e.Name)
-		}
-		p := e.Payload.(events.AutomationChanged)
-		got[p.Kind+" "+p.State] = p
-	}
-	run, ok := got["cli-tapes "+Running]
-	if !ok || got["cli-tapes "+Requested].AutomationID != run.AutomationID || run.FoldSha != sha1Fold || run.ReleaseRequestID != "r" || run.ReleaseRequestQualifiedID != "x-rr-1" || got["estate-pins "+NotApplicable].Kind == "" {
-		t.Fatalf("%+v", got)
-	}
 	a := w.row(sha1Fold, "cli-tapes")
-	n := len(bus.Events)
-	if err := w.s.update(ctx, a, Running, *a.Detail, a.Generation, nil, nil); err != nil || len(bus.Events) != n {
-		t.Fatalf("an update that changed nothing published: %v", err)
+	if a.State != Running || w.row(sha1Fold, "estate-pins").State != NotApplicable {
+		t.Fatalf("%+v", a)
 	}
-	// A new fold supersedes the rows of the old one: each goes out.
+	// A new fold supersedes the rows of the old one.
 	w.fold(sha2Fold, map[string]string{"tapes/prepare.sh": ""}, "src/main.go")
-	if !slices.ContainsFunc(bus.Events, func(e eventstream.Event) bool {
-		p := e.Payload.(events.AutomationChanged)
-		return p.FoldSha == sha1Fold && p.State == Superseded
-	}) {
-		t.Fatal("no superseded row went out")
+	if old := w.row(sha1Fold, "cli-tapes"); old.State != Superseded {
+		t.Fatalf("%+v", old)
 	}
-	if err := w.s.update(ctx, w.row(sha2Fold, "cli-tapes"), Failed, "the run printed Basic dXNlcjpzZWNyZXQ= at the end", a.Generation, nil, nil); err != nil {
+	if len(bus.Events) != 0 {
+		t.Fatalf("published before an automation ended: %+v", bus.Events)
+	}
+	a = w.row(sha2Fold, "cli-tapes")
+	sha := sha1Fold
+	for i, end := range []struct {
+		state, detail, told string
+		result              *string
+	}{
+		{Failed, "the run printed Basic dXNlcjpzZWNyZXQ= at the end", "the run printed <redacted> at the end", nil},
+		{Fresh, "unchanged", "unchanged", nil},
+		{Committed, "committed", "committed", &sha},
+	} {
+		if err := w.s.update(ctx, a, end.state, end.detail, a.Generation, end.result, nil); err != nil {
+			t.Fatal(err)
+		}
+		if len(bus.Events) != i+1 || bus.Events[i].Name != events.NameAutomationChanged {
+			t.Fatalf("%s: %+v", end.state, bus.Events)
+		}
+		p := bus.Events[i].Payload.(events.AutomationChanged)
+		if p.State != end.state || *p.Detail != end.told || p.AutomationID != a.ID || p.Kind != "cli-tapes" || p.FoldSha != sha2Fold ||
+			p.ReleaseRequestID != "" || p.ReleaseRequestQualifiedID != "x-rr-1" {
+			t.Fatalf("%+v", p)
+		}
+		// The end told once: another detail of it is no end.
+		if err := w.s.update(ctx, w.row(sha2Fold, "cli-tapes"), end.state, "again", a.Generation, end.result, nil); err != nil || len(bus.Events) != i+1 {
+			t.Fatalf("%s was told twice: %v", end.state, err)
+		}
+	}
+	for _, state := range []string{Requested, Running, Waiting, Superseded} {
+		if err := w.s.update(ctx, a, state, "between", a.Generation, nil, nil); err != nil || len(bus.Events) != 3 {
+			t.Fatalf("%s was published: %v", state, err)
+		}
+	}
+}
+
+// A kind that waited, or was superseded with its request's fold, and is owed a
+// run now is told on the live API alone: owed is no end.
+func TestAKindOwedARunAfterItsWaitIsNoEvent(t *testing.T) {
+	w := newWorld(t)
+	bus := &captured{}
+	w.s.Events = &events.Publisher{Bus: bus}
+	w.fold(sha1Fold, map[string]string{"tapes/prepare.sh": ""})
+	live := 0
+	w.s.OnChange = func() { live++ }
+	a := w.row(sha1Fold, "cli-tapes")
+	a.State = Waiting
+	if err := w.s.update(ctx, a, Requested, "the source automations are fresh", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	last := bus.Events[len(bus.Events)-1].Payload.(events.AutomationChanged)
-	if last.State != Failed || *last.Detail != "the run printed <redacted> at the end" {
-		t.Fatalf("%+v", last)
+	if len(bus.Events) != 0 || live != 1 {
+		t.Fatalf("live %d, %+v", live, bus.Events)
+	}
+	if err := w.s.update(ctx, w.row(sha1Fold, "estate-pins"), Superseded, "its request is PENDING", nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s.resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a := w.row(sha1Fold, "estate-pins"); a.State != Requested || len(bus.Events) != 0 || live != 3 {
+		t.Fatalf("%+v, live %d, %+v", a, live, bus.Events)
 	}
 }
 

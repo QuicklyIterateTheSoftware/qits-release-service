@@ -96,8 +96,8 @@ import (
 // qits-system holds to that bound as well: a hold that names a node at its
 // bound is refused, and the request is held without a node, so it waits
 // unprovisioned in the one queue at its place (priority, then when it
-// opened) and the next free place anywhere takes it. Only an admin's move
-// (a person's or an admin agent's) by name with force goes past the bound.
+// opened) and the next free place anywhere takes it. Only a person's move
+// by name with force goes past the bound.
 
 // MoveWait is how long a request's step waits for memory or a builder on
 // its node, with no step running, before the request moves by itself; the

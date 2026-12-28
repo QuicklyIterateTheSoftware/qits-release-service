@@ -626,8 +626,8 @@ func (s *Service) announcePreRun(ctx context.Context, q *store.Queries, r store.
 		return err
 	}
 	e := events.Changed{
-		ProjectID: r.ProjectID, ProjectSlug: text(r.ProjectSlug), RepoID: r.RepoID, RepoName: r.RepoName, ReleaseRequestID: r.ID,
-		ReleaseRequestQualifiedID: r.QualifiedID, BackingBranch: r.FoldBranch, MergedSha: *r.MergedSha,
+		ProjectID: events.IDUnnamed(r.ProjectID, text(r.ProjectSlug)), ProjectSlug: text(r.ProjectSlug),
+		RepoID: r.RepoID, RepoName: r.RepoName, ReleaseRequestQualifiedID: r.QualifiedID, BackingBranch: r.FoldBranch, MergedSha: *r.MergedSha,
 		ChangedAt: events.Instant(at), Priority: priorityOfSources(sources), PreRun: "DONE",
 	}
 	box.add(func(ctx context.Context) { _ = s.Events.Publish(ctx, events.NameChanged, at, e) })

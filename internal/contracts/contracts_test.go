@@ -177,6 +177,38 @@ func (s *states) setUp(t *testing.T, state string) map[string]any {
 	return setup()
 }
 
+// A recorded request holds its query parameters in query, never behind a ?
+// in its path (qits-5566): the web app matches a recording by its path and
+// builds its pact's query from query alone.
+func TestARecordedPathHoldsNoQuery(t *testing.T) {
+	raw, err := os.ReadFile("../../golden-masters/index.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var index struct {
+		States []struct {
+			Name       string `json:"name"`
+			Operations []struct {
+				OperationID string `json:"operationId"`
+				Path        string `json:"path"`
+			} `json:"operations"`
+		} `json:"states"`
+	}
+	if err := json.Unmarshal(raw, &index); err != nil {
+		t.Fatal(err)
+	}
+	if len(index.States) == 0 {
+		t.Fatal("the index names no states")
+	}
+	for _, s := range index.States {
+		for _, op := range s.Operations {
+			if strings.Contains(op.Path, "?") {
+				t.Errorf("%s in the state %q: %s holds its query; move it to query", op.OperationID, s.Name, op.Path)
+			}
+		}
+	}
+}
+
 // TestRoles holds the roles docs/openapi.yml names to the running service.
 func TestRoles(t *testing.T) {
 	env, s, _ := start(t)

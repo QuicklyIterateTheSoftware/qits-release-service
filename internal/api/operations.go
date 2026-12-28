@@ -44,6 +44,11 @@ func (a API) ListProjectReleaseRequests(ctx context.Context, call apigen.ListPro
 	return calls.Refusals[apigen.ListProjectReleaseRequestsAnswer]{400: apigen.ListProjectReleaseRequests400, 404: apigen.ListProjectReleaseRequests404, 409: apigen.ListProjectReleaseRequests409, 503: apigen.ListProjectReleaseRequests503}.In(ctx, a.Log)(a.listProjectReleaseRequests(ctx, call))
 }
 
+// ListReleaseRequestPlaces answers GET /release/api/projects/{projectId}/release-requests/places.
+func (a API) ListReleaseRequestPlaces(ctx context.Context, call apigen.ListReleaseRequestPlacesCall) (apigen.ListReleaseRequestPlacesAnswer, error) {
+	return calls.Refusals[apigen.ListReleaseRequestPlacesAnswer]{400: apigen.ListReleaseRequestPlaces400, 404: apigen.ListReleaseRequestPlaces404, 409: apigen.ListReleaseRequestPlaces409, 503: apigen.ListReleaseRequestPlaces503}.In(ctx, a.Log)(a.listReleaseRequestPlaces(ctx, call))
+}
+
 // ListProjectLastReleases answers GET /release/api/projects/{projectId}/last-releases.
 func (a API) ListProjectLastReleases(ctx context.Context, call apigen.ListProjectLastReleasesCall) (apigen.ListProjectLastReleasesAnswer, error) {
 	return calls.Refusals[apigen.ListProjectLastReleasesAnswer]{404: apigen.ListProjectLastReleases404, 409: apigen.ListProjectLastReleases409, 503: apigen.ListProjectLastReleases503}.In(ctx, a.Log)(a.listProjectLastReleases(ctx, call))

@@ -175,8 +175,25 @@ and fields, with the new ids. The review threads add `ReleaseRequestThreadCommen
 
 Each event declares how long qits-events keeps it (qits-5391, the table in `internal/events`):
 `ReleaseRequestStateChanged` and `SoftwareRelease` for good; `ReleaseRequestStepChanged`,
-`ReleaseRequestCheckoutChanged` and `ReleaseRequestAutomationChanged` 10 days; every other one
-30 days.
+`ReleaseRequestPhaseEnded` and `ReleaseRequestAutomationChanged` 10 days; every other one 30 days.
+
+**What is an event (qits-5566):** something happened that another part or a person acts on. Progress,
+measurements and settings are none: they are read from the service that has them. So the request's
+volume and worktrees are not told (`ReleaseRequestCheckoutChanged` is gone; `GET …/checkout` reads
+them), an automation is told when it ended, not while it waits or runs, and a step when it failed, or as
+`build and test` when it succeeded. Everything between is on "The live API".
+
+`allowedEvents` in `internal/checkout` holds every name and state that may go out; a test fails on a
+new one.
+
+`ReleaseRequestPhaseEnded` (qits-5566) is the end of a build or a publish: one event per worktree,
+`generation` and `phase` (`build`, `publish`), once the phase's last step ended, with `state`
+`SUCCEEDED` or `FAILED`. A retried step ends nothing; a build that failed ends with its report step,
+which runs after the failure; a phase that was superseded, or never began because an earlier one
+failed, is not told; a rerun makes a new generation with its own end. Nothing stores that it was
+sent: its id and its content come from the stored steps, so a second sending (a restart, the other
+replica) is the same event, which qits-events keeps once. A pass looks once a minute for ends of the
+last 15 minutes this process did not send; a service that is away for longer leaves those out.
 
 `ReleaseRequestStalled` is new too (qits-4035): it goes out once when a request has stood in one
 state on one fold past that state's threshold, so the delivery desk can be told. PENDING and FOLDED
@@ -190,15 +207,15 @@ id, its project and repository, `backingBranch`, `branches`, `state`, `mergedSha
 RELEASED, the newest release's detail, else its publish or deploy detail), `version`, `since` and
 `stalledAt`. All go out through `internal/events` under their bare names.
 
-An event names a thing by its readable id, beside its technical one where that is still read
-(qits-4876); the payloads and their fields are the structs of `internal/events`:
+An event names a thing by its readable id (qits-4876); the payloads and their fields are the structs
+of `internal/events`:
 
-| Beside | Field | In |
+| Thing | Field | Instead of |
 |---|---|---|
-| `projectId` | `projectSlug` | `ReleaseRequestChanged`, `…SourceMoved`, `…StepChanged`, `…ThreadResolved`; alone in `BranchDeliveryChanged`, `…Stalled`, `…StateChanged`, `…ThreadCommented` (below) |
-| `releaseRequestId`, `requestId` | `releaseRequestQualifiedId` (`qualifiedId` in `BranchDeliveryChanged`) | every event about a request |
-| `repoId` | `repoName` (`repository` in `BranchDeliveryChanged`, `repositoryName` in `SCMRelease`) | every event that names its repository |
-| `targetId` | `targetName` | `ReleaseRequestStepChanged` |
+| project | `projectSlug` | `projectId` |
+| release request | `releaseRequestQualifiedId` (`qualifiedId` in `BranchDeliveryChanged`; `fromQualifiedId`, `toQualifiedId` in `ReleaseRequestSourceMoved`) | `releaseRequestId`, `requestId`, `fromRequestId`, `toRequestId` |
+| repository | `repoName` (`repository` in `BranchDeliveryChanged`, `repositoryName` in `SCMRelease`) | `repoId`, still sent by some (below) |
+| target | `targetName` | `targetId` |
 
 In `SCMRelease`, `SoftwareRelease` and `ApprovalRequirementChanged` `projectId` is itself the slug.
 The fields qits-4876 added are absent in older events, and left out, never sent empty, when the
@@ -206,13 +223,18 @@ service does not know the value. `repoName` is the name the request was opened u
 the name as the step pass last read it from qits-system (about a minute old at most, and absent for a
 target it has not read yet).
 
-Technical ids that nobody needs any more are gone (qits-4928); an older event still has them:
+The technical ids are gone (qits-4928); an older event still has them:
 
 | Event | Without |
 |---|---|
 | `ReleaseRequestStateChanged` | `releaseRequestId`, `repoId`, `projectId` |
+| `ReleaseRequestChanged` | `releaseRequestId`, `projectId` |
+| `ReleaseRequestSourceMoved` | `fromRequestId`, `toRequestId`, `projectId` |
 | `ReleaseRequestStalled` | `releaseRequestId`, `projectId` |
+| `ReleaseRequestThreadResolved` | `requestId`, `projectId` |
 | `ApprovalRequirementChanged` | `releaseRequestId` |
+| `ReleaseRequestStepChanged` | `releaseRequestId`, `targetId`, `projectId` beside the readable ids |
+| `ReleaseRequestAutomationChanged` | `releaseRequestId` beside the qualified id |
 | `SCMRelease` | `releaseRequestId`, `repository` |
 | `SoftwareRelease` | `repository`, which was `repoId` again; `repoId` stays |
 | `BranchDeliveryChanged` | `requestId`, `previousRequestId`, `repoId`, `projectId` |
@@ -220,21 +242,62 @@ Technical ids that nobody needs any more are gone (qits-4928); an older event st
 
 Every repository has a name in the githost, so only a request from before that can lack one.
 `BranchDeliveryChanged` (`repository`) and `ReleaseRequestThreadCommented` (`repoName`) then have the
-repository's id for a name. `ReleaseRequestStateChanged`, `SCMRelease` and `SoftwareRelease` leave the
-name out: qits-maintenance and qits-artifacts would store the id as a name.
+repository's id for a name. The others leave the name out: qits-maintenance and qits-artifacts would
+store the id as a name.
 
-A project's slug is missing only when the githost knew none as the request opened. The four events
-without `projectId` then send it, with the project's id, so that an event always names its project; their
+`ReleaseRequestChanged`, `…SourceMoved`, `…StepChanged`, `…ThreadResolved`, `…Stalled` and
+`ApprovalRequirementChanged` keep `repoId` beside `repoName`: the terminal of qits-bootstrap shows it as
+what an event is about, and does not know `repoName`.
+
+A project's slug is missing only when the githost knew none as the request opened. The events without
+`projectId` then send it, with the project's id, so that an event always names its project; their
 readers take `projectId` where `projectSlug` is missing. qits-events finds a project's events by either
 (`?attr=projectid=`, qits-5439); the web app's event lists and `qits checkout-daemon` ask that way.
 
-`ReleaseRequestChanged`, `…SourceMoved`, `…StepChanged` and `…ThreadResolved` keep `projectId` beside
-the slug: qits-workspaces accepts a wait that names it there, and such a wait would never fire without it.
+`ReleaseRequestStepChanged` and `ReleaseRequestAutomationChanged` send `releaseRequestId` when the request
+could not be read as the event was written, and a step's event `targetId` while the target's name is not
+known. The web app takes such an event as one that may be about any request, or any target.
+
+### The live API
+
+`GET /release/api/live` (qits-5566, `internal/feed`) tells an open page what changes, as server-sent
+events; qits-events carries what others act on, this carries the rest and keeps nothing. The hub is
+`live` of qits-integrations-golib, whose package documentation has the wire format.
+
+- **`?request=<qualified id>`**: the rows of the request, then `ready`, then each row that changes or
+  goes: `request`, `step`, `automation`, `worktree`, `volume`, as `GET …/{requestId}`, `…/steps`,
+  `…/automations` and `…/checkout` answer them.
+- **`?project=<slug>`**: at most once a second the qualified ids (`requests`) of what changed, and of
+  the requests whose place in the queue moved: `GET …/release-requests/places` reads those places.
+- **A write waits for nothing.** It only says that something was written (`OnChange`), which does
+  nothing while no stream is open. One goroutine then looks, at most once a second however many writes
+  there were: one statement compares a print of each watched request with the last one (about 5 ms
+  for 60 open requests among 8,000; it takes in a row's `xmin`, so it needs no `updated_at`), and one
+  per project reads the queue. A followed request with another print is read again, about 30
+  statements, as opening its page does; nothing else is read. A followed open request is also
+  read every 30 seconds, for what qits-system and qits-deployments say of it.
+- **Two instances** run during a deployment: every 5 seconds the look comes by itself, while somebody
+  is connected, and finds what the other one wrote.
+- The streams end with SIGTERM, so a deployment waits for no open page; and with the caller's token.
+- The leases have no frames of their own: the page shows of them the node, the memory and what is waited
+  for, and has those from the request's `placement` and the steps.
 
 ## The standing checkout
 
-`internal/checkout` (feature qits-3376). A pass, on a ticker (`QITS_RELEASE_STEP_INTERVAL`) and at
-once on every request change:
+`internal/checkout` (feature qits-3376). A pass runs on a ticker (`QITS_RELEASE_STEP_INTERVAL`), and at
+once on every request change, on the end of a step's command, and on a change of a lease that lets a step
+go on: its state, its exit, or its memory limit once that is applied. Two sources tell the leases, and each
+only wakes the loops, which read from qits-system what is so; a state told twice, late or by both changes
+nothing:
+
+- **qits-system's live stream** (`GET /system/api/live`, qits-5566, `internal/events/leases.go`): every
+  state. Each connect wakes the loops too, for what ended meanwhile.
+- **`TargetLeaseChanged`** on qits-events (`internal/events/stream.go`), for the outcomes.
+
+Without either (an older qits-system, a lost connection) the ticker does it. During a deployment both
+processes hear every state, and an advisory lock lets one pass run at a time.
+
+What a pass does:
 
 1. **Volume.** Every open request is owed a volume: qits-system holds it under the work key
    `rel-<qualified id>`. A failed hold is asked again with backoff. When the request ends, its live
@@ -386,10 +449,15 @@ failed so far, the first 20 failed names, and how many are expected. Null while 
   does not.
 - It is information only: no verdict, gate or wait reads it.
 
-Changes go out as `ReleaseRequestCheckoutChanged` and `ReleaseRequestStepChanged`, under the same
-prefix. Each change of an automation's row (qits-3378) goes out as
-`ReleaseRequestAutomationChanged`: the request, the automation's id, its kind, its fold, its state,
-its redacted detail and its commit. The events pact holds no name: qits-events' golden masters
+A step goes out as `ReleaseRequestStepChanged`, under the same prefix, in two cases (qits-5566): any step
+that `FAILED`, a cancelled one too, and `build and test` when it `SUCCEEDED`. The success of another step is
+told by the end of its phase (`ReleaseRequestPhaseEnded`, for `build` and `publish`). `QUEUED`, `LEASED`,
+`STARTING`, `RUNNING`, `ENDING`, `SKIPPED`, `SUPERSEDED` and `OWED` are no events: "The live API" tells
+every change, and `GET …/steps` reads them. An automation that ended (qits-3378: `FRESH`, `COMMITTED` or
+`FAILED`) goes out as `ReleaseRequestAutomationChanged`: the request, the automation's id, its kind, its
+fold, its state, its redacted detail and its commit. No event tells a kind that does not apply, is owed a
+run, runs, waits, is superseded, or carries over from the fold before; the live API and the request's
+automations do. The events pact holds no name: qits-events' golden masters
 replay the library's own pact event, and a publish is the same call for every name. `GET …/{requestId}/checkout` and `GET …/{requestId}/steps` read them, with the request reads'
 roles.
 
@@ -814,6 +882,12 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   code, failure and the path of its log; and its job (`jobId`, `place`, qits-4253): `PREPARER` or
   `CONTAINER` as stored when the job was planned, so a changed rule of places rewrites no history,
   both null for a step older than jobs.
+- **`GET …/projects/{projectId}/release-requests/places?requests=<qualified ids>`** (qits-5566)
+  answers `queue` and `placement` alone, of at most 200 requests, as the list answers them: for a page
+  that reads them again when the order moved. One statement reads the live steps, one the requests, one
+  their volumes and containers, and one more for each request that waits for a gate or its release
+  (seven at most). The expected step times are the dearest statement of the lists; this read keeps
+  them for a minute.
 - **`GET /release/api/preparers`** (qits-4253, the step reads' roles) answers each target's standing
   release preparer: its lease's state, detail, start and memory at qits-system (held, waited for, the
   container's limit), the steps that run (`RUNNING`) and wait (`WAITING`) there, of every project,
@@ -852,9 +926,9 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   start, memory growth, image builds, gates). Two waits are left out: the approval wait, and the
   time a step's lease waits in the queue for its turn, a target or room (a growth behind earlier
   asks too) while no other step of the request holds a lease. The step pass stores each such wait (`release_queue_wait`).
-- **Live views.** `ReleaseRequestStepChanged` names the request's project, repository and qualified
-  id, the step's target (by id and name) and memory, so a project's views read again on it (qits-events, no polling),
-  and the pipeline of its fold and the job it runs in (`pipelineId`, `jobId`, qits-4251).
+- **Live views** follow "The live API" (qits-5566). `ReleaseRequestStepChanged` tells ends alone; it
+  names the request's project, repository and qualified id, the step's target (by name) and
+  memory, and the pipeline of its fold and the job it runs in (`pipelineId`, `jobId`, qits-4251).
 
 ## The release DSL
 
@@ -1265,6 +1339,8 @@ operation's own words.
 | `GET …/{requestId}/usage` (new: CPU, disk and memory over time, beside the node's) | 1 | qits-5539, served |
 | `GET …/projects/{projectId}/steps`, `…/projects/{projectId}/steps/{stepRunId}`, `POST …/{requestId}/steps/{stepRunId}/cancel`, `…/rerun` (new: the project's steps in execution order, a step's cancel and rerun) | 4 | qits-3953, served |
 | `GET /release/api/preparers` (new: each target's release preparer and what it runs) | 1 | qits-4253, served |
+| `GET /release/api/live` (new: every change of a request, or which of a project's changed; see "The live API") | 1 | qits-5566, served |
+| `GET …/projects/{projectId}/release-requests/places` (new: the queue and placement of some requests alone) | 1 | qits-5566, served |
 | `GET …/projects/{projectId}/last-releases` (new: each repository's newest open request, else its newest released one) | 1 | qits-4011, served |
 | `GET …/{requestId}/reports` (new: the fold's pact parity report, with what it adds to and closes of the newest release's), `GET …/projects/{projectId}/parity` (new: each repository's parity at its newest release, its own operations only, each with its actions); stored from the parity check's log in `release_request_report`, never a gate. `POST …/projects/{projectId}/parity/tickets` and `…/parity/ignores` (new: the parity view's actions, see "Parity actions") | 4 | qits-3721, served |
 | `GET …/{requestId}/test-report`, `…/test-report/tests`, `…/test-report/tests/{position}`, `…/test-report/details`, `…/test-report/changed-coverage` (new: the full test report of the newest build, see "The full report") | 5 | qits-5225, qits-5227, served |

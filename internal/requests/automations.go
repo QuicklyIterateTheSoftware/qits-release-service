@@ -16,7 +16,6 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
-	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -499,9 +498,6 @@ func (s *Service) AskBump(ctx context.Context, repoID, rawBranch, rawPriority st
 	if err != nil {
 		return a, err
 	}
-	for _, row := range changed {
-		_ = s.Events.Publish(ctx, events.NameAutomationChanged, row.UpdatedAt, automations.AutomationEvent(row, a.Request.QualifiedID))
-	}
 	if len(changed) > 0 && s.KickAutomations != nil {
 		s.KickAutomations()
 	}
@@ -665,13 +661,12 @@ func (s *Service) landNewerBump(ctx context.Context, q *store.Queries, r store.R
 			return err
 		}
 	}
-	again, err := q.RequestBumpAgain(ctx, store.RequestBumpAgainParams{ID: row.ID, Was: row.State, Changes: bump.Changes, At: now(),
+	_, err = q.RequestBumpAgain(ctx, store.RequestBumpAgainParams{ID: row.ID, Was: row.State, Changes: bump.Changes, At: now(),
 		Detail: "owed a run at this fold: " + bump.AskedBy + " asked for newer versions before it landed"})
 	if err != nil {
 		return err
 	}
 	box.add(func(ctx context.Context) {
-		_ = s.Events.Publish(ctx, events.NameAutomationChanged, again.UpdatedAt, automations.AutomationEvent(again, r.QualifiedID))
 		if s.KickAutomations != nil {
 			s.KickAutomations()
 		}
