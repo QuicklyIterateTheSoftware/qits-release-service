@@ -295,7 +295,9 @@ nothing:
 - **`TargetLeaseChanged`** on qits-events (`internal/events/stream.go`), for the outcomes.
 
 Without either (an older qits-system, a lost connection) the ticker does it. During a deployment both
-processes hear every state, and an advisory lock lets one pass run at a time.
+processes hear every state, and an advisory lock lets one pass run at a time: a pass that finds it taken is
+made again 200 ms later, and a step the other process holds is asked again and started in the same pass
+(qits-5591).
 
 What a pass does:
 

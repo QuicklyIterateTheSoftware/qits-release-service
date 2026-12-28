@@ -809,14 +809,19 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 	}
 	if !found {
 		if s.pipe != nil && run.StartedAt == nil {
-			// A command the pipeline held in a process that restarted never
-			// ran: it is asked again under the same owner ref, and costs no
-			// attempt. Only a command that started counts (the store's
-			// started_at).
+			// A command held by a process that restarted, or by the other
+			// process of a deployment, never ran: it is asked again under
+			// the same owner ref, and costs no attempt. Only a command that
+			// started counts (the store's started_at). It is asked in this
+			// pass: the wake that led here may be the last one, and the
+			// step would wait for the ticker (qits-5591).
 			run.VolumeRefusedAt = s.volumeRefusedSince(run, run.Detail)
 			run.State, run.LeaseID = apigen.ReleaseStepStateStarting.String(), nil
 			run.Detail = ptr("The service restarted before the step's command started; it is asked again.")
-			return true, s.saveStep(ctx, run)
+			if err := s.saveStep(ctx, run); err != nil {
+				return true, err
+			}
+			return s.follow(ctx, r, v, w, run)
 		}
 		return s.lost(ctx, w, run, "qits-system holds its lease no more")
 	}
