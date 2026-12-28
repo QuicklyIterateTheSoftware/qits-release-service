@@ -100,15 +100,12 @@ func TestAStepsEventNamesItsProject(t *testing.T) {
 		if err := json.Unmarshal(raw, &p); err != nil {
 			t.Fatal(err)
 		}
-		if p.ReleaseRequestID != r.ID {
-			continue
-		}
 		seen = true
-		if p.ProjectID != r.ProjectID || p.RepoID != r.RepoID || p.ReleaseRequestQualifiedID != r.QualifiedID ||
+		if p.ReleaseRequestID != "" || p.ProjectID != "" || p.RepoID != r.RepoID || p.ReleaseRequestQualifiedID != r.QualifiedID ||
 			p.ProjectSlug != *r.ProjectSlug || p.RepoName != *r.RepoName {
 			t.Fatalf("event %+v of %+v", p, r)
 		}
-		if (p.TargetID != nil) != (p.TargetName == "workstation") {
+		if p.TargetID != "" {
 			t.Fatalf("event %s names its target wrongly", raw)
 		}
 		named = named || p.TargetName != ""
@@ -122,5 +119,29 @@ func TestAStepsEventNamesItsProject(t *testing.T) {
 	}
 	if !seen || !named {
 		t.Fatalf("step events %v, with a target %v", seen, named)
+	}
+}
+
+// Where a step's event knows no readable id of a thing, it has the technical one
+// (qits-4928): the web app then reads again instead of missing it.
+func TestAStepsEventFallsBackToTheIDs(t *testing.T) {
+	f := newFixture(t)
+	target := "a-target-not-read-yet"
+	r, _ := f.building()
+	run := f.run(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build"))
+	run.TargetID = &target
+	if e := checkout.StepEvent(f.s, f.ctx, run); e.TargetID != target || e.TargetName != "" || e.ReleaseRequestID != "" {
+		t.Fatalf("with a target of no known name: %+v", e)
+	}
+	run.RequestID = "gone"
+	if e := checkout.StepEvent(f.s, f.ctx, run); e.ReleaseRequestID != "gone" || e.ReleaseRequestQualifiedID != "" {
+		t.Fatalf("of a request that cannot be read: %+v", e)
+	}
+	if _, err := f.s.DB.Exec(f.ctx, "update release_request set project_slug = null, repo_name = null where id = $1", r.ID); err != nil {
+		t.Fatal(err)
+	}
+	run.RequestID = r.ID
+	if e := checkout.StepEvent(f.s, f.ctx, run); e.ProjectID != r.ProjectID || e.ProjectSlug != "" || e.RepoID != r.RepoID || e.RepoName != "" {
+		t.Fatalf("without slug and name: %+v", e)
 	}
 }

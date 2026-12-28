@@ -733,7 +733,7 @@ func TestOnlyAnEndedAutomationIsPublished(t *testing.T) {
 		}
 		p := bus.Events[i].Payload.(events.AutomationChanged)
 		if p.State != end.state || *p.Detail != end.told || p.AutomationID != a.ID || p.Kind != "cli-tapes" || p.FoldSha != sha2Fold ||
-			p.ReleaseRequestID != "r" || p.ReleaseRequestQualifiedID != "x-rr-1" {
+			p.ReleaseRequestID != "" || p.ReleaseRequestQualifiedID != "x-rr-1" {
 			t.Fatalf("%+v", p)
 		}
 		// The end told once: another detail of it is no end.

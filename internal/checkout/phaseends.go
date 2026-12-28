@@ -119,7 +119,7 @@ func (s *Service) tellPhaseEnd(ctx context.Context, w store.ReleaseWorktree, gen
 		return // it would name no request; a later pass looks again
 	}
 	if s.Events.PublishAs(ctx, id, events.NamePhaseEnded, at, events.PhaseEnded{
-		ReleaseRequestQualifiedID: k.QualifiedID, ProjectID: events.IDWithoutSlug(k.ProjectID, k.ProjectSlug), ProjectSlug: k.ProjectSlug, RepoName: k.RepoName,
+		ReleaseRequestQualifiedID: k.QualifiedID, ProjectID: events.IDUnnamed(k.ProjectID, k.ProjectSlug), ProjectSlug: k.ProjectSlug, RepoName: k.RepoName,
 		WorktreeID: w.ID, WorktreeKind: w.Kind, Generation: generation, Phase: phase, Sha: sha, State: state, ChangedAt: events.Instant(at),
 	}) != nil {
 		return

@@ -475,8 +475,8 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 			PreviousQualifiedID: ptr(r.QualifiedID), At: at,
 		}, &box)
 		moved := events.SourceMoved{
-			ProjectID: r.ProjectID, ProjectSlug: text(r.ProjectSlug), RepoID: r.RepoID, RepoName: r.RepoName, Branch: branch,
-			FromRequestID: r.ID, FromQualifiedID: r.QualifiedID, ToRequestID: next.ID, ToQualifiedID: next.QualifiedID,
+			ProjectID: events.IDUnnamed(r.ProjectID, text(r.ProjectSlug)), ProjectSlug: text(r.ProjectSlug), RepoID: r.RepoID, RepoName: r.RepoName, Branch: branch,
+			FromQualifiedID: r.QualifiedID, ToQualifiedID: next.QualifiedID,
 			Minted: minted, MovedBy: c.Principal, Reason: reason, MovedAt: events.Instant(at),
 		}
 		box.add(func(ctx context.Context) { _ = s.Events.Publish(ctx, events.NameSourceMoved, at, moved) })
@@ -855,7 +855,7 @@ func (s *Service) announceState(ctx context.Context, q *store.Queries, r store.R
 	}
 	at := r.UpdatedAt
 	e := events.StateChanged{
-		ReleaseRequestQualifiedID: r.QualifiedID, ProjectID: events.IDWithoutSlug(r.ProjectID, text(r.ProjectSlug)),
+		ReleaseRequestQualifiedID: r.QualifiedID, ProjectID: events.IDUnnamed(r.ProjectID, text(r.ProjectSlug)),
 		ProjectSlug: text(r.ProjectSlug), RepoName: r.RepoName, BackingBranch: r.FoldBranch, State: r.State,
 		PreviousState: previous, ChangedAt: events.Instant(at), MergedSha: r.MergedSha, Detail: r.Detail,
 		Branches: branchesOf(sources, r.MainBranch), Version: r.Version,

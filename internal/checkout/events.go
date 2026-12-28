@@ -29,11 +29,12 @@ func (s *Service) stepChanged(ctx context.Context, run store.ReleaseStepRun) {
 
 // stepEvent is the event of run as it stands.
 func (s *Service) stepEvent(ctx context.Context, run store.ReleaseStepRun) events.StepChanged {
-	k := s.requestKeys(ctx, run.RequestID)
+	k, target := s.requestKeys(ctx, run.RequestID), s.knownTarget(run.TargetID)
 	return events.StepChanged{
-		ReleaseRequestID: run.RequestID, ReleaseRequestQualifiedID: k.QualifiedID, ProjectID: k.ProjectID,
-		ProjectSlug: k.ProjectSlug, RepoID: k.RepoID, RepoName: k.RepoName,
-		TargetID: run.TargetID, TargetName: s.knownTarget(run.TargetID), MemoryMB: run.MemoryMb, StepRunID: run.ID, PipelineID: s.pipelineOfJob(ctx, run.JobID), JobID: run.JobID,
+		ReleaseRequestID: events.IDUnnamed(run.RequestID, k.QualifiedID), ReleaseRequestQualifiedID: k.QualifiedID,
+		ProjectID: events.IDUnnamed(k.ProjectID, k.ProjectSlug), ProjectSlug: k.ProjectSlug,
+		RepoID: k.RepoID, RepoName: k.RepoName,
+		TargetID: events.IDUnnamed(text(run.TargetID), target), TargetName: target, MemoryMB: run.MemoryMb, StepRunID: run.ID, PipelineID: s.pipelineOfJob(ctx, run.JobID), JobID: run.JobID,
 		WorktreeID: run.WorktreeID, Generation: run.Generation,
 		Phase: run.Phase, Step: run.Step, Sha: run.Sha, State: run.State, Attempt: run.Attempt, LeaseID: run.LeaseID,
 		ExitCode: run.ExitCode, OOMKilled: run.OomKilled, Detail: run.Detail, ChangedAt: events.Instant(run.UpdatedAt),
@@ -81,7 +82,7 @@ func (b KickingBus) Publish(ctx context.Context, e eventstream.Event) (string, e
 type requestKey struct{ QualifiedID, ProjectID, ProjectSlug, RepoID, RepoName string }
 
 // requestKeys answers the key of a request; empty when it cannot be read
-// (the event goes out without it). It is read for every event: the
+// (the event then has the id alone). It is read for every event: the
 // repository's name can change (qits-5157), and another replica may be the
 // one that hears it.
 func (s *Service) requestKeys(ctx context.Context, requestID string) requestKey {
@@ -126,7 +127,7 @@ func (s *Service) refreshTargetNames(ctx context.Context) {
 }
 
 // knownTarget is the name of the target id as last read; "" when there is
-// no target or its name is not known (the event goes out without it).
+// no target or its name is not known (the event then has the id).
 func (s *Service) knownTarget(id *string) string {
 	s.known.mu.Lock()
 	defer s.known.mu.Unlock()
