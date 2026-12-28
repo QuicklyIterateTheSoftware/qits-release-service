@@ -881,7 +881,7 @@ only its fold's tree and installed packages (qits-3960):
 | entity diagram (Go repositories; others keep theirs by hand, qits-4716) | 3000 | `docs/database/**` |
 | entity exposure | 3000 | the entity map (`contracts.entities`, default `docs/entities.json`) |
 | golden recordings (Maven) | 6000 | `pacts/*.json` |
-| golden recordings (npm) | 2500 | `pacts/*.json` |
+| golden recordings (npm); its run step has a lower CPU priority (`nice` 10, qits-5541) | 5000 | `pacts/*.json` |
 
 CLI tapes' `run cli-tapes` builds the CLI through BuildKit, so it is a `buildkit` step: it is OWED,
 never run, until a tapes kit exists (qits-3750, interim). Its kind stays `FAILED` with reason

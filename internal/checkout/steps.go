@@ -1724,10 +1724,11 @@ const automationBuildkitDetail = "Owed: this automation builds through BuildKit 
 // runnable is the step as a container runs it: a builtin that reads the
 // worktree (the lockfile origin check, the consistency check) becomes a
 // 0-MB platform step that runs this service's binary in ToolsImage. It gets
-// no token: getsToken names no builtin.
+// no token: getsToken names no builtin. The run step of a background
+// automation gets its lower CPU priority here (qits-5541).
 func (s *Service) runnable(step dsl.PlanStep, fresh map[string]bool) (dsl.PlanStep, error) {
 	if _, ok := dsl.ToolCommand(step.Builtin); !ok {
-		return s.withOutputs(step, fresh), nil
+		return automations.Prioritised(s.withOutputs(step, fresh)), nil
 	}
 	if s.ToolsImage == "" {
 		return step, fmt.Errorf("the step %q cannot run: no image carries it (QITS_RELEASE_TOOLS_IMAGE is not set), "+

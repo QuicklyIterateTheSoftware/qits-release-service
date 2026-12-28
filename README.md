@@ -962,6 +962,10 @@ as steps of the request.
   QA checks `pacts-go` and `screenshot-baselines` too, yet they are never deferred: each is owed a run as any other kind, so a changed pact or page is committed in the request
   (qits-3737, qits-5211).
   The derived kinds wait for the source kinds.
+- **CPU priority** (qits-5541). The kinds of a stage run at once, in the request's one container.
+  `run golden-recordings-npm` runs there at `nice` 10, so the browser tests of
+  `run screenshot-baselines` get the CPU first when the node is busy; on an idle node both run as
+  before. This orders the steps of one request only, not the containers of a node.
 - **The breaker** (`internal/automations/breaker.go`). Three automation-only folds in a row from the
   same inputs fail the kinds that are still owed a run, once one kind's output was folded more than
   once: kinds that each committed once are no circle (qits-4976). A fold that took in a bump to a new upstream
