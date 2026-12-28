@@ -753,7 +753,7 @@ func TestTheUpstreamGate(t *testing.T) {
 	}
 	// Who may override, and when.
 	_, err = s.Override(ctx, repo, v.ID, up.Request.ID, nil, agent)
-	refusal(t, err, http.StatusForbidden, "person or the platform's delivery desk")
+	refusal(t, err, http.StatusForbidden, "an admin agent or the platform's delivery desk")
 	other := desk
 	other.Project = "p2"
 	_, err = s.Override(ctx, repo, v.ID, up.Request.ID, nil, other)
