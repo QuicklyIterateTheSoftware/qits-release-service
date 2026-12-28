@@ -15,6 +15,7 @@ import (
 // fold, where the checkout itself removes nothing. rel/<version> names the
 // directory. The submodule's own repository is not trusted.
 func TestAReleaseMovesItsFoldsWorktreeInPlace(t *testing.T) {
+	t.Parallel()
 	p := newProject(t)
 	sub := SubmoduleStep("service/webui", "webui", "id-webui", p.pin)
 	if out, code := p.sub(sub, nil); code != 0 {
@@ -106,6 +107,7 @@ func TestAReleaseMovesItsFoldsWorktreeInPlace(t *testing.T) {
 
 // The move does not run through a link in place of the worktree.
 func TestAReleaseMoveRefusesALink(t *testing.T) {
+	t.Parallel()
 	p := newProject(t)
 	other := t.TempDir()
 	write(t, filepath.Join(other, "theirs"), "x", 0o644)
@@ -149,6 +151,7 @@ func (p *project) moved(step PlanStep, sha string, env map[string]string) (strin
 // runs the command a repository there names. The .git is again the file the
 // checkout wrote, and the installed packages stay.
 func TestNoCheckoutTrustsAWorktreesGitFile(t *testing.T) {
+	t.Parallel()
 	plant := map[string]func(t *testing.T, git, evil string) error{
 		"a file":      func(t *testing.T, git, evil string) error { write(t, git, "gitdir: "+evil+"\n", 0o644); return nil },
 		"a link":      func(_ *testing.T, git, evil string) error { return os.Symlink(evil, git) },
@@ -202,6 +205,7 @@ func TestNoCheckoutTrustsAWorktreesGitFile(t *testing.T) {
 // Only the packages a dependency step installed stay: a node_modules inside
 // build output is output, and what tools cache in an installed one goes.
 func TestAReleaseMoveKeepsOnlyInstalledPackages(t *testing.T) {
+	t.Parallel()
 	p := newProject(t)
 	p.super.Commit(fold, "packages/a/package.json", "{}\n")
 	sha := p.super.Commit(fold, ".gitignore", "target/\nnode_modules/\n")
@@ -233,6 +237,7 @@ func TestAReleaseMoveKeepsOnlyInstalledPackages(t *testing.T) {
 // checks it out again, or, where the release kept that step from its fold,
 // the move ends with NotPreparedExit. Nothing outside it is touched.
 func TestAReleaseMoveRemovesABrokenSubmodule(t *testing.T) {
+	t.Parallel()
 	for name, brk := range map[string]func(p *project, dir, other string) error{
 		"no git directory": func(_ *project, dir, _ string) error { return os.RemoveAll(filepath.Join(dir, ".git")) },
 		"no objects": func(_ *project, dir, _ string) error {
@@ -281,6 +286,7 @@ func TestAReleaseMoveRemovesABrokenSubmodule(t *testing.T) {
 
 // A submodule of a submodule is moved the same way, from its own objects.
 func TestAReleaseMovesNestedSubmodules(t *testing.T) {
+	t.Parallel()
 	p := newProject(t)
 	lib := p.srv.Repo(t, "qits", "lib")
 	libToken := gitserver.Token + "-lib"

@@ -65,6 +65,7 @@ const fold = "rel/x-rr-1/fold"
 // checkout downloads it all. The mirror sees no credential, the worktree is
 // at the githost's commit, and the step says how much each side sent.
 func TestCheckoutFetchesTheBulkFromTheNodeMirror(t *testing.T) {
+	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	big(t, repo, "main", "blob1")
@@ -108,6 +109,7 @@ func TestCheckoutFetchesTheBulkFromTheNodeMirror(t *testing.T) {
 // A mirror that lacks the newest commits still serves the rest; the githost
 // sends the newest, and the worktree is at the githost's commit.
 func TestCheckoutFromAStaleNodeMirror(t *testing.T) {
+	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	big(t, repo, "main", "blob1")
@@ -138,6 +140,7 @@ func TestCheckoutFromAStaleNodeMirror(t *testing.T) {
 // A mirror that is down, stalls, lacks the repository or answers garbage
 // costs only time: the checkout falls back to the githost and passes.
 func TestCheckoutFallsBackWhenTheNodeMirrorFails(t *testing.T) {
+	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	sha := repo.Commit(fold, "f", "1\n")
@@ -227,6 +230,7 @@ func TestCheckoutFallsBackWhenTheNodeMirrorFails(t *testing.T) {
 // checked out: the worktree is exactly the githost's commit with the
 // githost's content.
 func TestAWrongNodeMirrorCannotChangeTheCheckout(t *testing.T) {
+	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	sha := repo.Commit(fold, "f", "genuine\n")
@@ -253,6 +257,7 @@ func TestAWrongNodeMirrorCannotChangeTheCheckout(t *testing.T) {
 // QITS_NODE_GIT_URL is used only as the runner writes it: anything else is
 // ignored, asks nothing of anyone, and the checkout passes from the githost.
 func TestAMalformedNodeGitURLIsIgnored(t *testing.T) {
+	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	sha := repo.Commit(fold, "f", "1\n")
@@ -283,6 +288,7 @@ func TestAMalformedNodeGitURLIsIgnored(t *testing.T) {
 // a file, a link, a FIFO or a directory, is neither opened nor changed, and
 // a checkout beside it neither waits nor fails.
 func TestACheckoutOpensNoLockOnTheVolume(t *testing.T) {
+	t.Parallel()
 	if script := platformScript("checkout.sh"); strings.Contains(script, "flock") || strings.Contains(script, ".store.") {
 		t.Fatal("checkout.sh names a lock on the volume")
 	}

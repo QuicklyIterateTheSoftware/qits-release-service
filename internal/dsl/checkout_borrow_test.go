@@ -109,6 +109,7 @@ func (v *volume) ownBytes() int64 {
 // mirror's objects. A commit, a derived branch made and reset, and a push
 // from the store then leave the unwritable mirror byte for byte as it was.
 func TestACheckoutBorrowsTheNodeMirrorsObjects(t *testing.T) {
+	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	big(t, repo, "main", "blob1")
@@ -184,6 +185,7 @@ func TestACheckoutBorrowsTheNodeMirrorsObjects(t *testing.T) {
 // objects alone), the store still borrows them, and copies what the commit
 // needs into its own packs, as no tip says what the mirror keeps.
 func TestABorrowWithoutTheMirrorsRefs(t *testing.T) {
+	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	big(t, repo, "main", "blob1")
@@ -222,6 +224,7 @@ func TestABorrowWithoutTheMirrorsRefs(t *testing.T) {
 // Malformed project ids and repository names borrow nothing: the step
 // fetches everything from the githost and the store names no alternate.
 func TestABorrowNeedsAProjectIDAndARepositoryName(t *testing.T) {
+	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	sha := repo.Commit(fold, "f", "1\n")
@@ -252,6 +255,7 @@ func TestABorrowNeedsAProjectIDAndARepositoryName(t *testing.T) {
 // node without it, a lease made before the mirror held the repository),
 // drops its line and fetches what the commit needs from the githost.
 func TestAStoreDropsItsLineWhereTheMirrorIsNotMounted(t *testing.T) {
+	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	big(t, repo, "main", "blob1")

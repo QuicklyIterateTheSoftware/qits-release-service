@@ -164,6 +164,7 @@ func (v *volume) noToken() {
 // the scoped helper, and the token lands nowhere on the volume and in no
 // output. The release worktree of publish is checked out the same way.
 func TestCheckoutMakesTheStoreOnceThenFetchesTheDelta(t *testing.T) {
+	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	sha1 := repo.Commit("rel/x-rr-1/fold", "f", "1\n")
@@ -227,6 +228,7 @@ func TestCheckoutMakesTheStoreOnceThenFetchesTheDelta(t *testing.T) {
 // old commit's build output, and an untracked file, go. A rerun at the same
 // commit removes nothing. The fold's worktree moves by the same checkout.
 func TestAMovedWorktreeKeepsNothingTheOldCommitBuilt(t *testing.T) {
+	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	repo.Commit(fold, ".gitignore", "target/\nnode_modules/\nbuild/\n")
@@ -293,6 +295,7 @@ func TestAMovedWorktreeKeepsNothingTheOldCommitBuilt(t *testing.T) {
 // A branch that moved past the commit asked for still checks out that
 // commit; one the githost no longer has fails with a reason.
 func TestCheckoutOfACommitTheBranchLeft(t *testing.T) {
+	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	old := repo.Commit("ticket/qits-1", "f", "1\n")
@@ -310,6 +313,7 @@ func TestCheckoutOfACommitTheBranchLeft(t *testing.T) {
 
 // A worktree directory that holds files but is no worktree is made anew.
 func TestCheckoutReplacesAStrayDirectory(t *testing.T) {
+	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	sha := repo.Commit("main", "f", "1\n")
@@ -328,6 +332,7 @@ func TestCheckoutReplacesAStrayDirectory(t *testing.T) {
 // stops the step with a reason, runs nothing it carries, and asks the
 // githost nothing.
 func TestCheckoutRefusesHostileInputs(t *testing.T) {
+	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	sha := repo.Commit("main", "f", "1\n")
@@ -388,6 +393,7 @@ func TestCheckoutRefusesHostileInputs(t *testing.T) {
 // same time, from the one object store, and then write at the same time:
 // neither sees the other's files, and both share the fold's history.
 func TestTwoAutomationsRunAtTheSameTime(t *testing.T) {
+	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	sha := repo.Commit("rel/x-rr-1/fold", "f", "1\n")
@@ -456,6 +462,7 @@ func write(t *testing.T, path, content string, mode os.FileMode) {
 // A githost that answers 503 for a while (a redeploy) is fetched from
 // again, within the bound; a repository that is not there is not.
 func TestCheckoutOutlastsAGithostRedeploy(t *testing.T) {
+	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	sha := repo.Commit("main", "f", "1\n")
@@ -494,6 +501,7 @@ func appendTo(t *testing.T, path, content string) {
 // directory is no store and no lock, and the lock lives under state/. The
 // token comes from its file, as a runner with secretFiles hands it.
 func TestCheckoutMakesTheStoreInAnEmptyGitDirectoryAtOnce(t *testing.T) {
+	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	sha := repo.Commit("rel/x-rr-1/fold", "f", "1\n")
@@ -530,6 +538,7 @@ func TestCheckoutMakesTheStoreInAnEmptyGitDirectoryAtOnce(t *testing.T) {
 // A lock a killed checkout left under state/ is waited out once, then the
 // store is made all the same and the lock removed.
 func TestCheckoutOutwaitsAStaleStoreLock(t *testing.T) {
+	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	sha := repo.Commit("rel/x-rr-1/fold", "f", "1\n")

@@ -57,6 +57,7 @@ printf '{}' > "$out/qits-platform-access-monorepo/2026.1.1/qits-platform-access-
 // The step fetches with the token in its own /tmp and copies only the pact
 // files to the volume; the token lands nowhere on it.
 func TestDeployedPactsAreFetchedOutsideTheVolume(t *testing.T) {
+	t.Parallel()
 	f := newPactsFetch(t)
 	out, code := f.run(twoPacts, nil)
 	if code != 0 || !strings.Contains(out, "2 deployed pact(s) of qits-x-goservice's consumers are in") {
@@ -88,6 +89,7 @@ func TestDeployedPactsAreFetchedOutsideTheVolume(t *testing.T) {
 // A runner that hands secrets as files (qits-3510): this service's binary
 // reads the file, which is gone before the volume is written.
 func TestDeployedPactsTakeTheTokenFromAFile(t *testing.T) {
+	t.Parallel()
 	f := newPactsFetch(t)
 	f.secretFiles = true
 	out, code := f.run(twoPacts, nil)
@@ -107,6 +109,7 @@ func TestDeployedPactsTakeTheTokenFromAFile(t *testing.T) {
 // QITS_PACT_PROVIDER overrides QITS_CI_REPO_NAME when a Go replacement service
 // declares contracts.provider pointing at the Java service it replaces.
 func TestDeployedPactsUsesExplicitProvider(t *testing.T) {
+	t.Parallel()
 	f := newPactsFetch(t)
 	out, code := f.run(`mkdir -p "$out/qits-landing-app/1.2.3"
 printf '{"provider":{"name":"qits-x-service"}}' > "$out/qits-landing-app/1.2.3/qits-landing-app_qits-x-service.json"`,
@@ -126,6 +129,7 @@ printf '{"provider":{"name":"qits-x-service"}}' > "$out/qits-landing-app/1.2.3/q
 // What is fetched is data from other repositories: a name, kind,
 // depth or size it should not have refuses all of it, and nothing lands.
 func TestDeployedPactsThatAreNotPactsAreRefused(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct{ qits, want string }{
 		"a hidden name":         {`mkdir -p "$out/.c/1"; echo '{}' > "$out/.c/1/a_qits-x-goservice.json"`, "a name qits-release does not take"},
 		"a space":               {`mkdir -p "$out/c d/1"`, "a name qits-release does not take"},
@@ -153,6 +157,7 @@ func TestDeployedPactsThatAreNotPactsAreRefused(t *testing.T) {
 }
 
 func TestDeployedPactsRefuseHostileInputs(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		env  map[string]string
 		want string
@@ -176,6 +181,7 @@ func TestDeployedPactsRefuseHostileInputs(t *testing.T) {
 // anything. The fetch runs nothing from it (a planted tool, a planted store), treats planted
 // state as data it replaces, and refuses a link out of the volume.
 func TestDeployedPactsRunNothingPlantedOnTheVolume(t *testing.T) {
+	t.Parallel()
 	plants := map[string]struct {
 		plant   func(f *pactsFetch, run string, outside string)
 		refused string
@@ -243,6 +249,7 @@ func TestDeployedPactsRunNothingPlantedOnTheVolume(t *testing.T) {
 // directory, each checked against the name it was fetched for. One consumer
 // version may hold pacts for both names.
 func TestDeployedPactsOfFormerProvidersAreFetchedToo(t *testing.T) {
+	t.Parallel()
 	f := newPactsFetch(t)
 	out, code := f.run(`mkdir -p "$out/qits-landing-app/1.2.3" && echo "$provider" >> `+f.seen+`/providers
 printf '{}' > "$out/qits-landing-app/1.2.3/qits-landing-app_$provider.json"`,
@@ -283,6 +290,7 @@ printf '{}' > "$out/qits-landing-app/1.2.3/qits-landing-app_$provider.json"`,
 // release the command is of and before it may refuse them (qits-4846); a
 // fetch that failed says nothing here.
 func TestDeployedPactsAreCounted(t *testing.T) {
+	t.Parallel()
 	const nonce = "0123456789abcdef0123456789abcdef"
 	for name, c := range map[string]struct {
 		qits       string
@@ -309,6 +317,7 @@ func TestDeployedPactsAreCounted(t *testing.T) {
 // its nonce (qits-5294): the same for the same pacts, another for another
 // version. A fetch that failed says nothing here.
 func TestDeployedPactsAreNamedByADigest(t *testing.T) {
+	t.Parallel()
 	const nonce = "0123456789abcdef0123456789abcdef"
 	set := func(qits string, green bool) string {
 		t.Helper()

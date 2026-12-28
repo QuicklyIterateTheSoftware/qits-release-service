@@ -106,6 +106,7 @@ func neighbour(t *testing.T, p *project) string {
 // release's move works on it. Wherever the swap hits, nothing is written or
 // deleted in the other request's directory.
 func TestASwappedDirectoryLeadsNoCheckoutIntoAnotherRequest(t *testing.T) {
+	t.Parallel()
 	type c struct {
 		name, step string // the step that runs
 		tool, arg  string // the call the swap comes right before
@@ -206,6 +207,7 @@ func TestASwappedDirectoryLeadsNoCheckoutIntoAnotherRequest(t *testing.T) {
 // git names what it writes by its path from the worktree: a directory
 // swapped while it works would lead it away. The kernel holds it. The swap comes once git wrote the first files of a large directory.
 func TestADirectorySwappedUnderGitLeadsItNowhere(t *testing.T) {
+	t.Parallel()
 	needsConfinement(t)
 	for _, what := range []string{"checkout", "submodule"} {
 		t.Run(what, func(t *testing.T) {
@@ -286,6 +288,7 @@ var odd = []string{"with space", "-rf", "*", "quote\"d", "it's", "back\\slash", 
 // (qits-3960, qits-4251): a checkout all that git clean removes, whatever
 // its name, and every node_modules stays.
 func TestTheCleaningRemovesWhatGitCleanDoes(t *testing.T) {
+	t.Parallel()
 	for _, shell := range shells {
 		t.Run(shell, func(t *testing.T) {
 			srv := gitserver.New(t)
@@ -351,6 +354,7 @@ func seeded(repo *gitserver.Repo) *gitserver.Repo {
 // A release's move leaves the installed packages alone, whatever the names
 // of what the build left, in bash and dash.
 func TestAReleaseMoveCleansAnyName(t *testing.T) {
+	t.Parallel()
 	for _, shell := range shells {
 		t.Run(shell, func(t *testing.T) {
 			p := newProject(t)
@@ -400,6 +404,7 @@ func TestAReleaseMoveCleansAnyName(t *testing.T) {
 // both shells, and where the kernel confines nothing: the step then says so
 // and git works as it is.
 func TestACheckoutInEachShellAndWithoutConfinement(t *testing.T) {
+	t.Parallel()
 	for _, shell := range shells {
 		for _, confined := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/%v", shell, confined), func(t *testing.T) {
@@ -499,6 +504,7 @@ func left(t *testing.T, v *volume) []string {
 // directories or git itself fail, the step finds out before it relies on it,
 // says why, and ends in a good checkout.
 func TestAStepWithoutConfinementSaysWhyAndChecksOut(t *testing.T) {
+	t.Parallel()
 	const note = "does not confine git to the worktree: "
 	for _, c := range []struct {
 		name, perl string // the perl on the PATH; "real" is the node's own
@@ -574,6 +580,7 @@ func TestAStepWithoutConfinementSaysWhyAndChecksOut(t *testing.T) {
 // Once a step's trial went well, a confined git that fails ends the step,
 // says so whatever git or perl said, and never runs again unconfined.
 func TestAConfinedGitThatFailsNeverRunsUnconfined(t *testing.T) {
+	t.Parallel()
 	needsConfinement(t)
 	for name, fail := range map[string]string{"silent": "exit 1", "killed": `kill "KILL", $$`} {
 		for _, shell := range shells {
@@ -608,6 +615,7 @@ func TestAConfinedGitThatFailsNeverRunsUnconfined(t *testing.T) {
 // One trial serves the whole step, a release's move with its submodules
 // too, and no variable of the container stands in for it.
 func TestAStepTriesTheConfinementOnce(t *testing.T) {
+	t.Parallel()
 	needsConfinement(t)
 	p := newProject(t)
 	sub := SubmoduleStep("service/webui", "webui", "id-webui", p.pin)
@@ -633,6 +641,7 @@ func TestAStepTriesTheConfinementOnce(t *testing.T) {
 // What a killed step left in the store goes with the next step, with the
 // confinement on or off.
 func TestTheNextStepRemovesWhatAKilledOneLeft(t *testing.T) {
+	t.Parallel()
 	for _, setting := range []string{"true", "false"} {
 		for _, shell := range shells {
 			t.Run(shell+"/"+setting, func(t *testing.T) {
@@ -659,6 +668,7 @@ func TestTheNextStepRemovesWhatAKilledOneLeft(t *testing.T) {
 // A cleaning that ends early leaves no list outside the step's own
 // directory.
 func TestACleaningThatFailsLeavesNoListBehind(t *testing.T) {
+	t.Parallel()
 	for _, shell := range shells {
 		t.Run(shell, func(t *testing.T) {
 			p := newProject(t)

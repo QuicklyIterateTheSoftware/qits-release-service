@@ -34,6 +34,7 @@ func depsRun(t *testing.T, step PlanStep, env ...string) (string, int, error) {
 // (qits-3987): on 2026-12-16 a 401 window of the platform failed steps
 // 77135 (go) and 77113 (maven) and rejected their requests.
 func TestADependencyStepRunsAgainAfterATransientFailure(t *testing.T) {
+	t.Parallel()
 	// Fails twice as go printed it, then passes; every try's output is in the log.
 	script := "echo run >> RUNS\n" +
 		"n=$(grep -c run RUNS)\n" +
@@ -55,6 +56,7 @@ func TestADependencyStepRunsAgainAfterATransientFailure(t *testing.T) {
 
 // One that lasts gives up once the time is up, its last line naming the cause.
 func TestADependencyStepGivesUpOnALastingTransientFailureNamingTheCause(t *testing.T) {
+	t.Parallel()
 	script := "echo run >> RUNS\n" +
 		"echo '[ERROR] Could not transfer artifact io.quarkus.platform:quarkus-bom:pom:3.40.1 from/to qits-central-proxy (https://mirror.qits.example.org/mirror/maven/central): status code: 401, reason phrase: Unauthorized (401)'\n" +
 		"exit 1\n"
@@ -74,6 +76,7 @@ func TestADependencyStepGivesUpOnALastingTransientFailureNamingTheCause(t *testi
 // A failure that names no such cause fails at once, with its own status,
 // and the step's set -e holds inside the retried script.
 func TestADependencyStepFailsAtOnceForAnyOtherCause(t *testing.T) {
+	t.Parallel()
 	for name, script := range map[string]string{
 		"404":    "echo run >> RUNS\necho 'go: example.org/m@v9: reading https://x/@v/v9.mod: 404 Not Found' >&2\nexit 4\n",
 		"set -e": "echo run >> RUNS\nfalse\necho 'reached after false: 503 Service Unavailable'\n",
@@ -95,6 +98,7 @@ func TestADependencyStepFailsAtOnceForAnyOtherCause(t *testing.T) {
 
 // A keyed step is retried too, and leaves its mark only once a try passed.
 func TestAKeyedDependencyStepIsRetriedAndMarkedOnce(t *testing.T) {
+	t.Parallel()
 	script := "echo run >> RUNS\n" +
 		"[ \"$(grep -c run RUNS)\" -gt 1 ] || { echo 'npm error code ECONNRESET' >&2; exit 1; }\n" +
 		"mkdir -p node_modules/x\n"
@@ -108,6 +112,7 @@ func TestAKeyedDependencyStepIsRetriedAndMarkedOnce(t *testing.T) {
 // Only the archetype's and the repository's dependency steps are retried:
 // the platform's hold a token they drop on the way, and other phases build.
 func TestOnlyTheirDependencyStepsAreRetried(t *testing.T) {
+	t.Parallel()
 	for _, s := range []PlanStep{
 		{Phase: Dependencies, Owner: OwnerPlatform, Name: "x", Script: "true"},
 		{Phase: Build, Owner: OwnerArchetype, Name: "x", Script: "true"},
@@ -124,6 +129,7 @@ func TestOnlyTheirDependencyStepsAreRetried(t *testing.T) {
 
 // The causes as the tools print them, and lines that look alike but are not.
 func TestTransientCause(t *testing.T) {
+	t.Parallel()
 	re := regexp.MustCompile("(?i)" + TransientCause)
 	for _, line := range []string{
 		"go: m@v1: reading https://registry.qits.example.org/artifacts/go/go/m/@v/v1.mod: 401 Unauthorized",

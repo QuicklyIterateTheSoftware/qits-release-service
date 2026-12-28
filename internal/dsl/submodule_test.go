@@ -61,6 +61,7 @@ func (p *project) sub(step PlanStep, env map[string]string) (string, int) {
 // track stay, the next pin fetches only what is new, and the token lands
 // nowhere on the volume.
 func TestSubmoduleStepChecksOutThePin(t *testing.T) {
+	t.Parallel()
 	p := newProject(t)
 	out, code := p.sub(SubmoduleStep("service/webui", "webui", "id-webui", p.pin), nil)
 	if code != 0 || p.v.git("/workspace/fold/service/webui", "rev-parse", "HEAD") != p.pin {
@@ -94,6 +95,7 @@ func TestSubmoduleStepChecksOutThePin(t *testing.T) {
 // superproject's move does not reach into a submodule it still pins, and a
 // rerun at the same pin keeps its build output.
 func TestASubmoduleMovedToAnotherPinKeepsNothingTheOldPinBuilt(t *testing.T) {
+	t.Parallel()
 	p := newProject(t)
 	step := SubmoduleStep("service/webui", "webui", "id-webui", p.pin)
 	if out, code := p.sub(step, nil); code != 0 {
@@ -131,6 +133,7 @@ func TestASubmoduleMovedToAnotherPinKeepsNothingTheOldPinBuilt(t *testing.T) {
 // repository it does not name reaches nothing. And the step was not told a
 // token at all: the githost refuses it.
 func TestSubmoduleStepsTokenReachesItsRepositoryAlone(t *testing.T) {
+	t.Parallel()
 	p := newProject(t)
 	other := p.srv.Repo(t, "qits", "other")
 	pin := other.Commit("main", "f", "1\n")
@@ -146,6 +149,7 @@ func TestSubmoduleStepsTokenReachesItsRepositoryAlone(t *testing.T) {
 // credential; the githost serves nothing of it. A mirror that lacks the pin
 // costs only the githost fetch.
 func TestSubmoduleStepFetchesFromTheNodeMirrorFirst(t *testing.T) {
+	t.Parallel()
 	p := newProject(t)
 	mirror := gitserver.NewMirror(t)
 	mirror.Mirror(t, p.webui, "qits", "webui")
@@ -177,6 +181,7 @@ func TestSubmoduleStepFetchesFromTheNodeMirrorFirst(t *testing.T) {
 // A submodule of a submodule is checked out the same way, inside its
 // parent, after it; a githost redeploy costs retries only.
 func TestANestedSubmodule(t *testing.T) {
+	t.Parallel()
 	p := newProject(t)
 	lib := p.srv.Repo(t, "qits", "lib")
 	libToken := gitserver.Token + "-lib"
@@ -204,6 +209,7 @@ func TestANestedSubmodule(t *testing.T) {
 // repository of the step (the gitfile git submodule update wrote) is made
 // anew.
 func TestSubmoduleStepOnAVolumeRepositoryCodeChanged(t *testing.T) {
+	t.Parallel()
 	p := newProject(t)
 	elsewhere := t.TempDir()
 	webui := filepath.Join(p.v.root, "fold/service/webui")
@@ -233,6 +239,7 @@ func TestSubmoduleStepOnAVolumeRepositoryCodeChanged(t *testing.T) {
 // Values a submodule step does not take make a step that fails and says
 // why, without a repository for a token; the script refuses them too.
 func TestSubmoduleStepRefusesWhatItDoesNotTake(t *testing.T) {
+	t.Parallel()
 	sha := strings.Repeat("a", 40)
 	for _, c := range []struct{ path, repo, sha, words string }{
 		{"../x", "webui", sha, "inside the worktree"},
@@ -285,6 +292,7 @@ func TestSubmoduleStepRefusesWhatItDoesNotTake(t *testing.T) {
 
 // The plan puts the submodule steps right after the platform's checkout.
 func TestWithSubmodules(t *testing.T) {
+	t.Parallel()
 	p := Plan{Phases: []PlanPhase{
 		{Phase: Checkout, Steps: []PlanStep{platformStep(Checkout, "checkout", "", 1), platformStep(Checkout, "check", "", 1)}},
 		{Phase: Build, Steps: []PlanStep{platformStep(Build, "b", "", 1)}},
@@ -308,6 +316,7 @@ func TestWithSubmodules(t *testing.T) {
 // Nothing planted there runs, a forged object for the pin is not used, and
 // the token reaches no file of the volume.
 func TestSubmoduleStepTrustsNoGitDirectoryOnTheVolume(t *testing.T) {
+	t.Parallel()
 	p := newProject(t)
 	if out, code := p.sub(SubmoduleStep("service/webui", "webui", "id-webui", p.pin), nil); code != 0 {
 		t.Fatalf("(%d):\n%s", code, out)

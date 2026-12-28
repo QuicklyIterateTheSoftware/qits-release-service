@@ -97,6 +97,7 @@ func preparerSteps(script string) map[string]PlanStep {
 // directories for a link to another request's directory, which the preparer
 // shows, gets nothing made there: the step stops before its script.
 func TestThePrologueMakesNothingThroughALink(t *testing.T) {
+	t.Parallel()
 	links := map[string]string{ // the planted link, and where it leads
 		"cache": "", "cache/m2": "", "cache/m2/repository": "", "cache/npm": "/fold", "cache/pnpm": "", "cache/go": "", "cache/go/mod": "",
 		"cache/go/build": "/fold", "cache/xdg": "", "cache/gradle": "", "state": "", "auto": "", "auto/openapi-1": "/fold",
@@ -139,6 +140,7 @@ func TestThePrologueMakesNothingThroughALink(t *testing.T) {
 // goes through, and it leads to the request's own fold whatever else the
 // volume holds. A dangling link and a file in a directory's place stop it.
 func TestThePrologueStillMakesTheStores(t *testing.T) {
+	t.Parallel()
 	for _, shell := range shells {
 		for name, s := range preparerSteps("env pwd -P\n") {
 			t.Run(shell+"/"+name, func(t *testing.T) {
@@ -175,6 +177,7 @@ func TestThePrologueStillMakesTheStores(t *testing.T) {
 // worktree themselves: the checkout replaces it, the move refuses it. The
 // prologue makes nothing through it for them either.
 func TestTheCheckoutStartsBesideALinkedWorktree(t *testing.T) {
+	t.Parallel()
 	for _, shell := range shells {
 		for _, name := range []string{CheckoutStepName, ReleaseMoveStepName} {
 			work := physicalTemp(t)
@@ -204,6 +207,7 @@ func TestTheCheckoutStartsBesideALinkedWorktree(t *testing.T) {
 // So after its 3 seconds the test goes on until both were seen, for a minute
 // at most, and leaves the directory in place longer while none gets through.
 func TestQitsIntoIsNotMisledByASwap(t *testing.T) {
+	t.Parallel()
 	for _, shell := range shells {
 		t.Run(shell, func(t *testing.T) {
 			t.Parallel()
@@ -260,6 +264,7 @@ func TestQitsIntoIsNotMisledByASwap(t *testing.T) {
 
 // qits_into never leaves its base, and says why it cannot go on.
 func TestQitsInto(t *testing.T) {
+	t.Parallel()
 	for _, shell := range shells {
 		root := physicalTemp(t)
 		mustDo(t, os.Mkdir(root+"/-dir with space", 0o755))

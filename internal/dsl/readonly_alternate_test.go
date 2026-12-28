@@ -49,6 +49,7 @@ func treeHash(t *testing.T, dir string) string {
 // only to the request's store. The mirror's directory, made unwritable, is
 // byte for byte what it was.
 func TestARequestStoreWorksOnReadOnlyBorrowedObjects(t *testing.T) {
+	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	big(t, repo, "main", "blob1")

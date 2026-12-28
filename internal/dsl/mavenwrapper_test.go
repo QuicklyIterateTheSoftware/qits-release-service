@@ -85,6 +85,7 @@ func awaitFile(t *testing.T, path string) {
 // dependencies" in one empty cache; the second found the folder without
 // bin/mvn and ended with 127. Both pass, and Maven is installed once.
 func TestTwoMavenStepsInAnEmptyCacheBothPass(t *testing.T) {
+	t.Parallel()
 	for _, shell := range shells {
 		t.Run(shell, func(t *testing.T) {
 			root, notes := mavenVolume(t)
@@ -108,6 +109,7 @@ func TestTwoMavenStepsInAnEmptyCacheBothPass(t *testing.T) {
 // of a step that was killed break no later step; a complete folder that an
 // unguarded mvnw left stays, as a running Maven may use it.
 func TestAnIncompleteMavenIsReplaced(t *testing.T) {
+	t.Parallel()
 	for _, shell := range shells {
 		for name, c := range map[string]struct {
 			lib, bin string
@@ -151,6 +153,7 @@ func TestAnIncompleteMavenIsReplaced(t *testing.T) {
 
 // The wait for the lock is bounded and names the lock.
 func TestTheWaitForTheMavenWrapperEnds(t *testing.T) {
+	t.Parallel()
 	root, notes := mavenVolume(t)
 	first := make(chan ranStep, 1)
 	go func() { first <- runMaven(t, "bash", root, "fold", notes, "5") }()
@@ -165,6 +168,7 @@ func TestTheWaitForTheMavenWrapperEnds(t *testing.T) {
 // Only a step that runs ./mvnw anyway installs it, and no checkout step,
 // which holds a token.
 func TestOnlyMavenStepsRunTheWrapper(t *testing.T) {
+	t.Parallel()
 	s := mavenStep()
 	if !strings.Contains(Render(s), "qits_maven_wrapper || exit\n") {
 		t.Error("a Maven step does not install the wrapper's distribution")

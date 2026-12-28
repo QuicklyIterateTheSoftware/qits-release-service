@@ -149,6 +149,7 @@ func (g *goneMirror) without(branch string) {
 // main moved past the fold before the mirror went: the release's checkout
 // and the fold's both work, in every shell a step runs in.
 func TestMirrorGoneWithMainAhead(t *testing.T) {
+	t.Parallel()
 	for _, shell := range shells {
 		t.Run(shell+"/release", func(t *testing.T) {
 			g := borrowed(t, true)
@@ -171,6 +172,7 @@ func TestMirrorGoneWithMainAhead(t *testing.T) {
 // Another worktree's commit went with the mirror: its ref and HEAD are there
 // again after the fold's checkout, and whole.
 func TestMirrorGoneWithAnotherWorktreesCommit(t *testing.T) {
+	t.Parallel()
 	for _, shell := range shells {
 		t.Run(shell, func(t *testing.T) {
 			g := borrowed(t, false)
@@ -186,6 +188,7 @@ func TestMirrorGoneWithAnotherWorktreesCommit(t *testing.T) {
 
 // The same where only the worktree's HEAD names the commit.
 func TestMirrorGoneWithAnotherWorktreesHeadAlone(t *testing.T) {
+	t.Parallel()
 	g := borrowed(t, false)
 	sha := g.withA(false)
 	g.git("/workspace/git", "update-ref", "-d", aRef)
@@ -201,6 +204,7 @@ func TestMirrorGoneWithAnotherWorktreesHeadAlone(t *testing.T) {
 // The store holds a branch's head, and its parent went with the mirror. The
 // store is whole after the next checkout, of any branch, and stays so.
 func TestMirrorGoneWithAHeadsParent(t *testing.T) {
+	t.Parallel()
 	g := borrowed(t, false)
 	sha := g.withA(true)
 	g.unmount()
@@ -214,6 +218,7 @@ func TestMirrorGoneWithAHeadsParent(t *testing.T) {
 // The same where the branch then left the commit that is asked for: the
 // commit is in the store, but it is fetched, as it is not whole.
 func TestMirrorGoneWithTheParentOfACommitTheBranchLeft(t *testing.T) {
+	t.Parallel()
 	g := borrowed(t, false)
 	sha := g.withA(true)
 	g.unmount()
@@ -225,6 +230,7 @@ func TestMirrorGoneWithTheParentOfACommitTheBranchLeft(t *testing.T) {
 // A rerun at the same commit is no move, though the worktree's own HEAD was
 // taken out meanwhile: what was built stays.
 func TestMirrorGoneAtARerun(t *testing.T) {
+	t.Parallel()
 	g := borrowed(t, false)
 	g.unmount()
 	write(t, g.root+"/fold/target/built", "x\n", 0o644)
@@ -238,6 +244,7 @@ func TestMirrorGoneAtARerun(t *testing.T) {
 // A commit made in the store is on no githost. It comes back once the commit
 // it stands on does.
 func TestMirrorGoneWithACommitOfTheStoresOwn(t *testing.T) {
+	t.Parallel()
 	g := borrowed(t, false)
 	g.withA(false)
 	g.git(srcA, "commit", "--quiet", "--allow-empty", "-m", "an automation commit")
@@ -257,6 +264,7 @@ func TestMirrorGoneWithACommitOfTheStoresOwn(t *testing.T) {
 // A githost that is away while the branch, or a commit that was taken out,
 // is fetched fails the step. The next try repairs all of it.
 func TestMirrorGoneAndAFetchThatFails(t *testing.T) {
+	t.Parallel()
 	for name, fail := range map[string]func(g *goneMirror) (string, int){
 		"the branch": func(g *goneMirror) (string, int) {
 			g.srv.Unavailable(100)
@@ -301,6 +309,7 @@ func (g *goneMirror) edited(from, to string) (string, int) {
 // A checkout killed anywhere in the repair loses nothing: the next one
 // repairs the store without the mirror, or finds it all in the mirror.
 func TestMirrorGoneAndAKilledCheckout(t *testing.T) {
+	t.Parallel()
 	kill := "kill -9 $$\n"
 	for name, at := range map[string][2]string{
 		"before the record":        {`  mv -f -- "$lost.new" "$lost" || exit 1`, kill},
@@ -315,6 +324,7 @@ func TestMirrorGoneAndAKilledCheckout(t *testing.T) {
 	} {
 		for _, mounted := range []bool{false, true} {
 			t.Run(name+map[bool]string{false: "/gone", true: "/mounted again"}[mounted], func(t *testing.T) {
+				t.Parallel()
 				g := borrowed(t, false)
 				sha := g.withA(false)
 				g.unmount()
@@ -339,6 +349,7 @@ func TestMirrorGoneAndAKilledCheckout(t *testing.T) {
 // A commit the githost has no more is logged and left out. Its worktree is
 // checked out later as one of an unknown commit, and keeps its packages.
 func TestMirrorGoneWithACommitTheGithostHasNoMore(t *testing.T) {
+	t.Parallel()
 	g := borrowed(t, false)
 	sha := g.withA(false)
 	write(t, g.root+"/src/a/node_modules/p/index.js", "x\n", 0o644)
@@ -373,6 +384,7 @@ func TestMirrorGoneWithACommitTheGithostHasNoMore(t *testing.T) {
 // The record puts back no line that is not a commit and a name of the store,
 // and nothing over what was written since.
 func TestMirrorGoneRecordIsChecked(t *testing.T) {
+	t.Parallel()
 	g := borrowed(t, false)
 	sha := g.withA(false)
 	other := g.repo.Head("main")
@@ -404,6 +416,7 @@ func TestMirrorGoneRecordIsChecked(t *testing.T) {
 
 // An ordinary checkout, with the mirror or without one, walks no history.
 func TestAnOrdinaryCheckoutWalksNoHistory(t *testing.T) {
+	t.Parallel()
 	g := borrowed(t, false)
 	g.edits["rev-list --objects --quiet --stdin"] = "no-such-command"
 	g.edits["qits_whole() {\n"] = "qits_whole() {\n  echo WALKED\n"

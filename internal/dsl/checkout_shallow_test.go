@@ -45,6 +45,7 @@ func (v *volume) releaseCheckout(url, sha string) (string, int) {
 // the SBOM steps make work there. The next checkout of another worktree
 // completes the store, so a fold's steps see the whole history as ever.
 func TestAReleaseWorksOnAShallowStore(t *testing.T) {
+	t.Parallel()
 	v, srv, repo, release := shallowStore(t)
 	if err := os.WriteFile(v.root+"/git/shallow.lock", nil, 0o644); err != nil {
 		t.Fatal(err)
@@ -87,6 +88,7 @@ func TestAReleaseWorksOnAShallowStore(t *testing.T) {
 // A checkout that sees the node mirror borrows it for a shallow store too:
 // for the release, and for the fold that completes the history.
 func TestAShallowStoreBorrowsTheNodeMirror(t *testing.T) {
+	t.Parallel()
 	v, srv, repo, release := shallowStore(t)
 	v.borrowing(newNodeGit(t, repo))
 	n := len(srv.Served())
