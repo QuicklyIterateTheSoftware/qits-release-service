@@ -150,8 +150,20 @@ func TestTwoProcessesHoldOneStep(t *testing.T) {
 			f.until("the old process holds it", f.checkoutIs(apigen.ReleaseStepStateLeased.String()))
 			old := f.s
 			f.restart()
-			f.until("the new process asks anew", f.checkoutIs(apigen.ReleaseStepStateStarting.String()))
-			f.until("the new process holds it", f.checkoutIs(apigen.ReleaseStepStateLeased.String()))
+			// It asks anew, with another token, and holds the step in the same pass (qits-5591).
+			id := f.step(f.id, apigen.ReleaseWorktreeKindFold.String(), dsl.CheckoutStepName).ID
+			token := func() string {
+				run, err := f.q.GetStepRun(f.ctx, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return detail(run.CredentialID)
+			}
+			before := token()
+			f.pass()
+			if !f.checkoutIs(apigen.ReleaseStepStateLeased.String())() || token() == before {
+				t.Fatalf("the new process does not hold it with a token of its own: %s", f.describe())
+			}
 			fresh := f.s
 			f.starved.Store(false)
 			turns := []*checkout.Service{old, fresh}
