@@ -290,6 +290,9 @@ func TestParallelTestsHaveTheirOwnErrorLines(t *testing.T) {
 			case strings.HasSuffix(own, "ERR0.2 want 2\n"), strings.HasSuffix(own, "ERR1.0 one line\n"):
 				place = "between two"
 			}
+			if strings.HasSuffix(e.Test, " TestOutputInside") && strings.HasPrefix(e.Output, "    ") && !strings.HasSuffix(own, "ERR0.2 want 2\n") {
+				place += ", like a new one"
+			}
 			kind := "log"
 			if strings.Contains(e.Output, "OUT") {
 				kind = "stdout or stderr"
@@ -299,7 +302,7 @@ func TestParallelTestsHaveTheirOwnErrorLines(t *testing.T) {
 	}
 	for _, shape := range []string{
 		"a line of the assertion without a mark", "log marked before the first", "log marked between two", "log marked after the last",
-		"stdout or stderr marked inside a message", "log marked in TestFails", "log marked in TestPanics",
+		"stdout or stderr marked inside a message", "stdout or stderr marked inside a message, like a new one", "log marked in TestFails", "log marked in TestPanics",
 	} {
 		if !seen[shape] {
 			t.Errorf("the recorded events have no %s", shape)
@@ -335,7 +338,9 @@ func TestParallelTestsHaveTheirOwnErrorLines(t *testing.T) {
 				ok = strings.HasPrefix(lines, "panic: boom")
 			case strings.HasSuffix(id, " TestFails"): // It has no error line, so its first log lines are shown.
 				ok = strings.Count(lines, ": LOG two lines") == failures.MaxLines
-			case name == "the script's lines":
+			case strings.HasSuffix(id, " TestLogBehindOutput"), strings.HasSuffix(id, " TestIndentedOutput"):
+				ok = strings.HasSuffix(lines, ": ERR1.0 wrong body") && strings.Count(lines, "\n") == 1 && strings.Contains(lines, ": ERR0.0 wrong status\n")
+			case name == "the script's lines", strings.HasSuffix(id, " TestOutputInside"):
 				ok = strings.HasSuffix(lines, ": ERR0.0 values differ:\nERR0.1 got 1\nERR0.2 want 2")
 			default: // What had no mark is lost here.
 				ok = strings.Contains(lines, ": ERR0.0 values differ:") && !strings.Contains(lines, "LOG") && !strings.Contains(lines, "OUT")
@@ -356,17 +361,57 @@ func TestALongLineOfStdoutInsideAMessage(t *testing.T) {
 		}
 		return `{"Action":"output","Package":"p","Test":"TestA","Output":"` + output + `"` + kind + "}\n"
 	}
+	// Another test's assertion takes the marks away, not the end of this one.
+	other := strings.Replace(event(`    x_test.go:3: other\n`, "error"), "TestA", "TestB", 1)
 	first, second, third := event(`    x_test.go:2: wrong:\n`, "error"), event(`        got 1\n`, "error-continue"), `        want 2\n`
 	fail := `{"Action":"fail","Package":"p","Test":"TestA","Elapsed":0}` + "\n"
 	file := filepath.Join(t.TempDir(), "events")
-	events := first + event("OUT start", "error-continue") + event("        OUT middle", "error-continue") + event(`    OUT end\n`, "") +
-		second + event("OUT start", "") + event(`        OUT end\n`, "") + event(third, "") + fail + event(`        OUT after the test\n`, "")
+	events := first + event("OUT start", "error-continue") + event("        OUT middle", "error-continue") + event(`    OUT end\n`, "error-continue") +
+		second + other + event("OUT start", "") + event(`        OUT end\n`, "") + event(third, "") + fail + event(`        OUT after the test\n`, "")
 	if err := os.WriteFile(file, []byte(events), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	out, err := exec.Command("sh", "-c", "set -eu\n"+printGoErrors+"print_go_errors '"+file+"'\n").CombinedOutput()
-	want := failures.GoErrorPrefix + first + failures.GoErrorPrefix + second + failures.GoErrorPrefix + event(third, "error-continue")
+	want := failures.GoErrorPrefix + first + failures.GoErrorPrefix + second + failures.GoErrorPrefix + other + failures.GoErrorPrefix + event(third, "error-continue")
 	if err != nil || string(out) != want {
 		t.Errorf("%v\n%s\nwant\n%s", err, out, want)
+	}
+}
+
+// A message ends in the last marked event before one without a mark. Where the
+// message of another test hides that, the test's next log line ends it, also
+// behind output without a line end; output that only has its indent does not.
+func TestWhereAMessageEnds(t *testing.T) {
+	event := func(test, output, kind string) string {
+		if kind != "" {
+			kind = `,"OutputType":"` + kind + `"`
+		}
+		return `{"Action":"output","Package":"p","Test":"` + test + `","Output":"` + output + `"` + kind + "}\n"
+	}
+	first, other := event("TestA", `    x_test.go:2: wrong:\n`, "error"), event("TestB", `    x_test.go:3: other\n`, "error")
+	further := func(kind string) string { return event("TestA", `        got 1\n`, kind) }
+	log := event("TestA", `        LOG second\n`, "")
+	for _, c := range []struct {
+		name, events string
+		want         []string
+	}{
+		{"seen", first + further("error-continue") + event("TestA", `{\n`, "") + log, []string{first, further("error-continue")}},
+		{"seen in another test's event", first + event("TestB", `OUT\n`, "") + log, []string{first}},
+		{"seen in the package's event", first + `{"Action":"output","Package":"p","Output":"OUT\n"}` + "\n" + log, []string{first}},
+		{"another package's event says nothing", first + strings.Replace(event("TestA", `OUT\n`, ""), `"p"`, `"q"`, 1) + further("error-continue"), []string{first, further("error-continue")}},
+		{"the line end comes without a mark", event("TestA", "    x_test.go:2: wrong", "error") + event("TestB", `OUT\n`, "") + event("TestA", `\n`, "") + log,
+			[]string{strings.Replace(first, "wrong:", "wrong", 1)}},
+		{"hidden, a log line", first + other + event("TestA", `    x_test.go:4: LOG first\n`, "") + log, []string{first, other}},
+		{"hidden, a log line behind output", first + other + event("TestA", `OUT progress... x    x_test.go:4: LOG first\n`, "") + log, []string{first, other}},
+		{"hidden, output of 4 spaces", first + other + event("TestA", `    \"OUT\": 1\n`, "") + further(""), []string{first, other, further("error-continue")}},
+	} {
+		file := filepath.Join(t.TempDir(), "events")
+		if err := os.WriteFile(file, []byte(c.events), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command("sh", "-c", "set -eu\n"+printGoErrors+"print_go_errors '"+file+"'\n").CombinedOutput()
+		if want := failures.GoErrorPrefix + strings.Join(c.want, failures.GoErrorPrefix); err != nil || string(out) != want {
+			t.Errorf("%s: %v\n%s\nwant\n%s", c.name, err, out, want)
+		}
 	}
 }

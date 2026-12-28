@@ -62,6 +62,45 @@ func logs(t *testing.T) {
 	asserted.Wait()
 }
 
+// The next three run alone: here go test itself says where a message ends.
+
+// The first line of the log stands behind output without a line end.
+func TestLogBehindOutput(t *testing.T) {
+	t.Error("ERR0.0 wrong status")
+	fmt.Print("OUT progress...")
+	t.Log("LOG first\nLOG second\nLOG third")
+	t.Error("ERR1.0 wrong body")
+}
+
+// Output between two messages has the indent of a message's further lines.
+func TestIndentedOutput(t *testing.T) {
+	t.Error("ERR0.0 wrong status")
+	fmt.Println("{\n        \"OUT\": 1,\n        \"OUT\": 2\n}")
+	t.Error("ERR1.0 wrong body")
+}
+
+// Output with the indent of a new message is written while a message is.
+func TestOutputInside(t *testing.T) {
+	started, asserted, printed := make(chan bool), make(chan bool), make(chan bool)
+	go func() {
+		defer close(printed)
+		fmt.Println("    \"OUT\": 1")
+		close(started)
+		for range 40 {
+			select {
+			case <-asserted:
+				return
+			default:
+				fmt.Println("    \"OUT\": 1")
+			}
+		}
+	}()
+	<-started
+	t.Errorf("ERR0.0 values differ:\nERR0.1 got 1\nERR0.2 want 2")
+	close(asserted)
+	<-printed
+}
+
 func TestFails(t *testing.T) {
 	logs(t)
 	t.Fail()

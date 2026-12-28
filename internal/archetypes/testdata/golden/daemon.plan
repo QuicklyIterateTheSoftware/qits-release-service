@@ -215,8 +215,12 @@ script:
   # With parallel tests only "error", the start of a message, is right (qits-5630): "error-continue" is
   # also on lines of other tests, and lines of the message come without it. testing indents a new
   # message by 4 spaces and its further lines by 8. So those of 8 belong to the message, marked or not,
-  # one of 4 ends it, and any other is stdout or stderr, which may stand inside it. What is printed
-  # without a mark gets "error-continue". The rule is in ReadGoErrors (internal/failures) too.
+  # and any other is left out: stdout or stderr, which may stand inside it. What is printed without a
+  # mark gets "error-continue".
+  # A message ends in the last marked event before one of its package without a mark: only the end of a
+  # message takes the marks away. Where the next message, of another test, hides that, it ends at the
+  # test's next log line. That one has its call site behind the indent, and may stand behind output
+  # without a line end. ReadGoErrors (internal/failures) has the same rule for the marked lines.
   # At most 64 KiB, and 10 lines of one test, so that a long diff leaves room for the others.
   # Nothing depends on it: whatever fails here is silent, and it never changes the step's status.
   print_go_errors() {
@@ -230,6 +234,7 @@ script:
         }
         line = "qits-release-go-error: " head[test] line tail[test]
         delete open[test]
+        if (test in ending) close_message(test)
         if (lines[test] > 10) return
         size += length(line) + 1
         if (size > 65536) { full = 1; exit }
@@ -237,7 +242,7 @@ script:
       }
       function close_message(test) {
         if (test in message) { delete message[test]; messages-- }
-        delete other[test]
+        delete other[test]; delete ending[test]
       }
       { begins = /","OutputType":"error"/ }
       # Most lines of a large file end here: no message is open.
@@ -260,6 +265,15 @@ script:
         if (!end) end = length($0) - 1
         if (at < from || end < at) next
         test = substr($0, from, at - 10 - from)
+        named = index(test, "\",\"Test\":\"")
+        package = named ? substr(test, 1, named - 1) : substr(test, 1, length(test) - 2)
+        if (end < length($0) - 1) last[package] = test
+        else if (package in last) {
+          # Of a line in pieces the line end may still come.
+          if (last[package] in open) ending[last[package]] = 1
+          else close_message(last[package])
+          delete last[package]
+        }
         if (!begins && !(test in message)) next
         piece = substr($0, at, end - at)
         # An odd number of backslashes before the n: a line end, not a backslash and an n.
@@ -268,13 +282,13 @@ script:
           # "error" starts a message, so what is open is whole: only its line end came without a mark.
           if (test in open) show(test)
           if (!(test in message)) { message[test] = 1; messages++ }
-          delete other[test]
+          delete other[test]; delete ending[test]
         } else if (test in other) {
           # The rest of a line of stdout or stderr, whatever it starts with.
           if (ended) delete other[test]
           next
         } else if (!(test in open) && piece !~ /^        /) {
-          if (piece ~ /^    /) close_message(test)
+          if (piece ~ /(^|[^ ])     ? ? ?[^ :]+\.go:[0-9]+: /) close_message(test)
           else if (!ended) other[test] = 1
           next
         }

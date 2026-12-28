@@ -617,9 +617,14 @@ roles.
     With parallel tests, `go test` marks only the first line of a message reliably, with `error`: lines
     of other tests get `error-continue`, and lines of the message come without it (qits-5630). So the
     script and the service tell the further lines by their indent: one of 8 spaces belongs to the open
-    message, and the script prints it even without a mark; one of 4 is a log line and ends the message;
-    any other is stdout or stderr and is left out. A line of 8 spaces that the test itself prints right
-    after an assertion counts as part of it.
+    message, and the script prints it even without a mark; any other is left out. A message ends in the
+    last marked event before an event of its package without a mark. When another test's assertion hides
+    that, it ends at the test's next `t.Log` line, told by its call site (`    x_test.go:12: `), also
+    behind output without a line end.
+    What cannot be told apart: output of the test with 8 spaces counts as part of an assertion when it is
+    written during it, or after it when another test's assertion hid its end; it can then push later
+    lines out of the shown ones. A further line of an assertion that stands behind output without a line
+    end is left out.
     A failure shows the first 3 marked lines of its test, at most 300 characters each.
     A test without one shows the lines from its panic on, else its first lines of the form
     `<file>.go:<line>:`, which may be log lines. The marked lines are for the service: the running step's
