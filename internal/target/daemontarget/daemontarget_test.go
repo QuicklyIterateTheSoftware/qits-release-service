@@ -666,8 +666,8 @@ func TestCancelIsSentAgainAfterAReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	d = e.connect(c, "a", daemonproto.Step{Key: "step-1-1", State: daemonproto.StateRunning})
-	if x, ok := d.next().(*daemonproto.Cancel); !ok || x.Key != "step-1-1" {
-		t.Fatalf("%+v", x)
+	if n := d.cancels("step-1-1"); n != 1 {
+		t.Fatalf("%d cancels after the reconnect", n)
 	}
 	d.send(daemonproto.Exited{Type: daemonproto.TypeExited, Step: daemonproto.Step{Key: "step-1-1", State: daemonproto.StateCancelled}})
 	d.ack(daemonproto.TypeExited, "step-1-1")

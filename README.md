@@ -1219,8 +1219,11 @@ target `internal/checkout` drives: its containers are `systemtarget`'s (qits-sys
   that a replaced connection still brings are left: they come again on the newer one.
   A Hello is acked, then reconciled with `release_daemon_step`: a step it lacks that ran
   is LOST, one offered and not taken loses its row and the checkout, which the connection wakes, offers it
-  again under the same key, a cancel asked meanwhile is sent. That holds for what was stored before the
+  again under the same key. That holds for what was stored before the
   connection was accepted, by the clock of the database; a later row may be about a newer connection and stays.
+  Once the connection is registered, the cancels of the lease's running steps are read and sent down it;
+  each heartbeat (20 s) sends those asked 10 s ago or more again, since a cancel may have come to another
+  process during a rollout (qits-5527). Not earlier: a step that still cleans up would get TERM twice.
   Started, Exited and Refused are stored idempotently and acked. Forget is never sent. A
   step's end, once stored, wakes the checkout at once (`Hub.OnEnded`).
 - **A log read** waits 10 s for its page (qits-5578, `Hub.ReadLog`). When its connection ends or is

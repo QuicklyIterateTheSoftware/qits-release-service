@@ -597,6 +597,9 @@ func (h *Hub) serve(ctx context.Context, ws *websocket.Conn, row store.ReleaseDa
 	if !h.register(ctx, c, hello) {
 		return
 	}
+	// Read after c is registered: Target.Cancel stores a cancel before it looks
+	// for the connection, so one that this read misses is sent down c.
+	h.sendCancels(ctx, c, 0)
 	h.log().Info("a step daemon connected", "lease", lease, "version", hello.Version, "steps", len(hello.Steps))
 	if h.OnConnected != nil {
 		h.OnConnected()
@@ -733,12 +736,8 @@ func (h *Hub) reconcile(ctx context.Context, c *conn, hello *daemonproto.Hello) 
 			if s.StartedAt != nil {
 				at = *s.StartedAt
 			}
-			row, err := q.StartDaemonStep(ctx, store.StartDaemonStepParams{LeaseID: c.lease, Key: s.Key, StartedAt: &at})
-			if err != nil {
+			if _, err := q.StartDaemonStep(ctx, store.StartDaemonStepParams{LeaseID: c.lease, Key: s.Key, StartedAt: &at}); err != nil {
 				return err
-			}
-			if row.CancelRequestedAt != nil && row.State == Running {
-				_ = c.send(ctx, daemonproto.Cancel{Type: daemonproto.TypeCancel, Key: s.Key})
 			}
 			continue
 		}
@@ -821,6 +820,26 @@ func (h *Hub) end(ctx context.Context, lease string, s daemonproto.Step) error {
 	return err
 }
 
+// sendCancels sends Cancel down c for each running step of its lease whose
+// cancel was asked at least age ago (qits-5527). A step that still cleans up
+// after a Cancel would get TERM again from a second one, and run its trap twice;
+// after CancelGrace the daemon has killed it, and a repeat does nothing.
+func (h *Hub) sendCancels(ctx context.Context, c *conn, age time.Duration) {
+	rows, err := h.q().ListOpenDaemonSteps(ctx, c.lease)
+	if err != nil {
+		// Not when the connection just ended. The next heartbeat reads again.
+		if ctx.Err() == nil {
+			h.log().Warn("the cancels of a lease could not be read", "lease", c.lease, "error", err)
+		}
+		return
+	}
+	for _, r := range rows {
+		if r.State == Running && r.CancelRequestedAt != nil && h.now().Sub(*r.CancelRequestedAt) >= age {
+			_ = c.send(ctx, daemonproto.Cancel{Type: daemonproto.TypeCancel, Key: r.Key})
+		}
+	}
+}
+
 // storeUsage writes the samples c holds. Lost ones cost detail only, as the
 // counters in them are totals.
 func (h *Hub) storeUsage(ctx context.Context, c *conn) {
@@ -835,6 +854,9 @@ func (h *Hub) handle(ctx context.Context, c *conn, f any) error {
 	q := h.q()
 	switch f := f.(type) {
 	case *daemonproto.Heartbeat:
+		// A cancel asked at another process (two serve during a rollout) never
+		// came down c. A younger one may have: see sendCancels.
+		h.sendCancels(ctx, c, daemonproto.CancelGrace)
 	case *daemonproto.Hello:
 		h.log().Info("a step daemon sent a second hello; skipped", "lease", c.lease)
 	case *daemonproto.Started:

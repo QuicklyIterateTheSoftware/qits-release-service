@@ -589,7 +589,8 @@ func (t *Target) Cancel(ctx context.Context, containerID, execID string) error {
 		return err
 	}
 	if t.Hub != nil {
-		// Not connected: the Cancel is sent on the daemon's Hello.
+		// Not connected here: the Cancel is sent once the daemon connects, or on
+		// a heartbeat by the process it is connected to (Hub.sendCancels).
 		_ = t.Hub.Cancel(ctx, containerID, execID)
 	}
 	if openBuild(r) {
