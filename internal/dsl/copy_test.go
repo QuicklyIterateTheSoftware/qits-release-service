@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
 
 // linkCopies are the only cp calls the steps' scripts may hold: cp -al makes
@@ -14,7 +16,7 @@ import (
 // run only where a hard link cannot be made.
 var linkCopies = regexp.MustCompile(`cp (-al -- |-T --no-preserve=mode --remove-destination -- /dev/stdin |-a -- (dist "\$keep\.new/dist"|"\$kept/dist" "\$app/dist")$)`)
 
-var plainCopy = regexp.MustCompile("(^|[\\s;&|(`])cp\\s")
+var plainCopy = regexp.MustCompile("(^|[\\s;&|(`])(\\S*/)?cp\\s")
 
 // No script of a step copies a file with cp (qits-5574): cp asks where the
 // file has holes, and for one written a moment ago ZFS answers only once the
@@ -112,6 +114,67 @@ func TestDeployedPactsThatCannotBeCopiedFail(t *testing.T) {
 	write(t, f.bin+"/cat", "#!/bin/bash\ncase \"$*\" in *_qits-x-goservice.json) echo '{'; exit 1 ;; esac\nexec /bin/cat \"$@\"\n", 0o755)
 	if out, code := f.run(twoPacts, nil); code != 2 || !strings.Contains(out, "cannot be copied to the volume") {
 		t.Fatalf("(%d):\n%s", code, out)
+	}
+}
+
+// A link planted at a pact's path in the directory the step just made is
+// replaced by the pact, and what it names stays as it is. The fake mkdir
+// plants it: no other command runs between the directory and the copy.
+func TestDeployedPactsReplaceAPlantedLink(t *testing.T) {
+	const pact = "qits-landing-app_qits-x-goservice.json"
+	f := newPactsFetch(t)
+	other := t.TempDir() + "/other.json"
+	write(t, other, "another request's file\n", 0o644)
+	write(t, f.bin+"/mkdir", `#!/bin/bash
+/bin/mkdir "$@" || exit
+if [ "${!#}" = ./1.2.3 ]; then ln -s `+other+` ./1.2.3/`+pact+` && : > `+f.seen+`/planted; fi
+`, 0o755)
+	if out, code := f.run(twoPacts, nil); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	replacedPlantedLink(t, f.seen+"/planted", f.dest()+"/qits-landing-app/1.2.3/"+pact, `{"provider":{"name":"qits-x-goservice"}}`, other)
+}
+
+// A link planted at a baseline's path after the step looked for one is
+// replaced by the baseline, and what it names stays as it is. The trap
+// plants it right before the first command that names the path and is not
+// that look, whatever that command copies with.
+func TestBaselinesReplaceAPlantedLink(t *testing.T) {
+	v := newVolume(t, gitserver.New(t))
+	curl := newFakeCurl(t)
+	baselineRef(t, v, "app/shot.png", curl.serve("a baseline\n"))
+	other, planted := t.TempDir()+"/other.png", t.TempDir()+"/planted"
+	write(t, other, "another request's file\n", 0o644)
+	step := baselinesStep(nil)
+	step.Script = `plant() {
+  case "$1" in
+    "[ "*) ;;
+    *'./$name'*) [ -e ` + planted + ` ] || { ln -s ` + other + ` "./$name" && : > ` + planted + `; } ;;
+  esac
+}
+trap 'plant "$BASH_COMMAND"' DEBUG
+` + step.Script
+	if out, code := v.run(step, baselinesEnv(curl.bin, false)); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	replacedPlantedLink(t, planted, v.root+"/rel/1.0/routes/app/shot.png", "a baseline\n", other)
+}
+
+// replacedPlantedLink fails the test unless the link was planted (the file
+// planted says so), dst is now a file with want, and other, which the link
+// named, was not written.
+func replacedPlantedLink(t *testing.T, planted, dst, want, other string) {
+	t.Helper()
+	if _, err := os.Stat(planted); err != nil {
+		t.Fatalf("no link was planted, so this shows nothing: %v", err)
+	}
+	fi, err := os.Lstat(dst)
+	mustDo(t, err)
+	if b, _ := os.ReadFile(dst); !fi.Mode().IsRegular() || string(b) != want {
+		t.Errorf("the copy is %v %q", fi.Mode(), b)
+	}
+	if b, _ := os.ReadFile(other); string(b) != "another request's file\n" {
+		t.Errorf("written through the link: %q", b)
 	}
 }
 
