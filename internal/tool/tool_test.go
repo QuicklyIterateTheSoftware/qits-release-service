@@ -134,3 +134,25 @@ func TestRedactStart(t *testing.T) {
 		}
 	}
 }
+
+// A bearer that lost its end with the end of the text goes; a word that only
+// looks like the start of one stays (qits-5561).
+func TestRedactCut(t *testing.T) {
+	jwt := "eyJ" + strings.Repeat("aB3", 12) + "." + strings.Repeat("Pay1", 60) + "." + strings.Repeat("Sg", 20)
+	for n := len("eyJ"); n <= len(jwt); n++ {
+		for _, before := range []string{"", "é ", "a/", "token=", "a.b-", jwt + " "} {
+			if got, want := RedactCut(before+jwt[:n]), Redact(before)+"<redacted>"; got != want {
+				t.Fatalf("%d bytes of it after %q: %q", n, before, got)
+			}
+		}
+	}
+	real := "eyJ" + "hbGciOiJIUzI1NiJ9.eyJzdWIi"
+	if got := RedactCut("\x1b[31m" + real); got != "\x1b[31m<redacted>" {
+		t.Errorf("behind a colour: %q", got)
+	}
+	for _, s := range []string{"", "a line\n", "TestKeyJson", "TestMonkeyJ", "p TestA/KeyJar.go", "eyJ of a word", strings.Repeat("x", 300)} {
+		if got := RedactCut(s); got != s {
+			t.Errorf("%q became %q", s, got)
+		}
+	}
+}
