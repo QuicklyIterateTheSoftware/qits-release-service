@@ -1,0 +1,888 @@
+{"Time":"2026-12-28T12:58:23.371724521Z","Action":"start","Package":"example.com/team/x1"}
+{"Time":"2026-12-28T12:58:23.373340309Z","Action":"run","Package":"example.com/team/x1","Test":"TestP"}
+{"Time":"2026-12-28T12:58:23.373436601Z","Action":"output","Package":"example.com/team/x1","Test":"TestP","Output":"=== RUN   TestP\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373482447Z","Action":"output","Package":"example.com/team/x1","Test":"TestP","Output":"=== PAUSE TestP\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373486545Z","Action":"pause","Package":"example.com/team/x1","Test":"TestP"}
+{"Time":"2026-12-28T12:58:23.373489961Z","Action":"run","Package":"example.com/team/x1","Test":"TestFails"}
+{"Time":"2026-12-28T12:58:23.373492757Z","Action":"output","Package":"example.com/team/x1","Test":"TestFails","Output":"=== RUN   TestFails\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373508296Z","Action":"output","Package":"example.com/team/x1","Test":"TestFails","Output":"=== PAUSE TestFails\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373511171Z","Action":"pause","Package":"example.com/team/x1","Test":"TestFails"}
+{"Time":"2026-12-28T12:58:23.37352091Z","Action":"run","Package":"example.com/team/x1","Test":"TestPanics"}
+{"Time":"2026-12-28T12:58:23.373524346Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"=== RUN   TestPanics\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373526771Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"=== PAUSE TestPanics\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373529226Z","Action":"pause","Package":"example.com/team/x1","Test":"TestPanics"}
+{"Time":"2026-12-28T12:58:23.373532472Z","Action":"cont","Package":"example.com/team/x1","Test":"TestP"}
+{"Time":"2026-12-28T12:58:23.373534215Z","Action":"output","Package":"example.com/team/x1","Test":"TestP","Output":"=== CONT  TestP\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373536409Z","Action":"run","Package":"example.com/team/x1","Test":"TestP/0"}
+{"Time":"2026-12-28T12:58:23.373538273Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"=== RUN   TestP/0\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373544855Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"=== PAUSE TestP/0\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373546839Z","Action":"pause","Package":"example.com/team/x1","Test":"TestP/0"}
+{"Time":"2026-12-28T12:58:23.373548782Z","Action":"cont","Package":"example.com/team/x1","Test":"TestPanics"}
+{"Time":"2026-12-28T12:58:23.373551478Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"=== CONT  TestPanics\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373553571Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.373555595Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.373557669Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.373560194Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.373562138Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.373564081Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.373566125Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.373569341Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.373571255Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.373573158Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.373575122Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.373578068Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.373580222Z","Action":"run","Package":"example.com/team/x1","Test":"TestP/1"}
+{"Time":"2026-12-28T12:58:23.373581885Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"=== RUN   TestP/1\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373584099Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"=== PAUSE TestP/1\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373586273Z","Action":"pause","Package":"example.com/team/x1","Test":"TestP/1"}
+{"Time":"2026-12-28T12:58:23.373589359Z","Action":"run","Package":"example.com/team/x1","Test":"TestP/2"}
+{"Time":"2026-12-28T12:58:23.373591072Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"=== RUN   TestP/2\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373594539Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"=== PAUSE TestP/2\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373596392Z","Action":"pause","Package":"example.com/team/x1","Test":"TestP/2"}
+{"Time":"2026-12-28T12:58:23.373598236Z","Action":"run","Package":"example.com/team/x1","Test":"TestP/3"}
+{"Time":"2026-12-28T12:58:23.373599939Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"=== RUN   TestP/3\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373615759Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"=== PAUSE TestP/3\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373619496Z","Action":"pause","Package":"example.com/team/x1","Test":"TestP/3"}
+{"Time":"2026-12-28T12:58:23.373622802Z","Action":"run","Package":"example.com/team/x1","Test":"TestP/4"}
+{"Time":"2026-12-28T12:58:23.3736269Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"=== RUN   TestP/4\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373630887Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"=== PAUSE TestP/4\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373634594Z","Action":"pause","Package":"example.com/team/x1","Test":"TestP/4"}
+{"Time":"2026-12-28T12:58:23.37363784Z","Action":"run","Package":"example.com/team/x1","Test":"TestP/5"}
+{"Time":"2026-12-28T12:58:23.373641117Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"=== RUN   TestP/5\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373645515Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"=== PAUSE TestP/5\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373648651Z","Action":"pause","Package":"example.com/team/x1","Test":"TestP/5"}
+{"Time":"2026-12-28T12:58:23.373654151Z","Action":"run","Package":"example.com/team/x1","Test":"TestP/6"}
+{"Time":"2026-12-28T12:58:23.373656937Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"=== RUN   TestP/6\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373665693Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"=== PAUSE TestP/6\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.37366915Z","Action":"pause","Package":"example.com/team/x1","Test":"TestP/6"}
+{"Time":"2026-12-28T12:58:23.373672045Z","Action":"run","Package":"example.com/team/x1","Test":"TestP/7"}
+{"Time":"2026-12-28T12:58:23.373675091Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"=== RUN   TestP/7\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373678948Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"=== PAUSE TestP/7\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.37368509Z","Action":"pause","Package":"example.com/team/x1","Test":"TestP/7"}
+{"Time":"2026-12-28T12:58:23.373688246Z","Action":"cont","Package":"example.com/team/x1","Test":"TestP/0"}
+{"Time":"2026-12-28T12:58:23.373690981Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"=== CONT  TestP/0\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373694016Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:23.373699337Z","Action":"cont","Package":"example.com/team/x1","Test":"TestP/7"}
+{"Time":"2026-12-28T12:58:23.373702162Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"=== CONT  TestP/7\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373706039Z","Action":"cont","Package":"example.com/team/x1","Test":"TestP/4"}
+{"Time":"2026-12-28T12:58:23.373708744Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"=== CONT  TestP/4\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373713553Z","Action":"cont","Package":"example.com/team/x1","Test":"TestP/3"}
+{"Time":"2026-12-28T12:58:23.373716238Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"=== CONT  TestP/3\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373720006Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:23.373723222Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:23.37372745Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:23.373731167Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:23.373734703Z","Action":"cont","Package":"example.com/team/x1","Test":"TestP/1"}
+{"Time":"2026-12-28T12:58:23.373737338Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"=== CONT  TestP/1\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373741977Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:23.373745253Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:23.373750443Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:23.373755142Z","Action":"cont","Package":"example.com/team/x1","Test":"TestP/6"}
+{"Time":"2026-12-28T12:58:23.373758378Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"=== CONT  TestP/6\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373761674Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:23.373765602Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:23.373768808Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:23.373772414Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.373781391Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.373784497Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"2026/12/28 12:58:23 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:23.373797662Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:23.37380719Z","Action":"cont","Package":"example.com/team/x1","Test":"TestP/5"}
+{"Time":"2026-12-28T12:58:23.373812069Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"=== CONT  TestP/5\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.373815686Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:23.373819674Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.373827779Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.373831636Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"    x_test.go:31: LOG before 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.373835554Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"    x_test.go:31: LOG before 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.37383891Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"    x_test.go:33: LOG two lines\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.373842677Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"        LOG its second line\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.373845893Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"2026/12/28 12:58:23 INFO OUT slog\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.37384949Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"OUT stdout\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.373852866Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.373856563Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.373859889Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.373863937Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:23.373868576Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.373872092Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.373875298Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"2026/12/28 12:58:23 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:23.373878885Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.373887842Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:23.373892571Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:23.373909703Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:23.373913831Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:23.373942796Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.373945701Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.37395043Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:23.373954067Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"2026/12/28 12:58:23 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:23.373957333Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:23.373961411Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:23.373970027Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.373973774Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.373978002Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"2026/12/28 12:58:23 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:23.373981459Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:23.373986128Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.373989734Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.373994093Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.37399787Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:23.374002148Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.374005745Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.374009963Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"2026/12/28 12:58:23 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:23.374013529Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.374022837Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:23.374027175Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.374032174Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374036493Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:23.374041161Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.374046121Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.374054597Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/7","Output":"--- FAIL: TestP/7 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.374058895Z","Action":"fail","Package":"example.com/team/x1","Test":"TestP/7","Elapsed":0}
+{"Time":"2026-12-28T12:58:23.374065377Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.374068703Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.374072471Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"2026/12/28 12:58:23 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:23.374076969Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:23.374080676Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.374084062Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.37408785Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374091046Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:23.374096085Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.374099291Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.374102948Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"2026/12/28 12:58:23 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:23.374106244Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.374110262Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:23.37411477Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.374118457Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374121633Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:23.37412514Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.374128236Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.374132464Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/3","Output":"--- FAIL: TestP/3 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.374136852Z","Action":"fail","Package":"example.com/team/x1","Test":"TestP/3","Elapsed":0}
+{"Time":"2026-12-28T12:58:23.374140499Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.374143755Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374147492Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374150888Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:23.374155978Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.374159234Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.374162691Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"2026/12/28 12:58:23 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:23.374166007Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.374169944Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:23.374174182Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.374177769Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374181075Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:23.374184622Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.374187998Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.374192317Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/0","Output":"--- FAIL: TestP/0 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.374199039Z","Action":"fail","Package":"example.com/team/x1","Test":"TestP/0","Elapsed":0}
+{"Time":"2026-12-28T12:58:23.374203528Z","Action":"cont","Package":"example.com/team/x1","Test":"TestP/2"}
+{"Time":"2026-12-28T12:58:23.374206293Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"=== CONT  TestP/2\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.37421026Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:23.374221341Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:23.3742259Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:23.374229046Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.374237602Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.374242742Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"2026/12/28 12:58:23 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:23.374245747Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:23.374249374Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.374252781Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374256848Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374260225Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:23.374263832Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.374266988Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.374270654Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"2026/12/28 12:58:23 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:23.374273991Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.37427905Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:23.37428445Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.374287687Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.374291604Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"2026/12/28 12:58:23 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:23.37429479Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.374298457Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"OUT stdout\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374301683Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.3743054Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:23.374309087Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.374313145Z","Action":"cont","Package":"example.com/team/x1","Test":"TestFails"}
+{"Time":"2026-12-28T12:58:23.37431598Z","Action":"output","Package":"example.com/team/x1","Test":"TestFails","Output":"=== CONT  TestFails\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.374320408Z","Action":"output","Package":"example.com/team/x1","Test":"TestFails","Output":"    x_test.go:60: LOG two lines\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374323755Z","Action":"output","Package":"example.com/team/x1","Test":"TestFails","Output":"        LOG its second line\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374328594Z","Action":"output","Package":"example.com/team/x1","Test":"TestFails","Output":"    x_test.go:60: LOG two lines\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.37433208Z","Action":"output","Package":"example.com/team/x1","Test":"TestFails","Output":"        LOG its second line\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374335777Z","Action":"output","Package":"example.com/team/x1","Test":"TestFails","Output":"    x_test.go:60: LOG two lines\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374339033Z","Action":"output","Package":"example.com/team/x1","Test":"TestFails","Output":"        LOG its second line\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.37434276Z","Action":"output","Package":"example.com/team/x1","Test":"TestFails","Output":"    x_test.go:60: LOG two lines\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374346237Z","Action":"output","Package":"example.com/team/x1","Test":"TestFails","Output":"        LOG its second line\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374350024Z","Action":"output","Package":"example.com/team/x1","Test":"TestFails","Output":"    x_test.go:60: LOG two lines\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.37435335Z","Action":"output","Package":"example.com/team/x1","Test":"TestFails","Output":"        LOG its second line\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374357258Z","Action":"output","Package":"example.com/team/x1","Test":"TestFails","Output":"    x_test.go:60: LOG two lines\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374360674Z","Action":"output","Package":"example.com/team/x1","Test":"TestFails","Output":"        LOG its second line\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374365093Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"    x_test.go:44: LOG two lines\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374368459Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"        LOG its second line\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374372467Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"    x_test.go:31: LOG before 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374376364Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/2","Output":"--- FAIL: TestP/2 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.374380131Z","Action":"fail","Package":"example.com/team/x1","Test":"TestP/2","Elapsed":0}
+{"Time":"2026-12-28T12:58:23.374383207Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"    x_test.go:31: LOG before 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374391853Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374397113Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:23.374401201Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.374406561Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.374409817Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"2026/12/28 12:58:23 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:23.374413504Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.374417061Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:23.374420537Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.374423633Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.37442733Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:23.374430456Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.374434293Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.37443803Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/6","Output":"--- FAIL: TestP/6 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.374442178Z","Action":"fail","Package":"example.com/team/x1","Test":"TestP/6","Elapsed":0}
+{"Time":"2026-12-28T12:58:23.374445534Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.374449191Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374452387Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:23.374456255Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"        ERR0.1 got 1\n"}
+{"Time":"2026-12-28T12:58:23.374459521Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"        ERR0.2 want 2\n"}
+{"Time":"2026-12-28T12:58:23.374463659Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.374468398Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.374471844Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.37447508Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"2026/12/28 12:58:23 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:23.374479038Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.374482254Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:23.374487063Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/5","Output":"--- FAIL: TestP/5 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.374490249Z","Action":"fail","Package":"example.com/team/x1","Test":"TestP/5","Elapsed":0}
+{"Time":"2026-12-28T12:58:23.374493675Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:23.374497001Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.374500428Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.374503744Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"2026/12/28 12:58:23 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:23.374508313Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.374511539Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:23.374515256Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.374528471Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374531847Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:23.374535504Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.37453876Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.374543008Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/4","Output":"--- FAIL: TestP/4 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.374546335Z","Action":"fail","Package":"example.com/team/x1","Test":"TestP/4","Elapsed":0}
+{"Time":"2026-12-28T12:58:23.374550272Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.374560521Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374563447Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374566793Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:23.374571793Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.374575119Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.374578666Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"2026/12/28 12:58:23 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:23.374582032Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.3745861Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:23.374589506Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:23.374593163Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:23.374596429Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:23.374600988Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:23.374604194Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:23.374608462Z","Action":"output","Package":"example.com/team/x1","Test":"TestP/1","Output":"--- FAIL: TestP/1 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.374612109Z","Action":"fail","Package":"example.com/team/x1","Test":"TestP/1","Elapsed":0}
+{"Time":"2026-12-28T12:58:23.374615886Z","Action":"output","Package":"example.com/team/x1","Test":"TestP","Output":"--- FAIL: TestP (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.374619432Z","Action":"fail","Package":"example.com/team/x1","Test":"TestP","Elapsed":0}
+{"Time":"2026-12-28T12:58:23.374622939Z","Action":"output","Package":"example.com/team/x1","Test":"TestFails","Output":"--- FAIL: TestFails (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.374626686Z","Action":"fail","Package":"example.com/team/x1","Test":"TestFails","Elapsed":0}
+{"Time":"2026-12-28T12:58:23.374629982Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"--- FAIL: TestPanics (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:23.376636448Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"panic: boom [recovered, repanicked]\n"}
+{"Time":"2026-12-28T12:58:23.376643452Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"\n"}
+{"Time":"2026-12-28T12:58:23.376648762Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"goroutine 21 [running]:\n"}
+{"Time":"2026-12-28T12:58:23.376654382Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"testing.tRunner.func1.2({0x77cf10, 0x5da1c0})\n"}
+{"Time":"2026-12-28T12:58:23.376659331Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"\ttesting/testing.go:2125 +0x232\n"}
+{"Time":"2026-12-28T12:58:23.376664401Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"testing.tRunner.func1()\n"}
+{"Time":"2026-12-28T12:58:23.376670863Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"\ttesting/testing.go:2128 +0x329\n"}
+{"Time":"2026-12-28T12:58:23.376676985Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"panic({0x77cf10?, 0x5da1c0?})\n"}
+{"Time":"2026-12-28T12:58:23.376683237Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"\truntime/panic.go:859 +0x125\n"}
+{"Time":"2026-12-28T12:58:23.376689569Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"example.com/team/x.TestPanics(0x372a483ea6c8?)\n"}
+{"Time":"2026-12-28T12:58:23.376694859Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"\texample.com/team/x/x_test.go:72 +0x26\n"}
+{"Time":"2026-12-28T12:58:23.376699327Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"testing.tRunner(0x372a483ea6c8, 0x7a28d0)\n"}
+{"Time":"2026-12-28T12:58:23.376703946Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"\ttesting/testing.go:2195 +0xea\n"}
+{"Time":"2026-12-28T12:58:23.376710328Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"created by testing.(*T).Run in goroutine 1\n"}
+{"Time":"2026-12-28T12:58:23.376716439Z","Action":"output","Package":"example.com/team/x1","Test":"TestPanics","Output":"\ttesting/testing.go:2260 +0x4d4\n"}
+{"Time":"2026-12-28T12:58:23.377146932Z","Action":"fail","Package":"example.com/team/x1","Test":"TestPanics","Elapsed":0.005}
+{"Time":"2026-12-28T12:58:24.030475365Z","Action":"start","Package":"example.com/team/x2"}
+{"Time":"2026-12-28T12:58:24.032257929Z","Action":"run","Package":"example.com/team/x2","Test":"TestP"}
+{"Time":"2026-12-28T12:58:24.03233795Z","Action":"output","Package":"example.com/team/x2","Test":"TestP","Output":"=== RUN   TestP\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032383556Z","Action":"output","Package":"example.com/team/x2","Test":"TestP","Output":"=== PAUSE TestP\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032388866Z","Action":"pause","Package":"example.com/team/x2","Test":"TestP"}
+{"Time":"2026-12-28T12:58:24.032393615Z","Action":"run","Package":"example.com/team/x2","Test":"TestFails"}
+{"Time":"2026-12-28T12:58:24.032397272Z","Action":"output","Package":"example.com/team/x2","Test":"TestFails","Output":"=== RUN   TestFails\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032413212Z","Action":"output","Package":"example.com/team/x2","Test":"TestFails","Output":"=== PAUSE TestFails\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032417169Z","Action":"pause","Package":"example.com/team/x2","Test":"TestFails"}
+{"Time":"2026-12-28T12:58:24.032428891Z","Action":"run","Package":"example.com/team/x2","Test":"TestPanics"}
+{"Time":"2026-12-28T12:58:24.032432318Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"=== RUN   TestPanics\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032436836Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"=== PAUSE TestPanics\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032441104Z","Action":"pause","Package":"example.com/team/x2","Test":"TestPanics"}
+{"Time":"2026-12-28T12:58:24.032445583Z","Action":"cont","Package":"example.com/team/x2","Test":"TestP"}
+{"Time":"2026-12-28T12:58:24.032451043Z","Action":"output","Package":"example.com/team/x2","Test":"TestP","Output":"=== CONT  TestP\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032455361Z","Action":"cont","Package":"example.com/team/x2","Test":"TestPanics"}
+{"Time":"2026-12-28T12:58:24.032459309Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"=== CONT  TestPanics\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032463627Z","Action":"cont","Package":"example.com/team/x2","Test":"TestFails"}
+{"Time":"2026-12-28T12:58:24.032467674Z","Action":"output","Package":"example.com/team/x2","Test":"TestFails","Output":"=== CONT  TestFails\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032474016Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.032478605Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.032482693Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.032486961Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.032491008Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.032495427Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.032499504Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.032503742Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.03250777Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.032512699Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.032516767Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.032521266Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.032525343Z","Action":"run","Package":"example.com/team/x2","Test":"TestP/0"}
+{"Time":"2026-12-28T12:58:24.032530142Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"=== RUN   TestP/0\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032540903Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"=== PAUSE TestP/0\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032544529Z","Action":"pause","Package":"example.com/team/x2","Test":"TestP/0"}
+{"Time":"2026-12-28T12:58:24.032552344Z","Action":"run","Package":"example.com/team/x2","Test":"TestP/1"}
+{"Time":"2026-12-28T12:58:24.032557394Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"=== RUN   TestP/1\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032562273Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"=== PAUSE TestP/1\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032566361Z","Action":"pause","Package":"example.com/team/x2","Test":"TestP/1"}
+{"Time":"2026-12-28T12:58:24.032570478Z","Action":"run","Package":"example.com/team/x2","Test":"TestP/2"}
+{"Time":"2026-12-28T12:58:24.032576309Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"=== RUN   TestP/2\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032580507Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"=== PAUSE TestP/2\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032584785Z","Action":"pause","Package":"example.com/team/x2","Test":"TestP/2"}
+{"Time":"2026-12-28T12:58:24.032600946Z","Action":"run","Package":"example.com/team/x2","Test":"TestP/3"}
+{"Time":"2026-12-28T12:58:24.032604132Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"=== RUN   TestP/3\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032609001Z","Action":"output","Package":"example.com/team/x2","Test":"TestFails","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.03261365Z","Action":"output","Package":"example.com/team/x2","Test":"TestFails","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.032617918Z","Action":"output","Package":"example.com/team/x2","Test":"TestFails","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.032622396Z","Action":"output","Package":"example.com/team/x2","Test":"TestFails","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.032626544Z","Action":"output","Package":"example.com/team/x2","Test":"TestFails","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.032631423Z","Action":"output","Package":"example.com/team/x2","Test":"TestFails","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.032635391Z","Action":"output","Package":"example.com/team/x2","Test":"TestFails","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.032639889Z","Action":"output","Package":"example.com/team/x2","Test":"TestFails","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.032644127Z","Action":"output","Package":"example.com/team/x2","Test":"TestFails","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.032648666Z","Action":"output","Package":"example.com/team/x2","Test":"TestFails","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.032652623Z","Action":"output","Package":"example.com/team/x2","Test":"TestFails","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.032657092Z","Action":"output","Package":"example.com/team/x2","Test":"TestFails","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.032662893Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"=== PAUSE TestP/3\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032666981Z","Action":"pause","Package":"example.com/team/x2","Test":"TestP/3"}
+{"Time":"2026-12-28T12:58:24.032670748Z","Action":"run","Package":"example.com/team/x2","Test":"TestP/4"}
+{"Time":"2026-12-28T12:58:24.032674084Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"=== RUN   TestP/4\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032681217Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"=== PAUSE TestP/4\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032684894Z","Action":"pause","Package":"example.com/team/x2","Test":"TestP/4"}
+{"Time":"2026-12-28T12:58:24.032689643Z","Action":"run","Package":"example.com/team/x2","Test":"TestP/5"}
+{"Time":"2026-12-28T12:58:24.032692308Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"=== RUN   TestP/5\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032696376Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"=== PAUSE TestP/5\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032699372Z","Action":"pause","Package":"example.com/team/x2","Test":"TestP/5"}
+{"Time":"2026-12-28T12:58:24.032702758Z","Action":"run","Package":"example.com/team/x2","Test":"TestP/6"}
+{"Time":"2026-12-28T12:58:24.032705393Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"=== RUN   TestP/6\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032709511Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"=== PAUSE TestP/6\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032712577Z","Action":"pause","Package":"example.com/team/x2","Test":"TestP/6"}
+{"Time":"2026-12-28T12:58:24.032717125Z","Action":"run","Package":"example.com/team/x2","Test":"TestP/7"}
+{"Time":"2026-12-28T12:58:24.03271978Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"=== RUN   TestP/7\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032724239Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"=== PAUSE TestP/7\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032727254Z","Action":"pause","Package":"example.com/team/x2","Test":"TestP/7"}
+{"Time":"2026-12-28T12:58:24.032732785Z","Action":"cont","Package":"example.com/team/x2","Test":"TestP/0"}
+{"Time":"2026-12-28T12:58:24.032737253Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"=== CONT  TestP/0\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.03274065Z","Action":"cont","Package":"example.com/team/x2","Test":"TestP/4"}
+{"Time":"2026-12-28T12:58:24.032743725Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"=== CONT  TestP/4\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032747122Z","Action":"cont","Package":"example.com/team/x2","Test":"TestP/6"}
+{"Time":"2026-12-28T12:58:24.032750198Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"=== CONT  TestP/6\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032753474Z","Action":"cont","Package":"example.com/team/x2","Test":"TestP/5"}
+{"Time":"2026-12-28T12:58:24.032756469Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"=== CONT  TestP/5\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032759926Z","Action":"cont","Package":"example.com/team/x2","Test":"TestP/1"}
+{"Time":"2026-12-28T12:58:24.032762972Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"=== CONT  TestP/1\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032771037Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:24.032774423Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:24.03277821Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:24.032792558Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:24.032796164Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:24.032799821Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.032802937Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.032806584Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"2026/12/28 12:58:24 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:24.03280993Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:24.032818997Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.032826722Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.032830399Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.032834256Z","Action":"cont","Package":"example.com/team/x2","Test":"TestP/7"}
+{"Time":"2026-12-28T12:58:24.032836961Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"=== CONT  TestP/7\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.032840648Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:24.032843864Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:24.032847511Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:24.032850777Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.032854244Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.03285754Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"2026/12/28 12:58:24 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:24.032862309Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:24.032865645Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.032869302Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.032872619Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.032876416Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:24.032879942Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.032883629Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.032886926Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"2026/12/28 12:58:24 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:24.032890613Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.032899279Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:24.032902836Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.032906422Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.032909709Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:24.032914337Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.032918004Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.03292644Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:24.03294764Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:24.032950496Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:24.03296351Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.032966345Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.032970644Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"2026/12/28 12:58:24 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:24.032975312Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:24.03299016Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.032993046Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033002293Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"    x_test.go:37: LOG between\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033005349Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"    x_test.go:38: LOG two lines\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033008625Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"        LOG its second line\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033013595Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"2026/12/28 12:58:24 INFO OUT slog\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033019185Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.033023032Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:24.03302682Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.033030046Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.033035015Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"2026/12/28 12:58:24 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:24.033038121Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:24.033041728Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.033045004Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033048721Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033052368Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:24.033056065Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:24.033059231Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:24.033062607Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.033065733Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.03306946Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"2026/12/28 12:58:24 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:24.033072686Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:24.033078267Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.033081513Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.03308542Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033088706Z","Action":"cont","Package":"example.com/team/x2","Test":"TestP/3"}
+{"Time":"2026-12-28T12:58:24.033091812Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"=== CONT  TestP/3\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.033095078Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:24.033098836Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:24.033102012Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:24.033105618Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.033108794Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.033112511Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"2026/12/28 12:58:24 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:24.033115537Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:24.033119234Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.03312251Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033126067Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033129373Z","Action":"cont","Package":"example.com/team/x2","Test":"TestP/2"}
+{"Time":"2026-12-28T12:58:24.03313274Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"=== CONT  TestP/2\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.033136046Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:24.033141216Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:24.033144351Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:24.033148229Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.033151575Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.033155412Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"2026/12/28 12:58:24 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:24.033163548Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:24.033166994Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.033170731Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033174268Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033183004Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:24.033192753Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:24.033195799Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:24.033198995Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.033202481Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.033205868Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"2026/12/28 12:58:24 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:24.033209585Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:24.033212871Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.033216658Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033220024Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033225705Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/7","Output":"--- FAIL: TestP/7 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.033230664Z","Action":"fail","Package":"example.com/team/x2","Test":"TestP/7","Elapsed":0}
+{"Time":"2026-12-28T12:58:24.033236776Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:24.033240032Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.033243819Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033247155Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:24.033251233Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.033255702Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.03326002Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/6","Output":"--- FAIL: TestP/6 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.033263556Z","Action":"fail","Package":"example.com/team/x2","Test":"TestP/6","Elapsed":0}
+{"Time":"2026-12-28T12:58:24.033267083Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:24.033270239Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.033273635Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.033276912Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"2026/12/28 12:58:24 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:24.033280849Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"        ERR0.2 want 2\n"}
+{"Time":"2026-12-28T12:58:24.033284346Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:24.033288493Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:24.03329206Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:24.033295687Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.033298963Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.033303392Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"2026/12/28 12:58:24 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:24.033306688Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:24.033310745Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.033314503Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.03331824Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.033321776Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.033325453Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.033328759Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"2026/12/28 12:58:24 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:24.033337125Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"2026/12/28 12:58:24 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:24.033340962Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.03334484Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.033348637Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:24.033351853Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.03335544Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033358756Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:24.033362473Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.033365769Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.033370067Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/0","Output":"--- FAIL: TestP/0 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.033373714Z","Action":"fail","Package":"example.com/team/x2","Test":"TestP/0","Elapsed":0}
+{"Time":"2026-12-28T12:58:24.033377582Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:24.033381309Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.033384505Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.033388312Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"2026/12/28 12:58:24 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:24.033391588Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.033395415Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:24.033398802Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.033402559Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033406005Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:24.033409592Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.033412718Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.033416846Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/2","Output":"--- FAIL: TestP/2 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.033421615Z","Action":"fail","Package":"example.com/team/x2","Test":"TestP/2","Elapsed":0}
+{"Time":"2026-12-28T12:58:24.033425201Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:24.033428397Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.033431914Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033435331Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:24.033439068Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.033442244Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.033446051Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/4","Output":"--- FAIL: TestP/4 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.033449317Z","Action":"fail","Package":"example.com/team/x2","Test":"TestP/4","Elapsed":0}
+{"Time":"2026-12-28T12:58:24.033452503Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:24.033455709Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.033459476Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033462672Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:24.033466469Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.033469756Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.033474134Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/3","Output":"--- FAIL: TestP/3 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.03347744Z","Action":"fail","Package":"example.com/team/x2","Test":"TestP/3","Elapsed":0}
+{"Time":"2026-12-28T12:58:24.033480786Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.033484093Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.033487649Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"2026/12/28 12:58:24 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:24.033496085Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.033515662Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:24.033518858Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.033522255Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033525761Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:24.033528897Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.033532424Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.033536431Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/1","Output":"--- FAIL: TestP/1 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.033540229Z","Action":"fail","Package":"example.com/team/x2","Test":"TestP/1","Elapsed":0}
+{"Time":"2026-12-28T12:58:24.033543535Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.033547282Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:24.033550558Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:24.033554415Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:24.033557712Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:24.033561278Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:24.033564454Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:24.033568462Z","Action":"output","Package":"example.com/team/x2","Test":"TestP/5","Output":"--- FAIL: TestP/5 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.033572199Z","Action":"fail","Package":"example.com/team/x2","Test":"TestP/5","Elapsed":0}
+{"Time":"2026-12-28T12:58:24.033575776Z","Action":"output","Package":"example.com/team/x2","Test":"TestP","Output":"--- FAIL: TestP (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.033579362Z","Action":"fail","Package":"example.com/team/x2","Test":"TestP","Elapsed":0}
+{"Time":"2026-12-28T12:58:24.033582679Z","Action":"output","Package":"example.com/team/x2","Test":"TestFails","Output":"--- FAIL: TestFails (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.033586586Z","Action":"fail","Package":"example.com/team/x2","Test":"TestFails","Elapsed":0}
+{"Time":"2026-12-28T12:58:24.033589952Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"--- FAIL: TestPanics (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:24.0354645Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"panic: boom [recovered, repanicked]\n"}
+{"Time":"2026-12-28T12:58:24.035468498Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"\n"}
+{"Time":"2026-12-28T12:58:24.035472896Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"goroutine 9 [running]:\n"}
+{"Time":"2026-12-28T12:58:24.035481502Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"testing.tRunner.func1.2({0x77cf10, 0x5da1c0})\n"}
+{"Time":"2026-12-28T12:58:24.035487143Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"\ttesting/testing.go:2125 +0x232\n"}
+{"Time":"2026-12-28T12:58:24.035492162Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"testing.tRunner.func1()\n"}
+{"Time":"2026-12-28T12:58:24.035498424Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"\ttesting/testing.go:2128 +0x329\n"}
+{"Time":"2026-12-28T12:58:24.035505778Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"panic({0x77cf10?, 0x5da1c0?})\n"}
+{"Time":"2026-12-28T12:58:24.035510827Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"\truntime/panic.go:859 +0x125\n"}
+{"Time":"2026-12-28T12:58:24.03551745Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"example.com/team/x.TestPanics(0x1647746ae6c8?)\n"}
+{"Time":"2026-12-28T12:58:24.035522019Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"\texample.com/team/x/x_test.go:72 +0x26\n"}
+{"Time":"2026-12-28T12:58:24.03552801Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"testing.tRunner(0x1647746ae6c8, 0x7a28d0)\n"}
+{"Time":"2026-12-28T12:58:24.035533119Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"\ttesting/testing.go:2195 +0xea\n"}
+{"Time":"2026-12-28T12:58:24.035539491Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"created by testing.(*T).Run in goroutine 1\n"}
+{"Time":"2026-12-28T12:58:24.035545633Z","Action":"output","Package":"example.com/team/x2","Test":"TestPanics","Output":"\ttesting/testing.go:2260 +0x4d4\n"}
+{"Time":"2026-12-28T12:58:24.03590445Z","Action":"fail","Package":"example.com/team/x2","Test":"TestPanics","Elapsed":0.005}
+{"Time":"2026-12-28T12:58:33.314022076Z","Action":"start","Package":"example.com/team/x3"}
+{"Time":"2026-12-28T12:58:33.315590385Z","Action":"run","Package":"example.com/team/x3","Test":"TestP"}
+{"Time":"2026-12-28T12:58:33.315633517Z","Action":"output","Package":"example.com/team/x3","Test":"TestP","Output":"=== RUN   TestP\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315666599Z","Action":"output","Package":"example.com/team/x3","Test":"TestP","Output":"=== PAUSE TestP\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315671328Z","Action":"pause","Package":"example.com/team/x3","Test":"TestP"}
+{"Time":"2026-12-28T12:58:33.315673762Z","Action":"run","Package":"example.com/team/x3","Test":"TestFails"}
+{"Time":"2026-12-28T12:58:33.31567784Z","Action":"output","Package":"example.com/team/x3","Test":"TestFails","Output":"=== RUN   TestFails\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315686647Z","Action":"output","Package":"example.com/team/x3","Test":"TestFails","Output":"=== PAUSE TestFails\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.31568853Z","Action":"pause","Package":"example.com/team/x3","Test":"TestFails"}
+{"Time":"2026-12-28T12:58:33.3156937Z","Action":"run","Package":"example.com/team/x3","Test":"TestPanics"}
+{"Time":"2026-12-28T12:58:33.315695864Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"=== RUN   TestPanics\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315698078Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"=== PAUSE TestPanics\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315700052Z","Action":"pause","Package":"example.com/team/x3","Test":"TestPanics"}
+{"Time":"2026-12-28T12:58:33.315703809Z","Action":"cont","Package":"example.com/team/x3","Test":"TestP"}
+{"Time":"2026-12-28T12:58:33.315705572Z","Action":"output","Package":"example.com/team/x3","Test":"TestP","Output":"=== CONT  TestP\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315707797Z","Action":"run","Package":"example.com/team/x3","Test":"TestP/0"}
+{"Time":"2026-12-28T12:58:33.315711784Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"=== RUN   TestP/0\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315719258Z","Action":"cont","Package":"example.com/team/x3","Test":"TestPanics"}
+{"Time":"2026-12-28T12:58:33.315721022Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"=== CONT  TestPanics\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.3157254Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"=== PAUSE TestP/0\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315727203Z","Action":"pause","Package":"example.com/team/x3","Test":"TestP/0"}
+{"Time":"2026-12-28T12:58:33.315729187Z","Action":"run","Package":"example.com/team/x3","Test":"TestP/1"}
+{"Time":"2026-12-28T12:58:33.315732433Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"=== RUN   TestP/1\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315735629Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"=== PAUSE TestP/1\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315739366Z","Action":"pause","Package":"example.com/team/x3","Test":"TestP/1"}
+{"Time":"2026-12-28T12:58:33.31574129Z","Action":"run","Package":"example.com/team/x3","Test":"TestP/2"}
+{"Time":"2026-12-28T12:58:33.315742923Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"=== RUN   TestP/2\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315746961Z","Action":"cont","Package":"example.com/team/x3","Test":"TestFails"}
+{"Time":"2026-12-28T12:58:33.315748684Z","Action":"output","Package":"example.com/team/x3","Test":"TestFails","Output":"=== CONT  TestFails\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.31575181Z","Action":"output","Package":"example.com/team/x3","Test":"TestFails","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.315754274Z","Action":"output","Package":"example.com/team/x3","Test":"TestFails","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.31575715Z","Action":"output","Package":"example.com/team/x3","Test":"TestFails","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.315761909Z","Action":"output","Package":"example.com/team/x3","Test":"TestFails","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.315763852Z","Action":"output","Package":"example.com/team/x3","Test":"TestFails","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.315766688Z","Action":"output","Package":"example.com/team/x3","Test":"TestFails","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.315769022Z","Action":"output","Package":"example.com/team/x3","Test":"TestFails","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.315771787Z","Action":"output","Package":"example.com/team/x3","Test":"TestFails","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.315792226Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"=== PAUSE TestP/2\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315794881Z","Action":"pause","Package":"example.com/team/x3","Test":"TestP/2"}
+{"Time":"2026-12-28T12:58:33.315798167Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.315802505Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.31581573Z","Action":"run","Package":"example.com/team/x3","Test":"TestP/3"}
+{"Time":"2026-12-28T12:58:33.315817975Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"=== RUN   TestP/3\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315827693Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"=== PAUSE TestP/3\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315830127Z","Action":"pause","Package":"example.com/team/x3","Test":"TestP/3"}
+{"Time":"2026-12-28T12:58:33.315832993Z","Action":"run","Package":"example.com/team/x3","Test":"TestP/4"}
+{"Time":"2026-12-28T12:58:33.315834736Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"=== RUN   TestP/4\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315839345Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"=== PAUSE TestP/4\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315841268Z","Action":"pause","Package":"example.com/team/x3","Test":"TestP/4"}
+{"Time":"2026-12-28T12:58:33.315843342Z","Action":"run","Package":"example.com/team/x3","Test":"TestP/5"}
+{"Time":"2026-12-28T12:58:33.315845346Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"=== RUN   TestP/5\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315848362Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"=== PAUSE TestP/5\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315850286Z","Action":"pause","Package":"example.com/team/x3","Test":"TestP/5"}
+{"Time":"2026-12-28T12:58:33.315853912Z","Action":"run","Package":"example.com/team/x3","Test":"TestP/6"}
+{"Time":"2026-12-28T12:58:33.315855565Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"=== RUN   TestP/6\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315858601Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"=== PAUSE TestP/6\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315860865Z","Action":"pause","Package":"example.com/team/x3","Test":"TestP/6"}
+{"Time":"2026-12-28T12:58:33.315862779Z","Action":"run","Package":"example.com/team/x3","Test":"TestP/7"}
+{"Time":"2026-12-28T12:58:33.315865164Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"=== RUN   TestP/7\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315868209Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"=== PAUSE TestP/7\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315870393Z","Action":"pause","Package":"example.com/team/x3","Test":"TestP/7"}
+{"Time":"2026-12-28T12:58:33.315872267Z","Action":"cont","Package":"example.com/team/x3","Test":"TestP/0"}
+{"Time":"2026-12-28T12:58:33.31587393Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"=== CONT  TestP/0\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315876856Z","Action":"cont","Package":"example.com/team/x3","Test":"TestP/5"}
+{"Time":"2026-12-28T12:58:33.315878489Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"=== CONT  TestP/5\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315880593Z","Action":"cont","Package":"example.com/team/x3","Test":"TestP/1"}
+{"Time":"2026-12-28T12:58:33.315884139Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"=== CONT  TestP/1\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315886153Z","Action":"cont","Package":"example.com/team/x3","Test":"TestP/7"}
+{"Time":"2026-12-28T12:58:33.315887826Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"=== CONT  TestP/7\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315891513Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:33.315894419Z","Action":"cont","Package":"example.com/team/x3","Test":"TestP/6"}
+{"Time":"2026-12-28T12:58:33.315896463Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"=== CONT  TestP/6\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.315898677Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:33.315900891Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:33.315904247Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:33.315907093Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:33.315910309Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.315912262Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.315956586Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"2026/12/28 12:58:33 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:33.315966805Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:33.315980802Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.315990039Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316021589Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.31606979Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316079859Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316086451Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316089858Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316116628Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:33.316142908Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:33.316157776Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:33.316164488Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316169428Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316173756Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"2026/12/28 12:58:33 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:33.3161867Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:33.316198783Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:33.316203382Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316211557Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316216196Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316219963Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:33.31622364Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:33.31622891Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316233879Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316237326Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316241163Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"2026/12/28 12:58:33 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:33.316244539Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316252955Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:33.316258065Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316261381Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316265329Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:33.316269727Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316273264Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316280347Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/0","Output":"--- FAIL: TestP/0 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.316283403Z","Action":"fail","Package":"example.com/team/x3","Test":"TestP/0","Elapsed":0}
+{"Time":"2026-12-28T12:58:33.316289805Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:33.316294423Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:33.31629782Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:33.316301186Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316304973Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316309041Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"2026/12/28 12:58:33 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:33.316312067Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:33.316317206Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316322346Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316325702Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.31632957Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:33.316336894Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316339789Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316343045Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"2026/12/28 12:58:33 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:33.316346652Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316351371Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:33.316355088Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316358324Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316362722Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:33.316366299Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:33.316371108Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316375867Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316379694Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/5","Output":"--- FAIL: TestP/5 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.316383512Z","Action":"fail","Package":"example.com/team/x3","Test":"TestP/5","Elapsed":0}
+{"Time":"2026-12-28T12:58:33.316386668Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:33.316391747Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316395013Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.31639871Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"2026/12/28 12:58:33 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:33.316401906Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:33.316405543Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316408739Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316412516Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316415983Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:33.31641966Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316422796Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316427655Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"2026/12/28 12:58:33 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:33.316431071Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316435039Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:33.316438175Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316441822Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316445078Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:33.316448915Z","Action":"cont","Package":"example.com/team/x3","Test":"TestP/4"}
+{"Time":"2026-12-28T12:58:33.31645162Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"=== CONT  TestP/4\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.316456499Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316459615Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316463773Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/1","Output":"--- FAIL: TestP/1 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.316468442Z","Action":"fail","Package":"example.com/team/x3","Test":"TestP/1","Elapsed":0}
+{"Time":"2026-12-28T12:58:33.316471548Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:33.316474734Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:33.3164781Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:33.316481286Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316484853Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316487878Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"2026/12/28 12:58:33 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:33.316491355Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:33.316494561Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316503698Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316507025Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316510421Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:33.316518807Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316523656Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316526792Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"2026/12/28 12:58:33 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:33.316530399Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316533925Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:33.316543303Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316546289Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316549675Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:33.316553412Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316556538Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316560836Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/4","Output":"--- FAIL: TestP/4 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.316564253Z","Action":"fail","Package":"example.com/team/x3","Test":"TestP/4","Elapsed":0}
+{"Time":"2026-12-28T12:58:33.316567228Z","Action":"cont","Package":"example.com/team/x3","Test":"TestP/2"}
+{"Time":"2026-12-28T12:58:33.316569843Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"=== CONT  TestP/2\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.3165736Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:33.316576766Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:33.316581615Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:33.316584871Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316588518Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316592015Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"2026/12/28 12:58:33 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:33.316595712Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316598998Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316602435Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316605761Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:33.316609388Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316612594Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.31661599Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:33.316619146Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"2026/12/28 12:58:33 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:33.316623554Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316626971Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:33.316630558Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316633674Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316637661Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316641398Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"        LOG its second line\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316645035Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"    x_test.go:60: LOG two lines\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316648281Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"        LOG its second line\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316652219Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"    x_test.go:43: LOG after\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316655635Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"    x_test.go:44: LOG two lines\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316660614Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"        LOG its second line\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316666045Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/6","Output":"--- FAIL: TestP/6 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.316669541Z","Action":"fail","Package":"example.com/team/x3","Test":"TestP/6","Elapsed":0}
+{"Time":"2026-12-28T12:58:33.316677336Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"        LOG its second line\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316681434Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"2026/12/28 12:58:33 INFO OUT slog\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.31668455Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"OUT stdout\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.31669009Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316693056Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316697694Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316701051Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:33.316704848Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316708184Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316711741Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"2026/12/28 12:58:33 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:33.316714686Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316718474Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:33.316721629Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.3167272Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316730376Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:33.316733843Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316736818Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316741226Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/7","Output":"--- FAIL: TestP/7 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.316744603Z","Action":"fail","Package":"example.com/team/x3","Test":"TestP/7","Elapsed":0}
+{"Time":"2026-12-28T12:58:33.31674819Z","Action":"output","Package":"example.com/team/x3","Test":"TestFails","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316751416Z","Action":"output","Package":"example.com/team/x3","Test":"TestFails","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316755223Z","Action":"output","Package":"example.com/team/x3","Test":"TestFails","Output":"    x_test.go:60: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316757998Z","Action":"output","Package":"example.com/team/x3","Test":"TestFails","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316762396Z","Action":"cont","Package":"example.com/team/x3","Test":"TestP/3"}
+{"Time":"2026-12-28T12:58:33.316765252Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"=== CONT  TestP/3\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.31676946Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"    x_test.go:31: LOG before 0\n"}
+{"Time":"2026-12-28T12:58:33.316773157Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"    x_test.go:31: LOG before 1\n"}
+{"Time":"2026-12-28T12:58:33.316776142Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"    x_test.go:31: LOG before 2\n"}
+{"Time":"2026-12-28T12:58:33.316778086Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"    x_test.go:33: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.31678003Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316783226Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"2026/12/28 12:58:33 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:33.316785069Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"OUT stdout\n"}
+{"Time":"2026-12-28T12:58:33.316787043Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"    x_test.go:36: ERR0.0 values differ:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.31679057Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"        ERR0.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316793726Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"        ERR0.2 want 2\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.31679605Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:33.316797923Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316799867Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316803875Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"2026/12/28 12:58:33 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:33.316805818Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316815827Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:33.316817851Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316819875Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316823422Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:33.316825325Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316827239Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316831106Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/3","Output":"--- FAIL: TestP/3 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.316836095Z","Action":"fail","Package":"example.com/team/x3","Test":"TestP/3","Elapsed":0}
+{"Time":"2026-12-28T12:58:33.31683844Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"        ERR0.1 got 1\n"}
+{"Time":"2026-12-28T12:58:33.316840313Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"        ERR0.2 want 2\n"}
+{"Time":"2026-12-28T12:58:33.316842297Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"    x_test.go:37: LOG between\n"}
+{"Time":"2026-12-28T12:58:33.316845463Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"    x_test.go:38: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.316847337Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.3168493Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"2026/12/28 12:58:33 INFO OUT slog\n"}
+{"Time":"2026-12-28T12:58:33.316857165Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"    x_test.go:40: ERR1.0 one line\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316859229Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"    x_test.go:41: LOG between\n"}
+{"Time":"2026-12-28T12:58:33.316861243Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"    x_test.go:42: ERR2.0 again:\n","OutputType":"error"}
+{"Time":"2026-12-28T12:58:33.316864529Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"        ERR2.1 got 1\n","OutputType":"error-continue"}
+{"Time":"2026-12-28T12:58:33.316866463Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"    x_test.go:43: LOG after\n"}
+{"Time":"2026-12-28T12:58:33.316868416Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"    x_test.go:44: LOG two lines\n"}
+{"Time":"2026-12-28T12:58:33.31687035Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"        LOG its second line\n"}
+{"Time":"2026-12-28T12:58:33.316873787Z","Action":"output","Package":"example.com/team/x3","Test":"TestP/2","Output":"--- FAIL: TestP/2 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.31687586Z","Action":"fail","Package":"example.com/team/x3","Test":"TestP/2","Elapsed":0}
+{"Time":"2026-12-28T12:58:33.316879678Z","Action":"output","Package":"example.com/team/x3","Test":"TestP","Output":"--- FAIL: TestP (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.316881842Z","Action":"fail","Package":"example.com/team/x3","Test":"TestP","Elapsed":0}
+{"Time":"2026-12-28T12:58:33.316883735Z","Action":"output","Package":"example.com/team/x3","Test":"TestFails","Output":"--- FAIL: TestFails (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.316887302Z","Action":"fail","Package":"example.com/team/x3","Test":"TestFails","Elapsed":0}
+{"Time":"2026-12-28T12:58:33.316889115Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"--- FAIL: TestPanics (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-28T12:58:33.318877868Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"panic: boom [recovered, repanicked]\n"}
+{"Time":"2026-12-28T12:58:33.318881495Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"\n"}
+{"Time":"2026-12-28T12:58:33.318885242Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"goroutine 9 [running]:\n"}
+{"Time":"2026-12-28T12:58:33.318892415Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"testing.tRunner.func1.2({0x77cf10, 0x5da1c0})\n"}
+{"Time":"2026-12-28T12:58:33.318898537Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"\ttesting/testing.go:2125 +0x232\n"}
+{"Time":"2026-12-28T12:58:33.318903937Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"testing.tRunner.func1()\n"}
+{"Time":"2026-12-28T12:58:33.318907564Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"\ttesting/testing.go:2128 +0x329\n"}
+{"Time":"2026-12-28T12:58:33.318917543Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"panic({0x77cf10?, 0x5da1c0?})\n"}
+{"Time":"2026-12-28T12:58:33.318923684Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"\truntime/panic.go:859 +0x125\n"}
+{"Time":"2026-12-28T12:58:33.318928794Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"example.com/team/x.TestPanics(0xe6839d6c6c8?)\n"}
+{"Time":"2026-12-28T12:58:33.318933913Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"\texample.com/team/x/x_test.go:72 +0x26\n"}
+{"Time":"2026-12-28T12:58:33.318940155Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"testing.tRunner(0xe6839d6c6c8, 0x7a28d0)\n"}
+{"Time":"2026-12-28T12:58:33.318946187Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"\ttesting/testing.go:2195 +0xea\n"}
+{"Time":"2026-12-28T12:58:33.318951547Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"created by testing.(*T).Run in goroutine 1\n"}
+{"Time":"2026-12-28T12:58:33.318957408Z","Action":"output","Package":"example.com/team/x3","Test":"TestPanics","Output":"\ttesting/testing.go:2260 +0x4d4\n"}
+{"Time":"2026-12-28T12:58:33.319280738Z","Action":"fail","Package":"example.com/team/x3","Test":"TestPanics","Elapsed":0.005}

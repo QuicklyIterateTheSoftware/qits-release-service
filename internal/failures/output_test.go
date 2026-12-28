@@ -142,11 +142,18 @@ func TestALongOutputIsCutInItsMiddle(t *testing.T) {
 
 // The marks of a test are bounded, whatever the log says.
 func TestGoErrorsAreBounded(t *testing.T) {
-	var b strings.Builder
-	for i := range 100 {
-		fmt.Fprintf(&b, "%s{\"Package\":\"p\",\"Test\":\"TestA\",\"Output\":\"line %d\\n\",\"OutputType\":\"error-continue\"}\n", failures.GoErrorPrefix, i)
+	line := func(output, kind string) string {
+		return fmt.Sprintf("%s{\"Package\":\"p\",\"Test\":\"TestA\",\"Output\":\"%s\\n\",\"OutputType\":\"%s\"}\n", failures.GoErrorPrefix, output, kind)
 	}
-	for id, lines := range failures.ReadGoErrors(b.String()) {
+	log := line("    x_test.go:1: line 0", "error")
+	for i := range 100 {
+		log += line(fmt.Sprintf("        line %d", i+1), "error-continue")
+	}
+	got := failures.ReadGoErrors(log)
+	if len(got) != 1 {
+		t.Fatalf("the errors of one test are %v", got)
+	}
+	for id, lines := range got {
 		if len(lines) != failures.MaxLines {
 			t.Errorf("%v has %d lines", id, len(lines))
 		}

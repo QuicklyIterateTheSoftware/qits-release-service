@@ -149,6 +149,11 @@ script:
   # other packages may stand. They are printed as one, for half a token is not recognised as one, here
   # or in any reader of the log. Of a line longer than 4 KiB the start is printed, up to a character
   # that is in no token.
+  # With parallel tests only "error", the start of a message, is right (qits-5630): "error-continue" is
+  # also on lines of other tests, and lines of the message come without it. testing indents a new
+  # message by 4 spaces and its further lines by 8. So those of 8 belong to the message, marked or not,
+  # one of 4 ends it, and any other is stdout or stderr, which may stand inside it. What is printed
+  # without a mark gets "error-continue". The rule is in ReadGoErrors (internal/failures) too.
   # At most 64 KiB, and 10 lines of one test, so that a long diff leaves room for the others.
   # Nothing depends on it: whatever fails here is silent, and it never changes the step's status.
   print_go_errors() {
@@ -167,21 +172,56 @@ script:
         if (size > 65536) { full = 1; exit }
         print line
       }
-      !/","OutputType":"error/ { next }
+      function close_message(test) {
+        if (test in message) { delete message[test]; messages-- }
+        delete other[test]
+      }
+      { begins = /","OutputType":"error"/ }
+      # Most lines of a large file end here: no message is open.
+      !begins && !messages { next }
+      /","OutputType":"frame"/ { next }
+      { from = index($0, "\"Package\":") }
+      !from { next }
+      !/"Action":"output"/ {
+        # The end of a test ends its message.
+        if (/"Action":"fail"/ && (end = index($0, "\"Elapsed\":")) > from) {
+          test = substr($0, from, end - from)
+          if (test in open) show(test)
+          close_message(test)
+        }
+        next
+      }
       {
-        from = index($0, "\"Package\":"); at = index($0, "\"Output\":\"") + 10; end = index($0, "\",\"OutputType\":\"error")
-        if (!from || at < from || end < at) next
-        test = substr($0, from, at - from)
-        # "error" starts a message, so what is open is whole: only its line end came without a mark.
-        if (test in open && /","OutputType":"error"/) show(test)
+        at = index($0, "\"Output\":\"") + 10
+        end = index($0, "\",\"OutputType\":\"error")
+        if (!end) end = length($0) - 1
+        if (at < from || end < at) next
+        test = substr($0, from, at - 10 - from)
+        if (!begins && !(test in message)) next
+        piece = substr($0, at, end - at)
+        # An odd number of backslashes before the n: a line end, not a backslash and an n.
+        ended = piece ~ /(^|[^\\])(\\\\)*\\n$/
+        if (begins) {
+          # "error" starts a message, so what is open is whole: only its line end came without a mark.
+          if (test in open) show(test)
+          if (!(test in message)) { message[test] = 1; messages++ }
+          delete other[test]
+        } else if (test in other) {
+          # The rest of a line of stdout or stderr, whatever it starts with.
+          if (ended) delete other[test]
+          next
+        } else if (!(test in open) && piece !~ /^        /) {
+          if (piece ~ /^    /) close_message(test)
+          else if (!ended) other[test] = 1
+          next
+        }
         if (!(test in open)) {
           open[test] = 1; lines[test]++
-          head[test] = substr($0, 1, at - 1); text[test] = ""; tail[test] = substr($0, end)
+          head[test] = substr($0, 1, at - 1); text[test] = ""
+          tail[test] = begins ? substr($0, end) : "\",\"OutputType\":\"error-continue\"}"
         }
-        piece = substr($0, at, end - at)
         if (length(text[test]) <= 4096) text[test] = text[test] piece
-        # An odd number of backslashes before the n: a line end, not a backslash and an n.
-        if (piece ~ /(^|[^\\])(\\\\)*\\n$/) show(test)
+        if (ended) show(test)
       }
       END { if (!full) for (test in open) show(test) }' "$1" 2>/dev/null || :
   }
