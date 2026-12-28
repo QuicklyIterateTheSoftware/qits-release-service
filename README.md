@@ -214,7 +214,7 @@ of `internal/events`:
 |---|---|---|
 | project | `projectSlug` | `projectId` |
 | release request | `releaseRequestQualifiedId` (`qualifiedId` in `BranchDeliveryChanged`; `fromQualifiedId`, `toQualifiedId` in `ReleaseRequestSourceMoved`) | `releaseRequestId`, `requestId`, `fromRequestId`, `toRequestId` |
-| repository | `repoName` (`repository` in `BranchDeliveryChanged`, `repositoryName` in `SCMRelease`) | `repoId`, still sent by some (below) |
+| repository | `repoName` (`repository` in `BranchDeliveryChanged`, `repositoryName` in `SCMRelease`) | `repoId` |
 | target | `targetName` | `targetId` |
 
 In `SCMRelease`, `SoftwareRelease` and `ApprovalRequirementChanged` `projectId` is itself the slug.
@@ -228,12 +228,12 @@ The technical ids are gone (qits-4928); an older event still has them:
 | Event | Without |
 |---|---|
 | `ReleaseRequestStateChanged` | `releaseRequestId`, `repoId`, `projectId` |
-| `ReleaseRequestChanged` | `releaseRequestId`, `projectId` |
-| `ReleaseRequestSourceMoved` | `fromRequestId`, `toRequestId`, `projectId` |
-| `ReleaseRequestStalled` | `releaseRequestId`, `projectId` |
-| `ReleaseRequestThreadResolved` | `requestId`, `projectId` |
-| `ApprovalRequirementChanged` | `releaseRequestId` |
-| `ReleaseRequestStepChanged` | `releaseRequestId`, `targetId`, `projectId` beside the readable ids |
+| `ReleaseRequestChanged` | `releaseRequestId`; `repoId`, `projectId` beside the name |
+| `ReleaseRequestSourceMoved` | `fromRequestId`, `toRequestId`, `repoId`, `projectId` |
+| `ReleaseRequestStalled` | `releaseRequestId`, `repoId`, `projectId` |
+| `ReleaseRequestThreadResolved` | `requestId`, `repoId`, `projectId` |
+| `ApprovalRequirementChanged` | `releaseRequestId`, `repoId` |
+| `ReleaseRequestStepChanged` | `releaseRequestId`, `repoId`, `targetId`, `projectId` beside the readable ids |
 | `ReleaseRequestAutomationChanged` | `releaseRequestId` beside the qualified id |
 | `SCMRelease` | `releaseRequestId`, `repository` |
 | `SoftwareRelease` | `repository`, which was `repoId` again; `repoId` stays |
@@ -243,11 +243,8 @@ The technical ids are gone (qits-4928); an older event still has them:
 Every repository has a name in the githost, so only a request from before that can lack one.
 `BranchDeliveryChanged` (`repository`) and `ReleaseRequestThreadCommented` (`repoName`) then have the
 repository's id for a name. The others leave the name out: qits-maintenance and qits-artifacts would
-store the id as a name.
-
-`ReleaseRequestChanged`, `…SourceMoved`, `…StepChanged`, `…ThreadResolved`, `…Stalled` and
-`ApprovalRequirementChanged` keep `repoId` beside `repoName`: the terminal of qits-bootstrap shows it as
-what an event is about, and does not know `repoName`.
+store the id as a name. `ReleaseRequestChanged` and `ReleaseRequestStepChanged` send `repoId` then, by
+which the web app's pages of a repository know that the event may be about it.
 
 A project's slug is missing only when the githost knew none as the request opened. The events without
 `projectId` then send it, with the project's id, so that an event always names its project; their

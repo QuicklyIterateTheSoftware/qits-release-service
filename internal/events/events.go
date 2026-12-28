@@ -9,14 +9,14 @@
 // ApprovalRequirementChanged projectId is itself the project's slug (its id
 // where the slug is not known), so they carry no projectSlug.
 //
-// No technical id stands beside the readable one (qits-4928), but for repoId:
-// qits-artifacts reads it in SoftwareRelease, and the terminal of qits-bootstrap
-// shows it as what an event is about, since it does not know repoName. Where the
-// readable id is not known, a technical one stands in for it if a reader needs
-// it then (IDUnnamed): projectId for projectSlug in every event that has one,
-// targetId for targetName, and releaseRequestId in ReleaseRequestStepChanged and
-// ReleaseRequestAutomationChanged, whose request may be unreadable.
-// TestNoEventNamesAThingByItsTechnicalID holds the events to this.
+// No technical id stands beside the readable one (qits-4928), but for the repoId
+// of SoftwareRelease, which qits-artifacts reads. Where the readable id is not
+// known, a technical one stands in for it if a reader needs it then (IDUnnamed):
+// projectId for projectSlug in every event that has one, repoId for repoName in
+// ReleaseRequestChanged and ReleaseRequestStepChanged, targetId for targetName,
+// and releaseRequestId in ReleaseRequestStepChanged and
+// ReleaseRequestAutomationChanged, whose request may be unreadable. TestNoEventNamesAThingByItsTechnicalID
+// holds the events to this.
 //
 // Only a request from before the githost named every repository can lack a
 // repoName. BranchDeliveryChanged and ReleaseRequestThreadCommented then have the
@@ -246,7 +246,7 @@ func (p *Publisher) log() *slog.Logger {
 type Changed struct {
 	ProjectID                 string  `json:"projectId,omitempty"`
 	ProjectSlug               string  `json:"projectSlug,omitempty"`
-	RepoID                    string  `json:"repoId"`
+	RepoID                    string  `json:"repoId,omitempty"`
 	RepoName                  *string `json:"repoName,omitempty"`
 	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId"`
 	BackingBranch             string  `json:"backingBranch"`
@@ -285,7 +285,6 @@ type Stalled struct {
 	ReleaseRequestQualifiedID string   `json:"releaseRequestQualifiedId"`
 	ProjectID                 string   `json:"projectId,omitempty"`
 	ProjectSlug               string   `json:"projectSlug,omitempty"`
-	RepoID                    string   `json:"repoId"`
 	RepoName                  *string  `json:"repoName,omitempty"`
 	BackingBranch             string   `json:"backingBranch"`
 	Branches                  []string `json:"branches"`
@@ -302,7 +301,6 @@ type Stalled struct {
 type SourceMoved struct {
 	ProjectID       string  `json:"projectId,omitempty"`
 	ProjectSlug     string  `json:"projectSlug,omitempty"`
-	RepoID          string  `json:"repoId"`
 	RepoName        *string `json:"repoName,omitempty"`
 	Branch          string  `json:"branch"`
 	FromQualifiedID string  `json:"fromQualifiedId"`
@@ -394,7 +392,6 @@ type AutomationChanged struct {
 type ApprovalRequirementChanged struct {
 	ReleaseRequestQualifiedID string   `json:"releaseRequestQualifiedId"`
 	ProjectID                 string   `json:"projectId"`
-	RepoID                    string   `json:"repoId"`
 	RepoName                  *string  `json:"repoName,omitempty"`
 	MergedSha                 string   `json:"mergedSha"`
 	RequirementID             string   `json:"requirementId"`
@@ -463,7 +460,6 @@ type AnchorBranch struct {
 type ThreadResolved struct {
 	ProjectID                 string `json:"projectId,omitempty"`
 	ProjectSlug               string `json:"projectSlug,omitempty"`
-	RepoID                    string `json:"repoId"`
 	RepoName                  string `json:"repoName,omitempty"`
 	ReleaseRequestQualifiedID string `json:"releaseRequestQualifiedId"`
 	ThreadID                  string `json:"threadId"`

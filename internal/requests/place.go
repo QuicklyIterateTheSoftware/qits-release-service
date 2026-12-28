@@ -475,7 +475,7 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 			PreviousQualifiedID: ptr(r.QualifiedID), At: at,
 		}, &box)
 		moved := events.SourceMoved{
-			ProjectID: events.IDUnnamed(r.ProjectID, text(r.ProjectSlug)), ProjectSlug: text(r.ProjectSlug), RepoID: r.RepoID, RepoName: r.RepoName, Branch: branch,
+			ProjectID: events.IDUnnamed(r.ProjectID, text(r.ProjectSlug)), ProjectSlug: text(r.ProjectSlug), RepoName: r.RepoName, Branch: branch,
 			FromQualifiedID: r.QualifiedID, ToQualifiedID: next.QualifiedID,
 			Minted: minted, MovedBy: c.Principal, Reason: reason, MovedAt: events.Instant(at),
 		}

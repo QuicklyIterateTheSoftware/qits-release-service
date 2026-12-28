@@ -193,19 +193,15 @@ var onlyID = []string{"stepRunId", "pipelineId", "jobId", "worktreeId", "leaseId
 // standsIn are, by event, the technical ids sent only where the readable one is
 // not known (IDUnnamed), so that the event still names the thing.
 var standsIn = map[string][]string{
-	NameChanged: {"projectId"}, NameStateChanged: {"projectId"}, NameStalled: {"projectId"}, NameSourceMoved: {"projectId"},
+	NameChanged: {"projectId", "repoId"}, NameStateChanged: {"projectId"}, NameStalled: {"projectId"}, NameSourceMoved: {"projectId"},
 	NameThreadCommented: {"projectId"}, NameThreadResolved: {"projectId"}, NameBranchDeliveryChanged: {"projectId"}, NamePhaseEnded: {"projectId"},
-	NameStepChanged: {"projectId", "releaseRequestId", "targetId"}, NameAutomationChanged: {"releaseRequestId"},
+	NameStepChanged: {"projectId", "repoId", "releaseRequestId", "targetId"}, NameAutomationChanged: {"releaseRequestId"},
 }
 
 // stays are the fields sent always though they are named as a technical id: the
 // projectId that is itself the slug, and what somebody still reads.
 var stays = map[string][]string{
-	NameRelease: {"projectId"},
-	// The terminal of qits-bootstrap shows repoId as what an event is about, until
-	// it knows repoName (subjects in its internal/ui/eventfeed.go).
-	NameChanged: {"repoId"}, NameSourceMoved: {"repoId"}, NameStepChanged: {"repoId"}, NameThreadResolved: {"repoId"},
-	NameStalled: {"repoId"}, NameApprovalRequirementChanged: {"projectId", "repoId"},
+	NameRelease: {"projectId"}, NameApprovalRequirementChanged: {"projectId"},
 	// qits-artifacts checks the owner of a package with repoId (qits-5191).
 	NameSoftwareRelease: {"projectId", "repoId"},
 }
