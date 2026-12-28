@@ -298,7 +298,7 @@ func viewOf(r Row, p Place, d Durations, names map[string]string, now time.Time)
 		Generation: s.Generation, Position: s.Position, Phase: s.Phase, Step: s.Step, Owner: s.Owner, Sha: s.Sha, State: enum.Of(apigen.ParseReleaseStepState, s.State),
 		Attempt: s.Attempt, Queue: p, MemoryMb: s.MemoryMb, ExitCode: s.ExitCode, OomKilled: s.OomKilled,
 		Failure: s.Failure, Detail: usage.Detail(s), Failures: failures.Of(s.State == "FAILED", s.Failures), Tests: testcount.View(s.Tests, s.Attempt), QueuedAt: s.CreatedAt, StartedAt: s.StartedAt, FinishedAt: s.FinishedAt,
-		LogPath:    fmt.Sprintf("/release/api/repositories/%s/release-requests/%s/steps/%d/log", r.RepoID, s.RequestID, s.ID),
+		LogPath:    fmt.Sprintf("/release/api/repositories/-/release-requests/%s/steps/%d/log", r.QualifiedID, s.ID),
 		TargetName: nil, MemoryHeldMb: 0, DurationSeconds: nil, ExpectedSeconds: nil}
 	if s.TargetID != nil {
 		if n, ok := names[*s.TargetID]; ok && n != "" {

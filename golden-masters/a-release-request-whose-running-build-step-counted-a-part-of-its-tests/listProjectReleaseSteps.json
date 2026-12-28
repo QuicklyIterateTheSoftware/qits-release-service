@@ -46,7 +46,7 @@
       "finishedAt": null,
       "durationSeconds": 35,
       "expectedSeconds": null,
-      "logPath": "/release/api/repositories/00000000-0000-4000-8000-000000000002/release-requests/00000000-0000-4000-8000-000000000011/steps/104/log"
+      "logPath": "/release/api/repositories/-/release-requests/csa-rr-1/steps/104/log"
     },
     {
       "id": 105,
@@ -88,7 +88,7 @@
       "finishedAt": null,
       "durationSeconds": null,
       "expectedSeconds": null,
-      "logPath": "/release/api/repositories/00000000-0000-4000-8000-000000000002/release-requests/00000000-0000-4000-8000-000000000011/steps/105/log"
+      "logPath": "/release/api/repositories/-/release-requests/csa-rr-1/steps/105/log"
     },
     {
       "id": 103,
@@ -130,7 +130,7 @@
       "finishedAt": "2026-01-01T00:00:00Z",
       "durationSeconds": 70,
       "expectedSeconds": 70,
-      "logPath": "/release/api/repositories/00000000-0000-4000-8000-000000000002/release-requests/00000000-0000-4000-8000-000000000011/steps/103/log"
+      "logPath": "/release/api/repositories/-/release-requests/csa-rr-1/steps/103/log"
     },
     {
       "id": 102,
@@ -172,7 +172,7 @@
       "finishedAt": "2026-01-01T00:00:00Z",
       "durationSeconds": 70,
       "expectedSeconds": 70,
-      "logPath": "/release/api/repositories/00000000-0000-4000-8000-000000000002/release-requests/00000000-0000-4000-8000-000000000011/steps/102/log"
+      "logPath": "/release/api/repositories/-/release-requests/csa-rr-1/steps/102/log"
     },
     {
       "id": 90,
@@ -214,7 +214,7 @@
       "finishedAt": "2026-01-01T00:00:00Z",
       "durationSeconds": 70,
       "expectedSeconds": 70,
-      "logPath": "/release/api/repositories/00000000-0000-4000-8000-000000000002/release-requests/00000000-0000-4000-8000-000000000011/steps/90/log"
+      "logPath": "/release/api/repositories/-/release-requests/csa-rr-1/steps/90/log"
     }
   ],
   "counts": {

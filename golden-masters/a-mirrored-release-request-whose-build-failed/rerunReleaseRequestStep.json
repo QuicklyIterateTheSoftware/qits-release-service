@@ -39,7 +39,7 @@
     "finishedAt": "2026-01-01T00:00:00Z",
     "durationSeconds": 70,
     "expectedSeconds": null,
-    "logPath": "/release/api/repositories/00000000-0000-4000-8000-000000000002/release-requests/00000000-0000-4000-8000-000000000011/steps/104/log"
+    "logPath": "/release/api/repositories/-/release-requests/csa-rr-1/steps/104/log"
   },
   "scope": "QA",
   "detail": "The fold's pipeline runs again; unchanged dependency steps are skipped."

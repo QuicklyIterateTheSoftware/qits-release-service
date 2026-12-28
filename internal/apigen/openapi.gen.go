@@ -811,7 +811,7 @@ type ReleaseProjectStepRunDto struct {
 	FinishedAt      *time.Time           `json:"finishedAt"`
 	DurationSeconds *int64               `json:"durationSeconds"`
 	ExpectedSeconds *int64               `json:"expectedSeconds"`
-	// The path of the step's log read (getReleaseRequestStepLog).
+	// The path of the step's log read (getReleaseRequestStepLog), by the request's readable id.
 	LogPath string `json:"logPath"`
 }
 

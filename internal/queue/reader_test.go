@@ -148,7 +148,7 @@ func TestSteps(t *testing.T) {
 	run, next := all.Steps[0], all.Steps[1]
 	if run.Repository != "app-one" || run.RequestQualifiedID != "x-rr-1" || run.TargetName == nil || *run.TargetName != "workstation" ||
 		run.MemoryHeldMb != 6000 || *run.DurationSeconds != 100 || *run.ExpectedSeconds != 200 ||
-		run.LogPath != "/release/api/repositories/r1/release-requests/a/steps/3/log" {
+		run.LogPath != "/release/api/repositories/-/release-requests/x-rr-1/steps/3/log" {
 		t.Errorf("running step %+v", run)
 	}
 	// The median of 100 s and 300 s, from 500 s: ends at 700 s.

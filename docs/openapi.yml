@@ -554,7 +554,7 @@ components:
         finishedAt: {type: [string, "null"], format: date-time}
         durationSeconds: {type: [integer, "null"], format: int64}
         expectedSeconds: {type: [integer, "null"], format: int64}
-        logPath: {type: string, description: "The path of the step's log read (getReleaseRequestStepLog)."}
+        logPath: {type: string, description: "The path of the step's log read (getReleaseRequestStepLog), by the request's readable id."}
     ReleasePreparersDto:
       type: object
       required: [preparers]
