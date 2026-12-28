@@ -30,7 +30,7 @@ func TestTheLogOfAnImageBuildIsReadAtTheWaitingStep(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("open: %d %v", code, body)
 	}
-	id := field(body, "request", "id").(string)
+	id := requestID(t, env, body)
 	l := &heldLogs{}
 	env.Deps.Checkout.System = l
 	run := stepRun(t, env, id, "QUEUED", "")
@@ -94,7 +94,7 @@ func TestTheLogOfAnImageBuildIsReadAtTheWaitingStep(t *testing.T) {
 	}
 	foreign := "imgr-00000000000000bb-6000"
 	if err := store.New(env.Deps.DB).UpsertImageBuildLease(ctx, store.UpsertImageBuildLeaseParams{
-		OwnerRef: "img-00000000000000bb", RequestID: field(body, "request", "id").(string), Version: name, Generation: 1, Name: "qits/y", LeaseID: &foreign}); err != nil {
+		OwnerRef: "img-00000000000000bb", RequestID: requestID(t, env, body), Version: name, Generation: 1, Name: "qits/y", LeaseID: &foreign}); err != nil {
 		t.Fatal(err)
 	}
 	l.set(system.LogPage{Text: "of another\n", Next: "11"}, nil)

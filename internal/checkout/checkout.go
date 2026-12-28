@@ -243,6 +243,9 @@ type Service struct {
 	pins map[string]map[string]string
 	kick chan struct{}
 	once sync.Once
+	// passed, set by the tests alone, is told of every pass Run made, and
+	// whether it held the lock.
+	passed func(ran bool)
 	// checked is when each held volume was last asked whether qits-system
 	// lost it (qits-3962), by work key; moved the requests whose volume was
 	// held anew in this pass, whose steps the pass then leaves alone.
@@ -295,13 +298,19 @@ func (s *Service) maxAttempts() int32 {
 // each naming its item, once everything else is done.
 //
 // One pass runs at a time across replicas (an advisory lock); a pass that
-// finds one running leaves the work to it.
+// finds one running does nothing, and Run makes it again soon.
 func (s *Service) Pass(ctx context.Context) error {
+	_, err := s.pass(ctx)
+	return err
+}
+
+// pass is Pass. ran is false when another holder had the lock.
+func (s *Service) pass(ctx context.Context) (ran bool, err error) {
 	// Before the lock: every replica announces steps (a cancel, a rerun).
 	s.refreshTargetNames(ctx)
 	unlock, ok, err := pglock.For(s.DB).Try(ctx, "checkout-pass")
 	if err != nil || !ok {
-		return err
+		return false, err
 	}
 	defer unlock()
 	phases := []func(context.Context) error{s.endMovedImages, s.volumes, s.volumesLost, s.sync, s.replanStale, s.plan}
@@ -327,11 +336,11 @@ func (s *Service) Pass(ctx context.Context) error {
 		if err := phase(ctx); err != nil {
 			failed = append(failed, err)
 			if ctx.Err() != nil || !onlyItems(err) {
-				return errors.Join(failed...)
+				return true, errors.Join(failed...)
 			}
 		}
 	}
-	return errors.Join(failed...)
+	return true, errors.Join(failed...)
 }
 
 // itemError is the failure of one item of a phase: the pass goes on
@@ -374,19 +383,34 @@ func onlyItems(err error) bool {
 	return ok
 }
 
+// lockRetry is how soon Run passes again when another holder had the lock.
+const lockRetry = 200 * time.Millisecond
+
 // Run passes every interval, and at once when Kick is called, until ctx ends.
+// A pass that found the lock taken is made again after lockRetry: its holder,
+// the pass of another process or a cancel, may have read the state before the
+// change this one was woken for, and nobody else may know of it (qits-5591).
 func (s *Service) Run(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
-		if err := s.Pass(ctx); err != nil {
+		ran, err := s.pass(ctx)
+		if err != nil {
 			shutdown.Log(s.log(), ctx, ctx, err, "a checkout pass failed; the next one tries again", "error", err)
+		}
+		if s.passed != nil {
+			s.passed(ran)
+		}
+		var again <-chan time.Time
+		if !ran && err == nil {
+			again = time.After(lockRetry)
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		case <-s.kicks():
+		case <-again:
 		}
 	}
 }

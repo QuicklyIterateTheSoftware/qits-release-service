@@ -2,11 +2,9 @@
   "steps": [
     {
       "id": 104,
-      "requestId": "00000000-0000-4000-8000-000000000011",
       "requestQualifiedId": "csa-rr-1",
       "requestState": "FOLDED",
       "projectSlug": "contract",
-      "repoId": "00000000-0000-4000-8000-000000000002",
       "repository": "contract-suite-app",
       "worktreeId": 11,
       "worktreeKind": "FOLD",
@@ -28,7 +26,6 @@
         "predictedStartAt": null,
         "predictedFinishAt": null
       },
-      "targetId": "00000000-0000-4000-8000-000000000001",
       "targetName": "lab",
       "memoryMb": 2048,
       "memoryHeldMb": 2048,
@@ -53,11 +50,9 @@
     },
     {
       "id": 105,
-      "requestId": "00000000-0000-4000-8000-000000000011",
       "requestQualifiedId": "csa-rr-1",
       "requestState": "FOLDED",
       "projectSlug": "contract",
-      "repoId": "00000000-0000-4000-8000-000000000002",
       "repository": "contract-suite-app",
       "worktreeId": 11,
       "worktreeKind": "FOLD",
@@ -79,7 +74,6 @@
         "predictedStartAt": null,
         "predictedFinishAt": null
       },
-      "targetId": null,
       "targetName": null,
       "memoryMb": null,
       "memoryHeldMb": 0,
@@ -98,11 +92,9 @@
     },
     {
       "id": 103,
-      "requestId": "00000000-0000-4000-8000-000000000011",
       "requestQualifiedId": "csa-rr-1",
       "requestState": "FOLDED",
       "projectSlug": "contract",
-      "repoId": "00000000-0000-4000-8000-000000000002",
       "repository": "contract-suite-app",
       "worktreeId": 11,
       "worktreeKind": "FOLD",
@@ -124,7 +116,6 @@
         "predictedStartAt": null,
         "predictedFinishAt": null
       },
-      "targetId": "00000000-0000-4000-8000-000000000001",
       "targetName": "lab",
       "memoryMb": 0,
       "memoryHeldMb": 0,
@@ -143,11 +134,9 @@
     },
     {
       "id": 102,
-      "requestId": "00000000-0000-4000-8000-000000000011",
       "requestQualifiedId": "csa-rr-1",
       "requestState": "FOLDED",
       "projectSlug": "contract",
-      "repoId": "00000000-0000-4000-8000-000000000002",
       "repository": "contract-suite-app",
       "worktreeId": 11,
       "worktreeKind": "FOLD",
@@ -169,7 +158,6 @@
         "predictedStartAt": null,
         "predictedFinishAt": null
       },
-      "targetId": "00000000-0000-4000-8000-000000000001",
       "targetName": "lab",
       "memoryMb": 0,
       "memoryHeldMb": 0,
@@ -188,11 +176,9 @@
     },
     {
       "id": 90,
-      "requestId": "00000000-0000-4000-8000-000000000011",
       "requestQualifiedId": "csa-rr-1",
       "requestState": "FOLDED",
       "projectSlug": "contract",
-      "repoId": "00000000-0000-4000-8000-000000000002",
       "repository": "contract-suite-app",
       "worktreeId": 11,
       "worktreeKind": "FOLD",
@@ -214,7 +200,6 @@
         "predictedStartAt": null,
         "predictedFinishAt": null
       },
-      "targetId": "00000000-0000-4000-8000-000000000001",
       "targetName": "lab",
       "memoryMb": 0,
       "memoryHeldMb": 0,

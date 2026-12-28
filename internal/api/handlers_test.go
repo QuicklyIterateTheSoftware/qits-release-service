@@ -53,6 +53,17 @@ func field(m map[string]any, path ...string) any {
 	return v
 }
 
+// requestID is the stored id of the request that body names: no answer has it
+// (qits-4928), and the tests write rows by it.
+func requestID(t *testing.T, env *testkit.Env, body map[string]any) (id string) {
+	t.Helper()
+	if err := env.Deps.DB.QueryRow(context.Background(), `select id from release_request where qualified_id = $1`,
+		field(body, "request", "qualifiedId")).Scan(&id); err != nil {
+		t.Fatalf("the request of %v: %v", body, err)
+	}
+	return id
+}
+
 // The APIs answer in the Java envelopes, and read the caller off its bearer.
 func TestTheAPIs(t *testing.T) {
 	env := testkit.Start(t)
@@ -77,7 +88,7 @@ func TestTheAPIs(t *testing.T) {
 	if code, body = sys.do("POST", base+"/ci-rr-1/sources", `{"branch":"ticket/qits-2"}`); code != http.StatusOK || field(body, "placement", "outcome") != "JOINED" {
 		t.Fatalf("join: %d %v", code, body)
 	}
-	if code, body = sys.do("POST", base+"/ci-rr-1/sources/priority", `{"branch":"ticket/qits-2","priority":"LOW"}`); code != http.StatusOK || field(body, "request", "id") == nil {
+	if code, body = sys.do("POST", base+"/ci-rr-1/sources/priority", `{"branch":"ticket/qits-2","priority":"LOW"}`); code != http.StatusOK || field(body, "request", "qualifiedId") != "ci-rr-1" {
 		t.Fatalf("priority: %d %v", code, body)
 	}
 	if code, body = sys.do("POST", base+"/ci-rr-1/sources/move", `{"branch":"ticket/qits-2","reason":"later"}`); code != http.StatusOK ||

@@ -1,7 +1,6 @@
 {
   "preparers": [
     {
-      "targetId": "00000000-0000-4000-8000-000000000001",
       "targetName": "lab",
       "leaseId": "00000000-0000-4000-8000-000000000041",
       "state": "RUNNING",
@@ -26,9 +25,8 @@
       }
     },
     {
-      "targetId": "00000000-0000-4000-8000-000000000042",
       "targetName": null,
-      "leaseId": "00000000-0000-4000-8000-000000000043",
+      "leaseId": "00000000-0000-4000-8000-000000000042",
       "state": "QUEUED",
       "detail": "the target it is pinned to is gone",
       "memoryHeldMb": 0,

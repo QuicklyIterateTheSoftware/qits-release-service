@@ -26,7 +26,7 @@ func TestTheAutomationsAPIs(t *testing.T) {
 	if code != http.StatusOK || field(body, "placement", "outcome") != requests.Created {
 		t.Fatalf("the bump ask: %d %v", code, body)
 	}
-	id, sha := field(body, "request", "id").(string), field(body, "request", "mergedSha").(string)
+	id, sha := requestID(t, env, body), field(body, "request", "mergedSha").(string)
 	if code, body := sys.do("POST", base, `{"branch":"maintenance/bump","changes":{}}`); code != http.StatusBadRequest {
 		t.Fatalf("bad changes: %d %v", code, body)
 	}
@@ -52,7 +52,7 @@ func TestTheAutomationsAPIs(t *testing.T) {
 		t.Fatalf("regenerate: %d %v", code, body)
 	}
 	if code, body := person.do("POST", base+"/"+id+"/automations/waivers", `{"foldSha":"`+sha+`","reason":"flake"}`); code != http.StatusOK ||
-		field(body, "request", "id") != id {
+		requestID(t, env, body) != id {
 		t.Fatalf("waive: %d %v", code, body)
 	}
 	if code, body := person.do("POST", base+"/"+id+"/automations/waivers", `[`); code != http.StatusBadRequest {
@@ -77,7 +77,7 @@ func TestAQARerunAsksFailedAutomationsAgain(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("the bump ask: %d %v", code, body)
 	}
-	id, sha := field(body, "request", "id").(string), field(body, "request", "mergedSha").(string)
+	id, sha := requestID(t, env, body), field(body, "request", "mergedSha").(string)
 	ctx, q := context.Background(), store.New(env.Deps.DB)
 	if _, err := q.InsertAutomationFold(ctx, store.InsertAutomationFoldParams{RequestID: id, Sha: sha, DecidedAt: time.Now()}); err != nil {
 		t.Fatal(err)

@@ -103,7 +103,7 @@ func TestPreparers(t *testing.T) {
 	if idle.Commands == nil || len(idle.Commands) != 0 || idle.LastCommand == nil || idle.LastCommand.StepID != 11 {
 		t.Errorf("the idle preparer %+v", idle)
 	}
-	if gone.TargetID != "t9" || gone.TargetName != nil || gone.LastCommand != nil || *gone.Detail != "the target it is pinned to is gone" {
+	if gone.LeaseID != "gone" || gone.TargetName != nil || gone.LastCommand != nil || *gone.Detail != "the target it is pinned to is gone" {
 		t.Errorf("the preparer whose target is gone %+v", gone)
 	}
 	raw, _ := json.Marshal(got)

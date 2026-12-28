@@ -26,7 +26,7 @@ func viewIDs(views []View) []string {
 // oldest), then the ended ones, newest first: never by update time alone.
 func TestQueueOrder(t *testing.T) {
 	v := func(id string, group queue.Group, live bool, rank, created, updated int) View {
-		return View{ReleaseRequestDto: apigen.ReleaseRequestDto{ID: id, Queue: queue.Place{Group: group}}, live: live, rank: rank,
+		return View{ID: id, ReleaseRequestDto: apigen.ReleaseRequestDto{Queue: queue.Place{Group: group}}, live: live, rank: rank,
 			created: base.Add(time.Duration(created) * time.Minute), updated: base.Add(time.Duration(updated) * time.Minute)}
 	}
 	views := []View{

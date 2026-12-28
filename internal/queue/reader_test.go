@@ -229,10 +229,10 @@ func TestSteps(t *testing.T) {
 		t.Errorf("one stopped step %+v, %v", one.Queue, err)
 	}
 
-	// A target qits-system does not name is answered by its id alone.
+	// A target qits-system does not name is answered without a name.
 	blind := &queue.Reader{DB: f.pool, Targets: noNames{}, Now: func() time.Time { return at(600) }}
 	got, err := blind.Steps(ctx, "p", queue.Filter{Limit: 1})
-	if err != nil || got.Steps[0].TargetName != nil || *got.Steps[0].TargetID != "t1" {
+	if err != nil || got.Steps[0].TargetName != nil {
 		t.Errorf("without names: %+v, %v", got.Steps[0], err)
 	}
 }

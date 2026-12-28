@@ -25,7 +25,7 @@ func TestStepAPIs(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("open: %d %v", code, body)
 	}
-	id := field(body, "request", "id").(string)
+	id := requestID(t, env, body)
 	ctx := context.Background()
 	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	exec := func(sql string, args ...any) {
@@ -180,7 +180,7 @@ func TestAMissingRequestOrStepRunIsNamedByItsCode(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("open: %d %v", code, body)
 	}
-	id := field(body, "request", "id").(string)
+	id := requestID(t, env, body)
 	const project = "/release/api/projects/p1"
 	for _, tc := range []struct{ method, path, code, message string }{
 		{"GET", project + "/release-requests/ci-rr-99", "NO_SUCH_RELEASE_REQUEST", "No release request ci-rr-99 in project p1."},
@@ -216,7 +216,7 @@ func TestAStateTheDocumentLacksIsHandedOn(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("open: %d %v", code, body)
 	}
-	id := field(body, "request", "id").(string)
+	id := requestID(t, env, body)
 	for _, sql := range []string{
 		`update release_request set state = 'NAPPING' where id = $1`,
 		`insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, state, updated_at)

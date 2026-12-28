@@ -1,9 +1,7 @@
 {
   "request": {
-    "id": "00000000-0000-4000-8000-000000000011",
     "qualifiedId": "csa-rr-1",
     "projectSlug": "contract",
-    "repoId": "00000000-0000-4000-8000-000000000002",
     "repoName": "contract-suite-app",
     "backingBranch": "rel/csa-rr-1/fold",
     "sources": [
@@ -49,9 +47,7 @@
     "state": "WITHDRAWN",
     "detail": "Superseded by a smaller change.",
     "conflict": null,
-    "queuedBehind": null,
     "queuedBehindQualifiedId": null,
-    "queuedNext": null,
     "queuedNextQualifiedId": null,
     "featureFreeze": {
       "features": 2,
@@ -129,7 +125,6 @@
       "predictedFinishAt": null
     },
     "placement": {
-      "targetId": null,
       "node": null,
       "volume": null,
       "containerId": null,

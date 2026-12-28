@@ -433,7 +433,7 @@ func TestWithdrawAQueuedRequest(t *testing.T) {
 	if w, err := s.Withdraw(ctx, repo, "ci-rr-2", "", system); err != nil || w.State != requests.Withdrawn {
 		t.Fatalf("%v %+v", err, w)
 	}
-	if a, _ := s.Get(ctx, repo, "ci-rr-1"); a.QueuedNext != nil || a.State != requests.Folded {
+	if a, _ := s.Get(ctx, repo, "ci-rr-1"); a.QueuedNextQualifiedID != nil || a.State != requests.Folded {
 		t.Fatalf("%+v", a)
 	}
 }
@@ -507,7 +507,7 @@ func TestBranchEventsWithoutARequest(t *testing.T) {
 	if q, _ := s.Get(ctx, repo, "ci-rr-2"); q.State != requests.Withdrawn {
 		t.Fatalf("%+v", q)
 	}
-	if a, _ := s.Get(ctx, repo, "ci-rr-1"); a.QueuedNext != nil {
+	if a, _ := s.Get(ctx, repo, "ci-rr-1"); a.QueuedNextQualifiedID != nil {
 		t.Fatalf("%+v", a)
 	}
 	// A withdrawn request's fold branch, deleted, is not made again.

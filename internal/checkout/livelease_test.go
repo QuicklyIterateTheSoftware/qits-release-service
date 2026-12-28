@@ -13,6 +13,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/events"
+	"qits.wohlben.eu/qits-release-service/internal/pglock"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
@@ -51,10 +52,47 @@ func (l *liveLeases) count() int {
 	return len(l.open)
 }
 
+// passes counts the passes one Run made and says whether it waits now.
+type passes struct {
+	mu            sync.Mutex
+	made, refused int
+	idle          bool
+}
+
+func (p *passes) told(ran, idle bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.idle = idle; ran {
+		p.made++
+	} else {
+		p.refused++
+	}
+}
+
+func (p *passes) count() (made, refused int, idle bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.made, p.refused, p.idle
+}
+
+// after calls wake, which must wake the Run of p, and waits until a pass that began after it is over. Run
+// was idle before.
+func (f *fixture) after(p *passes, wake func()) {
+	f.t.Helper()
+	before, _, _ := p.count()
+	wake()
+	f.within("the pass of the wake", func() bool {
+		made, _, idle := p.count()
+		return made > before && idle
+	})
+}
+
 // byWakes runs s as main does, but its ticker never comes: only a wake makes it pass. The first pass,
 // which Run makes on its own, is done when it returns.
-func (f *fixture) byWakes(l *liveLeases, s *checkout.Service) {
+func (f *fixture) byWakes(l *liveLeases, s *checkout.Service) *passes {
 	f.t.Helper()
+	p := &passes{}
+	checkout.OnPassed(s, p.told)
 	ctx, cancel := context.WithCancel(f.ctx)
 	var wg sync.WaitGroup
 	f.t.Cleanup(func() { cancel(); wg.Wait() })
@@ -62,6 +100,8 @@ func (f *fixture) byWakes(l *liveLeases, s *checkout.Service) {
 	wg.Go(func() { s.Run(ctx, time.Hour) })
 	wg.Go(func() { events.FollowLeases(ctx, l, events.LeaseOptions{OnWake: s.Kick, OnReleaseWake: func() {}}) })
 	f.within("the leases are followed", func() bool { return l.count() > n })
+	f.within("the first pass", func() bool { _, _, idle := p.count(); return idle })
+	return p
 }
 
 // within waits for cond and passes nothing itself.
@@ -113,7 +153,6 @@ func TestAStepStartsOnTheLiveLeaseAlone(t *testing.T) {
 				f.restart()
 				f.byWakes(l, f.s)
 			}
-			time.Sleep(300 * time.Millisecond) // the first passes
 			tgt.Release()
 			time.Sleep(300 * time.Millisecond)
 			if !f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateLeased.String())() {
@@ -130,6 +169,49 @@ func TestAStepStartsOnTheLiveLeaseAlone(t *testing.T) {
 			f.runsOnce(tgt, r.ID, "fetch")
 		})
 	}
+}
+
+// The first pass after the container runs may be that of the process that did not ask for the step (a
+// deployment, a restart): it starts the step itself, as no other wake may come (qits-5591).
+func TestAStepStartsInTheFirstPassOfAnotherProcess(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(2)
+	tgt.Hold = true
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith(waitForGo))
+	r, _ := f.folded()
+	f.until("the fetch waits for its container", func() bool {
+		return len(tgt.Requests()) == 1 && f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateLeased.String())()
+	})
+	asker := f.s
+	f.restart()
+	tgt.Release()
+	f.pass()
+	f.runsOnce(tgt, r.ID, "fetch")
+
+	// The process that asked still holds the command: it starts nothing twice.
+	f.s = asker
+	f.pass()
+	f.pass()
+	f.runsOnce(tgt, r.ID, "fetch")
+}
+
+// A wake that comes while another holder has the lock is not lost: that one may have read what it passes
+// over before the change, and hear nothing of it (qits-5591).
+func TestAWakeWhileTheLockIsTakenPassesOnceItIsFree(t *testing.T) {
+	f := newFixture(t)
+	p := f.byWakes(&liveLeases{}, f.s)
+	unlock, ok, err := pglock.For(f.s.DB).Try(f.ctx, "checkout-pass")
+	if err != nil || !ok {
+		t.Fatalf("the pass's lock: %v %v", ok, err)
+	}
+	made, refused, _ := p.count()
+	f.s.Kick()
+	f.within("the pass is refused", func() bool { _, n, _ := p.count(); return n > refused })
+	if n, _, _ := p.count(); n != made {
+		t.Fatal("a pass ran while the lock was taken")
+	}
+	unlock()
+	f.within("the pass is made", func() bool { n, _, _ := p.count(); return n > made })
 }
 
 // A command that waits for memory starts once the limit is applied, as the stream tells it.
@@ -150,10 +232,8 @@ func TestAStepStartsOnTheLiveLimitAlone(t *testing.T) {
 		return c.RequestedMB == 1500 && c.GrantedMB < 1500
 	})
 	l := &liveLeases{}
-	f.byWakes(l, f.s)
-	time.Sleep(300 * time.Millisecond)             // the first pass
-	l.tell(tgt.Requests()[0], leases.StateRunning) // known, with the limit it had
-	time.Sleep(300 * time.Millisecond)
+	p := f.byWakes(l, f.s)
+	f.after(p, func() { l.tell(tgt.Requests()[0], leases.StateRunning) }) // known, with the limit it had
 	tgt.Take(-1100)
 	time.Sleep(300 * time.Millisecond)
 	if f.stepIs(r.ID, "build", apigen.ReleaseStepStateRunning.String())() {
@@ -207,8 +287,7 @@ func TestAnEndMissedOverARestartIsFoundOnTheFirstConnect(t *testing.T) {
 	f.until("the fetch runs", f.stepIs(id, "fetch", apigen.ReleaseStepStateRunning.String()))
 	f.restart()
 	l := &liveLeases{}
-	f.byWakes(l, f.s)
-	time.Sleep(300 * time.Millisecond) // its first pass finds the container alive
+	f.byWakes(l, f.s) // its first pass finds the container alive
 	tgt.Lose(tgt.Requests()[0].ID)
 	l.mu.Lock()
 	ready := l.open[0].Ready

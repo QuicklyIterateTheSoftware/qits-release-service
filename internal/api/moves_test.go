@@ -22,7 +22,7 @@ func TestRelocateAPI(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("open: %d %v", code, body)
 	}
-	id := field(body, "request", "id").(string)
+	id := requestID(t, env, body)
 	path := base + "/ci-rr-1/relocate"
 	code, body = sys.do("POST", path, "")
 	if msg, _ := body["message"].(string); code != http.StatusConflict || body["code"] != "REQUEST_NOT_MOVABLE" || !strings.Contains(msg, "it holds no volume yet") {
@@ -61,7 +61,7 @@ func TestOnlyAnAdminForcesAMoveToANodeByName(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("open: %d %v", code, body)
 	}
-	id := field(body, "request", "id").(string)
+	id := requestID(t, env, body)
 	if _, err := env.Deps.DB.Exec(context.Background(), `insert into release_volume (request_id, work_key, state, target_id, volume_name, due_at, created_at, updated_at)
 		values ($1, 'rel-ci-rr-1', 'HELD', 't-1', 'v', $2, $2, $2)
 		on conflict (request_id) do update set state = 'HELD', target_id = 't-1', volume_name = 'v'`, id, time.Now()); err != nil {

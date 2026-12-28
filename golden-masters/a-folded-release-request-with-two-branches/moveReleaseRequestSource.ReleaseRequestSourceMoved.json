@@ -6,7 +6,6 @@
   "movedBy": "a-person",
   "projectSlug": "contract",
   "reason": "It waits for its migration to be reviewed.",
-  "repoId": "00000000-0000-4000-8000-000000000002",
   "repoName": "contract-suite-app",
   "toQualifiedId": "csa-rr-2"
 }

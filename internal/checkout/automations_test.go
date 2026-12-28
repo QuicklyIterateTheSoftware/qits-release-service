@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -59,6 +60,30 @@ func (f *fixture) automationOf(r store.ReleaseRequest, k automations.Kind) autom
 		return err == nil && o.Done
 	})
 	return o
+}
+
+// The npm recordings run at a lower CPU priority, what they start too, and the
+// screenshot baselines beside them do not (qits-5541).
+func TestTheNpmRecordingsRunAtALowerPriority(t *testing.T) {
+	own, err := exec.Command("nice").Output()
+	if err != nil {
+		t.Skip("no nice here: ", err)
+	}
+	if strings.TrimSpace(string(own)) != "0" {
+		t.Skip("the tests run at a priority of their own: ", string(own))
+	}
+	for kind, want := range map[string]string{"golden-recordings-npm": "10", "screenshot-baselines": "0"} {
+		f := newFixture(t)
+		f.sys.run = true
+		f.s.Automations = rules{}
+		gitserver.Git(t, f.repo.Bare(), "config", "http.receivepack", "true")
+		r := f.open(requests.Pending)
+		f.fold(r, requests.Folded, nil)
+		o := f.automation(r, kind, "n=$(bash -c nice)\n[ \"$n\" = "+want+" ] || { echo \"nice $n\"; exit 9; }\nmkdir -p docs\necho '{}' > docs/entities.json\n")
+		if o.Failure != nil || o.Summary == nil {
+			t.Errorf("%s, want nice %s: %+v", kind, want, o.Failure)
+		}
+	}
 }
 
 // A kind's run writes its output with no token; its publish step commits

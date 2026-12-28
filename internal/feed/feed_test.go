@@ -48,10 +48,14 @@ func (w *world) open(project, repo string) (id, qualified string) {
 	w.env.Githost.AddRepository(testkit.Repo{ID: repo, ProjectID: "id-" + project, ProjectSlug: project, Name: "qits-" + repo, ShortSlug: repo})
 	w.env.Githost.Push(repo, "ticket/qits-1")
 	var got struct {
-		Request struct{ ID, QualifiedID string }
+		Request struct{ QualifiedID string }
 	}
 	w.call("POST", "/release/api/repositories/"+repo+"/release-requests", `{"branch":"refs/heads/ticket/qits-1"}`, &got)
-	return got.Request.ID, got.Request.QualifiedID
+	// No answer has the id (qits-4928).
+	if err := w.env.Deps.DB.QueryRow(context.Background(), `select id from release_request where qualified_id = $1`, got.Request.QualifiedID).Scan(&id); err != nil {
+		w.Fatal(err)
+	}
+	return id, got.Request.QualifiedID
 }
 
 func (w *world) call(method, path, body string, into any) {

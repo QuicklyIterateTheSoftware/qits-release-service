@@ -68,6 +68,16 @@ func named(t *testing.T) (*testkit.Env, map[string]requests.View) {
 	return env, out
 }
 
+// answered is what names r in an answer, and readable what names the request of
+// one: its project and its qualified id, as two projects may share that one.
+func answered(r requests.View) string { return *r.ProjectSlug + "/" + r.QualifiedID }
+
+func readable(r map[string]any) string {
+	slug, _ := r["projectSlug"].(string)
+	qualifiedID, _ := r["qualifiedId"].(string)
+	return slug + "/" + qualifiedID
+}
+
 func TestNamesInThePlaceOfIDs(t *testing.T) {
 	env, all := named(t)
 	c := client{t, env, env.Idp.MintWith(t, map[string]any{"preferred_username": "ada", "credential_type": "cli"}, "qits:admin")}
@@ -75,19 +85,19 @@ func TestNamesInThePlaceOfIDs(t *testing.T) {
 	for _, tc := range []struct {
 		name, path string
 		status     int
-		// id is the request that is answered, or says a part of the message.
-		id, says string
+		// request is the one that is answered, or says a part of the message.
+		request, says string
 	}{
-		{"ids", repoPrefix + ciID + "/release-requests/" + ci.ID, 200, ci.ID, ""},
-		{"names", repoPrefix + "qits-ci-service/release-requests/" + ci.QualifiedID, 200, ci.ID, ""},
-		{"names in the project", repoPrefix + "qits-ci-service/release-requests/" + strings.ToUpper(ci.QualifiedID) + "?project=qits", 200, ci.ID, ""},
-		{"the project's name", repoPrefix + "qits-ci-service/release-requests/" + ci.ID + "?project=Qits+Platform", 200, ci.ID, ""},
-		{"the start of the id", repoPrefix + "qits-ci-service/release-requests/" + ci.ID[:13], 200, ci.ID, ""},
-		{"the request alone", repoPrefix + "-/release-requests/" + ci.QualifiedID, 200, ci.ID, ""},
-		{"the open request", repoPrefix + "qits-ci-service/release-requests/open", 200, ci.ID, ""},
-		{"a name of two projects, with one", repoPrefix + "twin/release-requests/open?project=other", 200, all[otherTwin].ID, ""},
-		{"a request of two projects, with one", repoPrefix + "-/release-requests/tw-rr-1?project=other", 200, all[otherTwin].ID, ""},
-		{"a project and a request", projPrefix + "qits/release-requests/" + ci.QualifiedID, 200, ci.ID, ""},
+		{"ids", repoPrefix + ciID + "/release-requests/" + ci.ID, 200, answered(ci), ""},
+		{"names", repoPrefix + "qits-ci-service/release-requests/" + ci.QualifiedID, 200, answered(ci), ""},
+		{"names in the project", repoPrefix + "qits-ci-service/release-requests/" + strings.ToUpper(ci.QualifiedID) + "?project=qits", 200, answered(ci), ""},
+		{"the project's name", repoPrefix + "qits-ci-service/release-requests/" + ci.ID + "?project=Qits+Platform", 200, answered(ci), ""},
+		{"the start of the id", repoPrefix + "qits-ci-service/release-requests/" + ci.ID[:13], 200, answered(ci), ""},
+		{"the request alone", repoPrefix + "-/release-requests/" + ci.QualifiedID, 200, answered(ci), ""},
+		{"the open request", repoPrefix + "qits-ci-service/release-requests/open", 200, answered(ci), ""},
+		{"a name of two projects, with one", repoPrefix + "twin/release-requests/open?project=other", 200, answered(all[otherTwin]), ""},
+		{"a request of two projects, with one", repoPrefix + "-/release-requests/tw-rr-1?project=other", 200, answered(all[otherTwin]), ""},
+		{"a project and a request", projPrefix + "qits/release-requests/" + ci.QualifiedID, 200, answered(ci), ""},
 
 		{"a project without a request", projPrefix + "fresh/release-requests", 200, "", ""},
 		{"its name", projPrefix + "Fresh%20One/release-requests", 200, "", ""},
@@ -116,8 +126,8 @@ func TestNamesInThePlaceOfIDs(t *testing.T) {
 			if code != tc.status {
 				t.Fatalf("%d %v", code, got)
 			}
-			if tc.id != "" {
-				if r, _ := got["request"].(map[string]any); r["id"] != tc.id || r["projectSlug"] == nil {
+			if tc.request != "" {
+				if r, _ := got["request"].(map[string]any); readable(r) != tc.request {
 					t.Fatalf("%v", got)
 				}
 			}
@@ -258,14 +268,14 @@ func TestProjectListNarrowed(t *testing.T) {
 		status int
 		want   []string
 	}{
-		{"", 200, []string{all[ciID].ID, all[twinID].ID}},
-		{"limit=1", 200, []string{all[ciID].ID}},
-		{"repository=qits-ci-service", 200, []string{all[ciID].ID}},
-		{"repository=" + ciID, 200, []string{all[ciID].ID}},
+		{"", 200, []string{answered(all[ciID]), answered(all[twinID])}},
+		{"limit=1", 200, []string{answered(all[ciID])}},
+		{"repository=qits-ci-service", 200, []string{answered(all[ciID])}},
+		{"repository=" + ciID, 200, []string{answered(all[ciID])}},
 		{"repository=twin", 200, nil},
-		{"repository=twin&state=all", 200, []string{all[twinID].ID}},
-		{"repository=twin&last=true", 200, []string{all[twinID].ID}},
-		{"last=true&limit=1", 200, []string{all[ciID].ID}},
+		{"repository=twin&state=all", 200, []string{answered(all[twinID])}},
+		{"repository=twin&last=true", 200, []string{answered(all[twinID])}},
+		{"last=true&limit=1", 200, []string{answered(all[ciID])}},
 		{"repository=nobody", 404, nil},
 		{"last=true&state=all", 400, nil},
 		{"agent=nobody&state=all", 200, nil},
@@ -282,7 +292,7 @@ func TestProjectListNarrowed(t *testing.T) {
 		var ids []string
 		rows, _ := got["requests"].([]any)
 		for _, r := range rows {
-			ids = append(ids, r.(map[string]any)["id"].(string))
+			ids = append(ids, readable(r.(map[string]any)))
 		}
 		if strings.Join(ids, " ") != strings.Join(tc.want, " ") {
 			t.Errorf("%s: %v, want %v", tc.query, ids, tc.want)
@@ -312,7 +322,7 @@ func TestAnAgentsRequestsOfAllProjects(t *testing.T) {
 	c := client{t, env, env.Idp.MintWith(t, map[string]any{"project": "another"}, "qits:agent")}
 	code, got := c.do("GET", "/release/api/release-requests?state=all&agent="+agent, "")
 	rows, _ := got["requests"].([]any)
-	if code != http.StatusOK || len(rows) != 1 || rows[0].(map[string]any)["id"] != all[ciID].ID || rows[0].(map[string]any)["projectSlug"] != "qits" {
+	if code != http.StatusOK || len(rows) != 1 || readable(rows[0].(map[string]any)) != answered(all[ciID]) {
 		t.Fatalf("%d %v", code, got)
 	}
 	if code, got = c.do("GET", projPrefix+"qits/release-requests?state=all&agent="+agent, ""); code != http.StatusOK || len(got["requests"].([]any)) != 1 {

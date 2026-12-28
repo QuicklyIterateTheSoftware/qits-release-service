@@ -53,7 +53,7 @@ func TestAStepLogIsFollowedAndPaged(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("open: %d %v", code, body)
 	}
-	id := field(body, "request", "id").(string)
+	id := requestID(t, env, body)
 	l := &heldLogs{}
 	env.Deps.Checkout.System = l
 	run := stepRun(t, env, id, "RUNNING", "lease-1")
@@ -137,7 +137,7 @@ func TestAWithheldStepLog(t *testing.T) {
 	}
 	l := &heldLogs{}
 	env.Deps.Checkout.System = l
-	run := stepRun(t, env, field(body, "request", "id").(string), "RUNNING", "lease-1")
+	run := stepRun(t, env, requestID(t, env, body), "RUNNING", "lease-1")
 	path := base + "/ci-rr-1/steps/" + itoa(run) + "/log"
 	refused := func(name string, status int, problem, says string) {
 		t.Helper()

@@ -10,7 +10,6 @@
         "predictedFinishAt": null
       },
       "placement": {
-        "targetId": "00000000-0000-4000-8000-000000000001",
         "node": "lab",
         "volume": "HELD",
         "containerId": "lease-csa-rr-2",
@@ -37,7 +36,6 @@
         "predictedFinishAt": "2026-01-01T00:00:00Z"
       },
       "placement": {
-        "targetId": "00000000-0000-4000-8000-000000000001",
         "node": "lab",
         "volume": "HELD",
         "containerId": "lease-csa-rr-3",
@@ -64,7 +62,6 @@
         "predictedFinishAt": null
       },
       "placement": {
-        "targetId": null,
         "node": null,
         "volume": null,
         "containerId": null,

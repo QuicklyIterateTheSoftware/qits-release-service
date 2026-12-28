@@ -173,3 +173,9 @@ func StepIsTold(run store.ReleaseStepRun) bool { return stepIsTold(run) }
 
 // ToldPhases are toldPhases, for the tests.
 var ToldPhases = toldPhases
+
+// OnPassed has fn told of every pass Run makes: whether it held the lock, and
+// whether Run waits now, no kick pending. To be called before Run.
+func OnPassed(s *Service, fn func(ran, idle bool)) {
+	s.passed = func(ran bool) { fn(ran, ran && len(s.kicks()) == 0) }
+}

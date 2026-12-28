@@ -214,7 +214,7 @@ of `internal/events`:
 |---|---|---|
 | project | `projectSlug` | `projectId` |
 | release request | `releaseRequestQualifiedId` (`qualifiedId` in `BranchDeliveryChanged`; `fromQualifiedId`, `toQualifiedId` in `ReleaseRequestSourceMoved`) | `releaseRequestId`, `requestId`, `fromRequestId`, `toRequestId` |
-| repository | `repoName` (`repository` in `BranchDeliveryChanged`, `repositoryName` in `SCMRelease`) | `repoId`, still sent by some (below) |
+| repository | `repoName` (`repository` in `BranchDeliveryChanged`, `repositoryName` in `SCMRelease`) | `repoId` |
 | target | `targetName` | `targetId` |
 
 In `SCMRelease`, `SoftwareRelease` and `ApprovalRequirementChanged` `projectId` is itself the slug.
@@ -228,12 +228,12 @@ The technical ids are gone (qits-4928); an older event still has them:
 | Event | Without |
 |---|---|
 | `ReleaseRequestStateChanged` | `releaseRequestId`, `repoId`, `projectId` |
-| `ReleaseRequestChanged` | `releaseRequestId`, `projectId` |
-| `ReleaseRequestSourceMoved` | `fromRequestId`, `toRequestId`, `projectId` |
-| `ReleaseRequestStalled` | `releaseRequestId`, `projectId` |
-| `ReleaseRequestThreadResolved` | `requestId`, `projectId` |
-| `ApprovalRequirementChanged` | `releaseRequestId` |
-| `ReleaseRequestStepChanged` | `releaseRequestId`, `targetId`, `projectId` beside the readable ids |
+| `ReleaseRequestChanged` | `releaseRequestId`; `repoId`, `projectId` beside the name |
+| `ReleaseRequestSourceMoved` | `fromRequestId`, `toRequestId`, `repoId`, `projectId` |
+| `ReleaseRequestStalled` | `releaseRequestId`, `repoId`, `projectId` |
+| `ReleaseRequestThreadResolved` | `requestId`, `repoId`, `projectId` |
+| `ApprovalRequirementChanged` | `releaseRequestId`, `repoId` |
+| `ReleaseRequestStepChanged` | `releaseRequestId`, `repoId`, `targetId`, `projectId` beside the readable ids |
 | `ReleaseRequestAutomationChanged` | `releaseRequestId` beside the qualified id |
 | `SCMRelease` | `releaseRequestId`, `repository` |
 | `SoftwareRelease` | `repository`, which was `repoId` again; `repoId` stays |
@@ -243,11 +243,8 @@ The technical ids are gone (qits-4928); an older event still has them:
 Every repository has a name in the githost, so only a request from before that can lack one.
 `BranchDeliveryChanged` (`repository`) and `ReleaseRequestThreadCommented` (`repoName`) then have the
 repository's id for a name. The others leave the name out: qits-maintenance and qits-artifacts would
-store the id as a name.
-
-`ReleaseRequestChanged`, `…SourceMoved`, `…StepChanged`, `…ThreadResolved`, `…Stalled` and
-`ApprovalRequirementChanged` keep `repoId` beside `repoName`: the terminal of qits-bootstrap shows it as
-what an event is about, and does not know `repoName`.
+store the id as a name. `ReleaseRequestChanged` and `ReleaseRequestStepChanged` send `repoId` then, by
+which the web app's pages of a repository know that the event may be about it.
 
 A project's slug is missing only when the githost knew none as the request opened. The events without
 `projectId` then send it, with the project's id, so that an event always names its project; their
@@ -295,7 +292,9 @@ nothing:
 - **`TargetLeaseChanged`** on qits-events (`internal/events/stream.go`), for the outcomes.
 
 Without either (an older qits-system, a lost connection) the ticker does it. During a deployment both
-processes hear every state, and an advisory lock lets one pass run at a time.
+processes hear every state, and an advisory lock lets one pass run at a time: a pass that finds it taken is
+made again 200 ms later, and a step the other process holds is asked again and started in the same pass
+(qits-5591).
 
 What a pass does:
 
@@ -430,6 +429,14 @@ image builds (`release_image_build_log`, about 1 MiB each, 14 days, 512 MiB in a
 good once that daemon restarted (`target.ErrLogWithheld`, qits-4763): once it ended, the kept log
 is answered though the container lives; while it runs, a 503 says it is withheld, and with none kept
 the answer is 410 `LOG_GONE`. A step that ends while its log is withheld keeps a log that says so.
+A log that cannot be read when the step ended (its step daemon is away) is read again on the next passes,
+the lease held: for 2 minutes at most, or 10 for a passed step whose summary the release needs. A passed
+step waits for its log too, though its verdict needs none (qits-5578). After that it passes all the same,
+except where the lost summary decides: the platform's deployed pacts, stage and automation publish steps
+run again, and for `publish artifacts` qits-artifacts is asked what it holds (qits-5285). The detail of a
+step that passed so says that its log could not be read and why. If nothing of the log was read, the log
+that `GET …/log` answers says it too: it is in `release_step_log` for a step whose verdict needs no log,
+and in `log_tail` for a report, publish or failed step, which may have no row in `release_step_log`.
 
 **The tests of a running step** (qits-5228, `internal/testcount`, `internal/checkout/testcounts.go`).
 `tests` on a step, and on a request's `placement` for its running step, says how many tests ran and
@@ -955,6 +962,10 @@ as steps of the request.
   QA checks `pacts-go` and `screenshot-baselines` too, yet they are never deferred: each is owed a run as any other kind, so a changed pact or page is committed in the request
   (qits-3737, qits-5211).
   The derived kinds wait for the source kinds.
+- **CPU priority** (qits-5541). The kinds of a stage run at once, in the request's one container.
+  `run golden-recordings-npm` runs there at `nice` 10, so the browser tests of
+  `run screenshot-baselines` get the CPU first when the node is busy; on an idle node both run as
+  before. This orders the steps of one request only, not the containers of a node.
 - **The breaker** (`internal/automations/breaker.go`). Three automation-only folds in a row from the
   same inputs fail the kinds that are still owed a run, once one kind's output was folded more than
   once: kinds that each committed once are no circle (qits-4976). A fold that took in a bump to a new upstream
@@ -1157,6 +1168,7 @@ step daemon").
   without a close handshake, and so is one that did not take a frame within 10 s. The daemon then
   connects again, within 90 s in all. Frames wait in a queue that one goroutine writes, so a blocked
   write holds up no step. The log says "the connection brought nothing" or "a write failed".
+  A log page is not sent again after that: the door asks anew ("The door").
 - **Steps.** A key runs at most once for the life of the container: a held key, also a forgotten
   one, answers its state. Beyond 4 running steps a Run is refused Busy and not remembered. A step
   is `bash -c` (`sh -c` without bash) in a session of its own, stdin `/dev/null`, its output to
@@ -1210,6 +1222,12 @@ target `internal/checkout` drives: its containers are `systemtarget`'s (qits-sys
   connection was accepted, by the clock of the database; a later row may be about a newer connection and stays.
   Started, Exited and Refused are stored idempotently and acked. Forget is never sent. A
   step's end, once stored, wakes the checkout at once (`Hub.OnEnded`).
+- **A log read** waits 10 s for its page (qits-5578, `Hub.ReadLog`). When its connection ends or is
+  replaced meanwhile, the lease's newer one is asked within the same 10 s; with none, the read answers
+  "not connected" at once. A connection that brought no frame at all in the 10 s after the question is
+  dropped, so that the next read does not hold up the checkout again; the daemon connects anew once it
+  notices. One that still brings frames is kept. The checkout reads a log again that it could not read
+  ("Every step … keeps its log" above).
 - **A step.** A step is offered to its container's daemon (row OFFERED) and Run waits 10 s:
   Started is RUNNING, Refused Busy `target.ErrBusy`, another refusal or no answer
   `target.ErrNotReady` (the step waits and is offered again).
@@ -1428,6 +1446,14 @@ stored with and a caller's token names, comes from the repository's own requests
 from qits-projects by that slug: the first request of a repository is 503 `PROJECTS_UNAVAILABLE`
 without it, and 409 when neither knows the project. That is the one read of a project's id
 (`projects.Client.ProjectID`, qits-4962). A pushed branch is then not recorded, and a warning says so.
+
+The answers name a thing by its readable id alone (qits-4928): a request by `qualifiedId`, a project by
+`projectSlug`, a repository by `repoName` or `repository`, a target by `targetName` or `node`. Where a
+name is not known the answer says so with null, with `""` in a step's `repository`, and with the
+repository's id in a branch delivery's `repository`. One technical id stays beside a readable one: `projectId`
+of `GET …/branch-deliveries/family`, by which qits-projects finds the project of an old row without a
+slug. A step's `logPath` holds the ids, as a path that every caller can follow as it is.
+`internal/apispec` (`TestNoAnswerNamesAThingByItsTechnicalID`) has the list of the ids an answer may have.
 
 A name that nobody has is 404 and the message has it; a name of several is 409 and the message has
 the choices. A text that has not the form of a name goes into no query and no call: it is 404. With ids alone the service asks nobody.

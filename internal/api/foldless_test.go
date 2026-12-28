@@ -33,7 +33,7 @@ func twoSources(t *testing.T) (env *testkit.Env, sys client, id string) {
 	if _, body = sys.do("GET", base+"/ci-rr-1", ""); field(body, "request", "state") != requests.Folded {
 		t.Fatalf("the request did not fold: %v", body)
 	}
-	id = field(body, "request", "id").(string)
+	id = requestID(t, env, body)
 	exec(t, env, `insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, state, updated_at)
 		select 901, id, 'FOLD', fold_branch, '/workspace/fold', fold_branch, merged_sha, 1, 1, 'READY', '2026-12-15T12:00:00Z'
 		from release_request where id = $1`, id)

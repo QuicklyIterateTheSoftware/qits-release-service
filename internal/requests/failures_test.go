@@ -188,7 +188,7 @@ func TestAFailedWithdrawKeepsTheQueue(t *testing.T) {
 	_, err := s.Withdraw(ctx, repo, "ci-rr-1", "", system)
 	injected(t, err)
 	heal()
-	if r, _ := s.Get(ctx, repo, "ci-rr-1"); r.State != requests.Folded || r.QueuedNext == nil {
+	if r, _ := s.Get(ctx, repo, "ci-rr-1"); r.State != requests.Folded || r.QueuedNextQualifiedID == nil {
 		t.Fatalf("%+v", r)
 	}
 	if r, _ := s.Get(ctx, repo, "ci-rr-2"); r.State != requests.Queued {
