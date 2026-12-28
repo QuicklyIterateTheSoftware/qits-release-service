@@ -21,6 +21,10 @@ import (
 // The callers that prove an approval role (Java ApproverCheck).
 var (
 	alice = requests.Caller{Principal: "alice", Subject: "alice", Roles: []string{"qits:admin"}, CredentialType: "cli"}
+	// fox is an admin agent of another project, hen an ordinary agent of p1.
+	fox = requests.Caller{Principal: "tok-agent-fox", Subject: "tok-agent-fox", AgentID: agentOne, ContextKind: "workspace-admin", Project: "p2",
+		Roles: []string{"qits:agent", "qits:admin-agent", "clients/tok-agent-fox"}}
+	hen   = requests.Caller{Principal: "tok-agent-hen", Subject: "tok-agent-hen", ContextKind: "workspace", Project: "p1", Roles: []string{"qits:agent"}}
 	bob   = requests.Caller{Principal: "bob", Subject: "bob", Roles: []string{"qits:admin-agent"}, CredentialType: "cli"}
 	agent = requests.Caller{Principal: "agent-1", Subject: "agent-1", Roles: []string{"qits:agent", "clients/agent-1"},
 		Project: "p1", ContextKind: "workspace"}
@@ -1070,13 +1074,12 @@ func TestApprovalWithoutAProject(t *testing.T) {
 		held   []string
 		words  string
 	}{
-		"the author":              {author, []string{"agent"}, "one of the request's authors"},
-		"no branch of its own":    {ofItems("agent-8", "workspace", "ticket/qits-8"), nil, "without a project"},
-		"a pattern for all":       {everywhere, nil, "without a project"},
-		"workspace-admin, no own": {admin, nil, "no approval role"},
-		"a project-agent":         {ofItems("agent-4", "project-agent", "ticket/qits-1"), nil, "verified approver"},
-		"another kind":            {ofItems("agent-3", "agent-container", "ticket/qits-1"), nil, "verified approver"},
-		"two agents":              {two, nil, "verified approver"},
+		"the author":           {author, []string{"agent"}, "one of the request's authors"},
+		"no branch of its own": {ofItems("agent-8", "workspace", "ticket/qits-8"), nil, "without a project"},
+		"a pattern for all":    {everywhere, nil, "without a project"},
+		"a project-agent":      {ofItems("agent-4", "project-agent", "ticket/qits-1"), nil, "verified approver"},
+		"another kind":         {ofItems("agent-3", "agent-container", "ticket/qits-1"), nil, "verified approver"},
+		"two agents":           {two, nil, "verified approver"},
 	} {
 		e, err := s.EligibilityOf(ctx, repo, v.ID, c.caller)
 		if err != nil || e.HeldRoles == nil || !slices.Equal(e.HeldRoles, c.held) || len(e.EligibleRequirementIds) != 0 {
@@ -1085,9 +1088,20 @@ func TestApprovalWithoutAProject(t *testing.T) {
 		_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, *v.MergedSha, nil, c.caller)
 		refusal(t, err, http.StatusForbidden, c.words)
 	}
-	admin.GitRefs = []string{"refs/heads/ticket/qits-1"}
-	for _, peer := range []requests.Caller{admin, ofItems("agent-2", "workspace", "ticket/qits-1")} {
-		if e, err := s.EligibilityOf(ctx, repo, v.ID, peer); err != nil || !slices.Equal(e.HeldRoles, []string{"agent"}) ||
+	// An admin agent may decide on every request, and holds the agent's role
+	// too where the request carries its branch (qits-5558).
+	own := admin
+	own.GitRefs = []string{"refs/heads/ticket/qits-1"}
+	asAuthor := ofItems("agent-9", "workspace-admin", "ticket/qits-1")
+	asAuthor.Roles = append(asAuthor.Roles, "qits:admin-agent")
+	for _, peer := range []struct {
+		requests.Caller
+		held []string
+	}{
+		{admin, []string{"admin-agent"}}, {own, []string{"admin-agent", "agent"}}, {asAuthor, []string{"admin-agent", "agent"}},
+		{fox, []string{"admin-agent", "agent@p2"}}, {ofItems("agent-2", "workspace", "ticket/qits-1"), []string{"agent"}},
+	} {
+		if e, err := s.EligibilityOf(ctx, repo, v.ID, peer.Caller); err != nil || !slices.Equal(e.HeldRoles, peer.held) ||
 			!slices.Equal(e.EligibleRequirementIds, []string{"review:peer"}) {
 			t.Fatalf("%s: %+v %v", peer.Principal, e, err)
 		}

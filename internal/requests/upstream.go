@@ -154,16 +154,16 @@ func repoNames(r store.ReleaseRequest) []string {
 // upstream request (POST …/upstream-overrides; Java
 // ReleaseRequestController.java:1133-1215 and ReleaseRequests.java:3284-3350).
 // A person or the platform's delivery desk may (Java
-// PersonCheck.requireAdminOrDesk, PC:122-150).
+// PersonCheck.requireAdminOrDesk, PC:122-150), and an admin agent (qits-5558).
 func (s *Service) Override(ctx context.Context, repoID, ref, upstreamRef string, note *string, c Caller) (View, error) {
 	q := s.queries()
 	r, err := resolve(ctx, q, repoID, ref)
 	if err != nil {
 		return View{}, err
 	}
-	if !c.person() && !c.approvingDesk() {
-		return View{}, refuse(http.StatusForbidden, "Only a person or the platform's delivery desk may make this decision, verified here: "+
-			"a person's own sign-in, or the delivery desk's token.")
+	if !c.Admin() && !c.approvingDesk() {
+		return View{}, refuse(http.StatusForbidden, "Only a person, an admin agent or the platform's delivery desk may make this decision, verified here: "+
+			"a person's own sign-in, an admin agent's token, or the delivery desk's token.")
 	}
 	upstreamRef = strings.TrimSpace(upstreamRef)
 	if upstreamRef == "" {

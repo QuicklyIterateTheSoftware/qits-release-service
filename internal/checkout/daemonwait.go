@@ -125,8 +125,8 @@ func wayOut(r store.ReleaseRequest, run store.ReleaseStepRun, offered bool) stri
 func withdrawn(r store.ReleaseRequest) string {
 	who := ""
 	if r.Version != nil {
-		// requests.Withdraw: only a person ends a tagged release.
-		who = " (its version is tagged, so only a person may)"
+		// requests.Withdraw: only a person or an admin agent ends a tagged release.
+		who = " (its version is tagged, so only a person or an admin agent may)"
 	}
 	return fmt.Sprintf("the end of its request ends it%s: qits release-request withdraw %s --request=%s", who, inProject(r), r.QualifiedID)
 }

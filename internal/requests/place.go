@@ -495,7 +495,7 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 	return Moved{from, next}, err
 }
 
-// Withdraw ends an open request, or (for a person) a RELEASED request whose
+// Withdraw ends an open request, or (for a person or an admin agent) a RELEASED request whose
 // deployment is not settled (deploymentSettled). The request queued behind
 // it, if any, becomes the active one and folds, and any waiting release is
 // kicked.
@@ -526,7 +526,7 @@ func (s *Service) Withdraw(ctx context.Context, repoID, ref, reason string, c Ca
 		}
 		switch {
 		case isOpen(r):
-		case (r.State == Released || taggedFailed(r)) && c.person():
+		case (r.State == Released || taggedFailed(r)) && c.Admin():
 			rel, err := currentRelease(ctx, q, r)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err

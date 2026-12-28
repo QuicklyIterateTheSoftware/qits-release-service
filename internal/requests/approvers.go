@@ -18,6 +18,11 @@ import (
 //     only, so a person proves it with a token whose credential_type is
 //     "cli", with no context_kind, no clients/ group, and qits:admin or
 //     qits:admin-agent.
+//   - admin-agent: an admin agent, on every project's requests (owner,
+//     2026-12-27, qits-5558; no Java): context_kind workspace-admin with
+//     qits:agent, qits:admin-agent and no desk role, no foreign clients/ group
+//     and one agent named. It satisfies what admits a person, its own work
+//     included, and is recorded with this role: never as a person.
 //   - desk: the platform's delivery desk, on every project's requests
 //     (qits-5058; Java's desk@<project> decided only its own project's):
 //     context_kind desk-delivery, qits:agent and qits:desk with no wider
@@ -37,6 +42,7 @@ import (
 // The approval roles, relative to a request (Java ApprovalRole).
 const (
 	rolePerson = "person"
+	roleAdminA = "admin-agent"
 	roleAgentA = "agent"
 	roleDeskA  = "desk"
 )
@@ -50,7 +56,8 @@ const (
 )
 
 // approver is a caller with its approval roles: role@project for an agent,
-// "desk" for the platform's desk, "person" for a person.
+// "desk" for the platform's desk, "person" for a person, "admin-agent" for an
+// admin agent, which holds the agent's role too.
 type approver struct {
 	name    string
 	aliases []string
@@ -81,6 +88,9 @@ func (c Caller) approverOf() (approver, bool) {
 		} else {
 			a.roles = []string{roleAgentA + "@" + c.Project}
 		}
+		if c.adminAgent() {
+			a.roles = append(a.roles, roleAdminA)
+		}
 		return a, true
 	case c.CredentialType == credentialCLI && c.ContextKind == "" && !c.anyClients() && (c.has(roleAdmin) || c.has(roleAdminAgent)) && c.Principal != "":
 		return approver{name: c.Principal, aliases: other(c.Subject, c.Principal), roles: []string{rolePerson}}, true
@@ -94,9 +104,17 @@ func (c Caller) person() bool {
 	return ok && slices.Contains(a.roles, rolePerson)
 }
 
-// Person says whether the caller proves a person's sign-in, as an approval
-// by a person does: a move past a node's bound is a person's (qits-4022).
-func (c Caller) Person() bool { return c.person() }
+// adminAgent says whether the caller is an admin agent: a token of the one
+// kind that the idp gives qits:admin-agent. The role on any other token, a
+// desk's or an ordinary agent's, makes none.
+func (c Caller) adminAgent() bool {
+	return c.ContextKind == kindWorkspaceAdmin && c.has(roleAgent) && c.has(roleAdminAgent) && !c.has(roleDesk) && !c.has(roleDeskAdmin) &&
+		c.ownClientsOnly() && c.Subject != "" && !c.TwoAgents
+}
+
+// Admin says whether the caller decides as an admin: a person's own sign-in,
+// or an admin agent, its equal (owner, 2026-12-27, qits-5558).
+func (c Caller) Admin() bool { return c.person() || c.adminAgent() }
 
 // approvingDesk says whether the caller proves the platform's delivery desk.
 func (c Caller) approvingDesk() bool {
@@ -163,13 +181,23 @@ func ownProject(r store.ReleaseRequest, project string) bool {
 }
 
 // qualifies says whether roles held relative to a request admit an
-// approver for req: it holds a role req admits, and — for non-person
-// approvers — is none of the request's authors when req excludes them.
-// A person (human) is never excluded from approval by authorship; author
-// exclusion exists so an agent cannot approve its own change.
+// approver for req: it holds a role req admits, and — for other approvers
+// than admins — is none of the request's authors when req excludes them.
+// An admin, a person or an admin agent, is never excluded from approval by
+// authorship; author exclusion exists so an ordinary agent cannot approve its
+// own change.
 func qualifies(req Requirement, held, names, authors []string) bool {
-	if req.ExcludesAuthors && !slices.Contains(held, rolePerson) && slices.ContainsFunc(names, func(n string) bool { return slices.Contains(authors, n) }) {
+	if req.ExcludesAuthors && !adminHeld(held) && slices.ContainsFunc(names, func(n string) bool { return slices.Contains(authors, n) }) {
 		return false
 	}
-	return slices.ContainsFunc(held, func(r string) bool { return slices.Contains(req.Admits, r) })
+	return slices.ContainsFunc(held, func(r string) bool {
+		// A requirement that admits a person admits an admin agent: Admits says
+		// person alone, so those read before qits-5558 are answered alike.
+		return slices.Contains(req.Admits, r) || r == roleAdminA && slices.Contains(req.Admits, rolePerson)
+	})
+}
+
+// adminHeld says whether held has an admin's role: a person's or an admin agent's.
+func adminHeld(held []string) bool {
+	return slices.Contains(held, rolePerson) || slices.Contains(held, roleAdminA)
 }

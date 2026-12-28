@@ -25,7 +25,7 @@ func (a API) relocateReleaseRequest(ctx context.Context, call apigen.RelocateRel
 	}
 	// Force waits for a step that runs to end, instead of refusing; with a
 	// target, it also moves the request there when that node holds as many
-	// requests as it builds at once (qits-4022), which only a person may.
+	// requests as it builds at once (qits-4022), which only a person or an admin agent may.
 	force := enum.Or(b.Force)
 	v, err := a.Requests.MaySteer(ctx, call.RepoID(), call.RequestID(), requests.CallerFrom(ctx))
 	if err != nil {
@@ -34,10 +34,10 @@ func (a API) relocateReleaseRequest(ctx context.Context, call apigen.RelocateRel
 	refused := func(code, why string) error {
 		return &requests.Problem{Status: http.StatusConflict, Code: code, Message: v.QualifiedID + " does not move: " + why + "."}
 	}
-	if force && b.Target != "" && !requests.CallerFrom(ctx).Person() {
-		// qits-4022: only a person moves a request past a node's bound.
+	if force && b.Target != "" && !requests.CallerFrom(ctx).Admin() {
+		// qits-4022, qits-5558: only a person or an admin agent moves a request past a node's bound.
 		return none, &requests.Problem{Status: http.StatusForbidden, Message: v.QualifiedID +
-			" does not move: force with a node named moves it past what that node builds at once, which only a person's own sign-in may ask; ask without force, or without a node."}
+			" does not move: force with a node named moves it past what that node builds at once, which only a person's own sign-in or an admin agent may ask; ask without force, or without a node."}
 	}
 	if !slices.Contains(requests.ListedOpenStates, v.State) {
 		return none, refused("REQUEST_NOT_MOVABLE", "it ended ("+v.State+")")

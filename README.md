@@ -316,7 +316,7 @@ once on every request change:
    is refused while a step runs, unless `force`, which makes the move once that step ended and
    starts no other step before. A named node that takes no more requests refuses it too (409
    `NO_ROOM`), unless `force`, which moves it there past that bound (`&force=true` on the hold); force
-   with a node named is a person's own sign-in's alone (403 for an agent, the desk or a service).
+   with a node named is for a person's own sign-in or an admin agent (403 for an ordinary agent, the desk or a service).
 2. **Worktrees.** On a new fold, the fold's worktree (`/workspace/fold`) moves to the fold commit,
    an automation's (`/workspace/auto/<kind>-<hash>`) only when the kind is owed a run. A
    source branch has no worktree: a fault of its lockfiles or migrations fails the same check on the
@@ -448,7 +448,7 @@ roles.
     (`createWork`, the service's own bearer). `add` asks for the operation in the app that lacks it,
     `remove` for it to be dropped from the app that makes it. Its description names the commit and
     ticket that introduced the interaction. Every person and agent may file one.
-  - `POST …/parity/ignores` is for `qits:admin` only. It writes the exclusion, with its reason,
+  - `POST …/parity/ignores` is for `qits:admin` and `qits:admin-agent` only. It writes the exclusion, with its reason,
     into `contracts.mirror.excluded` of the `.config/qits/release.yml` of the app that **lacks**
     the operation, which is where the check reads it. The line is inserted as text, sorted among
     its siblings (`parity.AddExclusion`), and the file is read back, so it must differ by that one
@@ -736,8 +736,8 @@ threads, and nothing of them is ported.
   author only) bumps the revision, sets `editedAt` and is unread again for everyone but its author.
   When an agent is removed (`AgentRemoved` with `tokenSubject`, listener
   `release-thread-reads-gc`), its read rows go; project agents are never removed, so theirs stay.
-- **Resolving** (`PUT …/threads/{threadId}/resolved {resolved}`): a person, the platform's
-  delivery desk, or the thread's starter; anyone else is 403.
+- **Resolving** (`PUT …/threads/{threadId}/resolved {resolved}`): a person, an admin agent,
+  the platform's delivery desk, or the thread's starter; anyone else is 403.
 - **An unresolved thread blocks approval.** Approve is 409
   `{"message": …, "error": "THREADS_UNRESOLVED"}`, naming each thread with its anchor and first
   line. The request's `approvalRequirements` and `approval-eligibility` show the live requirement
@@ -1036,14 +1036,13 @@ with it (epic qits-2397). `internal/signingkeys` keeps it.
 | Door | operationId | Roles | Answer |
 |---|---|---|---|
 | `GET /release/api/signing-keys/android` | `getSigningKey` | the request reads' roles | `{kind, certificateSha256, source, createdAt, createdBy}`; 404 `no-signing-key` |
-| `POST /release/api/signing-keys/android` | `createSigningKey` | `qits:admin` | 201 and the `GET` body; 409 `signing-key-exists` |
-| `PUT /release/api/signing-keys/android/keystore` `{keystore, password}` | `importSigningKey` | `qits:admin` | 201 stored; 200 the same fingerprint, no change; 409 `signing-key-differs` naming both; 400 `invalid-keystore` |
-| `POST /release/api/signing-keys/android/export` `{confirm}` | `exportSigningKey` | `qits:admin` | `{keystore, password, alias, certificateSha256}`; 400 `confirm-mismatch` unless `confirm` is the fingerprint |
+| `POST /release/api/signing-keys/android` | `createSigningKey` | `qits:admin`, `qits:admin-agent` | 201 and the `GET` body; 409 `signing-key-exists` |
+| `PUT /release/api/signing-keys/android/keystore` `{keystore, password}` | `importSigningKey` | `qits:admin`, `qits:admin-agent` | 201 stored; 200 the same fingerprint, no change; 409 `signing-key-differs` naming both; 400 `invalid-keystore` |
+| `POST /release/api/signing-keys/android/export` `{confirm}` | `exportSigningKey` | `qits:admin`, `qits:admin-agent` | `{keystore, password, alias, certificateSha256}`; 400 `confirm-mismatch` unless `confirm` is the fingerprint |
 
-`qits:admin-agent`, the desk and agents are refused on every write and on export: an agent must never
-hold the key. Generate and import publish `SigningKeyCreated{kind, certificateSha256, source,
+The desk and ordinary agents are refused on every write and on export. Generate and import publish `SigningKeyCreated{kind, certificateSha256, source,
 createdBy}`; every export publishes `SigningKeyExported{kind, certificateSha256, exportedBy,
-exportedAt}`, `exportedBy` the caller's principal name, and an export whose event cannot be written
+exportedAt}`, `exportedBy` the caller's principal name (an agent's token subject), and an export whose event cannot be written
 is refused. An export may be done again: a one-time download is a trap.
 
 ## The step daemon (qits-5338)
@@ -1225,7 +1224,7 @@ A step waits while the daemon of its container is away, and says so with the tim
   (`OFFERED` counts, as its daemon may have taken it). One warning in the log names the request, the step with its kind and id, since when, and what ends
   it, with the whole command; the step's detail says the same: its time limit, `qits release-request
   cancel-step`, or for a publish step, which takes no cancel, `qits release-request withdraw` (only a person
-  may once the version is tagged). A step whose end was asked for a minute ago no longer keeps the
+  or an admin agent may once the version is tagged). A step whose end was asked for a minute ago no longer keeps the
   container: only the end of the container carries that out while the daemon is away. No step there holds
   what a push needs: each that does runs in the preparer (`credentialStep`), so a container that is ended
   never leaves a push half done.
@@ -1370,10 +1369,17 @@ fold's own sha is stored; without `mergedSha` the call stays a 400.
   `qits:agent`.
 - **Narrower or wider routes**, as in Java: approve and decline do not name `qits:system` (the guard
   admits it all the same, below); the gate
-  overrides (`upstream-overrides`, `automations/waivers`) admit people and `qits:desk` only; the
+  overrides (`upstream-overrides`, `automations/waivers`) admit people, admin agents and `qits:desk` only; the
   deploy hold admits people, `qits:desk` and `qits:agent`; the repository's list and `commits` also
   admit a CI step's `qits:ci-run`.
 - **`qits:system` may use every API** (owner ruling, qits-3092), so the guard admits it everywhere.
+- **An admin agent is the equal of a person with `qits:admin`** (owner, 2026-12-27, qits-5558): its token has the
+  `context_kind` `workspace-admin` and the roles `qits:agent` and `qits:admin-agent`. In every project it
+  satisfies an approval requirement that admits `person`, on its own work too, although `admits` names
+  `person` alone; it waives, overrides, resolves any thread, withdraws a tagged request, relocates past a
+  node's bound, ignores a parity entry, and makes, imports and exports the signing key. What it did is recorded under its token's
+  subject and agent id, an approval with the role `admin-agent`: never as a person. An ordinary agent and
+  the desk have none of this from it. `Caller.Admin` (`internal/requests/approvers.go`) is the one check.
 - **Bound callers**, as in Java: an agent (`qits:agent` without a wider role) acts only in the
   project of its `project` claim (`*` covers all), and opens, joins or moves only branches its
   `git_refs` cover. In another project (qits-5047, not in Java) it opens and joins with such a

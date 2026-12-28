@@ -32,22 +32,30 @@ func importBody(t *testing.T, ks signingkeys.Keystore) string {
 }
 
 // The signing key's doors (qits-4180): read by the request reads' roles,
-// written and exported by a person's admin sign-in only; generated once,
-// imported once, exported on its fingerprint, each export an event naming
-// the admin.
+// written and exported by a person's admin sign-in or an admin agent
+// (qits-5558); generated once, imported once, exported on its fingerprint,
+// each export an event naming the admin. No event holds the key.
 func TestSigningKeyDoors(t *testing.T) {
-	env := testkit.Start(t)
+	t.Run("a person", func(t *testing.T) {
+		env := testkit.Start(t)
+		signingKeyDoors(t, env, client{t, env, env.Idp.MintWith(t, map[string]any{"preferred_username": "alice", "credential_type": "cli"}, "qits:admin")}, "alice")
+	})
+	t.Run("an admin agent", func(t *testing.T) {
+		env := testkit.Start(t)
+		signingKeyDoors(t, env, adminAgent(t, env, "p1"), foxSubject)
+	})
+}
+
+func signingKeyDoors(t *testing.T, env *testkit.Env, admin client, name string) {
 	generated, other := smallKey(t), smallKey(t)
 	env.Deps.SigningKeys.Generate = func(string, time.Time) (signingkeys.Keystore, error) { return generated, nil }
-	admin := client{t, env, env.Idp.MintWith(t, map[string]any{"preferred_username": "alice", "credential_type": "cli"}, "qits:admin")}
 	agent := client{t, env, env.Idp.MintWith(t, map[string]any{"project": "*"}, "qits:agent")}
 
 	if code, body := agent.do("GET", keyPath, ""); code != http.StatusNotFound || body["code"] != "no-signing-key" {
 		t.Fatalf("before a key: %d %v", code, body)
 	}
-	// Agents, admin agents, the desk and the desk admin never write or
-	// export the key.
-	for _, role := range []string{"qits:agent", "qits:admin-agent", "qits:desk", "qits:desk-admin"} {
+	// Agents, the desk and the desk admin never write or export the key.
+	for _, role := range []string{"qits:agent", "qits:desk", "qits:desk-admin"} {
 		c := client{t, env, env.Idp.Mint(t, role)}
 		for _, call := range [][2]string{{"POST", keyPath}, {"PUT", keyPath + "/keystore"}, {"POST", keyPath + "/export"}} {
 			if code, body := c.do(call[0], call[1], `{}`); code != http.StatusForbidden {
@@ -58,11 +66,11 @@ func TestSigningKeyDoors(t *testing.T) {
 
 	code, body := admin.do("POST", keyPath, "")
 	if code != http.StatusCreated || body["certificateSha256"] != generated.Fingerprint || body["source"] != "generated" ||
-		body["createdBy"] != "alice" || body["kind"] != "android" || body["createdAt"] == nil {
+		body["createdBy"] != name || body["kind"] != "android" || body["createdAt"] == nil {
 		t.Fatalf("generate: %d %v", code, body)
 	}
 	if got := env.Bus.Of(events.NameSigningKeyCreated); len(got) != 1 || got[0].Payload != (events.SigningKeyCreated{
-		Kind: "android", CertificateSha256: generated.Fingerprint, Source: "generated", CreatedBy: "alice"}) {
+		Kind: "android", CertificateSha256: generated.Fingerprint, Source: "generated", CreatedBy: name}) {
 		t.Fatalf("created events: %+v", got)
 	}
 	if code, body = agent.do("GET", keyPath, ""); code != http.StatusOK || body["certificateSha256"] != generated.Fingerprint {
@@ -103,8 +111,14 @@ func TestSigningKeyDoors(t *testing.T) {
 	if len(exported) != 1 {
 		t.Fatalf("exported events: %+v", exported)
 	}
-	if e := exported[0].Payload.(events.SigningKeyExported); e.ExportedBy != "alice" || e.CertificateSha256 != generated.Fingerprint || e.Kind != "android" {
+	if e := exported[0].Payload.(events.SigningKeyExported); e.ExportedBy != name || e.CertificateSha256 != generated.Fingerprint || e.Kind != "android" {
 		t.Fatalf("exported: %+v", e)
+	}
+	for _, event := range env.Bus.Names() {
+		all, _ := json.Marshal(env.Bus.Of(event))
+		if strings.Contains(string(all), generated.Password) || strings.Contains(string(all), body["keystore"].(string)) {
+			t.Fatalf("the event %s holds the key", event)
+		}
 	}
 }
 
