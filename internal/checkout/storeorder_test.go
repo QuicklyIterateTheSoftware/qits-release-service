@@ -1,8 +1,10 @@
 package checkout_test
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -174,5 +176,53 @@ func TestAnAutomationsPublishStepWritesTheStoreToo(t *testing.T) {
 	f.pass()
 	if s := f.step(r.ID, fold, "checkout"); s.State.String() != leased {
 		t.Fatalf("%+v%s", s, f.describe())
+	}
+}
+
+// The fold is not prepared while the dependency bump of the same commit runs
+// (qits-5530): the bump's commit replaces it, and its checks took the turns
+// the bump's publish step waited for. A bump that failed holds it no longer.
+func TestTheFoldWaitsForItsDependencyBump(t *testing.T) {
+	f := newFixture(t)
+	f.s.Automations = rules{}
+	r, sha := f.folded()
+	const kind = "dependency-bump"
+	f.s.AutomationSteps = func(string) ([]dsl.PlanStep, bool) {
+		return automations.Steps(automations.Kind{Name: kind, Script: "true", MemoryMB: 100, TimeoutSeconds: 60}, f.s.ToolsImage), true
+	}
+	if _, err := f.q.InsertAutomation(f.ctx, store.InsertAutomationParams{ID: kind + sha[:8], RequestID: r.ID, Sha: sha, Kind: kind,
+		State: "RUNNING", Trigger: "FOLD", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.RunAutomation(f.ctx, r.ID, kind, sha); err != nil {
+		t.Fatal(err)
+	}
+	fold, automation := apigen.ReleaseWorktreeKindFold.String(), apigen.ReleaseWorktreeKindAutomation.String()
+	f.pass()
+	f.pass()
+	held := func(after string) {
+		t.Helper()
+		if s := f.step(r.ID, fold, "checkout"); s.State.String() != apigen.ReleaseStepStateQueued.String() ||
+			!strings.Contains(detail(s.Detail), "Waiting for the dependency-bump of this commit") {
+			t.Fatalf("after %s the fold's checkout is not held: %+v%s", after, s, f.describe())
+		}
+	}
+	held("the start")
+	bump := f.worktree(r.ID, automation)
+	steps := slices.DeleteFunc(f.steps(r.ID), func(s checkout.StepView) bool {
+		return s.WorktreeID != bump.ID || s.Step == automations.PublishStep(kind)
+	})
+	slices.SortFunc(steps, func(a, b checkout.StepView) int { return cmp.Compare(a.Position, b.Position) })
+	for _, s := range steps {
+		f.exit(r.ID, automation, s.Step, 0, false)
+		held(s.Step)
+	}
+	if s := f.step(r.ID, automation, automations.PublishStep(kind)); s.State.String() != apigen.ReleaseStepStateLeased.String() {
+		t.Fatalf("the publish step does not run right after the bump: %+v%s", s, f.describe())
+	}
+	f.exit(r.ID, automation, automations.PublishStep(kind), 1, false)
+	f.pass()
+	if s := f.step(r.ID, fold, "checkout"); s.State.String() != apigen.ReleaseStepStateLeased.String() {
+		t.Fatalf("a failed bump still holds the fold: %+v%s", s, f.describe())
 	}
 }

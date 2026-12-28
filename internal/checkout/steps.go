@@ -162,6 +162,14 @@ func (s *Service) advance(ctx context.Context, runs []store.ReleaseStepRun) erro
 			}
 			break
 		}
+		if why, err := s.bumpHold(ctx, w, run); err != nil {
+			return err
+		} else if why != "" {
+			if err := s.wait(ctx, run, why); err != nil {
+				return err
+			}
+			break
+		}
 		if !isReleaseMove(run) {
 			if ok, err := s.movedInPlace(ctx, &w); err != nil {
 				return err
@@ -186,6 +194,30 @@ func (s *Service) advance(ctx context.Context, runs []store.ReleaseStepRun) erro
 		}
 	}
 	return s.settle(ctx, w)
+}
+
+// bumpKind is the automation that moves the fold's dependencies.
+const bumpKind = "dependency-bump"
+
+// bumpHold says why run, a step that prepares the fold, does not start now:
+// the bump of the same commit is not saved yet. Its commit replaces the fold,
+// so what is prepared before it is thrown away. The preparer runs one command
+// of a request at a time, and the fold's checks took every turn the bump's
+// publish step waited for (qits-5530). The build waits for the bump anyway.
+func (s *Service) bumpHold(ctx context.Context, w store.ReleaseWorktree, run store.ReleaseStepRun) (string, error) {
+	if w.Kind != apigen.ReleaseWorktreeKindFold.String() || run.Phase != string(dsl.Checkout) && run.Phase != string(dsl.Dependencies) {
+		return "", nil
+	}
+	live, err := s.queries().ListLiveStepsOfRequest(ctx, w.RequestID)
+	if err != nil {
+		return "", err
+	}
+	for _, other := range live {
+		if other.WorktreeID != w.ID && other.Sha == run.Sha && other.Phase == string(dsl.Automation) && other.Step == automations.PublishStep(bumpKind) {
+			return "Waiting for the " + bumpKind + " of this commit: what it saves replaces the fold.", nil
+		}
+	}
+	return "", nil
 }
 
 // isOriginCheck reports whether (phase, step) is one of the platform's

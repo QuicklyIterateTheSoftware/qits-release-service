@@ -1022,6 +1022,8 @@ as steps of the request.
   an ask stores itself under: an ask that joins a request whose fold is being decided is either in
   that decision or finds its row, and a first ask that lands after the fold was decided owes that
   fold's bump a run.
+- **The bump goes first** (qits-5530). While the `dependency-bump` of a fold is not saved, the fold starts
+  no step that prepares it: the bump's commit replaces it, and its checks took the turns the bump waited for.
 - **A run** moves the kind's worktree to the fold and runs, after the checkout and dependency steps,
   `run <kind>` (the Java kind's script, the repository's code, the kind's memory, no token), then
   `publish <kind>` (this service's binary in the tools image, 0 MB). The publish step fetches the
