@@ -12,6 +12,7 @@
 //   - vitest (FAIL <file> > <test>, and × in the tree), jest (● <test>) and
 //     playwright (1) [project] › <file> › <test>);
 //   - tsc (error TS<n>);
+//   - node out of its own JavaScript heap (nodeheap.go);
 //   - the checks go-service runs before its tests, sqlc and openapigen (checks.go).
 //
 // Which lines of a Go test are its failed assertion only go test itself knows:
@@ -87,6 +88,9 @@ type Summary struct {
 	More int `json:"more"`
 	// Cut: the reading stopped at MaxSeen failures, so More is a lower bound.
 	Cut bool `json:"cut,omitempty"`
+	// NodeHeap: node ran out of its own JavaScript heap, and neither a test
+	// nor the compiler failed: that is why the step failed (qits-5647).
+	NodeHeap bool `json:"-"`
 }
 
 // Empty reports whether nothing in the log was recognised.
@@ -203,6 +207,13 @@ func SummarizeWith(log string, marked GoErrors) Summary {
 	// compile stand above the tests, so they are none of a test's.
 	if !c.has(apigen.ReleaseStepFailureDtoKindTest.String()) {
 		compilers(lines, &c)
+		if l := nodeHeapLine(lines); l != "" {
+			heap := !c.has(apigen.ReleaseStepFailureDtoKindCompile.String())
+			c.add(apigen.ReleaseStepFailureDtoKindError.String(), "node", []string{l})
+			s := c.summary()
+			s.NodeHeap = heap
+			return s
+		}
 	} else {
 		compilers(broken, &c)
 	}
@@ -518,6 +529,8 @@ func compilers(lines []string, c *collector) {
 		case tscError.MatchString(l):
 			m := tscError.FindStringSubmatch(l)
 			c.add(apigen.ReleaseStepFailureDtoKindCompile.String(), m[1]+":"+strings.Replace(m[2], ",", ":", 1)+m[3], []string{m[4] + ": " + m[5]})
+		case esbuildError.MatchString(l) && endedByNodeHeap(lines[i+1:]):
+			// The compiler died, it found nothing: nodeHeapLine says why.
 		case esbuildError.MatchString(l):
 			m := esbuildError.FindStringSubmatch(l)
 			name := "build"

@@ -17,6 +17,11 @@ const failureWidth = 160
 // the words before them, so that clip does not cut the very last ones.
 const endWidth = 800
 
+// nodeHeapWhy is why a step failed in which node reached the limit of its own
+// JavaScript heap (qits-5647), once it ran again and did so too (heapAgain).
+const nodeHeapWhy = ": out of memory inside the process: node reached its own JavaScript heap limit, not the container's memory limit. " +
+	"Raise the heap limit of that process or worker (--max-old-space-size, or a worker's resourceLimits), not the step's memory"
+
 // failureNote is how a failed step's detail ends: what failed, read from its
 // log (qits-4026), else the log's last 20 lines (logEnd). sum is nil when the log names
 // no failure. marked are the failed assertions go test marked in it.

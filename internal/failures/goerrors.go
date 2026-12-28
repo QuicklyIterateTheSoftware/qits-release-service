@@ -3,6 +3,7 @@ package failures
 import (
 	"cmp"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -16,12 +17,13 @@ import (
 // is stored of a log leaves them out (DropGoErrors).
 const GoErrorPrefix = "qits-release-go-error: "
 
-// The indent the package testing gives the first line of a message, of t.Log and
-// t.Errorf alike, and each further one.
-const (
-	messageIndent = "    "
-	furtherIndent = "        "
-)
+// furtherIndent is the indent the package testing gives the second and each
+// further line of a message, of t.Log and t.Errorf alike.
+const furtherIndent = "        "
+
+// callSite is in the first line of a message, behind an indent of 4 and any
+// output that had no line end.
+var callSite = regexp.MustCompile(`(^|[^ ]) {4,7}[^ :]+\.go:[0-9]+: `)
 
 // goTestID is a Go test and its package.
 type goTestID struct{ pkg, name string }
@@ -50,9 +52,10 @@ func goErrorLine(line string) (event string, ok bool) {
 //
 // With parallel tests only the mark "error", the start of a message, is right:
 // go test also puts "error-continue" on lines of other tests (qits-5630). The
-// further lines of a message are told by their indent, as the script does. The
-// lines are looked at here too, as a repository's own steps may print every
-// marked event.
+// further lines of a message are told by their indent, and the test's next log
+// line by its call site, as the script does. The lines are looked at here too, as
+// a repository's own steps may print every marked event. The events without a
+// mark, which tell the script where most messages end, are not in the log.
 func ReadGoErrors(log string) GoErrors {
 	if !strings.Contains(log, GoErrorPrefix) {
 		return nil
@@ -82,7 +85,7 @@ func ReadGoErrors(log string) GoErrors {
 			message[id] = true
 		} else if !strings.HasPrefix(text, furtherIndent) {
 			// A log line ends the message; stdout and stderr may stand inside it.
-			if strings.HasPrefix(text, messageIndent) {
+			if callSite.MatchString(text) {
 				message[id] = false
 			}
 			continue

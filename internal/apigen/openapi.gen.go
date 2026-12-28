@@ -417,7 +417,8 @@ type ReleaseAutomationFailureDto struct {
 	Image    string `json:"image"`
 	ExitCode *int32 `json:"exitCode"`
 	Excerpt  string `json:"excerpt"`
-	// MEMORY when the kernel killed it for its memory; absent otherwise.
+	// MEMORY when the kernel killed it for its memory, or when node ran out of its own JavaScript
+	// heap; absent otherwise.
 	Reason string `json:"reason,omitempty"`
 }
 

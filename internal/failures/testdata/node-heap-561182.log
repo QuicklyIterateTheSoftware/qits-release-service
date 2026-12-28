@@ -1,0 +1,18 @@
+$ prettier --check . && eslint .
+Checking formatting...
+All matched files use Prettier code style!
+$ ng test --reporters=junit --reporters=default --output-file=.qits-reports/vitest-unit.xml --coverage --coverage-reporters=json
+Using Vitest configuration file: /work/rel-qlana-rr-222/fold/vitest-jsdom.config.mts
+❯ Building...
+✔ Building...
+Application bundle generation failed. [60.338 seconds] - 2026-12-28T13:11:52.088Z
+
+✘ [ERROR] Angular compilation diagnostics failed. [plugin angular-compiler]
+
+  Error [ERR_WORKER_OUT_OF_MEMORY]: Worker terminated due to reaching memory limit: JS heap out of memory
+      at [kOnExit] (node:internal/worker:398:26)
+      at Worker.<computed>.onexit (node:internal/worker:295:20)
+
+
+[ELIFECYCLE] Test failed. See above for more details.
+qits-release: memory peak 3636 MB

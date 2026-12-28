@@ -27,6 +27,10 @@ update release_step_run set memory_declared_mb = $2, memory_retries = $3 where i
 -- Whether the step asks a probe figure, below what it learned (qits-4007).
 update release_step_run set memory_probe = $2 where id = $1;
 
+-- name: SetStepHeapRetries :exec
+-- How often the step ran again because node reached its own heap limit (qits-5647).
+update release_step_run set heap_retries = $2 where id = $1;
+
 -- name: SetStepBorrowRetries :exec
 -- How often the step ran again because its container lacked what its store borrows (qits-4030).
 update release_step_run set borrow_retries = $2 where id = $1;

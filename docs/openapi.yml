@@ -368,7 +368,7 @@ components:
           type: string
         reason:
           type: string
-          description: "MEMORY when the kernel killed it for its memory; absent otherwise."
+          description: "MEMORY when the kernel killed it for its memory, or when node ran out of its own JavaScript heap; absent otherwise."
     ReleaseAutomationsDto:
       type: object
       required: [requestQualifiedId, foldSha, automations]

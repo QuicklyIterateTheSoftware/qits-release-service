@@ -155,7 +155,11 @@ func (s *Service) follow(ctx context.Context, a store.ReleaseAutomation, r store
 		why := o.Failure.Step + " failed"
 		switch o.Failure.Reason {
 		case "MEMORY":
-			why += ": the kernel killed it for its memory"
+			if o.Failure.NodeHeap {
+				why += ": node ran out of its own JavaScript heap; its heap limit has to be raised, not the step's memory"
+			} else {
+				why += ": the kernel killed it for its memory"
+			}
 		case OwedBuildkit:
 			why = o.Failure.Step + " is owed to the platform: it builds through BuildKit, which no release step is given " +
 				"(qits-3750); a person, an admin agent or the delivery desk waives the fold's automations"

@@ -40,6 +40,8 @@ const storeChanged = 3
 // Why a step failed, or why an owed step blocks the build: the verdict's
 // reason (release_step_run.failure).
 const (
+	// FailMemory: the kernel killed it for its memory, or node ran out of
+	// its own heap (nodeHeapWhy).
 	FailMemory       = "MEMORY"
 	FailStep         = "STEP_FAILED"
 	FailLeaseRefused = "LEASE_REFUSED"
@@ -1055,6 +1057,19 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		}
 	}
 	log := read.Tail
+	// What failed, from the whole log where it was read: a runner's summary
+	// may sit above a report that fills the log's last lines.
+	var note string
+	var sum *failures.Summary
+	if *l.ExitCode != 0 && logErr == nil {
+		from := log
+		if whole != "" {
+			from = whole
+		}
+		note, sum = failureNote(from, read.GoErrors)
+	}
+	// Node reached its own heap limit (qits-5647), and the kernel killed nothing.
+	heap := sum != nil && sum.NodeHeap && !lostToMemory(l, log) && !lostToMemory(l, whole)
 	if s.pipe != nil && l.SlotType != "IMAGE_BUILD" && stepOwnerRef.MatchString(l.ID) {
 		// qits-3958: what the command used, for what the step asks next.
 		peakLog := log
@@ -1070,7 +1085,7 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		// build ends with java.lang.OutOfMemoryError, exit 1 (qits-3985).
 		// So does one that a kill broke while it ran, whose log may not be
 		// readable any more (qits-5462).
-		starved := ranOutOfMemory(l, read.Tail, read.Kept) || *l.ExitCode != 0 && brokenByKill(run)
+		starved := !heap && ranOutOfMemory(l, read.Tail, read.Kept) || *l.ExitCode != 0 && brokenByKill(run)
 		// qits-5462: one that exited 0 after a kill passed, and is not run
 		// again, but its limit was too small: it teaches that.
 		killed := starved || lostToMemory(l, peakLog)
@@ -1082,7 +1097,9 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		// needs, which raises the figure for the next few runs (Learned);
 		// before, it was lost and the next run was killed again.
 		raise := *l.ExitCode == 0 && run.MemoryRetries > 0 && !killed
-		if *l.ExitCode == 0 && run.MemoryRetries == 0 || killed || raise {
+		// qits-5647: nor is one that ran again for node's heap, which changes
+		// nothing in what the step asks.
+		if *l.ExitCode == 0 && run.MemoryRetries == 0 && run.HeapRetries == 0 || killed || raise {
 			if err := s.learn(ctx, r, run, peakLog, killed, raise); err != nil {
 				s.log().Warn("a step's memory peak was not recorded", "step run", run.ID, "error", err)
 			}
@@ -1261,13 +1278,16 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 	if logErr != nil {
 		why += "; its log cannot be read here (" + logErr.Error() + "); its lease was ended all the same"
 	} else {
-		// What failed, from the whole log where it was read: a runner's
-		// summary may sit above a report that fills the log's last lines.
-		from := log
-		if whole != "" {
-			from = whole
+		current := run.Generation == w.Generation && w.State != Left
+		if heap && current && mayHeapAgain(run) {
+			return true, s.heapAgain(ctx, run)
 		}
-		note, sum := failureNote(from, read.GoErrors)
+		if heap {
+			why, failure = why+nodeHeapWhy, FailMemory
+			if run.HeapRetries > 0 {
+				why += ". It ran again once and ended the same way"
+			}
+		}
 		why += note
 		if err := s.saveFailures(ctx, run.ID, sum); err != nil {
 			return false, err
@@ -1276,7 +1296,7 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 		if err != nil {
 			return false, err
 		}
-		if again && failure == FailStep && run.Generation == w.Generation && w.State != Left {
+		if again && failure == FailStep && current {
 			return true, s.testAgain(ctx, run, sum)
 		}
 	}
@@ -1369,7 +1389,7 @@ func (s *Service) lost(ctx context.Context, w *store.ReleaseWorktree, run store.
 	}
 	// The attempts asked again for a lease that never started, or for a
 	// new token, do not count.
-	if lostTimes := run.Attempt - run.StartTimeouts - run.TokenRenewals - run.MemoryRetries - run.BorrowRetries - run.TestRetries; lostTimes >= s.maxAttempts() {
+	if lostTimes := run.Attempt - run.StartTimeouts - run.TokenRenewals - run.MemoryRetries - run.BorrowRetries - run.TestRetries - run.HeapRetries; lostTimes >= s.maxAttempts() {
 		return false, s.fail(ctx, w, run, FailLeaseLost, fmt.Sprintf("the runner lost the step %d times; the last time %s", lostTimes, why))
 	}
 	run.Detail = ptr(clip(fmt.Sprintf("Attempt %d was lost (%s); it runs again.", run.Attempt, why)))

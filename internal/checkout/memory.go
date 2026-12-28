@@ -168,6 +168,10 @@ func (s *Service) sized(ctx context.Context, r store.ReleaseRequest, run *store.
 		}
 		run.MemoryDeclaredMb = &n
 	}
+	if run.HeapRetries > 0 && run.MemoryMb != nil {
+		// Node ran out of its own heap: again with the same memory (qits-5647).
+		return commandMB(int(*run.MemoryMb)), nil
+	}
 	if run.MemoryRetries > 0 {
 		return declared, s.probing(ctx, run, false)
 	}
@@ -201,9 +205,10 @@ func (s *Service) memoryProbe(ctx context.Context, r store.ReleaseRequest, sha s
 }
 
 // underLearned says whether run ran under less memory than its step
-// declares, so an OOM kill may be its learned figure's fault.
+// declares, so an OOM kill may be its learned figure's fault. One that ran
+// again for node's heap has had its one repeat (qits-5647).
 func underLearned(run store.ReleaseStepRun) bool {
-	return run.MemoryRetries == 0 && run.MemoryMb != nil && run.MemoryDeclaredMb != nil &&
+	return run.MemoryRetries == 0 && run.HeapRetries == 0 && run.MemoryMb != nil && run.MemoryDeclaredMb != nil &&
 		int32(commandMB(int(*run.MemoryMb))) < *run.MemoryDeclaredMb
 }
 
@@ -251,11 +256,12 @@ func recordPeak(ctx context.Context, q *store.Queries, p store.InsertStepMemoryP
 // by the kernel, or exited non-zero with an out-of-memory line in one of logs.
 // One that exited 0 did not, though the kernel killed a process of its
 // container (qits-5462): it passed, and lostToMemory says what it teaches.
+// Node out of its own heap is none of it: heapAgain answers that.
 func ranOutOfMemory(l system.Lease, logs ...string) bool {
 	if l.ExitCode != nil && *l.ExitCode == 0 {
 		return false
 	}
-	return l.OOMKilled || l.ExitCode != nil && slices.ContainsFunc(logs, OutOfMemory)
+	return l.OOMKilled || l.ExitCode != nil && slices.ContainsFunc(logs, outOfMemory.MatchString)
 }
 
 // lostToMemory says whether the kernel killed a process of the container for
@@ -348,13 +354,13 @@ func (s *Service) moreMemory(ctx context.Context, run store.ReleaseStepRun, leas
 
 // outOfMemory matches what a process prints when it runs out of memory
 // inside its limit, or when the kernel kills a child of the step's command
-// for it (qits-3985): the JVM, Go, node, libc, and surefire's fork lost
+// for it (qits-3985): the JVM, Go, libc, and surefire's fork lost
 // under it; and Measured's own line when the kernel killed any process of
 // the container for its memory while the command ran (qits-4007: qrels-rr-136's
 // go test binary was killed under its learned 1536 MB, "signal: killed",
 // and the step failed instead of running again at its declared figure).
 var outOfMemory = regexp.MustCompile(`java\.lang\.OutOfMemoryError|fatal error: runtime: out of memory|` +
-	`JavaScript heap out of memory|Cannot allocate memory|std::bad_alloc|` +
+	`Cannot allocate memory|std::bad_alloc|` +
 	`The forked VM terminated without properly saying goodbye|` + regexp.QuoteMeta(OOMKillMarker))
 
 // OOMKillMarker starts the line Measured prints when the container's
@@ -362,8 +368,29 @@ var outOfMemory = regexp.MustCompile(`java\.lang\.OutOfMemoryError|fatal error: 
 // second of the kill (qits-5462), and once more when the command ended.
 const OOMKillMarker = "qits-release: the kernel killed a process of the container for its memory"
 
-// OutOfMemory says whether a step's log shows it ran out of memory.
-func OutOfMemory(log string) bool { return outOfMemory.MatchString(log) }
+// OutOfMemory says whether an image build's log shows it ran out of memory,
+// node's heap included: a build runs again at its declared figure for that too.
+func OutOfMemory(log string) bool {
+	return outOfMemory.MatchString(log) || strings.Contains(log, "JavaScript heap out of memory")
+}
+
+// heapAgain runs a step again in which node reached its own heap limit
+// (qits-5647): with the same memory, as the limit is node's, and once in all,
+// whatever made it run again before or would after.
+func (s *Service) heapAgain(ctx context.Context, run store.ReleaseStepRun) error {
+	run.HeapRetries++
+	if err := s.queries().SetStepHeapRetries(ctx, store.SetStepHeapRetriesParams{ID: run.ID, HeapRetries: run.HeapRetries}); err != nil {
+		return err
+	}
+	run.Detail = ptr(fmt.Sprintf("Attempt %d ran out of memory inside the process: node reached its own JavaScript heap limit. It runs again once, with the same memory.", run.Attempt))
+	return s.again(ctx, run)
+}
+
+// mayHeapAgain says whether run may run again for node's heap: it never ran
+// again for its memory, its tests or node's heap before.
+func mayHeapAgain(run store.ReleaseStepRun) bool {
+	return run.HeapRetries == 0 && run.MemoryRetries == 0 && run.TestRetries == 0
+}
 
 // peakLine is the last line Measured prints: the most memory the command's
 // container used at once while it ran, less its file cache, in MB.
