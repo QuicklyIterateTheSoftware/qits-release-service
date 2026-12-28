@@ -14,6 +14,9 @@
 //   - tsc (error TS<n>);
 //   - the checks go-service runs before its tests, sqlc and openapigen (checks.go).
 //
+// Which lines of a Go test are its failed assertion only go test itself knows:
+// goerrors.go reads what it marked (qits-5594).
+//
 // A log in which none of them matches has no failures: the caller keeps the
 // log's last lines.
 package failures
@@ -38,6 +41,11 @@ const (
 	MaxLines = 3
 	// MaxLineLength is the longest line kept, in runes; a longer one is cut with "…".
 	MaxLineLength = 300
+	// MaxOutput is the most bytes a failed test's output keeps; of a longer
+	// one its first OutputHead bytes and its last MaxOutput-OutputHead.
+	MaxOutput = 16 << 10
+	// OutputHead is the part of MaxOutput kept from the output's start.
+	OutputHead = 4 << 10
 )
 
 // Bounds on the work: the reader runs in the shared pass that ends a step,
@@ -52,7 +60,8 @@ const (
 	// MaxSeen is the most distinct failures counted: past it the reading
 	// stops, and Summary.More is a lower bound (Summary.Cut).
 	MaxSeen = 10 * MaxFailures
-	// MaxLookAhead is the most lines read below a heading for its error lines.
+	// MaxLookAhead is the most lines read below a heading for its error lines,
+	// where nothing marks them. The test's output is read past it.
 	MaxLookAhead = 50
 )
 
@@ -65,6 +74,10 @@ type Failure struct {
 	// Lines are its first error lines: an assertion, an exception, a
 	// compiler message. Never null.
 	Lines []string `json:"lines"`
+	// Output is what the runner printed of a failed test, redacted, at most
+	// MaxOutput bytes and the line that says what was cut; "" when it printed
+	// none. It is not stored with the step, only for a flaky test's ticket.
+	Output string `json:"-"`
 }
 
 // Summary is what failed in one log.
@@ -161,7 +174,11 @@ var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x
 
 // Summarize reads the failures out of a step's log: at most MaxRead bytes
 // of it (bounded).
-func Summarize(log string) Summary {
+func Summarize(log string) Summary { return SummarizeWith(log, nil) }
+
+// SummarizeWith is Summarize with the failed assertions that go test marked,
+// which the log no longer has (DropGoErrors).
+func SummarizeWith(log string, marked GoErrors) Summary {
 	log = bounded(log)
 	lines := strings.Split(strings.ReplaceAll(ansi.ReplaceAllString(log, ""), "\r\n", "\n"), "\n")
 	for i, l := range lines {
@@ -174,7 +191,7 @@ func Summarize(log string) Summary {
 	// follow the failed tests.
 	compilers(broken[:min(len(broken), MaxLines)], &c)
 	// gotestsum's summary repeats what go test printed: one of the two.
-	if !gotestsum(lines, &c) {
+	if !gotestsum(lines, marked, &c) {
 		goTest(lines, &c)
 	}
 	for _, read := range []func([]string, *collector){maven, vitest, jest, playwright} {
@@ -279,6 +296,37 @@ func (c *collector) add(kind, name string, lines []string) {
 	c.failures = append(c.failures, Failure{Kind: kind, Name: cut(tool.RedactStart(name), MaxLineLength), Lines: shorten(kept)})
 }
 
+// wants says whether the failure name is kept and has no output yet.
+func (c *collector) wants(name string) bool {
+	i, ok := c.byName[strings.TrimSpace(name)]
+	return ok && i >= 0 && c.failures[i].Output == ""
+}
+
+// output takes the lines the runner printed of the failed test name.
+func (c *collector) output(name string, lines []string) {
+	if c.wants(name) {
+		c.failures[c.byName[strings.TrimSpace(name)]].Output = excerpt(lines)
+	}
+}
+
+// excerpt is a test's output as it is kept: redacted before it is cut, as half
+// a bearer is not recognised as one.
+func excerpt(lines []string) string {
+	blank := func(l string) bool { return strings.TrimSpace(l) == "" }
+	for len(lines) > 0 && blank(lines[0]) {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && blank(lines[len(lines)-1]) {
+		lines = lines[:len(lines)-1]
+	}
+	s := tool.Redact(strings.Join(lines, "\n"))
+	if len(s) <= MaxOutput {
+		return s
+	}
+	return strings.ToValidUTF8(s[:OutputHead], "") + "\n… [qits-release: " + itoa(len(s)-MaxOutput) + " bytes cut here] …\n" +
+		strings.ToValidUTF8(s[len(s)-(MaxOutput-OutputHead):], "")
+}
+
 // shorten redacts and cuts each of lines.
 func shorten(lines []string) []string {
 	for i, l := range lines {
@@ -328,16 +376,19 @@ var (
 	goTestMessage = regexp.MustCompile(`^\s*\S+\.go:\d+: `)
 )
 
+// goBlock is what a Go runner printed of one failed test; pkg is "" where the
+// runner does not name it.
+type goBlock struct {
+	goTestID
+	body []string
+}
+
 // gotestsum reads gotestsum's "=== Failed" section: one block per failing
 // test, the test's output below it. A test whose subtest failed is left
 // out: the subtest is what failed. A package that did not build is left to
 // the compiler errors. It reports whether the log has the section.
-func gotestsum(lines []string, c *collector) bool {
-	type block struct {
-		pkg, name string
-		body      []string
-	}
-	var blocks []block
+func gotestsum(lines []string, marked GoErrors, c *collector) bool {
+	var blocks []goBlock
 	// The tests with a failing subtest, by package and name.
 	parents := map[string]bool{}
 	for i := 0; i < len(lines) && len(blocks) < 2*MaxSeen; i++ {
@@ -345,27 +396,33 @@ func gotestsum(lines []string, c *collector) bool {
 		if m == nil {
 			continue
 		}
-		b := block{pkg: m[1], name: m[2]}
+		b := goBlock{goTestID: goTestID{pkg: m[1], name: m[2]}}
+		first := i + 1
 		for i+1 < len(lines) && !gotestsumHead.MatchString(lines[i+1]) && lines[i+1] != "DONE" && !strings.HasPrefix(lines[i+1], "DONE ") {
 			i++
-			if len(b.body) < MaxLookAhead {
-				b.body = append(b.body, lines[i])
-			}
 		}
+		b.body = lines[first : i+1]
 		blocks = append(blocks, b)
 		markParents(parents, b.pkg+" ", b.name)
 	}
+	errors := marked.of(blocks)
 	for _, b := range blocks {
 		if b.name == "" {
 			// The package failed outside a test: it did not build (the
 			// compiler errors say why), or its TestMain or init failed.
 			if !strings.Contains(strings.Join(b.body, "\n"), "[build failed]") {
-				c.add(apigen.ReleaseStepFailureDtoKindTest.String(), b.pkg, b.body)
+				c.add(apigen.ReleaseStepFailureDtoKindTest.String(), b.pkg, fromPanic(b.body))
+				c.output(b.pkg, b.body)
 			}
 			continue
 		}
 		if !parents[b.pkg+" "+b.name] {
-			c.add(apigen.ReleaseStepFailureDtoKindTest.String(), b.pkg+" "+b.name, goMessages(b.body))
+			own := errors[b.goTestID]
+			if len(own) == 0 {
+				own = goMessages(b.body)
+			}
+			c.add(apigen.ReleaseStepFailureDtoKindTest.String(), b.pkg+" "+b.name, own)
+			c.output(b.pkg+" "+b.name, b.body)
 		}
 	}
 	return len(blocks) > 0
@@ -373,30 +430,26 @@ func gotestsum(lines []string, c *collector) bool {
 
 // goTest reads plain go test output: --- FAIL: blocks, nested by indent.
 func goTest(lines []string, c *collector) {
-	type block struct {
-		name string
-		body []string
-	}
-	var blocks []block
+	var blocks []goBlock
 	parents := map[string]bool{}
 	for i := 0; i < len(lines) && len(blocks) < 2*MaxSeen; i++ {
 		m := goTestFail.FindStringSubmatch(lines[i])
 		if m == nil {
 			continue
 		}
-		b := block{name: m[2]}
+		b := goBlock{goTestID: goTestID{name: m[2]}}
+		first := i + 1
 		for i+1 < len(lines) && !goTestOther.MatchString(lines[i+1]) {
 			i++
-			if len(b.body) < MaxLookAhead {
-				b.body = append(b.body, lines[i])
-			}
 		}
+		b.body = lines[first : i+1]
 		blocks = append(blocks, b)
 		markParents(parents, "", b.name)
 	}
 	for _, b := range blocks {
 		if !parents[b.name] {
 			c.add(apigen.ReleaseStepFailureDtoKindTest.String(), b.name, goMessages(b.body))
+			c.output(b.name, b.body)
 		}
 	}
 }
@@ -413,9 +466,19 @@ func markParents(parents map[string]bool, prefix, name string) {
 	}
 }
 
-// goMessages are a go test's message lines (file_test.go:12: ...), else
-// its first lines.
+// fromPanic is body from its first panic on, all of it without one.
+func fromPanic(body []string) []string {
+	return body[max(slices.IndexFunc(body, goPanic.MatchString), 0):]
+}
+
+// goMessages are the error lines of a go test that marked none: from its panic
+// on, else its message lines (file_test.go:12: ...), which may be log lines,
+// else its first lines.
 func goMessages(body []string) []string {
+	if slices.ContainsFunc(body, goPanic.MatchString) {
+		return fromPanic(body)
+	}
+	body = body[:min(len(body), MaxLookAhead)]
 	var msgs []string
 	for _, l := range body {
 		if goTestMessage.MatchString(l) {
@@ -548,6 +611,7 @@ func maven(lines []string, c *collector) {
 		}
 		name := shortTest(m[1], m[2])
 		var body []string
+		first := i + 1
 		for i+1 < len(lines) && !mavenTagged.MatchString(lines[i+1]) {
 			i++
 			if len(body) == MaxLines || strings.TrimSpace(lines[i]) == "" || mavenStack.MatchString(lines[i]) {
@@ -556,6 +620,7 @@ func maven(lines []string, c *collector) {
 			body = append(body, lines[i])
 		}
 		c.add(apigen.ReleaseStepFailureDtoKindTest.String(), name, body)
+		c.output(name, lines[first:i+1])
 		delete(failedClasses, classOf(m[1], m[2]))
 	}
 	// The classes the list names a test of: Class of Class.method.
@@ -623,7 +688,41 @@ var (
 	gap            = regexp.MustCompile(`\s{2,}`)
 	jsFile         = regexp.MustCompile(`\.(?:[cm]?[jt]sx?|vue)$`)
 	playwrightHead = regexp.MustCompile(`^\s*\d+\) (?:\[[^\]]+\] › )?(.+?)\s*─*\s*$`)
+	// What follows the last failed test of a run: vitest's separator or
+	// totals, jest's next file or totals, playwright's totals.
+	vitestEnd     = regexp.MustCompile(`^\s*⎯⎯⎯|^\s+Test Files  `)
+	jestEnd       = regexp.MustCompile(`^(?:PASS |Test Suites: |Summary of all failing tests)`)
+	playwrightEnd = regexp.MustCompile(`^  \d+ (?:failed|interrupted|flaky|skipped|did not run|passed)\b`)
 )
+
+func vitestHeading(l string) bool {
+	m := vitestFail.FindStringSubmatch(l)
+	return m != nil && vitestName(m[1]) != ""
+}
+
+func jestHeading(l string) bool { return jestHead.MatchString(l) }
+
+func playwrightHeading(l string) bool {
+	m := playwrightHead.FindStringSubmatch(l)
+	return m != nil && strings.Contains(m[1], " › ")
+}
+
+// jsOutput gives the failed test name the lines below its heading, up to the
+// next heading or the runner's end.
+func (c *collector) jsOutput(name string, rest []string, ends func(string) bool) {
+	if !c.wants(name) {
+		return
+	}
+	// vitest prints an error that several tests share once, below all their headings.
+	for len(rest) > 0 && vitestHeading(rest[0]) {
+		rest = rest[1:]
+	}
+	end := slices.IndexFunc(rest, ends)
+	if end < 0 {
+		end = len(rest)
+	}
+	c.output(name, rest[:end])
+}
 
 // vitest reads the FAIL blocks of vitest's failure section; when there are
 // none (the run was cut off), the × lines of its tree.
@@ -646,6 +745,7 @@ func vitest(lines []string, c *collector) {
 		}
 		found = true
 		c.add(apigen.ReleaseStepFailureDtoKindTest.String(), name, msg)
+		c.jsOutput(name, lines[i+1:], func(l string) bool { return vitestHeading(l) || vitestEnd.MatchString(l) })
 	}
 	if found {
 		return
@@ -691,7 +791,7 @@ func jsErrorLines(rest []string) []string {
 	var out []string
 	started := false
 	for _, l := range rest {
-		if vitestFail.MatchString(l) && vitestName(vitestFail.FindStringSubmatch(l)[1]) != "" || jestHead.MatchString(l) {
+		if vitestHeading(l) || jestHeading(l) {
 			break
 		}
 		if !started {
@@ -734,17 +834,19 @@ func jest(lines []string, c *collector) {
 			}
 		}
 		c.add(apigen.ReleaseStepFailureDtoKindTest.String(), m[1], body)
+		c.jsOutput(m[1], lines[i+1:], func(l string) bool { return jestHeading(l) || vitestHeading(l) || jestEnd.MatchString(l) })
 	}
 }
 
 // playwright reads playwright's numbered failures.
 func playwright(lines []string, c *collector) {
 	for i := 0; i < len(lines) && !c.full(); i++ {
-		m := playwrightHead.FindStringSubmatch(lines[i])
-		if m == nil || !strings.Contains(m[1], " › ") {
+		if !playwrightHeading(lines[i]) {
 			continue
 		}
-		c.add(apigen.ReleaseStepFailureDtoKindTest.String(), m[1], jsErrorLines(lines[i+1:]))
+		name := playwrightHead.FindStringSubmatch(lines[i])[1]
+		c.add(apigen.ReleaseStepFailureDtoKindTest.String(), name, jsErrorLines(lines[i+1:]))
+		c.jsOutput(name, lines[i+1:], func(l string) bool { return playwrightHeading(l) || playwrightEnd.MatchString(l) })
 	}
 }
 

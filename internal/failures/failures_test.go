@@ -32,6 +32,10 @@ func compile(name string, lines ...string) failures.Failure {
 
 func check(t *testing.T, got failures.Summary, want ...failures.Failure) {
 	t.Helper()
+	// What each printed is looked at in output_test.go.
+	for i := range got.Failures {
+		got.Failures[i].Output = ""
+	}
 	if !reflect.DeepEqual(got.Failures, want) {
 		t.Fatalf("got\n%#v\nwant\n%#v", got.Failures, want)
 	}

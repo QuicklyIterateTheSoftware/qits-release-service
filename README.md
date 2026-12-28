@@ -591,6 +591,16 @@ roles.
     message, beside failed tests too; such a step does not run again for flaky tests. What tells that a
     check was red is the script's own sentence, or `go run`'s exit status. A new check in that script
     needs its reader in `internal/failures/checks.go`.
+  - **Of a Go test the failed assertion** (qits-5594, `internal/failures/goerrors.go`). `t.Log` and
+    `t.Errorf` lines look the same in gotestsum's text, but `go test -json` marks the latter from Go 1.27
+    on. After gotestsum, the Go archetypes' `print-go-errors.sh` prints the marked events, each behind
+    `qits-release-go-error: `: at most 10 lines of one test and 64 KiB of one module. It never changes the
+    step's exit code. A failure shows the first 3 marked lines of its test, at most 300 characters each.
+    A test without one shows the lines from its panic on, else its first lines of the form
+    `<file>.go:<line>:`, which may be log lines. The marked lines are for the service: the running step's
+    log shows them, the kept one does not.
+  - **The other runners' error lines** are the message in Surefire's list or block, and in the failed
+    test's block of vitest, jest and playwright.
   - **A log that names no failure** is quoted with its last 20 lines. Where those are of passed tests,
     the detail says so and quotes the last lines without them.
 - **Flaky tests** (qits-4741, `internal/checkout/flaky.go`). A build step in which only tests failed
@@ -609,6 +619,12 @@ roles.
   - Each flaky test gets one BUG ticket in qits-projects, filed within a minute and tried again until
     it is filed; the release never waits for it. A later failure is a comment on that ticket, or a
     new ticket that names the old one once the old one is DONE or DROPPED.
+  - Ticket and comment have the test's error lines and below them **its output** (qits-5594): what the
+    runner printed of the failed test, with stack, diff and code frame, redacted. At most 16 KiB of it
+    are kept (`release_test_failure.output`, `V0074`): of a longer one the first 4 KiB and the last
+    12 KiB, with a line between them that says how much was cut. They name `qits release-request step …
+    --logs` only while that log is of the failed attempt: a step run keeps the log of its last attempt
+    alone, so after a retry they say that the log was replaced.
   - A repository's history starts with its first green build after this was released. Until then no
     test of it is called flaky.
 - **The output checks** (`check <kind>`, Java qits-1179). A build step that declares

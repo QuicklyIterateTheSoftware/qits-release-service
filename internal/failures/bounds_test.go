@@ -42,7 +42,7 @@ func TestAHugeLogIsReadInBoundedTime(t *testing.T) {
 	// The readers themselves, on all the lines MaxRead lets through.
 	c := collector{}
 	lines := strings.Split(log[:MaxRead], "\n")
-	gotestsum(lines, &c)
+	gotestsum(lines, nil, &c)
 	goTest(lines, &c)
 	for _, read := range []func([]string, *collector){maven, vitest, jest, playwright, compilers} {
 		read(lines, &collector{})

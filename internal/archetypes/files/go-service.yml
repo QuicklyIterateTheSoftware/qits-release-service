@@ -228,6 +228,7 @@ build:
       fi
 
       @count-go-tests@
+      @print-go-errors@
       @merge-go-cover@
       for dir in $modules; do
         if [ "$dir" = . ]; then
@@ -253,6 +254,7 @@ build:
         merge_go_cover "$raw" "$reports/$cover"
         kill "$counter" 2>/dev/null || :
         wait "$counter" 2>/dev/null || :
+        print_go_errors "$reports/go-$tag.json"
       done
       # Not a bare exit: the pacts-go check (check-outputs) runs after this script, on green only.
       [ "$status" = 0 ] || exit "$status"

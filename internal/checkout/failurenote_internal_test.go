@@ -18,19 +18,19 @@ func TestAFailureNamesTheRedCheckNotThePassedTests(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := string(raw)
-	note, sum := failureNote(log)
+	note, sum := failureNote(log, nil)
 	if want := "; 1 error:\n- openapigen check\n    internal/checkout/usageview.go:17 makes apigen.ReleaseRequestUsageDto without Totals, which docs/openapi.yml requires; name each, a zero value too"; note != want || sum == nil {
 		t.Fatalf("%q, want %q", note, want)
 	}
 	token := "qits_" + "tok_secret123"
-	note, sum = failureNote(strings.Replace(log, "without Totals", "without Authorization: Bearer "+token, 1))
+	note, sum = failureNote(strings.Replace(log, "without Totals", "without Authorization: Bearer "+token, 1), nil)
 	if strings.Contains(note, token) || strings.Contains(sum.Failures[0].Lines[0], token) || !strings.Contains(note, "<redacted>") {
 		t.Fatalf("%q", note)
 	}
 
 	// A check nobody knows: the last lines that are no passed tests, the very
 	// last of them within what a detail keeps.
-	note, sum = failureNote(strings.Replace(log, "exit status 1\n", strings.Repeat("a long line of another tool, which goes on and on and on\n", 30)+"newcheck: refused\n", 1))
+	note, sum = failureNote(strings.Replace(log, "exit status 1\n", strings.Repeat("a long line of another tool, which goes on and on and on\n", 30)+"newcheck: refused\n", 1), nil)
 	d := clip("it exited with 1" + note)
 	if sum != nil || strings.Contains(d, "✓") || strings.Contains(d, "∅") || strings.HasSuffix(d, "…") ||
 		!strings.HasPrefix(d, "it exited with 1; its log names no failed test or check; its last lines, without those of passed tests:\na long line") ||
@@ -38,10 +38,10 @@ func TestAFailureNamesTheRedCheckNotThePassedTests(t *testing.T) {
 		t.Fatalf("%q", d)
 	}
 
-	if note, _ := failureNote("✓  a (1s)\n✓  b (1s)\n"); note != "; its log names no failed test or check, only passed tests" {
+	if note, _ := failureNote("✓  a (1s)\n✓  b (1s)\n", nil); note != "; its log names no failed test or check, only passed tests" {
 		t.Fatalf("%q", note)
 	}
-	if note, _ := failureNote("one\ntwo\n"); note != "; its log ends:\none\ntwo" {
+	if note, _ := failureNote("one\ntwo\n", nil); note != "; its log ends:\none\ntwo" {
 		t.Fatalf("%q", note)
 	}
 }
@@ -67,7 +67,7 @@ func TestATokenAtACutIsRedactedWhole(t *testing.T) {
 		"a test's name":  "=== FAIL: p TestA/" + strings.Repeat("x/", 100) + madeUpJWT + " (0.00s)\n    a_test.go:1: a\n",
 		"a check's line": "openapigen: " + pad + madeUpJWT + "\nexit status 1\n" + tests,
 	} {
-		note, sum := failureNote(log)
+		note, sum := failureNote(log, nil)
 		if sum == nil {
 			t.Fatalf("%s: nothing found", name)
 		}

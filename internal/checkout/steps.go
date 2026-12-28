@@ -1235,11 +1235,11 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 	} else {
 		// What failed, from the whole log where it was read: a runner's
 		// summary may sit above a report that fills the log's last lines.
-		read := log
+		from := log
 		if whole != "" {
-			read = whole
+			from = whole
 		}
-		note, sum := failureNote(read)
+		note, sum := failureNote(from, read.GoErrors)
 		why += note
 		if err := s.saveFailures(ctx, run.ID, sum); err != nil {
 			return false, err
@@ -1828,8 +1828,10 @@ func (s *Service) readLog(ctx context.Context, leaseID string) (stepLog, error) 
 		}
 		raw := b.String()
 		all := whole.text()
-		return stepLog{Tail: testcount.Drop(logTail(raw)), Cut: cut || len(raw) > maxLogTail, Kept: testcount.Drop(k.text()),
-			Whole: testcount.Drop(all), Tests: testcount.Of(all)}, err
+		// The lines the archetypes print for this service alone are read, then left out.
+		drop := func(log string) string { return failures.DropGoErrors(testcount.Drop(log)) }
+		return stepLog{Tail: drop(logTail(raw)), Cut: cut || len(raw) > maxLogTail, Kept: drop(k.text()),
+			Whole: drop(all), Tests: testcount.Of(all), GoErrors: failures.ReadGoErrors(all)}, err
 	}
 	after := ""
 	for range maxLogPages {

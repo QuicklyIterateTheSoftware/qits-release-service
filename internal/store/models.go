@@ -559,6 +559,7 @@ type ReleaseTestFailure struct {
 	Flaky         bool
 	ReportedAt    *time.Time
 	DeployedPacts *string
+	Output        string
 }
 
 type ReleaseTestPass struct {

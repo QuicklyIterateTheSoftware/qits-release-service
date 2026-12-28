@@ -19,15 +19,16 @@ const endWidth = 800
 
 // failureNote is how a failed step's detail ends: what failed, read from its
 // log (qits-4026), else the log's last 20 lines (logEnd). sum is nil when the log names
-// no failure. Summarize redacts what it keeps, before it cuts it.
-func failureNote(log string) (note string, sum *failures.Summary) {
-	found := failures.Summarize(log)
+// no failure. marked are the failed assertions go test marked in it.
+// Summarize redacts what it keeps, before it cuts it.
+func failureNote(log string, marked failures.GoErrors) (note string, sum *failures.Summary) {
+	found := failures.SummarizeWith(log, marked)
 	if found.Empty() {
 		return logEnd(log), nil
 	}
 	for i := range found.Failures {
 		f := &found.Failures[i]
-		f.Name = store.Text(f.Name)
+		f.Name, f.Output = store.Text(f.Name), store.Text(f.Output)
 		for j := range f.Lines {
 			f.Lines[j] = store.Text(f.Lines[j])
 		}

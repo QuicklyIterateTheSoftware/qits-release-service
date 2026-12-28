@@ -102,6 +102,7 @@ build:
         modules=$(find . \( -name .git -o -name node_modules -o -name target -o -name vendor \
           -o -name testdata \) -prune -o -type f -name go.mod -print | sed 's#/go\.mod$##' | sort)
         @count-go-tests@
+        @print-go-errors@
         @merge-go-cover@
         for dir in $modules; do
           if [ "$dir" = . ]; then
@@ -126,6 +127,7 @@ build:
           merge_go_cover "$raw" "$reports/$cover"
           kill "$counter" 2>/dev/null || :
           wait "$counter" 2>/dev/null || :
+          print_go_errors "$reports/go-$tag.json"
         done
       fi
       exit "$status"
