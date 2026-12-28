@@ -113,6 +113,11 @@ func (h *Hub) Seen(lease string) time.Time {
 func (h *Hub) left(lease string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.leftNow(lease)
+}
+
+// leftNow is left. Called with mu held.
+func (h *Hub) leftNow(lease string) {
 	if h.seen == nil {
 		h.seen = map[string]time.Time{}
 	}
