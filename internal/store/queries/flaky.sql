@@ -27,8 +27,8 @@ on conflict (repo_id, name) do nothing;
 select name from release_test_pass where repo_id = @repo_id and first_at < @before order by name;
 
 -- name: AddTestFailure :exec
-insert into release_test_failure (project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, failed_at, deployed_pacts)
-values (@project_id, @project_slug, @repo_id, @repo_name, @request_id, @qualified_id, @step_run_id, @step, @attempt, @sha, @name, @lines, @failed_at, sqlc.narg(deployed_pacts))
+insert into release_test_failure (project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, failed_at, deployed_pacts, output)
+values (@project_id, @project_slug, @repo_id, @repo_name, @request_id, @qualified_id, @step_run_id, @step, @attempt, @sha, @name, @lines, @failed_at, sqlc.narg(deployed_pacts), @output)
 on conflict (step_run_id, attempt, name) do nothing;
 
 -- name: ListTestFailuresOfRun :many

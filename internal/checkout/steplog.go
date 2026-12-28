@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"qits.wohlben.eu/qits-release-service/internal/failures"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/testcount"
 	"qits.wohlben.eu/qits-release-service/internal/tool"
@@ -213,4 +214,7 @@ type stepLog struct {
 	// Tests are the tests Whole counts, before the lines that only count them
 	// were left out of it, of Tail and of Kept (qits-5228).
 	Tests testcount.Tally
+	// GoErrors are the failed assertions that go test marked in Whole, before
+	// the lines that only say so were left out as well (qits-5594).
+	GoErrors failures.GoErrors
 }

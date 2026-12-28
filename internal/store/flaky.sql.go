@@ -11,8 +11,8 @@ import (
 )
 
 const addTestFailure = `-- name: AddTestFailure :exec
-insert into release_test_failure (project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, failed_at, deployed_pacts)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+insert into release_test_failure (project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, failed_at, deployed_pacts, output)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 on conflict (step_run_id, attempt, name) do nothing
 `
 
@@ -31,6 +31,7 @@ type AddTestFailureParams struct {
 	Lines         []byte
 	FailedAt      time.Time
 	DeployedPacts *string
+	Output        string
 }
 
 func (q *Queries) AddTestFailure(ctx context.Context, arg AddTestFailureParams) error {
@@ -49,6 +50,7 @@ func (q *Queries) AddTestFailure(ctx context.Context, arg AddTestFailureParams) 
 		arg.Lines,
 		arg.FailedAt,
 		arg.DeployedPacts,
+		arg.Output,
 	)
 	return err
 }
@@ -191,7 +193,7 @@ func (q *Queries) ListFlakyTests(ctx context.Context, project string) ([]ListFla
 }
 
 const listOpenTestFailures = `-- name: ListOpenTestFailures :many
-select id, project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, failed_at, passed_at, flaky, reported_at, deployed_pacts from release_test_failure
+select id, project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, failed_at, passed_at, flaky, reported_at, deployed_pacts, output from release_test_failure
 where repo_id = $1 and sha = $2 and step = $3 and passed_at is null
 order by id
 `
@@ -231,6 +233,7 @@ func (q *Queries) ListOpenTestFailures(ctx context.Context, arg ListOpenTestFail
 			&i.Flaky,
 			&i.ReportedAt,
 			&i.DeployedPacts,
+			&i.Output,
 		); err != nil {
 			return nil, err
 		}
@@ -243,7 +246,7 @@ func (q *Queries) ListOpenTestFailures(ctx context.Context, arg ListOpenTestFail
 }
 
 const listOwedFlakyFailures = `-- name: ListOwedFlakyFailures :many
-select id, project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, failed_at, passed_at, flaky, reported_at, deployed_pacts from release_test_failure where flaky and reported_at is null order by id limit 50
+select id, project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, failed_at, passed_at, flaky, reported_at, deployed_pacts, output from release_test_failure where flaky and reported_at is null order by id limit 50
 `
 
 // The flaky failures no ticket names yet, oldest first.
@@ -275,6 +278,7 @@ func (q *Queries) ListOwedFlakyFailures(ctx context.Context) ([]ReleaseTestFailu
 			&i.Flaky,
 			&i.ReportedAt,
 			&i.DeployedPacts,
+			&i.Output,
 		); err != nil {
 			return nil, err
 		}
@@ -287,7 +291,7 @@ func (q *Queries) ListOwedFlakyFailures(ctx context.Context) ([]ReleaseTestFailu
 }
 
 const listTestFailuresOfRun = `-- name: ListTestFailuresOfRun :many
-select id, project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, failed_at, passed_at, flaky, reported_at, deployed_pacts from release_test_failure where step_run_id = $1 order by id
+select id, project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id, step, attempt, sha, name, lines, failed_at, passed_at, flaky, reported_at, deployed_pacts, output from release_test_failure where step_run_id = $1 order by id
 `
 
 func (q *Queries) ListTestFailuresOfRun(ctx context.Context, stepRunID int64) ([]ReleaseTestFailure, error) {
@@ -318,6 +322,7 @@ func (q *Queries) ListTestFailuresOfRun(ctx context.Context, stepRunID int64) ([
 			&i.Flaky,
 			&i.ReportedAt,
 			&i.DeployedPacts,
+			&i.Output,
 		); err != nil {
 			return nil, err
 		}

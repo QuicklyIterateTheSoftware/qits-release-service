@@ -35,6 +35,15 @@ var countGoTests string
 // countMark is the line of a script the function stands in for.
 const countMark = "@count-go-tests@\n"
 
+// printGoErrors is the shell function that prints the failed assertions of go
+// test (qits-5594), for every script that runs gotestsum.
+//
+//go:embed print-go-errors.sh
+var printGoErrors string
+
+// errorsMark is the line of a script the function stands in for.
+const errorsMark = "@print-go-errors@\n"
+
 // mergeGoCover is the shell function that keeps each line of a cover profile
 // once (qits-5474), for every script that runs go test with coverage.
 //
@@ -72,7 +81,7 @@ func Load(name string) (dsl.Archetype, error) {
 	}
 	a, err := dsl.ParseArchetype(Source(name), name, b)
 	for i, s := range a.Steps[dsl.Build] {
-		a.Steps[dsl.Build][i].Script = strings.NewReplacer(leftOutMark, openapigenLeftOut, countMark, countGoTests, mergeMark, mergeGoCover).Replace(s.Script)
+		a.Steps[dsl.Build][i].Script = strings.NewReplacer(leftOutMark, openapigenLeftOut, countMark, countGoTests, errorsMark, printGoErrors, mergeMark, mergeGoCover).Replace(s.Script)
 	}
 	return a, err
 }
