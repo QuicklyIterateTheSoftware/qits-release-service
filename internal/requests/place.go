@@ -558,6 +558,8 @@ func (s *Service) Withdraw(ctx context.Context, repoID, ref, reason string, c Ca
 		s.foldUntilSettled(ctx, id)
 	}
 	if kick {
+		// A given reason is all the request keeps, and this one was tagged.
+		s.log().Info("a tagged release was withdrawn", "request", r.QualifiedID, "by", c.AdminName())
 		s.Kick()
 	}
 	return s.view(ctx, r.ID)

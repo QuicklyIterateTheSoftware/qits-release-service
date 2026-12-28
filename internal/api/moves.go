@@ -57,6 +57,9 @@ func (a API) relocateReleaseRequest(ctx context.Context, call apigen.RelocateRel
 	case err != nil:
 		return none, err
 	}
+	if force && b.Target != "" && a.Log != nil {
+		a.Log.Info("a request moves past what its node builds at once, if need be", "request", v.QualifiedID, "to", got.To, "by", requests.CallerFrom(ctx).AdminName())
+	}
 	moved := apigen.ReleaseRequestRelocationDto{QualifiedID: v.QualifiedID, From: got.From, To: got.To, WaitsForStep: got.Waits, Detail: ""}
 	if got.Waits {
 		moved.Detail = "It moves from " + got.From + " to " + got.To + " once the step that runs ended; no other step starts before."

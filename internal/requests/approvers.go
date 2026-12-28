@@ -116,6 +116,19 @@ func (c Caller) adminAgent() bool {
 // or an admin agent, its equal (owner, 2026-12-27, qits-5558).
 func (c Caller) Admin() bool { return c.person() || c.adminAgent() }
 
+// AdminName names the caller in a record that has no place for an agent's id:
+// an admin agent as agent:<its id>, as qits-idp names it, or agent:<its
+// subject> when its token states none; anybody else by the principal.
+func (c Caller) AdminName() string {
+	if !c.adminAgent() {
+		return c.Principal
+	}
+	if c.AgentID != "" {
+		return "agent:" + c.AgentID
+	}
+	return "agent:" + c.Subject
+}
+
 // approvingDesk says whether the caller proves the platform's delivery desk.
 func (c Caller) approvingDesk() bool {
 	a, ok := c.approverOf()

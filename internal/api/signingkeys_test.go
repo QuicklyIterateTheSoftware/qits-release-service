@@ -42,7 +42,7 @@ func TestSigningKeyDoors(t *testing.T) {
 	})
 	t.Run("an admin agent", func(t *testing.T) {
 		env := testkit.Start(t)
-		signingKeyDoors(t, env, adminAgent(t, env, "p1"), foxSubject)
+		signingKeyDoors(t, env, adminAgent(t, env, "p1"), "agent:"+foxID)
 	})
 }
 

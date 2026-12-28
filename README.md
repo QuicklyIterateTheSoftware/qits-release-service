@@ -1116,7 +1116,7 @@ with it (epic qits-2397). `internal/signingkeys` keeps it.
 
 The desk and ordinary agents are refused on every write and on export. Generate and import publish `SigningKeyCreated{kind, certificateSha256, source,
 createdBy}`; every export publishes `SigningKeyExported{kind, certificateSha256, exportedBy,
-exportedAt}`, `exportedBy` the caller's principal name (an agent's token subject), and an export whose event cannot be written
+exportedAt}`, `exportedBy` the caller's principal name, or `agent:<its id>` for an admin agent (`createdBy` too), and an export whose event cannot be written
 is refused. An export may be done again: a one-time download is a trap.
 
 ## The step daemon (qits-5338)
@@ -1454,7 +1454,9 @@ fold's own sha is stored; without `mergedSha` the call stays a 400.
   satisfies an approval requirement that admits `person`, on its own work too, although `admits` names
   `person` alone; it waives, overrides, resolves any thread, withdraws a tagged request, relocates past a
   node's bound, ignores a parity entry, and makes, imports and exports the signing key. What it did is recorded under its token's
-  subject and agent id, an approval with the role `admin-agent`: never as a person. An ordinary agent and
+  subject, and its agent id where the record has one, an approval with the role `admin-agent`, the signing key
+  under `agent:<its id>`: never as a person. A withdrawal of a tagged request and a forced move are logged with
+  the same name. An ordinary agent and
   the desk have none of this from it. `Caller.Admin` (`internal/requests/approvers.go`) is the one check.
 - **Bound callers**, as in Java: an agent (`qits:agent` without a wider role) acts only in the
   project of its `project` claim (`*` covers all), and opens, joins or moves only branches its
