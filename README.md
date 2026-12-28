@@ -1484,6 +1484,9 @@ fold's own sha is stored; without `mergedSha` the call stays a 400.
   under `agent:<its id>`: never as a person. A withdrawal of a tagged request and a forced move are logged with
   the same name. An ordinary agent and
   the desk have none of this from it. `Caller.Admin` (`internal/requests/approvers.go`) is the one check.
+  **Before a rollback to a version without qits-5558** look for open requests that an admin agent declined
+  (`GET …/approvals`: `DECLINED` with the role `admin-agent`): that version ignores its decisions, so it asks
+  again for an approval the agent gave, but releases a request the agent declined once a person approves it.
 - **Bound callers**, as in Java: an agent (`qits:agent` without a wider role) acts only in the
   project of its `project` claim (`*` covers all), and opens, joins or moves only branches its
   `git_refs` cover. In another project (qits-5047, not in Java) it opens and joins with such a

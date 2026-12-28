@@ -33,7 +33,7 @@ func (c closure) Direct(ctx context.Context, repoID string) ([]string, error) {
 
 // The admin agent's names: its token's subject and its id.
 const (
-	foxSubject = "tok-agent-fox"
+	foxSubject = "tok-workspace-admin-agent-fox"
 	foxID      = "01a28fd8-0000-7000-8000-00000000f0c5"
 )
 
@@ -259,6 +259,9 @@ func TestAnAdminAgentDecidesWhatAPersonDoes(t *testing.T) {
 				if c.left.approvals == 1 {
 					decidedBy(t, who, id, actor, agentID, roles...)
 				}
+				if c.left.waivers == 1 {
+					waivedBy(t, who, id, actor, agentID)
+				}
 			}
 			passes("the admin agent", agent, foxSubject, foxID, "admin-agent", "agent")
 
@@ -271,6 +274,27 @@ func TestAnAdminAgentDecidesWhatAPersonDoes(t *testing.T) {
 				"alice", nil, "person")
 		})
 	}
+}
+
+// waivedBy checks that the automations gate of request id says who waived it:
+// an admin agent as such, by its id, and a person by their name.
+func waivedBy(t *testing.T, who client, id, actor string, agentID any) {
+	t.Helper()
+	if agentID != nil {
+		actor = fmt.Sprintf("An admin agent (agent:%v)", agentID)
+	}
+	want := actor + " waived the automations for this fold."
+	code, body := who.do("GET", base+"/"+id, "")
+	gates, _ := field(body, "request", "qualityGates").([]any)
+	for _, g := range gates {
+		if g := g.(map[string]any); g["kind"] == "automations" {
+			if g["detail"] != want {
+				t.Errorf("the gate says %v, want %s", g["detail"], want)
+			}
+			return
+		}
+	}
+	t.Errorf("no automations gate: %d %v", code, body)
 }
 
 // decidedBy checks that the one decision on request id is recorded as actor's, with roles alone.

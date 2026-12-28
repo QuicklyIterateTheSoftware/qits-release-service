@@ -517,7 +517,7 @@ func (s *Service) Artifacts(ctx context.Context, repoID, ref string) (ArtifactsV
 // kind refused before any step ran (a dependency bump whose change list the
 // service refuses) left no build to run again, and is asked again here. A
 // row whose run step was owed a BuildKit builder (qits-3750) stays FAILED:
-// running it again cannot help, a person waives it. A fold a person waived
+// running it again cannot help, the fold is waived instead. A waived fold
 // is left as it is. The rows are written under the repository's lock; the
 // gates are read again at once, so a REJECTED request waits for the
 // automations again. It answers how many rows it asked again: none when no

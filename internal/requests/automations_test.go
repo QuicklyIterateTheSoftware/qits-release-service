@@ -372,12 +372,13 @@ func TestWaive(t *testing.T) {
 	a, _ := q.GetAutomation(ctx, store.GetAutomationParams{RequestID: v.ID, Sha: sha, Kind: "cli-tapes"})
 	setState(t, q, a, "FAILED", nil)
 	waiver := desk
+	waiver.Principal, waiver.Subject = "tok-desk-delivery-p1-x", "tok-desk-delivery-p1-x"
 	waiver.AgentID = agentOne
 	got, err := s.Waive(ctx, repo, v.ID, sha, "a known flake", waiver)
 	if err != nil || got.ID != v.ID {
 		t.Fatal(err)
 	}
-	if g := gate(t, s, v); g.State != requests.GatePassed || !strings.Contains(g.Detail, "waived") {
+	if g := gate(t, s, v); g.State != requests.GatePassed || g.Detail != "The delivery desk waived the automations for this fold." {
 		t.Fatalf("%+v", g)
 	}
 	if w, err := q.WaiverAt(ctx, store.WaiverAtParams{RequestID: v.ID, MergedSha: sha}); err != nil || text(w.ActorAgentID) != agentOne {

@@ -1,10 +1,12 @@
 package requests
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -127,6 +129,32 @@ func (c Caller) AdminName() string {
 		return "agent:" + c.AgentID
 	}
 	return "agent:" + c.Subject
+}
+
+// deciderOf names, at the start of a sentence, who made a stored decision that
+// has no roles beside it (a waiver), from the name and the agent id it was
+// stored with: an admin agent as AdminName does, the delivery desk, a person by
+// the name shown. It is for display only: no rule reads it. A row without an
+// agent id (from before qits-5274) is told by its name alone; an agent whose
+// kind the name does not tell is called an agent, never a person. qits-idp names
+// a commissioned token tok-<context_kind>-<context id>-…, a dynamic client dyn-….
+func deciderOf(name string, agentID *string) string {
+	id := "agent:" + cmp.Or(text(agentID), name)
+	kind, machine := strings.CutPrefix(name, "tok-")
+	if !machine {
+		kind, machine = strings.CutPrefix(name, "dyn-")
+	}
+	switch {
+	case machine && strings.HasPrefix(kind, kindDesk+"-"):
+		return "The delivery desk"
+	case machine && strings.HasPrefix(kind, kindWorkspaceAdmin+"-"):
+		return "An admin agent (" + id + ")"
+	case machine || agentID != nil:
+		return "An agent (" + id + ")"
+	case name == "" || uuid.Validate(name) == nil:
+		return "A person" // no name to show: the subject of an account
+	}
+	return name
 }
 
 // approvingDesk says whether the caller proves the platform's delivery desk.

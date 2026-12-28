@@ -158,7 +158,7 @@ func (s *Service) follow(ctx context.Context, a store.ReleaseAutomation, r store
 			why += ": the kernel killed it for its memory"
 		case OwedBuildkit:
 			why = o.Failure.Step + " is owed to the platform: it builds through BuildKit, which no release step is given " +
-				"(qits-3750); a person waives the fold's automations"
+				"(qits-3750); a person, an admin agent or the delivery desk waives the fold's automations"
 		}
 		return s.update(ctx, a, Failed, why, a.Generation, nil, failure)
 	case o.Summary == nil:

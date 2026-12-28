@@ -35,8 +35,8 @@ import (
 //     (qits-5532). Changed pact states are an ordinary owed bump: they never
 //     delay a build. When that cannot be read, the request waits.
 //   - It applies only while the fold's build has not started (UG:76-90).
-//   - A person or the delivery desk overrides it per upstream request; an
-//     override never expires (C:1143-1146).
+//   - A person, an admin agent or the delivery desk overrides it per upstream
+//     request; an override never expires (C:1143-1146).
 
 // upstreamGate reads the gate for r, whose fold's verdict is v.
 func (s *Service) upstreamGate(ctx context.Context, r store.ReleaseRequest, v *store.ReleaseBuildVerdict) (Gate, error) {
