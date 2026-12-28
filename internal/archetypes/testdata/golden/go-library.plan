@@ -84,14 +84,18 @@ script:
   # qits-5228: prints how many tests of go test ended so far, for the count of the running step
   # (qits-release's internal/testcount). $1 is the events gotestsum writes, $2 the module's name.
   # It runs beside the tests: every 10 s it reads what is new of the events, and prints a line when
-  # the count changed. TERM ends it, with a last count; so does the end of this script. Nothing
-  # depends on it: whatever fails here ends it alone, silently.
+  # the count changed. The file "$1.end" ends it, with a last count; so does the end of this script.
+  # TERM only cuts its sleep short, and is sent only once "$1.ready" says that the trap is set: before,
+  # it would end the counter without its last count, or be dropped while the shell starts, and the step
+  # would wait for ever. Nothing depends on it: whatever fails here ends it alone, silently.
   count_go_tests() {
     set +e
     stop='' last='' nap='' file='' state=''
     trap 'stop=1; kill "$nap" 2>/dev/null' TERM
-    # A TERM that comes during a count is followed by one more: that count may have read too early.
+    : > "$1.ready"
+    # An end that comes during a count is followed by one more: that count may have read too early.
     while [ -z "$last" ] && kill -0 "$$" 2>/dev/null; do
+      [ ! -e "$1.end" ] || stop=1
       if [ -z "$stop" ]; then
         sleep 10 &
         nap=$!
@@ -217,15 +221,17 @@ script:
     raw="${qits_go_tmp:-$reports}/$cover"
     # -timeout: go test's own default is 10m per package (qits-4044); 25m leaves headroom
     # and still ends inside this step's 1800s.
-    rm -f "$reports/go-$tag.json" || :
+    rm -f "$reports/go-$tag.json" "$reports/go-$tag.json.end" "$reports/go-$tag.json.ready" || :
     count_go_tests "$reports/go-$tag.json" "$tag" 2>/dev/null &
     counter=$!
     (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" \
       --jsonfile "$reports/go-$tag.json" -- \
       -timeout 25m -vet=all -coverpkg=./... -coverprofile="$raw" ./...) || status=1
     merge_go_cover "$raw" "$reports/$cover"
-    kill "$counter" 2>/dev/null || :
+    : > "$reports/go-$tag.json.end" || :
+    [ ! -e "$reports/go-$tag.json.ready" ] || kill "$counter" 2>/dev/null || :
     wait "$counter" 2>/dev/null || :
+    rm -f "$reports/go-$tag.json.end" "$reports/go-$tag.json.ready" || :
     print_go_errors "$reports/go-$tag.json"
   done
   exit "$status"

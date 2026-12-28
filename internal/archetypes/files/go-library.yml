@@ -56,15 +56,17 @@ build:
         raw="${qits_go_tmp:-$reports}/$cover"
         # -timeout: go test's own default is 10m per package (qits-4044); 25m leaves headroom
         # and still ends inside this step's 1800s.
-        rm -f "$reports/go-$tag.json" || :
+        rm -f "$reports/go-$tag.json" "$reports/go-$tag.json.end" "$reports/go-$tag.json.ready" || :
         count_go_tests "$reports/go-$tag.json" "$tag" 2>/dev/null &
         counter=$!
         (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" \
           --jsonfile "$reports/go-$tag.json" -- \
           -timeout 25m -vet=all -coverpkg=./... -coverprofile="$raw" ./...) || status=1
         merge_go_cover "$raw" "$reports/$cover"
-        kill "$counter" 2>/dev/null || :
+        : > "$reports/go-$tag.json.end" || :
+        [ ! -e "$reports/go-$tag.json.ready" ] || kill "$counter" 2>/dev/null || :
         wait "$counter" 2>/dev/null || :
+        rm -f "$reports/go-$tag.json.end" "$reports/go-$tag.json.ready" || :
         print_go_errors "$reports/go-$tag.json"
       done
       exit "$status"

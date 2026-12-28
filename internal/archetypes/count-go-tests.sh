@@ -1,14 +1,18 @@
 # qits-5228: prints how many tests of go test ended so far, for the count of the running step
 # (qits-release's internal/testcount). $1 is the events gotestsum writes, $2 the module's name.
 # It runs beside the tests: every 10 s it reads what is new of the events, and prints a line when
-# the count changed. TERM ends it, with a last count; so does the end of this script. Nothing
-# depends on it: whatever fails here ends it alone, silently.
+# the count changed. The file "$1.end" ends it, with a last count; so does the end of this script.
+# TERM only cuts its sleep short, and is sent only once "$1.ready" says that the trap is set: before,
+# it would end the counter without its last count, or be dropped while the shell starts, and the step
+# would wait for ever. Nothing depends on it: whatever fails here ends it alone, silently.
 count_go_tests() {
   set +e
   stop='' last='' nap='' file='' state=''
   trap 'stop=1; kill "$nap" 2>/dev/null' TERM
-  # A TERM that comes during a count is followed by one more: that count may have read too early.
+  : > "$1.ready"
+  # An end that comes during a count is followed by one more: that count may have read too early.
   while [ -z "$last" ] && kill -0 "$$" 2>/dev/null; do
+    [ ! -e "$1.end" ] || stop=1
     if [ -z "$stop" ]; then
       sleep 10 &
       nap=$!
