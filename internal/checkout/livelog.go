@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"qits.wohlben.eu/qits-release-service/internal/stepdaemon"
+	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
@@ -76,7 +76,8 @@ func (s *Service) pageAt(ctx context.Context, ref string, from int64) (system.Lo
 // tool.Pages that redacts it and what follows. It is read from the byte before,
 // which tells whether from is inside a word. One more read is needed only
 // behind a character that is not ASCII or a masked secret, as their length in
-// the log is not known, and between a dot and a word.
+// the log is not known, between a dot and a word, and where the page holds that
+// byte alone.
 func (s *Service) pageBehind(ctx context.Context, ref string, from int64) (system.LogPage, tool.Pages, error) {
 	if from == 0 {
 		p, err := s.pageAt(ctx, ref, 0)
@@ -86,17 +87,21 @@ func (s *Service) pageBehind(ctx context.Context, ref string, from int64) (syste
 	if err != nil {
 		return p, tool.Pages{}, err
 	}
-	if p.Text == "" || p.Text[0] >= utf8.RuneSelf || p.Text[0] == stepdaemon.Redacted[0] {
+	if p.Text == "" || p.Text[0] >= utf8.RuneSelf || p.Text[0] == daemonproto.Redacted[0] {
 		// Neither is in a bearer.
 		p, err = s.pageAt(ctx, ref, from)
 		return p, tool.Pages{}, err
 	}
 	before := p.Text[:1]
 	p.Text = p.Text[1:]
+	if p.Text == "" && p.Truncated {
+		// The page ends at from. Asked there, a log that still grows says when
+		// what is behind is not whole yet, and one that ended answers its rest.
+		if p, err = s.pageAt(ctx, ref, from); err != nil {
+			return p, tool.Pages{}, err
+		}
+	}
 	if p.Text == "" {
-		// What is behind from is not whole yet: asked at from, the log would
-		// have no next page, and with one a reader would not wait.
-		p.Truncated = false
 		return p, tool.Pages{}, nil
 	}
 	if !tool.InBearer(rune(before[0])) || !tool.InBearer(rune(p.Text[0])) {

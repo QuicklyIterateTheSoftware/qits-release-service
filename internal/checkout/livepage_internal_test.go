@@ -122,6 +122,11 @@ func TestAPageFromInsideATokenShowsNoneOfIt(t *testing.T) {
 			t.Errorf("before %q: %+v", end, p)
 		}
 	}
+	// Once the log has ended, its cut-off last character is still answered.
+	g := &commandLog{log: "a line\n\xc3", has: 8}
+	if p := g.page(t, "7"); p.Text != "\uFFFD" || p.Truncated || p.Next != "8" {
+		t.Errorf("a log that ended inside a character: %+v", p)
+	}
 }
 
 // A token longer than what a keeper holds is redacted in all that is kept, and

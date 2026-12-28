@@ -33,7 +33,7 @@ var envKeyRule = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 const MinSecret = daemonproto.MinSecret
 
 // Redacted is what a redacted secret reads as.
-const Redacted = "***"
+const Redacted = daemonproto.Redacted
 
 // LostDetail is the detail of a LOST step, but for one the node mirror was
 // stopped under (MirrorReplaced).
