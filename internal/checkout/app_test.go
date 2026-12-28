@@ -48,6 +48,7 @@ func (worktreeImages) Stored(context.Context, checkout.ImageBuild) (checkout.Ima
 // fold built; one whose release commit changes more than the version is
 // built from that commit.
 func TestAnAppWithoutADockerfileShipsWhatItsFoldBuilt(t *testing.T) {
+	parallel(t)
 	for _, c := range []struct{ name, path, now, app string }{
 		{"the version alone", "package.json", appRepository(relVersion)["package.json"], "fold\n"},
 		{"another file", "README.md", "new\n", "release\n"},

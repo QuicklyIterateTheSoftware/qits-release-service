@@ -292,6 +292,7 @@ func TestAContainerWhoseDaemonNeverConnectsIsMadeAnewTwice(t *testing.T) {
 
 // Only time counts in which the node is online and this process looks.
 func TestOnlyTimeWithTheNodeOnlineCounts(t *testing.T) {
+	parallel(t)
 	for name, gap := range map[string]func(x *waiting){
 		"the node is off": func(x *waiting) {
 			x.nodes.set(func() { x.nodes.off = true })
@@ -329,6 +330,7 @@ func TestOnlyTimeWithTheNodeOnlineCounts(t *testing.T) {
 // and the way out, and the step says it too; both ways out work while the
 // daemon is away, and a publish step takes no cancel.
 func TestAContainerInWhichAStepMayRunIsLeft(t *testing.T) {
+	parallel(t)
 	for _, state := range []string{daemonhost.Running, daemonhost.Offered} {
 		for _, publish := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s publish %v", state, publish), func(t *testing.T) {

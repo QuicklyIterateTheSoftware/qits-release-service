@@ -313,6 +313,7 @@ func TestAReleaseTaggedOnItsFoldKeepsThePreparation(t *testing.T) {
 
 // What the release commit changes decides whether the preparation is kept.
 func TestWhatAReleaseCommitChangesDecides(t *testing.T) {
+	parallel(t)
 	lock := func(version, dep string) string {
 		return `{"name":"x","version":"` + version + `","lockfileVersion":3,"packages":{"":{"name":"x","version":"` + version +
 			`"},"node_modules/a":{"version":"` + dep + `"}}}` + "\n"
@@ -528,6 +529,7 @@ func TestALentReleaseWithoutItsMoveIsPlannedAgain(t *testing.T) {
 // it does now; what the older version ended counts, and a release that
 // published is left alone.
 func TestATaggedReleaseOutlivesADeployThatChangesTheCheckout(t *testing.T) {
+	parallel(t)
 	const checkouts = "(step in ('checkout', 'move to the release commit') or step like 'submodule %')"
 	for _, at := range []string{"before the release is planned", "before its move", "after its move", "after it published"} {
 		t.Run(strings.ReplaceAll(at, " ", "-"), func(t *testing.T) {
@@ -693,6 +695,7 @@ func TestAReleaseWhoseFoldCannotBeLentHasItsOwnWorktree(t *testing.T) {
 // broke is checked out again by its own step: the move says so, and the
 // release is planned with nothing kept.
 func TestAReleaseKeepsItsFoldsSubmodules(t *testing.T) {
+	parallel(t)
 	for _, broken := range []bool{false, true} {
 		t.Run(map[bool]string{false: "as-checked-out", true: "broken"}[broken], func(t *testing.T) {
 			f := newFixture(t)
@@ -776,6 +779,7 @@ func TestAWaitingLentReleaseMovesToAnotherNode(t *testing.T) {
 // their publish step builds there, and the stage step reads it through the
 // name rel/<version>.
 func TestPackagesAreStagedFromTheLentDirectory(t *testing.T) {
+	parallel(t)
 	steps := func(build string) string {
 		return strings.Replace(lendSteps, "&& cat VERSION", "&& "+build, 1)
 	}

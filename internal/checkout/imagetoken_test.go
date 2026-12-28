@@ -134,6 +134,7 @@ func (h startHook) StartStep(ctx context.Context, l system.StepLease) (system.Le
 // already on its way to the start: the release pass and the checkout pass
 // have locks of their own.
 func TestTwoProcessesHoldOneImagePush(t *testing.T) {
+	parallel(t)
 	for name, during := range map[string]bool{"before the old process's pass": false, "during the old process's pass": true} {
 		t.Run("asked anew "+name, func(t *testing.T) {
 			f := newImageTokenFixture(t, false)
@@ -189,6 +190,7 @@ func TestTwoProcessesHoldOneImagePush(t *testing.T) {
 // next ask, of the same process or of the one that replaced it, finds the
 // running build, which keeps its token.
 func TestASharedImageBuildWhoseAnswerNeverCameKeepsItsToken(t *testing.T) {
+	parallel(t)
 	for name, restart := range map[string]bool{"the same process": false, "a new process": true} {
 		t.Run(name, func(t *testing.T) {
 			f := newImageTokenFixture(t, true)

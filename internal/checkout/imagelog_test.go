@@ -459,6 +459,7 @@ func lastPath(env []string) string {
 // qits-5234: the detail of a failed build has the last lines of its whole
 // log, not of its first page, and a huge log does not hold the pass.
 func TestAFailedImageBuildNamesTheEndOfALongLog(t *testing.T) {
+	parallel(t)
 	for name, lines := range map[string]int{"two pages": 12_000, "16 MiB": 500_000} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)

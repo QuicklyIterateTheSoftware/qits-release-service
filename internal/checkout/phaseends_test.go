@@ -131,6 +131,7 @@ func TestABuildThatNeverBeganHasNoEnd(t *testing.T) {
 // A new fold supersedes the build: its end is not told. A build that had
 // failed when its report step was superseded failed all the same.
 func TestTheEndOfASupersededBuild(t *testing.T) {
+	parallel(t)
 	t.Run("while it ran", func(t *testing.T) {
 		f := newFixture(t)
 		r, _ := f.building()

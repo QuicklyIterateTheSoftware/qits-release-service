@@ -685,6 +685,7 @@ func TestTheOutputCheckSteps(t *testing.T) {
 // suite does not run twice on the same commit. When the automation row is
 // DEFERRED or FAILED (not FRESH), QA still appends and runs the check.
 func TestFreshAutomationSkipsOutputCheck(t *testing.T) {
+	parallel(t)
 	withCheck := strings.Replace(stepsYML, "    memory: 100\n", "    memory: 100\n    check-outputs: [entity-diagram]\n", 1)
 	const check = "check entity-diagram"
 
@@ -941,6 +942,7 @@ func (h *hostClaims) CheckHostClaims(_ context.Context, repository, project, dec
 // The project lets a host pass that another project holds, and never refuses
 // a release by itself (qits-4995).
 func TestTheProjectOnlyEverLetsAHostPass(t *testing.T) {
+	parallel(t)
 	const (
 		clash   = "the dev host `landing` is claimed by both acme-site and qits-landing"
 		other   = "the dev host `landing` is claimed by both acme-old and acme-site"

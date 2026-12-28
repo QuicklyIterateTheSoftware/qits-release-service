@@ -43,6 +43,7 @@ func (f *fixture) allPages(id string, stepRun int64, after string) (string, int)
 // or failed (exit 5 too, an automation superseded before it started); a
 // lease's cursor starts it anew.
 func TestAWithheldLogOfAnEndedStepIsReadFromTheStore(t *testing.T) {
+	parallel(t)
 	for _, exit := range []int{0, 1, 5} {
 		t.Run(fmt.Sprint(exit), func(t *testing.T) {
 			f := newFixture(t)
@@ -157,6 +158,7 @@ func (e endsMeanwhile) LogPage(context.Context, string, string) (system.LogPage,
 
 // A step that ends between the two reads answers its stored log at once.
 func TestAStepThatEndsWhileItsLogCannotBeRead(t *testing.T) {
+	parallel(t)
 	for name, unread := range map[string]error{"withheld": errWithheld, "not connected": errAway} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)

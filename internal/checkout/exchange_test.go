@@ -237,6 +237,7 @@ func TestAHeldStepStartsOnceTheNewContainerIsConnected(t *testing.T) {
 // a new process when this one ended there, puts it again: the held step runs
 // nothing and does not hold that up. The same when only the answer was lost.
 func TestASpecThatWasNotAcceptedIsPutByALaterPass(t *testing.T) {
+	parallel(t)
 	for _, lose := range []bool{false, true} {
 		for _, restarts := range []bool{false, true} {
 			t.Run(fmt.Sprintf("answer lost %v, new process %v", lose, restarts), func(t *testing.T) {

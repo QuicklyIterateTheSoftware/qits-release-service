@@ -507,6 +507,7 @@ func TestAPlaceOnANodeWithNoMemoryNowIsAPlace(t *testing.T) {
 // A move asked with force, named or not, takes no place from new requests
 // while the step it waits for still runs.
 func TestAMoveThatWaitsForItsStepKeepsNoPlace(t *testing.T) {
+	parallel(t)
 	for _, node := range []string{"laptop", ""} {
 		t.Run("to "+node, func(t *testing.T) {
 			f := newFixture(t)
@@ -598,6 +599,7 @@ func TestAWaitingRequestThatTakesNoPlaceLosesIt(t *testing.T) {
 // Of two requests that wait on their volumes, the first in the queue takes
 // the place that frees, whichever opened first.
 func TestWaitingRequestsTakePlacesInTheQueuesOrder(t *testing.T) {
+	parallel(t)
 	for first := range 2 {
 		t.Run(fmt.Sprintf("request %d is urgent", first), func(t *testing.T) {
 			f := newFixture(t)

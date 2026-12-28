@@ -259,6 +259,7 @@ func pushOf(t *testing.T) (f *fixture, c *clock, dir string, b checkout.ImageBui
 // qits-5285: a push that exits 0 with a readable log makes its image BUILT
 // only when the registry holds it, at the digest it pushed.
 func TestAPushedImageTheRegistryLacksFails(t *testing.T) {
+	parallel(t)
 	for name, c := range map[string]struct {
 		lacks  []string
 		digest string
@@ -340,6 +341,7 @@ func TestABuiltImageTheRegistryLacksIsBuiltAgain(t *testing.T) {
 // or on a new one, with the publish step run again (its earlier success is
 // not taken) and only the missing image built again.
 func TestAPassedPublishRunsAgainForMissingArtifacts(t *testing.T) {
+	parallel(t)
 	for name, purged := range map[string]bool{"on its volume": false, "on a new volume": true} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)

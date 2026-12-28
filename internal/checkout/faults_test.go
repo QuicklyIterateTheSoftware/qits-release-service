@@ -105,6 +105,7 @@ var stages = map[string]func(f *fixture) string{
 // A database that refuses a table, or writes to it, mid-pass makes the pass
 // answer the error; nothing is half done that the next pass cannot finish.
 func TestADatabaseThatFailsMidPass(t *testing.T) {
+	parallel(t)
 	tables := []string{"release_request", "release_volume", "release_worktree", "release_step_run", "release_build_verdict"}
 	for name, stage := range stages {
 		for _, table := range tables {

@@ -1,15 +1,12 @@
-// Package testdb is a fresh schema of the package's embedded Postgres with
-// the service's migrations applied, for the packages testkit cannot serve
+// Package testdb is a database of the package's embedded Postgres with the
+// service's migrations applied, for the packages testkit cannot serve
 // (testkit imports them).
 package testdb
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"io/fs"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"qits.wohlben.eu/qits-integrations-golib/db"
@@ -17,55 +14,41 @@ import (
 	"qits.wohlben.eu/qits-release-service/migrations"
 )
 
-// dsn is the embedded Postgres's address; a test replaces it.
-var dsn = pgtest.DSN
-
-// dropTimeout bounds the cleanup's drop of the test's schema.
-const dropTimeout = 30 * time.Second
+// copied makes the test's database; a test replaces it.
+var copied = pgtest.Copy
 
 // schemaFS are the migrations it applies; a test replaces them.
 var schemaFS fs.FS = migrations.FS
 
-// Database returns a pool on a fresh schema of the package's embedded
-// Postgres with the service's migrations applied. A test without its
-// database fails; it never skips.
+// Database returns a pool on a database of its own in the package's embedded
+// Postgres, with the service's migrations applied: they run once per test run,
+// and each test gets a copy (qits-5641). Run for every test, they took most of
+// the time of internal/checkout. A test without its database fails; it never
+// skips.
 func Database(t testing.TB) *db.Pool {
 	t.Helper()
-	url := dsn(t)
-	ctx := context.Background()
-	b := make([]byte, 6)
-	_, _ = rand.Read(b)
-	schema := "t_" + hex.EncodeToString(b)
-	admin, err := pgxpool.New(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := admin.Exec(ctx, "create schema "+schema); err != nil {
-		t.Fatal(err)
-	}
-	// The drop is tidiness only (the embedded Postgres goes with the
-	// package), so it is bounded: drop schema cascade waits for every lock on
-	// the schema's tables, and a backend still holding one (a step goroutine
-	// the test left running, a slow node) kept a package waiting until go
-	// test's timeout (qits-4044). It runs after pool.Close (cleanups run last
-	// first), so the pool's own connections are gone by then.
-	t.Cleanup(func() {
-		defer admin.Close()
-		ctx, cancel := context.WithTimeout(context.Background(), dropTimeout)
-		defer cancel()
-		if _, err := admin.Exec(ctx, "drop schema "+schema+" cascade"); err != nil {
-			t.Logf("testdb: schema %s left behind: %v", schema, err)
-		}
-	})
-	cfg := admin.Config()
-	cfg.ConnConfig.RuntimeParams["search_path"] = schema
-	pool, err := db.Open(ctx, cfg)
+	pool, err := open(context.Background(), copied(t, migrate))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if _, err := db.Migrate(ctx, pool, schemaFS, db.MigrateOptions{}); err != nil {
-		t.Fatal(err)
-	}
 	return pool
+}
+
+func migrate(ctx context.Context, dsn string) error {
+	pool, err := open(ctx, dsn)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	_, err = db.Migrate(ctx, pool, schemaFS, db.MigrateOptions{})
+	return err
+}
+
+func open(ctx context.Context, dsn string) (*db.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	return db.Open(ctx, cfg)
 }

@@ -95,6 +95,7 @@ func (f *tokenFixture) checkoutIs(state string) func() bool {
 // again by the same process and by a new one: the command that runs has a
 // token that lives (qits-4732).
 func TestAnAskCutOffLeavesItsCommandALivingToken(t *testing.T) {
+	parallel(t)
 	cuts := map[string]func(f *tokenFixture, cut func()){
 		"token issued and not stored":           func(f *tokenFixture, cut func()) { f.hooks(cut, nil, nil) },
 		"token stored and command not started":  func(f *tokenFixture, cut func()) { f.hooks(nil, cut, nil) },
@@ -143,6 +144,7 @@ func TestAStartWithoutAnAnswerKeepsItsToken(t *testing.T) {
 // that, asks for it anew with a new token and holds it too. Whichever starts
 // it, the command has the token that lives.
 func TestTwoProcessesHoldOneStep(t *testing.T) {
+	parallel(t)
 	for _, first := range []string{"the old process", "the new process"} {
 		t.Run(first+" starts it", func(t *testing.T) {
 			f := newTokenFixture(t)

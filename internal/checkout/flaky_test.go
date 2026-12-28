@@ -172,6 +172,7 @@ func TestAFlakyTestDoesNotBlockAndGetsATicket(t *testing.T) {
 // whose attempt is the run's last one. The stored log and the step's detail and
 // failures have none of the lines that only mark an assertion.
 func TestAFlakyTicketHasTheOutputOfTheFailedTest(t *testing.T) {
+	parallel(t)
 	event := func(line, kind string) string {
 		return failures.GoErrorPrefix + `{"Action":"output","Package":"example.com/x/internal/server","Test":"TestA","Output":"` + line + `\n","OutputType":"` + kind + `"}` + "\n"
 	}
@@ -472,6 +473,7 @@ func TestAPactTestThatPassesWithTheSamePactsIsFlaky(t *testing.T) {
 
 // The attempts of one step run read the same fetched pacts, known or not.
 func TestAPactTestThatPassesInTheSameRunIsFlaky(t *testing.T) {
+	parallel(t)
 	for name, log := range map[string]string{"known pacts": oldPacts, "unknown pacts": noPacts} {
 		t.Run(name, func(t *testing.T) {
 			p := newProvider(t, pactTest)
@@ -495,6 +497,7 @@ func TestAnotherTestThatPassesWithOtherPactsIsFlaky(t *testing.T) {
 // A fetch that does not say which pacts it got passes, and never runs again
 // for it. Its set is unknown, not the one of the fetch before it.
 func TestAPactTestWhosePactsAreNotKnownIsNotFlaky(t *testing.T) {
+	parallel(t)
 	forged := deployedpacts.SetPrefix + strings.Repeat("a", 64) + "\n"
 	for name, logs := range map[string]struct{ red, green string }{
 		"the red run's":     {noPacts, oldPacts},
@@ -520,6 +523,7 @@ func TestAPactTestWhosePactsAreNotKnownIsNotFlaky(t *testing.T) {
 // A replan keeps the fetch without running it: the build still verifies what
 // the fetch that ran got.
 func TestAKeptFetchGivesTheBuildItsPacts(t *testing.T) {
+	parallel(t)
 	for name, c := range map[string]struct {
 		green   string
 		tickets int

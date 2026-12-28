@@ -135,6 +135,7 @@ func TestARejectedRequestLetsItsVolumeGoUntilItRunsAgain(t *testing.T) {
 // there, and a REJECTED one with nothing to run lets it go too
 // (TestARejectedRequestLetsItsVolumeGoUntilItRunsAgain).
 func TestEveryImageLayoutOfAnEndedRequestGoesWithItsVolume(t *testing.T) {
+	parallel(t)
 	for _, state := range []string{requests.Withdrawn, requests.Obsolete, requests.Finalized} {
 		t.Run(state, func(t *testing.T) {
 			f := newFixture(t)

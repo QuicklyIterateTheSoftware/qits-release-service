@@ -163,6 +163,7 @@ func TestTheBuildsChecksRunInThePreparerAndItsReportsInTheContainer(t *testing.T
 // place it was planned in and its attempt (qits-4252): the replica of the
 // new version, and a restarted one, find it where its job says.
 func TestACheckInFlightKeepsItsPlaceThroughADeploy(t *testing.T) {
+	parallel(t)
 	for _, place := range []string{apigen.ReleaseStepPlaceContainer.String(), apigen.ReleaseStepPlacePreparer.String()} {
 		for _, back := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s-back-%v", place, back), func(t *testing.T) {
@@ -278,6 +279,7 @@ func TestAPublishLostWithItsPreparerRunsAgainWithTheSameFiles(t *testing.T) {
 // dependency step put a named pipe or a link out of the request in place
 // of, which costs seconds, not the step's time limit.
 func TestACheckInThePreparerRefusesItsFoldBeforeTheBuild(t *testing.T) {
+	parallel(t)
 	secret := filepath.Join(t.TempDir(), "another-request")
 	if err := os.WriteFile(secret, []byte("artifacts: []\n# not yours\n"), 0o600); err != nil {
 		t.Fatal(err)

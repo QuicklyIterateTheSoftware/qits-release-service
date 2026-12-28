@@ -77,6 +77,7 @@ func (f *imageLogFixture) stored(after, text string) {
 // qits-5234: a build that ended well keeps the log of its command, redacted,
 // and it is read before the lease ends.
 func TestAnEndedImageBuildKeepsItsLog(t *testing.T) {
+	parallel(t)
 	for name, end := range map[string]struct {
 		state string
 		code  *int
@@ -113,6 +114,7 @@ func TestAnEndedImageBuildKeepsItsLog(t *testing.T) {
 // A log that cannot be read, is withheld or cannot be stored is a line, and
 // the build ends as it would.
 func TestAnImageBuildWhoseLogIsNotKeptEndsAllTheSame(t *testing.T) {
+	parallel(t)
 	built := func(t *testing.T, prepare func(f *fixture, id string)) (*fixture, *warnings) {
 		f := newFixture(t)
 		logs := f.warnings()
@@ -143,8 +145,9 @@ func TestAnImageBuildWhoseLogIsNotKeptEndsAllTheSame(t *testing.T) {
 		}
 	})
 	t.Run("the store is slow", func(t *testing.T) {
-		began := time.Now()
+		var began time.Time
 		built(t, func(f *fixture, _ string) {
+			began = time.Now() // not the wait for the other tests
 			tx, err := f.s.DB.Begin(f.ctx)
 			if err != nil {
 				t.Fatal(err)

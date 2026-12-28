@@ -141,6 +141,7 @@ func TestAStepRefusedOnceThatWaitsForMemoryKeepsItsVolume(t *testing.T) {
 // directory within seconds, and then only now and then: it asks for no memory
 // and no start in between.
 func TestARefusedCommandIsTriedLessOften(t *testing.T) {
+	parallel(t)
 	t.Run("the volume comes within seconds", func(t *testing.T) {
 		v := newRefusedVolume(t)
 		for range 5 {

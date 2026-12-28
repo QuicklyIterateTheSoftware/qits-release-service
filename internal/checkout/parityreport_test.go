@@ -176,6 +176,7 @@ const jobsCommand = "| `jobs show` | `GET /jobs/api/jobs/{id}` | hand-written |\
 // list is read where the check read its pacts. A step that fails or passes
 // keeps its verdict.
 func TestTheParityReportCountsTheCommandsOfTheSpecs(t *testing.T) {
+	parallel(t)
 	const app = "qits-landing-app"
 	log := func(gated, counterpart string) string {
 		r := parity.Report{Repository: gated, Counterpart: counterpart, CounterpartAt: "release 2026.101.1"}
