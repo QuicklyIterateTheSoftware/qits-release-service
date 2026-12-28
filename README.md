@@ -597,7 +597,9 @@ roles.
   - **Of a Go test the failed assertion** (qits-5594, `internal/failures/goerrors.go`). `t.Log` and
     `t.Errorf` lines look the same in gotestsum's text, but `go test -json` marks the latter from Go 1.27
     on. After gotestsum, the Go archetypes' `print-go-errors.sh` prints the marked events, each behind
-    `qits-release-go-error: `: at most 10 lines of one test and 64 KiB of one module. It never changes the
+    `qits-release-go-error: `: at most 10 lines of one test and 64 KiB of one module. go test splits a line
+    of more than about 1 KiB into several events; the script prints them as one, so that a token in it is
+    whole when the log is redacted, and cuts a line at 4 KiB, not inside a token. It never changes the
     step's exit code. A failure shows the first 3 marked lines of its test, at most 300 characters each.
     A test without one shows the lines from its panic on, else its first lines of the form
     `<file>.go:<line>:`, which may be log lines. The marked lines are for the service: the running step's

@@ -122,13 +122,14 @@ func TestALongOutputIsCutInItsMiddle(t *testing.T) {
 	block := func(body string) string {
 		return outputOf(t, failures.Summarize("=== Failed\n=== FAIL: p TestA (0.00s)\n"+body+"\nDONE 1 tests, 1 failure in 1s\n"), "p TestA")
 	}
-	whole := strings.Repeat("x", failures.MaxOutput)
+	whole := strings.Repeat("x", 16384)
 	if got := block(whole); got != whole {
 		t.Errorf("an output of the limit is cut to %d bytes", len(got))
 	}
-	head, tail := strings.Repeat("h", failures.OutputHead), strings.Repeat("t", failures.MaxOutput-failures.OutputHead)
+	// The numbers, not the constants: a changed limit is to be noticed (4 and 12 KiB).
+	head, tail := strings.Repeat("h", 4096), strings.Repeat("t", 12288)
 	if got, want := block(head+strings.Repeat("m", 1234)+tail), head+"\n… [qits-release: 1234 bytes cut here] …\n"+tail; got != want {
-		t.Errorf("kept %d bytes, want %d: %.80q", len(got), len(want), got[failures.OutputHead-10:])
+		t.Errorf("kept %d bytes, want %d: %.80q", len(got), len(want), got[4096-10:])
 	}
 	token := "eyJ" + strings.Repeat("aB3", 12) + "." + strings.Repeat("Pay1", 60) + "." + strings.Repeat("Sg", 20)
 	for _, at := range []int{0, failures.OutputHead - 50} {
@@ -150,4 +151,27 @@ func TestGoErrorsAreBounded(t *testing.T) {
 			t.Errorf("%v has %d lines", id, len(lines))
 		}
 	}
+}
+
+// go test cuts a long line in pieces: the first stands for it, and no part of
+// a token in a later one is an error line. Those of other tests, and of the same
+// test in another package, stand between them.
+func TestTheRestOfALineIsNoErrorLine(t *testing.T) {
+	event := func(pkg, test, kind, output string) string {
+		return failures.GoErrorPrefix + `{"Action":"output","Package":"` + pkg + `","Test":"` + test + `","Output":"` + output + `","OutputType":"` + kind + `"}` + "\n"
+	}
+	log := "=== Failed\n=== FAIL: a TestX (0.00s)\n    x_test.go:1: log\n\n=== FAIL: a TestY (0.00s)\n\n=== FAIL: b TestX (0.00s)\n\nDONE 3 tests, 3 failures in 1s\n" +
+		event("m/a", "TestX", "error", "    x_test.go:2: got qits_") +
+		event("m/b", "TestX", "error", "    x_test.go:3: got eyJhbGciOmade.up") +
+		event("m/a", "TestY", "error", `    x_test.go:4: y\n`) +
+		event("m/b", "TestX", "error-continue", `Payload7Payload7.Sig7Sig7\n`) +
+		event("m/a", "TestX", "error-continue", "tok_Secret7Secret7") +
+		event("m/a", "TestX", "error-continue", `Secret7Secret7 end\n`) +
+		event("m/a", "TestX", "error-continue", `        want 2\n`) +
+		// Its line end came without a mark; the next message is one of its own.
+		event("m/a", "TestY", "error", "    x_test.go:5: whole") +
+		event("m/a", "TestY", "error", `    x_test.go:6: next\n`)
+	check(t, marked(log), test("a TestX", "x_test.go:2: got qits_", "want 2"),
+		test("a TestY", "x_test.go:4: y", "x_test.go:5: whole", "x_test.go:6: next"),
+		test("b TestX", "x_test.go:3: got <redacted>"))
 }

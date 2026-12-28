@@ -1,6 +1,7 @@
 package archetypes
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/failures"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // goArchetypes are the archetypes whose build and test runs gotestsum.
@@ -131,5 +133,97 @@ func TestOneTestsLongDiffLeavesRoomForTheOthers(t *testing.T) {
 		if err != nil || strings.Count(string(out), `"TestA"`) != 10 || strings.Count(string(out), "\n") != 11 || !strings.HasSuffix(string(out), event("TestB", "error")) {
 			t.Errorf("%s: %v\n%s", shell, err, out)
 		}
+	}
+}
+
+// go test splits a long line into several events. The script prints it as one,
+// so that whoever redacts the log, the running step's too, sees a token in it
+// whole, wherever it was split and whatever stands between the pieces; a line
+// it cuts ends before a token, not in one.
+func TestALineInPiecesIsPrintedAsOne(t *testing.T) {
+	event := func(pkg, test, kind, output string) string {
+		b, err := json.Marshal(struct{ Action, Package, Test, Output, OutputType string }{"output", pkg, test, output, kind})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b) + "\n"
+	}
+	run := func(shell, events string) string {
+		file := filepath.Join(t.TempDir(), "events")
+		if err := os.WriteFile(file, []byte(events), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command(shell, "-c", "set -eu\n"+printGoErrors+"print_go_errors '"+file+"'\n").CombinedOutput()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	printed := func(events ...string) string {
+		return failures.GoErrorPrefix + strings.Join(events, failures.GoErrorPrefix)
+	}
+	const secret = "Secret7Secret7Secret7"
+	for name, token := range map[string]string{"commissioned": "qits_tok_" + secret, "jwt": "eyJhbGciOmade.up" + secret + "." + secret} {
+		line := "    x_test.go:2: \"got\" " + token + ` C:\n end` + "\n"
+		first := strings.Index(line, token)
+		for from := first; from <= first+len(token); from += 10 {
+			// Ten places in one run, each in packages of its own.
+			var events, want strings.Builder
+			for at := from; at < min(from+10, first+len(token)+1); at++ {
+				p, q := "p"+strconv.Itoa(at), "q"+strconv.Itoa(at)
+				events.WriteString(event(p, "TestA", "error", line[:at]) +
+					event(p, "TestB", "error", "    b\n") +
+					event(q, "TestA", "error", line[:at]) +
+					event(p, "TestA", "error-continue", line[at:at+1]) +
+					event(p, "TestA", "error-continue", line[at+1:]) +
+					event(p, "TestA", "error-continue", "        want\n") +
+					event(q, "TestA", "error-continue", line[at:]))
+				want.WriteString(printed(event(p, "TestB", "error", "    b\n"), event(p, "TestA", "error", line),
+					event(p, "TestA", "error-continue", "        want\n"), event(q, "TestA", "error", line)))
+			}
+			for _, shell := range []string{"sh", "bash"} {
+				if got := run(shell, events.String()); got != want.String() {
+					t.Fatalf("%s, %s split from %d on:\n%s\nwant\n%s", shell, name, from, got, want.String())
+				}
+			}
+		}
+		// The 4 KiB end at every place in the token and beside it.
+		for from := 4096 - len(token) - 30; from <= 4096; from += 10 {
+			var events strings.Builder
+			for before := from; before < from+10; before++ {
+				p := "p" + strconv.Itoa(before)
+				long := "    x_test.go:2: " + strings.Repeat("x ", before/2-9) + strings.Repeat(" ", before%2) + token + strings.Repeat(" y", 2000) + "\n"
+				events.WriteString(event(p, "TestA", "error", long[:1024]) + event(p, "TestA", "error-continue", long[1024:5000]) +
+					event(p, "TestA", "error-continue", long[5000:]))
+			}
+			got := run("sh", events.String())
+			if strings.Contains(tool.Redact(got), "Secret7") || strings.Contains(tool.Redact(got), "eyJ") || strings.Count(got, "\n") != 10 {
+				t.Fatalf("%s behind %d bytes and more:\n%s", name, from, got)
+			}
+			for line := range strings.Lines(got) {
+				var e struct{ Output string }
+				if err := json.Unmarshal([]byte(strings.TrimPrefix(line, failures.GoErrorPrefix)), &e); err != nil || !strings.HasSuffix(e.Output, "…\n") || len(e.Output) < 3900 {
+					t.Fatalf("%s behind %d bytes and more: %v\n%s", name, from, err, line)
+				}
+			}
+		}
+	}
+	// The line end alone may come without a mark: the next message starts a line
+	// of its own, and what is open at the end is printed.
+	if got, want := run("sh", event("p", "TestA", "error", "one")+event("p", "TestA", "error", "two")), printed(event("p", "TestA", "error", "one"), event("p", "TestA", "error", "two")); got != want {
+		t.Errorf("without a line end:\n%s\nwant\n%s", got, want)
+	}
+	// The pieces of a line past the tenth are left out with it.
+	many := strings.Repeat(event("p", "TestA", "error", "a\n"), 10) + event("p", "TestA", "error", "qits_") + event("p", "TestA", "error-continue", "tok_"+secret+"\n")
+	if got := run("sh", many); strings.Count(got, "\n") != 10 || strings.Contains(got, "tok_") {
+		t.Errorf("past ten lines:\n%s", got)
+	}
+	// Nor does the 64 KiB limit cut inside a line.
+	wide := ""
+	for i := range 40 {
+		wide += event("p", "Test"+strconv.Itoa(i), "error", strings.Repeat("w ", 1500)+"qits_") + event("p", "Test"+strconv.Itoa(i), "error-continue", "tok_"+secret+"\n")
+	}
+	if got := run("sh", wide); len(got) > 64<<10 || len(got) < 60<<10 || strings.Contains(tool.Redact(got), "Secret7") || !strings.HasSuffix(got, "}\n") {
+		t.Errorf("the 64 KiB: %d bytes", len(got))
 	}
 }

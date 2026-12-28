@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // GoErrorPrefix starts the lines of the archetypes' script print-go-errors.sh:
@@ -33,11 +35,18 @@ func goErrorLine(line string) (event string, ok bool) {
 
 // ReadGoErrors reads the marked lines of a log, nil without one. A line that is
 // no event is left out: the log is whatever the repository's code printed.
+//
+// go test splits a long line into several events, and the script joins them
+// again. Where it did not, the first piece stands for the line: the log is
+// redacted by now, and the half of a token that a later piece may start with
+// was not recognised as one.
 func ReadGoErrors(log string) GoErrors {
 	if !strings.Contains(log, GoErrorPrefix) {
 		return nil
 	}
 	g := GoErrors{}
+	// The tests whose last event did not end its line.
+	open := map[goTestID]bool{}
 	for line := range strings.Lines(log) {
 		raw, ok := goErrorLine(line)
 		if !ok {
@@ -48,7 +57,17 @@ func ReadGoErrors(log string) GoErrors {
 			continue
 		}
 		id := goTestID{e.Package, e.Test}
-		if l := shownLine(ansi.ReplaceAllString(strings.TrimSuffix(e.Output, "\n"), "")); strings.TrimSpace(l) != "" && len(g[id]) < MaxLines {
+		text, ended := strings.CutSuffix(e.Output, "\n")
+		rest := open[id] && e.OutputType != "error" // "error" starts a message
+		open[id] = !ended
+		if rest {
+			continue
+		}
+		text = ansi.ReplaceAllString(text, "")
+		if !ended {
+			text = tool.RedactCut(text)
+		}
+		if l := shownLine(text); strings.TrimSpace(l) != "" && len(g[id]) < MaxLines {
 			g[id] = append(g[id], strings.Clone(l))
 		}
 	}
