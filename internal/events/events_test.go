@@ -195,6 +195,7 @@ var onlyID = []string{"stepRunId", "pipelineId", "jobId", "worktreeId", "leaseId
 var standsIn = map[string][]string{
 	NameChanged: {"projectId", "repoId"}, NameStateChanged: {"projectId"}, NameStalled: {"projectId"}, NameSourceMoved: {"projectId"},
 	NameThreadCommented: {"projectId"}, NameThreadResolved: {"projectId"}, NameBranchDeliveryChanged: {"projectId"}, NamePhaseEnded: {"projectId"},
+	NameStepChanged: {"projectId", "repoId", "releaseRequestId", "targetId"}, NameAutomationChanged: {"releaseRequestId"},
 }
 
 // stays are the fields sent always though they are named as a technical id: the
@@ -202,9 +203,7 @@ var standsIn = map[string][]string{
 var stays = map[string][]string{
 	NameRelease: {"projectId"}, NameApprovalRequirementChanged: {"projectId"},
 	// qits-artifacts checks the owner of a package with repoId (qits-5191).
-	NameSoftwareRelease:   {"projectId", "repoId"},
-	NameStepChanged:       {"projectId", "repoId", "releaseRequestId", "targetId"},
-	NameAutomationChanged: {"releaseRequestId"},
+	NameSoftwareRelease: {"projectId", "repoId"},
 }
 
 // fieldsOf are the JSON names of t's fields and of those inside them, with

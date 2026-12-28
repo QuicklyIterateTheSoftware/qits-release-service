@@ -233,6 +233,8 @@ The technical ids are gone (qits-4928); an older event still has them:
 | `ReleaseRequestStalled` | `releaseRequestId`, `repoId`, `projectId` |
 | `ReleaseRequestThreadResolved` | `requestId`, `repoId`, `projectId` |
 | `ApprovalRequirementChanged` | `releaseRequestId`, `repoId` |
+| `ReleaseRequestStepChanged` | `releaseRequestId`, `repoId`, `targetId`, `projectId` beside the readable ids |
+| `ReleaseRequestAutomationChanged` | `releaseRequestId` beside the qualified id |
 | `SCMRelease` | `releaseRequestId`, `repository` |
 | `SoftwareRelease` | `repository`, which was `repoId` again; `repoId` stays |
 | `BranchDeliveryChanged` | `requestId`, `previousRequestId`, `repoId`, `projectId` |
@@ -241,16 +243,17 @@ The technical ids are gone (qits-4928); an older event still has them:
 Every repository has a name in the githost, so only a request from before that can lack one.
 `BranchDeliveryChanged` (`repository`) and `ReleaseRequestThreadCommented` (`repoName`) then have the
 repository's id for a name. The others leave the name out: qits-maintenance and qits-artifacts would
-store the id as a name. `ReleaseRequestChanged` sends `repoId` then, by which the web app's pages of a
-repository know that the event may be about it.
+store the id as a name. `ReleaseRequestChanged` and `ReleaseRequestStepChanged` send `repoId` then, by
+which the web app's pages of a repository know that the event may be about it.
 
 A project's slug is missing only when the githost knew none as the request opened. The events without
 `projectId` then send it, with the project's id, so that an event always names its project; their
 readers take `projectId` where `projectSlug` is missing. qits-events finds a project's events by either
 (`?attr=projectid=`, qits-5439); the web app's event lists and `qits checkout-daemon` ask that way.
 
-`ReleaseRequestStepChanged` and `ReleaseRequestAutomationChanged` still send the technical ids beside the
-readable ones.
+`ReleaseRequestStepChanged` and `ReleaseRequestAutomationChanged` send `releaseRequestId` when the request
+could not be read as the event was written, and a step's event `targetId` while the target's name is not
+known. The web app takes such an event as one that may be about any request, or any target.
 
 ### The live API
 
@@ -921,7 +924,7 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   time a step's lease waits in the queue for its turn, a target or room (a growth behind earlier
   asks too) while no other step of the request holds a lease. The step pass stores each such wait (`release_queue_wait`).
 - **Live views** follow "The live API" (qits-5566). `ReleaseRequestStepChanged` tells ends alone; it
-  names the request's project, repository and qualified id, the step's target (by id and name) and
+  names the request's project, repository and qualified id, the step's target (by name) and
   memory, and the pipeline of its fold and the job it runs in (`pipelineId`, `jobId`, qits-4251).
 
 ## The release DSL

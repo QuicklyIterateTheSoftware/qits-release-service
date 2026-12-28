@@ -10,11 +10,12 @@
 // where the slug is not known), so they carry no projectSlug.
 //
 // No technical id stands beside the readable one (qits-4928), but for the repoId
-// of SoftwareRelease, which qits-artifacts reads, and the ids of
-// ReleaseRequestStepChanged and ReleaseRequestAutomationChanged. Where the
-// readable id is not known, a technical one stands in for it if a reader needs
-// it then (IDUnnamed): projectId for projectSlug in every event that has one,
-// and repoId for repoName in ReleaseRequestChanged. TestNoEventNamesAThingByItsTechnicalID
+// of SoftwareRelease, which qits-artifacts reads. Where the readable id is not
+// known, a technical one stands in for it if a reader needs it then (IDUnnamed):
+// projectId for projectSlug in every event that has one, repoId for repoName in
+// ReleaseRequestChanged and ReleaseRequestStepChanged, targetId for targetName,
+// and releaseRequestId in ReleaseRequestStepChanged and
+// ReleaseRequestAutomationChanged, whose request may be unreadable. TestNoEventNamesAThingByItsTechnicalID
 // holds the events to this.
 //
 // Only a request from before the githost named every repository can lack a
@@ -315,18 +316,21 @@ type SourceMoved struct {
 // and no other step's success is told (qits-5566): PhaseEnded tells the end of
 // a build or a publish, and GET /release/api/live every change.
 type StepChanged struct {
-	ReleaseRequestID string `json:"releaseRequestId"`
+	// The request's id where the request could not be read: the event names no
+	// project and no repository then.
+	ReleaseRequestID string `json:"releaseRequestId,omitempty"`
 	// The request's project, repository and qualified id, and the step's
-	// target and memory (qits-3953). TargetName is absent while the target's name is unknown.
-	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId,omitempty"`
-	ProjectID                 string  `json:"projectId,omitempty"`
-	ProjectSlug               string  `json:"projectSlug,omitempty"`
-	RepoID                    string  `json:"repoId,omitempty"`
-	RepoName                  string  `json:"repoName,omitempty"`
-	TargetID                  *string `json:"targetId,omitempty"`
-	TargetName                string  `json:"targetName,omitempty"`
-	MemoryMB                  *int32  `json:"memoryMb,omitempty"`
-	StepRunID                 int64   `json:"stepRunId"`
+	// target and memory (qits-3953). TargetName is absent while the target's name is unknown;
+	// TargetID stands in then.
+	ReleaseRequestQualifiedID string `json:"releaseRequestQualifiedId,omitempty"`
+	ProjectID                 string `json:"projectId,omitempty"`
+	ProjectSlug               string `json:"projectSlug,omitempty"`
+	RepoID                    string `json:"repoId,omitempty"`
+	RepoName                  string `json:"repoName,omitempty"`
+	TargetID                  string `json:"targetId,omitempty"`
+	TargetName                string `json:"targetName,omitempty"`
+	MemoryMB                  *int32 `json:"memoryMb,omitempty"`
+	StepRunID                 int64  `json:"stepRunId"`
 	// PipelineID is the pipeline of the step's fold and JobID the job of
 	// its worktree's move it runs in (qits-4251). A step stored before
 	// steps had jobs (qits-3601) names neither.
@@ -369,7 +373,7 @@ type PhaseEnded struct {
 // told (qits-5566). Thin: ids, the kind, the fold and the state; the rows are read
 // through the APIs.
 type AutomationChanged struct {
-	ReleaseRequestID          string  `json:"releaseRequestId"`
+	ReleaseRequestID          string  `json:"releaseRequestId,omitempty"`
 	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId,omitempty"`
 	AutomationID              string  `json:"automationId"`
 	Kind                      string  `json:"kind"`

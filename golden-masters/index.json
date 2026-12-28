@@ -3197,9 +3197,6 @@
               "frozen": {
                 "ids": [
                   "$.leaseId",
-                  "$.projectId",
-                  "$.releaseRequestId",
-                  "$.repoId",
                   "$.targetId"
                 ],
                 "instants": [

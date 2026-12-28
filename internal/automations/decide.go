@@ -202,7 +202,7 @@ func AutomationEvent(a store.ReleaseAutomation, qualifiedID string) events.Autom
 		d := redact(*a.Detail)
 		detail = &d
 	}
-	return events.AutomationChanged{ReleaseRequestID: a.RequestID, ReleaseRequestQualifiedID: qualifiedID, AutomationID: a.ID, Kind: a.Kind, FoldSha: a.Sha,
+	return events.AutomationChanged{ReleaseRequestID: events.IDUnnamed(a.RequestID, qualifiedID), ReleaseRequestQualifiedID: qualifiedID, AutomationID: a.ID, Kind: a.Kind, FoldSha: a.Sha,
 		State: a.State, Detail: detail, ResultSha: a.ResultSha, ChangedAt: events.Instant(a.UpdatedAt)}
 }
 
