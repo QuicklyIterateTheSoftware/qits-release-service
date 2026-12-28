@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"slices"
 	"sort"
 	"sync"
@@ -76,9 +77,10 @@ type Daemon struct {
 	BackoffCap   time.Duration
 	Client       *http.Client
 	Log          *slog.Logger
-	// kill is syscall.Kill, and stuckAfter the constant.
+	// kill is syscall.Kill, stuckAfter the constant, and statLog f.Stat's size.
 	kill       func(pid int, sig syscall.Signal) error
 	stuckAfter time.Duration
+	statLog    func(*os.File) (int64, error)
 
 	mu     sync.Mutex
 	steps  map[string]*step
