@@ -208,10 +208,16 @@ func TestAProcessThatLostItsLockStartsNoReplacedToken(t *testing.T) {
 		}
 		entered, inside = true, true
 		// The old process is about to start its command: its lock goes.
-		if _, err := pool.Exec(f.ctx, `select pg_terminate_backend(pid) from pg_locks
+		var n int
+		if err := pool.QueryRow(f.ctx, `select count(*) from (
+			select pg_terminate_backend(pid) as terminated from pg_locks
 			where locktype = 'advisory' and granted
-			and (classid::bigint << 32 | objid::bigint) = hashtextextended(current_schema() || ':checkout-pass', 0)`); err != nil {
+			and database = (select oid from pg_database where datname = current_database())
+			and (classid::bigint << 32 | objid::bigint) = hashtextextended(current_schema() || ':checkout-pass', 0)
+		) t where terminated`).Scan(&n); err != nil {
 			t.Error(err)
+		} else if n != 1 {
+			t.Errorf("terminated %d lock backends, want 1", n)
 		}
 		for range 2 {
 			if err := fresh.Pass(f.ctx); err != nil {
