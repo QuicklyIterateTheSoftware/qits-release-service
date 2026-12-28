@@ -52,7 +52,7 @@ func (s *Service) Listener() eventstream.Listener {
 			case NamePublishCommit:
 				return s.BranchMoved(ctx, e.RepoID, e.Branch)
 			case NameDeleteBranch:
-				if err := s.BranchDeleted(ctx, e.RepoID, e.Branch); err != nil {
+				if err := s.branchDeleted(ctx, e.RepoID, e.Branch, e.SHA); err != nil {
 					return err
 				}
 				// Last: what cannot be looked up now holds no request back.
@@ -89,6 +89,10 @@ func (s *Service) BranchMoved(ctx context.Context, repoID, branch string) error 
 // left with main alone is withdrawn; the others fold again. A request's own
 // fold branch, deleted, is folded again to make it anew.
 func (s *Service) BranchDeleted(ctx context.Context, repoID, branch string) error {
+	return s.branchDeleted(ctx, repoID, branch, "")
+}
+
+func (s *Service) branchDeleted(ctx context.Context, repoID, branch, sha string) error {
 	q := s.queries()
 	if strings.HasPrefix(branch, "rel/") {
 		r, err := q.RequestOfFoldBranch(ctx, store.RequestOfFoldBranchParams{RepoID: repoID, FoldBranch: branch})
@@ -109,9 +113,20 @@ func (s *Service) BranchDeleted(ctx context.Context, repoID, branch string) erro
 	if releaseBranch(branch) {
 		return nil
 	}
+	sha = strings.TrimSpace(sha)
 	carrying, err := q.OpenRequestsOfBranch(ctx, store.OpenRequestsOfBranchParams{RepoID: repoID, Branch: branch, States: OpenStates})
-	if err != nil || len(carrying) == 0 {
+	if err != nil {
 		return err
+	}
+	if len(carrying) == 0 {
+		if sha != "" {
+			return q.SetBranchDeletedCommit(ctx, store.SetBranchDeletedCommitParams{
+				RepoID:        repoID,
+				Branch:        branch,
+				DeletedCommit: &sha,
+			})
+		}
+		return nil
 	}
 	var box outbox
 	err = s.tx(ctx, repoID, func(q *store.Queries) error {
@@ -138,6 +153,15 @@ func (s *Service) BranchDeleted(ctx context.Context, repoID, branch string) erro
 				continue
 			}
 			if err := s.sourcesChanged(ctx, q, r, &box); err != nil {
+				return err
+			}
+		}
+		if sha != "" {
+			if err := q.SetBranchDeletedCommit(ctx, store.SetBranchDeletedCommitParams{
+				RepoID:        repoID,
+				Branch:        branch,
+				DeletedCommit: &sha,
+			}); err != nil {
 				return err
 			}
 		}

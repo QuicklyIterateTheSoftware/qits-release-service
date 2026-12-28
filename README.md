@@ -147,7 +147,8 @@ swept too.
 Open, join, move and withdraw change the sources and owe the request a fold. So does a push to a
 source (main included) or its deletion: the listener `release-branch-moves` hears the githost's
 `SCMPublishCommit` and `SCMDeleteBranch`. A deleted source leaves its requests; a request left with
-main alone is withdrawn. When the githost keeps the last commit of the deleted branch
+main alone is withdrawn. The commit a deleted branch stood at is recorded on its row in
+`…/branch-deliveries` as `deletedCommit` until the branch is pushed again (qits-5789). When the githost keeps the last commit of the deleted branch
 (`GET /githost/api/repositories/{id}/contains`), the branch was given up: its row in
 `…/branch-deliveries` names that commit as `givenUpCommit` until the branch is pushed again
 (qits-5458). The step stays, since qits-projects and the waits decide by it. Pushes to `rel/…` and to the Java flow's `release/…` are ignored. The

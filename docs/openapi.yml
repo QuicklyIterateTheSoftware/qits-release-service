@@ -1029,7 +1029,7 @@ components:
       type: object
       description: The last delivery step one branch reached in one repository.
       required: [projectSlug, repository, step, qualifiedId, foldSha, runId,
-        version, changedAt, givenUpCommit]
+        version, changedAt, givenUpCommit, deletedCommit]
       properties:
         projectSlug: {type: [string, "null"], description: "The project's slug; null when it is not known."}
         repository:
@@ -1066,6 +1066,11 @@ components:
             - string
             - "null"
           description: "The branch was given up after this step: qits-githost deleted it and keeps this commit, its last. The step stays what it was. Null for every other branch, also for one that was pushed again"
+        deletedCommit:
+          type:
+            - string
+            - "null"
+          description: "The commit the branch stood at when qits-githost last deleted it; null when it was not deleted since it was last pushed, or when its deletion was not recorded"
     BranchFamily:
       description: Where a branch and its suffixed branches stand, in every project.
       type: object
@@ -2847,7 +2852,7 @@ paths:
   /release/api/branch-deliveries:
     get:
       summary: "Where a branch stands on its way to production, in each repository"
-      description: "The branch's delivery ledger rows: per repository the last step it reached (PUSHED, JOINED, MOVED, FAILED, CONFLICTED, WITHDRAWN, RELEASED, LIVE), the request carrying it and the fold, run and version of that step. `givenUpCommit` says that the branch was given up; it changes neither the step nor `everywhere`. `everywhere` is the least advanced step over the repositories the branch still ships to, leaving out the agent configuration and withdrawn rows. Without `project` both cover every project; `repository` narrows the rows only, never `everywhere`. An unknown branch answers 200 with no deliveries and `everywhere` null."
+      description: "The branch's delivery ledger rows: per repository the last step it reached (PUSHED, JOINED, MOVED, FAILED, CONFLICTED, WITHDRAWN, RELEASED, LIVE), the request carrying it and the fold, run and version of that step. `givenUpCommit` says that the branch was given up, and `deletedCommit` names the commit it stood at when it was last deleted; neither changes the step nor `everywhere`. `everywhere` is the least advanced step over the repositories the branch still ships to, leaving out the agent configuration and withdrawn rows. Without `project` both cover every project; `repository` narrows the rows only, never `everywhere`. An unknown branch answers 200 with no deliveries and `everywhere` null."
       operationId: getBranchDeliveries
       parameters:
         - name: branch

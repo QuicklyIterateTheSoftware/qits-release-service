@@ -23,6 +23,7 @@ type BranchDelivery struct {
 	Version       *string
 	ChangedAt     time.Time
 	GivenUpCommit *string
+	DeletedCommit *string
 }
 
 type ReleaseApproval struct {

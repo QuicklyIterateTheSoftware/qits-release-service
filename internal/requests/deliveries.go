@@ -327,6 +327,9 @@ func (s *Service) recordBranchPushed(ctx context.Context, repoID, branch string)
 	if err := q.SetBranchGivenUp(ctx, store.SetBranchGivenUpParams{RepoID: repoID, Branch: branch}); err != nil {
 		return err
 	}
+	if err := q.SetBranchDeletedCommit(ctx, store.SetBranchDeletedCommitParams{RepoID: repoID, Branch: branch}); err != nil {
+		return err
+	}
 	prev, err := q.GetBranchDelivery(ctx, store.GetBranchDeliveryParams{RepoID: repoID, Branch: branch})
 	if err == nil && prev.Step != DeliveryWithdrawn {
 		return nil
@@ -474,6 +477,7 @@ func (s *Service) BranchDeliveries(ctx context.Context, branch, repository, proj
 			ChangedAt:   events.Raw(row.ChangedAt),
 			// The step stays, so this says it beside the step.
 			GivenUpCommit: row.GivenUpCommit,
+			DeletedCommit: row.DeletedCommit,
 		})
 	}
 	return BranchDeliveriesView{

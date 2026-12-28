@@ -1482,6 +1482,9 @@ type BranchDelivery struct {
 	// last. The step stays what it was. Null for every other branch, also for one that was pushed
 	// again
 	GivenUpCommit *string `json:"givenUpCommit"`
+	// The commit the branch stood at when qits-githost last deleted it; null when it was not
+	// deleted since it was last pushed, or when its deletion was not recorded
+	DeletedCommit *string `json:"deletedCommit"`
 }
 
 // BranchFamily: Where a branch and its suffixed branches stand, in every project.
