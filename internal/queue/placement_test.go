@@ -161,8 +161,8 @@ func TestPlacementOfARequestWithNoLiveStep(t *testing.T) {
 	if got.Wait.String() != apigen.ReleasePlacementDtoWaitNode.String() || got.Node != nil || got.Step != nil {
 		t.Fatalf("placement %+v", got)
 	}
-	got = queue.PlacementOf(f, queue.Summary{}, false, queue.Wait{Kind: apigen.ReleasePlacementDtoWaitApproval.String(), Detail: "Waits for approval by a person."})
-	if got.Wait.String() != apigen.ReleasePlacementDtoWaitApproval.String() || *got.Detail != "Waits for approval by a person." {
+	got = queue.PlacementOf(f, queue.Summary{}, false, queue.Wait{Kind: apigen.ReleasePlacementDtoWaitApproval.String(), Detail: "Waits for approval."})
+	if got.Wait.String() != apigen.ReleasePlacementDtoWaitApproval.String() || *got.Detail != "Waits for approval." {
 		t.Fatalf("placement %+v", got)
 	}
 }

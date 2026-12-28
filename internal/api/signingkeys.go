@@ -24,7 +24,7 @@ func (a API) getSigningKey(ctx context.Context, _ apigen.GetSigningKeyCall) (non
 }
 
 func (a API) createSigningKey(ctx context.Context, _ apigen.CreateSigningKeyCall) (none apigen.CreateSigningKeyAnswer, _ error) {
-	k, err := a.Keys.Create(ctx, requests.CallerFrom(ctx).Principal)
+	k, err := a.Keys.Create(ctx, requests.CallerFrom(ctx).AdminName())
 	if err != nil {
 		return none, keyProblem(err)
 	}
@@ -45,7 +45,7 @@ func (a API) importSigningKey(ctx context.Context, call apigen.ImportSigningKeyC
 		return none, &requests.Problem{Status: http.StatusBadRequest, Code: "invalid-keystore",
 			Message: "keystore is not a PKCS#12 keystore in base64."}
 	}
-	k, created, err := a.Keys.Import(ctx, keystore, b.Password, requests.CallerFrom(ctx).Principal)
+	k, created, err := a.Keys.Import(ctx, keystore, b.Password, requests.CallerFrom(ctx).AdminName())
 	switch {
 	case err != nil:
 		return none, keyProblem(err)
@@ -61,7 +61,7 @@ func (a API) exportSigningKey(ctx context.Context, call apigen.ExportSigningKeyC
 	if err != nil {
 		return none, err
 	}
-	e, err := a.Keys.Export(ctx, b.Confirm, requests.CallerFrom(ctx).Principal)
+	e, err := a.Keys.Export(ctx, b.Confirm, requests.CallerFrom(ctx).AdminName())
 	if err != nil {
 		return none, keyProblem(err)
 	}

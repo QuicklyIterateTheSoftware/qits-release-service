@@ -886,7 +886,7 @@ only its fold's tree and installed packages (qits-3960):
 CLI tapes' `run cli-tapes` builds the CLI through BuildKit, so it is a `buildkit` step: it is OWED,
 never run, until a tapes kit exists (qits-3750, interim). Its kind stays `FAILED` with reason
 `BUILDKIT`, and the automations gate reads "Owed to the platform: CLI tapes" and stays pending, not
-failed, until a person waives the fold's automations.
+failed, until a person, an admin agent or the delivery desk waives the fold's automations.
 
 ## Builtins and the verdict
 

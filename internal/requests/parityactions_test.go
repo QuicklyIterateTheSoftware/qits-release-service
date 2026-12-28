@@ -254,6 +254,15 @@ func TestParityIgnore(t *testing.T) {
 	}
 }
 
+// An admin agent ignores an entry of any project, and is named (qits-5558).
+func TestAnAdminAgentIgnoresAParityEntry(t *testing.T) {
+	_, s, _, _ := paritySetup(t)
+	a, err := s.IgnoreParityEntry(ctx, "qits", ref("getRun"), "the CLI has no runs view", fox)
+	if err != nil || !a.Created || a.Actor != fox.Principal {
+		t.Fatalf("%+v %v", a, err)
+	}
+}
+
 // An ignore the lacking app's release.yml cannot take writes nothing and
 // leaves the entry free.
 func TestParityIgnoreRefusals(t *testing.T) {

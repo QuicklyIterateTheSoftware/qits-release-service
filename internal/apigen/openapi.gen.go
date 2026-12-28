@@ -732,7 +732,7 @@ type RelocateReleaseRequest struct {
 	Target string `json:"target,omitempty"`
 	// Wait for a step that runs to end, instead of refusing; with target, also move there when
 	// that node holds as many requests as it builds at once (qits-4022), which only a person's
-	// own sign-in may ask (403 otherwise).
+	// own sign-in or an admin agent may ask (403 otherwise).
 	Force *bool `json:"force,omitempty"`
 }
 
@@ -4532,9 +4532,10 @@ func ApproveReleaseRequest401() ApproveReleaseRequestAnswer {
 }
 
 // ApproveReleaseRequest403 answers 403. Not Allowed; also a caller that is neither a person's
-// own sign-in, the delivery desk nor a workspace agent; an agent, or a desk that is not the
-// platform's, outside its own project; an agent without a project claim, when the request
-// carries no branch in its git_refs; a caller that meets none of the open requirements
+// own sign-in, an admin agent, the delivery desk nor a workspace agent; an agent, or a desk
+// that is not the platform's, outside its own project; an agent without a project claim, when
+// the request carries no branch in its git_refs; a caller that meets none of the open
+// requirements
 func ApproveReleaseRequest403(body APIError) ApproveReleaseRequestAnswer {
 	return ApproveReleaseRequestAnswer{apicall.JSON(403, body)}
 }
@@ -5291,7 +5292,7 @@ func WaiveReleaseRequestAutomations401() WaiveReleaseRequestAutomationsAnswer {
 }
 
 // WaiveReleaseRequestAutomations403 answers 403. Not Allowed; also a caller that is neither a
-// person's own sign-in nor the platform's delivery desk
+// person's own sign-in, an admin agent nor the platform's delivery desk
 func WaiveReleaseRequestAutomations403(body APIError) WaiveReleaseRequestAutomationsAnswer {
 	return WaiveReleaseRequestAutomationsAnswer{apicall.JSON(403, body)}
 }
@@ -6325,8 +6326,8 @@ func RelocateReleaseRequest401() RelocateReleaseRequestAnswer {
 
 // RelocateReleaseRequest403 answers 403. Not Allowed; also an agent, or a desk that is not
 // the platform's, outside its own project; an agent without a project claim, when the request
-// carries no branch in its git_refs, and force with a node named by a caller that is no
-// person (qits-4022)
+// carries no branch in its git_refs, and force with a node named by a caller that is neither
+// a person nor an admin agent (qits-4022)
 func RelocateReleaseRequest403(body APIError) RelocateReleaseRequestAnswer {
 	return RelocateReleaseRequestAnswer{apicall.JSON(403, body)}
 }
@@ -6668,9 +6669,9 @@ func DeclineReleaseRequest401() DeclineReleaseRequestAnswer {
 }
 
 // DeclineReleaseRequest403 answers 403. Not Allowed; also a caller that is neither a person's
-// own sign-in nor a workspace agent; an agent outside its own project; an agent without a
-// project claim, when the request carries no branch in its git_refs; a caller that meets none
-// of the requirements. The delivery desk does not decline
+// own sign-in, an admin agent nor a workspace agent; an agent outside its own project; an
+// agent without a project claim, when the request carries no branch in its git_refs; a caller
+// that meets none of the requirements. The delivery desk does not decline
 func DeclineReleaseRequest403(body APIError) DeclineReleaseRequestAnswer {
 	return DeclineReleaseRequestAnswer{apicall.JSON(403, body)}
 }
@@ -7614,8 +7615,8 @@ func SetReleaseRequestThreadResolved401() SetReleaseRequestThreadResolvedAnswer 
 	return SetReleaseRequestThreadResolvedAnswer{apicall.Empty(401)}
 }
 
-// SetReleaseRequestThreadResolved403 answers 403. Not Allowed; also anyone but a person, the
-// platform's delivery desk or the thread's starter
+// SetReleaseRequestThreadResolved403 answers 403. Not Allowed; also anyone but a person, an
+// admin agent, the platform's delivery desk or the thread's starter
 func SetReleaseRequestThreadResolved403(body APIError) SetReleaseRequestThreadResolvedAnswer {
 	return SetReleaseRequestThreadResolvedAnswer{apicall.JSON(403, body)}
 }
@@ -7701,7 +7702,7 @@ func OverrideReleaseRequestUpstream401() OverrideReleaseRequestUpstreamAnswer {
 }
 
 // OverrideReleaseRequestUpstream403 answers 403. Not Allowed; also a caller that is neither a
-// person's own sign-in nor the platform's delivery desk
+// person's own sign-in, an admin agent nor the platform's delivery desk
 func OverrideReleaseRequestUpstream403(body APIError) OverrideReleaseRequestUpstreamAnswer {
 	return OverrideReleaseRequestUpstreamAnswer{apicall.JSON(403, body)}
 }

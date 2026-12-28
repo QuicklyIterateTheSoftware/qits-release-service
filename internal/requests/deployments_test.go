@@ -104,11 +104,18 @@ func TestTheApplicationIsTheRepositoryByDefault(t *testing.T) {
 	}
 }
 
-// A person can withdraw a RELEASED request whose deployment has not gone
+// A person or an admin agent can withdraw a RELEASED request whose deployment has not gone
 // live (e.g. a release whose deployment spec was rejected before a verdict
 // could arrive), superseding its release row so a queued READY request
-// proceeds. Non-person callers and already-finalized releases are refused.
-func TestPersonCanWithdrawAStuckDeployingRelease(t *testing.T) {
+// proceeds. Other callers and already-finalized releases are refused.
+func TestAnAdminCanWithdrawAStuckDeployingRelease(t *testing.T) {
+	t.Run("a person", func(t *testing.T) {
+		withdrawsAStuckRelease(t, requests.Caller{Principal: "alice", CredentialType: "cli", Roles: []string{"qits:admin"}})
+	})
+	t.Run("an admin agent", func(t *testing.T) { withdrawsAStuckRelease(t, fox) })
+}
+
+func withdrawsAStuckRelease(t *testing.T, admin requests.Caller) {
 	_, s, gh := releasing(t)
 	gh.SetFile(repo, ".config/qits/deployments.yml", "application: qits-ci\n")
 	first := toReady(t, s, gh)
@@ -122,15 +129,16 @@ func TestPersonCanWithdrawAStuckDeployingRelease(t *testing.T) {
 	if got := get(t, s, second.ID); got.State != requests.Ready || got.Release == nil || got.Release.Stage != requests.StagePlanned {
 		t.Fatalf("second waiting: %s %+v", got.State, got.Release)
 	}
-	// Non-person callers cannot withdraw a RELEASED request.
-	if _, err := s.Withdraw(ctx, repo, first.ID, "stuck", system); err == nil {
-		t.Fatalf("expected non-person withdraw of RELEASED to fail")
+	// No service, ordinary agent or desk withdraws a RELEASED request.
+	for _, c := range []requests.Caller{system, hen, desk} {
+		if _, err := s.Withdraw(ctx, repo, first.ID, "stuck", c); err == nil {
+			t.Fatalf("%s withdrew a RELEASED request", c.Principal)
+		}
 	}
-	// A person can withdraw it, superseding the stuck release row and unblocking the second request.
-	person := requests.Caller{Principal: "alice", CredentialType: "cli", Roles: []string{"qits:admin"}}
-	w, err := s.Withdraw(ctx, repo, first.ID, "deployment spec rejected", person)
-	if err != nil {
-		t.Fatalf("person withdraw failed: %v", err)
+	// An admin can withdraw it, superseding the stuck release row and unblocking the second request.
+	w, err := s.Withdraw(ctx, repo, first.ID, "", admin)
+	if err != nil || text(w.Detail) != "Withdrawn by "+admin.Principal {
+		t.Fatalf("the withdrawal: %v %s", err, text(w.Detail))
 	}
 	if w.State != requests.Withdrawn || w.Release == nil || w.Release.Stage != requests.StageSuperseded {
 		t.Fatalf("withdrawn: %s %+v", w.State, w.Release)
@@ -145,9 +153,9 @@ func TestPersonCanWithdrawAStuckDeployingRelease(t *testing.T) {
 	if fin := get(t, s, second.ID); fin.State != requests.Finalized {
 		t.Fatalf("second finalized: %s %+v", fin.State, fin.Release)
 	}
-	// A finalized release cannot be withdrawn even by a person.
-	if _, err := s.Withdraw(ctx, repo, second.ID, "too late", person); err == nil {
-		t.Fatalf("expected person withdraw of FINALIZED to fail")
+	// A finalized release cannot be withdrawn even by an admin.
+	if _, err := s.Withdraw(ctx, repo, second.ID, "too late", admin); err == nil {
+		t.Fatalf("expected the withdraw of FINALIZED to fail")
 	}
 }
 
@@ -348,7 +356,7 @@ func TestASkipSettlesTheDeployment(t *testing.T) {
 	}
 }
 
-// A tagged release whose publish phase hangs is ended by a person's withdraw,
+// A tagged release whose publish phase hangs is ended by an admin's withdraw,
 // as the warning of a container that is left says (qits-5338), and by no one
 // else's.
 func TestPersonCanWithdrawAPublishingRelease(t *testing.T) {
@@ -361,7 +369,7 @@ func TestPersonCanWithdrawAPublishingRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := s.Withdraw(ctx, repo, "ci-rr-1", "", system); err == nil {
-		t.Fatal("no person withdrew a tagged release")
+		t.Fatal("no admin withdrew a tagged release")
 	}
 	w, err := s.Withdraw(ctx, repo, "ci-rr-1", "", requests.Caller{Principal: "alice", CredentialType: "cli", Roles: []string{"qits:admin"}})
 	if err != nil || w.State != requests.Withdrawn || w.Release == nil || w.Release.Stage != requests.StageSuperseded {

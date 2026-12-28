@@ -268,8 +268,8 @@ func (s *Service) EditComment(ctx context.Context, repoID, ref, threadID, commen
 	return commentView(cm, true), nil
 }
 
-// SetResolved resolves a thread or opens it again: a person, the platform's
-// delivery desk, or the thread's starter; anyone else is
+// SetResolved resolves a thread or opens it again: a person, an admin agent, the
+// platform's delivery desk, or the thread's starter; anyone else is
 // 403. The gates of the request's fold are read again at once, as after a
 // decision.
 func (s *Service) SetResolved(ctx context.Context, repoID, ref, threadID string, asked *bool, c Caller) (ThreadView, error) {
@@ -289,7 +289,7 @@ func (s *Service) SetResolved(ctx context.Context, repoID, ref, threadID string,
 		return ThreadView{}, err
 	}
 	if !c.mayResolve(t) {
-		return ThreadView{}, refuse(http.StatusForbidden, "Only a person, the platform's delivery desk or the thread's starter (%s) "+
+		return ThreadView{}, refuse(http.StatusForbidden, "Only a person, an admin agent, the platform's delivery desk or the thread's starter (%s) "+
 			"resolves review thread %s.", t.StartedBy, t.ID)
 	}
 	var box outbox
@@ -321,9 +321,9 @@ func (s *Service) SetResolved(ctx context.Context, repoID, ref, threadID string,
 	return s.thread(ctx, t.ID, c.Principal)
 }
 
-// mayResolve: a person, the platform's delivery desk, or the starter.
+// mayResolve: a person, an admin agent, the platform's delivery desk, or the starter.
 func (c Caller) mayResolve(t store.ReleaseThread) bool {
-	if c.person() {
+	if c.Admin() {
 		return true
 	}
 	if c.approvingDesk() {

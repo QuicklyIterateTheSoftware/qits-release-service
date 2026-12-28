@@ -35,8 +35,8 @@ import (
 //     (qits-5532). Changed pact states are an ordinary owed bump: they never
 //     delay a build. When that cannot be read, the request waits.
 //   - It applies only while the fold's build has not started (UG:76-90).
-//   - A person or the delivery desk overrides it per upstream request; an
-//     override never expires (C:1143-1146).
+//   - A person, an admin agent or the delivery desk overrides it per upstream
+//     request; an override never expires (C:1143-1146).
 
 // upstreamGate reads the gate for r, whose fold's verdict is v.
 func (s *Service) upstreamGate(ctx context.Context, r store.ReleaseRequest, v *store.ReleaseBuildVerdict) (Gate, error) {
@@ -154,16 +154,16 @@ func repoNames(r store.ReleaseRequest) []string {
 // upstream request (POST …/upstream-overrides; Java
 // ReleaseRequestController.java:1133-1215 and ReleaseRequests.java:3284-3350).
 // A person or the platform's delivery desk may (Java
-// PersonCheck.requireAdminOrDesk, PC:122-150).
+// PersonCheck.requireAdminOrDesk, PC:122-150), and an admin agent (qits-5558).
 func (s *Service) Override(ctx context.Context, repoID, ref, upstreamRef string, note *string, c Caller) (View, error) {
 	q := s.queries()
 	r, err := resolve(ctx, q, repoID, ref)
 	if err != nil {
 		return View{}, err
 	}
-	if !c.person() && !c.approvingDesk() {
-		return View{}, refuse(http.StatusForbidden, "Only a person or the platform's delivery desk may make this decision, verified here: "+
-			"a person's own sign-in, or the delivery desk's token.")
+	if !c.Admin() && !c.approvingDesk() {
+		return View{}, refuse(http.StatusForbidden, "Only a person, an admin agent or the platform's delivery desk may make this decision, verified here: "+
+			"a person's own sign-in, an admin agent's token, or the delivery desk's token.")
 	}
 	upstreamRef = strings.TrimSpace(upstreamRef)
 	if upstreamRef == "" {

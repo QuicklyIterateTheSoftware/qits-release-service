@@ -29,16 +29,16 @@ type StoredAutomations struct {
 	Service *Service
 }
 
-// Gate passes when a person waived the fold or every owed kind is done;
+// Gate passes when the fold was waived (Waive says who may) or every owed kind is done;
 // it fails when one failed, and is pending while one runs, waits or
 // committed output the next fold takes in, or is owed to the platform (a
-// run step owed a BuildKit builder, qits-3750) until a person waives it.
+// run step owed a BuildKit builder, qits-3750) until the fold is waived.
 // A fold whose kinds are not decided yet is pending: the gate is
 // fail-closed.
 func (a StoredAutomations) Gate(ctx context.Context, r store.ReleaseRequest, sha string) (Gate, error) {
 	q := a.Service.queries()
-	if _, err := q.WaiverAt(ctx, store.WaiverAtParams{RequestID: r.ID, MergedSha: sha}); err == nil {
-		return Gate{State: GatePassed, Detail: "A person waived the automations for this fold."}, nil
+	if w, err := q.WaiverAt(ctx, store.WaiverAtParams{RequestID: r.ID, MergedSha: sha}); err == nil {
+		return Gate{State: GatePassed, Detail: deciderOf(w.Actor, w.ActorAgentID) + " waived the automations for this fold."}, nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return Gate{}, err
 	}
@@ -78,9 +78,9 @@ func (a StoredAutomations) Gate(ctx context.Context, r store.ReleaseRequest, sha
 		return Gate{State: GatePending, Detail: "Waiting for: " + strings.Join(waiting, ", ") + "."}, nil
 	case len(owed) > 0:
 		// Interim (qits-3750): owed to the platform, not broken code. It stays
-		// pending, fail-closed, until a person waives the fold's automations.
+		// pending, fail-closed, until the fold's automations are waived.
 		return Gate{State: GatePending, Detail: "Owed to the platform: " + strings.Join(owed, ", ") + " (needs a BuildKit builder no " +
-			"release step is given, qits-3750); a person waives the automations of this fold."}, nil
+			"release step is given, qits-3750); a person, an admin agent or the delivery desk waives the automations of this fold."}, nil
 	case len(checked) > 0:
 		return Gate{State: GatePassed, Detail: "QA checks: " + strings.Join(checked, ", ") + "."}, nil
 	}
@@ -330,7 +330,7 @@ func regenerate(ctx context.Context, q *store.Queries, r store.ReleaseRequest, k
 }
 
 // Waive lets the request's fold ship without its automations (Java
-// waiveAutomations): a person, or the platform's delivery desk, names the
+// waiveAutomations): a person, an admin agent or the platform's delivery desk, names the
 // fold it looked at and why.
 func (s *Service) Waive(ctx context.Context, repoID, ref, foldSha, reason string, c Caller) (View, error) {
 	q := s.queries()
@@ -338,8 +338,8 @@ func (s *Service) Waive(ctx context.Context, repoID, ref, foldSha, reason string
 	if err != nil {
 		return View{}, err
 	}
-	if !c.person() && !c.approvingDesk() {
-		return View{}, refuse(http.StatusForbidden, "Only a person or the platform's delivery desk waives the automations.")
+	if !c.Admin() && !c.approvingDesk() {
+		return View{}, refuse(http.StatusForbidden, "Only a person, an admin agent or the platform's delivery desk waives the automations.")
 	}
 	if strings.TrimSpace(foldSha) == "" || strings.TrimSpace(reason) == "" {
 		return View{}, refuse(http.StatusBadRequest, "A waiver names the fold (foldSha) and the reason.")
@@ -631,8 +631,8 @@ func (s *Service) reask(ctx context.Context, q *store.Queries, a Asked, stored [
 // the fold, so the gate is never open in between; a commit not decided yet
 // has no row, and its decision reads the list. A bump under way runs the
 // stored list when it starts or once it ended, and a committed one is taken in
-// by the fold it owes, whose decision compares the lists. A fold a person
-// waived ships as it is. r is the request before it lands.
+// by the fold it owes, whose decision compares the lists. A waived
+// fold ships as it is. r is the request before it lands.
 func (s *Service) landNewerBump(ctx context.Context, q *store.Queries, r store.ReleaseRequest, sha string, box *outbox) error {
 	bump, err := q.GetDependencyBump(ctx, r.ID)
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -39,7 +39,7 @@ const (
 	// An ignore of an entry the lacking app's release already excludes,
 	// with no ignore of the parity view's own (409).
 	stateParityIgnored = "a parity entry its lacking app already ignores"
-	// An ignore asked by an agent, which only a person may ask (403).
+	// An ignore asked by an ordinary agent, which only an admin may ask (403).
 	stateParityAgent = "a parity entry an agent asks to ignore"
 	// A request whose fold ran before reports existed: parity null.
 	stateNoParity = "a release request whose fold has no parity report"

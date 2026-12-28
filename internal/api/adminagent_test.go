@@ -31,13 +31,39 @@ func (c closure) Direct(ctx context.Context, repoID string) ([]string, error) {
 	return c.Of(ctx, repoID)
 }
 
+// The admin agent's names: its token's subject and its id.
+const (
+	foxSubject = "tok-workspace-admin-agent-fox"
+	foxID      = "01a28fd8-0000-7000-8000-00000000f0c5"
+)
+
 // adminAgent is an ad-hoc admin agent's token of project (qits-5065): the kind
 // workspace-admin, the agents' two roles and the group of its own client, and
 // no credential_type.
 func adminAgent(t *testing.T, env *testkit.Env, project string) client {
-	const sub = "tok-agent-fox"
-	return client{t, env, env.Idp.MintWith(t, map[string]any{"sub": sub, "context_kind": "workspace-admin", "project": project},
-		"qits:agent", "qits:admin-agent", "clients/"+sub)}
+	return client{t, env, env.Idp.MintWith(t, map[string]any{"sub": foxSubject, "agent_id": foxID, "context_kind": "workspace-admin", "project": project},
+		"qits:agent", "qits:admin-agent", "clients/"+foxSubject)}
+}
+
+// notAdmins are the callers of project that are no admin: an ordinary agent, a
+// service, and an ordinary agent whose token would hold the admin agents' role.
+func notAdmins(t *testing.T, env *testkit.Env, project string) map[string]client {
+	agent := func(sub string, roles ...string) client {
+		return client{t, env, env.Idp.MintWith(t, map[string]any{"sub": sub, "context_kind": "workspace", "project": project,
+			"git_refs": []string{"refs/heads/ticket/qits-1"}}, append(roles, "qits:agent", "clients/"+sub)...)}
+	}
+	return map[string]client{
+		"an ordinary agent":                       agent("tok-agent-hen"),
+		"an ordinary agent with the admins' role": agent("tok-agent-owl", "qits:admin-agent"),
+		"a service": {t, env, env.Idp.Mint(t, "qits:system")},
+	}
+}
+
+// platformDesk is the platform's delivery desk, that of project p1.
+func platformDesk(t *testing.T, env *testkit.Env) client {
+	const sub = "tok-desk"
+	return client{t, env, env.Idp.MintWith(t, map[string]any{"sub": sub, "context_kind": "desk-delivery", "project": "p1"},
+		"qits:agent", "qits:desk", "qits:desk-admin", "clients/"+sub)}
 }
 
 // recorded counts everything a decision leaves on request id at sha.
@@ -64,11 +90,11 @@ func recordedOn(t *testing.T, env *testkit.Env, id, sha string) recorded {
 	return out
 }
 
-// An ad-hoc admin agent decides what an agent of the request's project does
-// and nothing a person does, though its token holds qits:admin-agent: through
-// the role check, the handler and the service. The person's own sign-in with
-// the same request passes (qits-5065).
-func TestAnAdminAgentDecidesNothingAPersonDoes(t *testing.T) {
+// An admin agent decides what a person with qits:admin decides (qits-5558), on
+// a request of its own too, and is recorded as itself: through the role check,
+// the handler and the service. An ordinary agent, a service and the delivery
+// desk are answered as before.
+func TestAnAdminAgentDecidesWhatAPersonDoes(t *testing.T) {
 	const (
 		decided   = `{"mergedSha":"%s"}`
 		waived    = `{"foldSha":"%s","reason":"a known flake"}`
@@ -98,9 +124,9 @@ func TestAnAdminAgentDecidesNothingAPersonDoes(t *testing.T) {
 		} else {
 			env.Githost.Push("r1", "ticket/qits-1")
 		}
-		sys := client{t, env, env.Idp.Mint(t, "qits:system")}
+		opener := adminAgent(t, env, "p1") // the request is the admin agent's own
 		start := func(repo, branch string) (id, sha string) {
-			code, body := sys.do("POST", strings.Replace(base, "r1", repo, 1), `{"branch":"`+branch+`"}`)
+			code, body := opener.do("POST", strings.Replace(base, "r1", repo, 1), `{"branch":"`+branch+`"}`)
 			if code != http.StatusOK {
 				t.Fatalf("open: %d %v", code, body)
 			}
@@ -140,29 +166,29 @@ func TestAnAdminAgentDecidesNothingAPersonDoes(t *testing.T) {
 	for name, c := range map[string]struct {
 		setUp
 		path, body string
-		// status and says are the admin agent's answer; needs is the one
-		// requirement the request waits for, before it and after a refusal.
-		status     int
-		says       string
-		needs      string
-		agent      recorded
-		person     recorded
-		personMade string // the state the person's call leaves
+		// needs is the one requirement the request waits for; says is what the
+		// others are refused with, "" where an ordinary agent decides too.
+		says  string
+		needs string
+		// desk: the delivery desk decides too.
+		desk bool
+		left recorded
+		made string // the state the decision leaves
 	}{
-		"approve a manual review": {setUp: manual, path: "/approve", body: decided, status: 403, says: stillOpen + "manual-review",
-			needs: "manual-review", person: recorded{approvals: 1}, personMade: requests.Ready},
-		"decline a manual review": {setUp: manual, path: "/decline", body: decided, status: 403, says: stillOpen + "manual-review",
-			needs: "manual-review", person: recorded{approvals: 1}, personMade: requests.Rejected},
-		"approve contract golden masters": {setUp: contract, path: "/approve", body: decided, status: 403, says: stillOpen + "contract:qits-ci-service",
-			needs: "contract:qits-ci-service", person: recorded{approvals: 1}, personMade: requests.Ready},
-		"decline contract golden masters": {setUp: contract, path: "/decline", body: decided, status: 403, says: stillOpen + "contract:qits-ci-service",
-			needs: "contract:qits-ci-service", person: recorded{approvals: 1}, personMade: requests.Rejected},
-		"waive the automations": {setUp: setUp{failed: true}, path: "/automations/waivers", body: waived, status: 403, says: "Only a person or the platform's delivery desk waives",
-			person: recorded{waivers: 1}, personMade: requests.Ready},
-		"override an upstream request": {setUp: setUp{upstream: true}, path: "/upstream-overrides", body: `{"upstreamRequestId":"lib-rr-1"}`, status: 403,
-			says: "Only a person or the platform's delivery desk may make this decision", person: recorded{overrides: 1}, personMade: requests.Folded},
-		"approve an automation's output": {setUp: tapes, path: "/approve", body: decided, status: 200,
-			needs: "automation:cli-tapes", agent: recorded{approvals: 1}, person: recorded{approvals: 1}, personMade: requests.Ready},
+		"approve a manual review": {setUp: manual, path: "/approve", body: decided, says: stillOpen + "manual-review",
+			needs: "manual-review", left: recorded{approvals: 1}, made: requests.Ready},
+		"decline a manual review": {setUp: manual, path: "/decline", body: decided, says: stillOpen + "manual-review",
+			needs: "manual-review", left: recorded{approvals: 1}, made: requests.Rejected},
+		"approve contract golden masters": {setUp: contract, path: "/approve", body: decided, says: stillOpen + "contract:qits-ci-service",
+			needs: "contract:qits-ci-service", left: recorded{approvals: 1}, made: requests.Ready},
+		"decline contract golden masters": {setUp: contract, path: "/decline", body: decided, says: stillOpen + "contract:qits-ci-service",
+			needs: "contract:qits-ci-service", left: recorded{approvals: 1}, made: requests.Rejected},
+		"waive the automations": {setUp: setUp{failed: true}, path: "/automations/waivers", body: waived, desk: true,
+			says: "Only a person, an admin agent or the platform's delivery desk waives", left: recorded{waivers: 1}, made: requests.Ready},
+		"override an upstream request": {setUp: setUp{upstream: true}, path: "/upstream-overrides", body: `{"upstreamRequestId":"lib-rr-1"}`, desk: true,
+			says: "Only a person, an admin agent or the platform's delivery desk may make this decision", left: recorded{overrides: 1}, made: requests.Folded},
+		"approve an automation's output": {setUp: tapes, path: "/approve", body: decided,
+			needs: "automation:cli-tapes", left: recorded{approvals: 1}, made: requests.Ready},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env, id, sha := open(t, c.setUp)
@@ -194,40 +220,85 @@ func TestAnAdminAgentDecidesNothingAPersonDoes(t *testing.T) {
 				t.Fatalf("the request does not wait for %s alone: %v", c.needs, before)
 			}
 
-			code, body := send(agent)
-			message, _ := body["message"].(string)
-			if code != c.status || !strings.Contains(message, c.says) {
-				t.Errorf("the admin agent: %d %v", code, body)
+			refused := map[string]client{}
+			if c.says != "" {
+				refused = notAdmins(t, env, "p1")
 			}
-			if got := recordedOn(t, env, id, sha); got != c.agent {
-				t.Errorf("the admin agent left %+v, want %+v", got, c.agent)
+			if !c.desk {
+				refused["the delivery desk"] = platformDesk(t, env)
 			}
-			if c.status == http.StatusForbidden {
-				if after := waiting(agent); !reflect.DeepEqual(after, before) {
-					t.Errorf("after the refusal %v, before it %v", after, before)
+			for name, who := range refused {
+				code, body := send(who)
+				message, _ := body["message"].(string)
+				// A service is no approver at all.
+				says := c.says
+				if name == "a service" && c.left.approvals == 1 {
+					says = "Only a verified approver"
+				} else if name == "the delivery desk" || name == "an ordinary agent" && c.desk {
+					says = "" // its roles do not open the door
 				}
-			} else {
-				rolesOf(t, agent, id, "agent")
-				// The person decides on a request of their own: this one is decided.
-				env, id, sha = open(t, c.setUp)
+				if code != http.StatusForbidden || !strings.Contains(message, says) {
+					t.Errorf("%s: %d %v", name, code, body)
+				}
+				if got := recordedOn(t, env, id, sha); got != (recorded{}) {
+					t.Errorf("%s left %+v", name, got)
+				}
+				if after := waiting(agent); !reflect.DeepEqual(after, before) {
+					t.Errorf("after the refusal of %s %v, before it %v", name, after, before)
+				}
 			}
 
-			person := client{t, env, env.Idp.MintWith(t, map[string]any{"preferred_username": "alice", "credential_type": "cli"}, "qits:admin")}
-			if code, body := send(person); code != http.StatusOK || field(body, "request", "state") != c.personMade {
-				t.Errorf("the person: %d %v", code, body)
+			passes := func(name string, who client, actor string, agentID any, roles ...any) {
+				t.Helper()
+				if code, body := send(who); code != http.StatusOK || field(body, "request", "state") != c.made {
+					t.Errorf("%s: %d %v", name, code, body)
+				}
+				if got := recordedOn(t, env, id, sha); got != c.left {
+					t.Errorf("%s left %+v, want %+v", name, got, c.left)
+				}
+				if c.left.approvals == 1 {
+					decidedBy(t, who, id, actor, agentID, roles...)
+				}
+				if c.left.waivers == 1 {
+					waivedBy(t, who, id, actor, agentID)
+				}
 			}
-			if got := recordedOn(t, env, id, sha); got != c.person {
-				t.Errorf("the person left %+v, want %+v", got, c.person)
-			}
-			if c.person.approvals == 1 {
-				rolesOf(t, person, id, "person")
-			}
+			passes("the admin agent", agent, foxSubject, foxID, "admin-agent", "agent")
+
+			// One of another project, as a person's admin sign-in, decides in every project.
+			env, id, sha = open(t, c.setUp)
+			passes("another project's admin agent", adminAgent(t, env, "p2"), foxSubject, foxID, "admin-agent", "agent@p2")
+
+			env, id, sha = open(t, c.setUp)
+			passes("the person", client{t, env, env.Idp.MintWith(t, map[string]any{"preferred_username": "alice", "credential_type": "cli"}, "qits:admin")},
+				"alice", nil, "person")
 		})
 	}
 }
 
-// rolesOf checks that the one decision on request id is recorded with role alone.
-func rolesOf(t *testing.T, who client, id, role string) {
+// waivedBy checks that the automations gate of request id says who waived it:
+// an admin agent as such, by its id, and a person by their name.
+func waivedBy(t *testing.T, who client, id, actor string, agentID any) {
+	t.Helper()
+	if agentID != nil {
+		actor = fmt.Sprintf("An admin agent (agent:%v)", agentID)
+	}
+	want := actor + " waived the automations for this fold."
+	code, body := who.do("GET", base+"/"+id, "")
+	gates, _ := field(body, "request", "qualityGates").([]any)
+	for _, g := range gates {
+		if g := g.(map[string]any); g["kind"] == "automations" {
+			if g["detail"] != want {
+				t.Errorf("the gate says %v, want %s", g["detail"], want)
+			}
+			return
+		}
+	}
+	t.Errorf("no automations gate: %d %v", code, body)
+}
+
+// decidedBy checks that the one decision on request id is recorded as actor's, with roles alone.
+func decidedBy(t *testing.T, who client, id, actor string, agentID any, roles ...any) {
 	t.Helper()
 	code, body := who.do("GET", base+"/"+id+"/approvals", "")
 	list, _ := body["approvals"].([]any)
@@ -235,7 +306,8 @@ func rolesOf(t *testing.T, who client, id, role string) {
 		t.Errorf("the decisions: %d %v", code, body)
 		return
 	}
-	if roles := list[0].(map[string]any)["roles"]; !reflect.DeepEqual(roles, []any{role}) {
-		t.Errorf("recorded with the roles %v, want %s alone", roles, role)
+	got := list[0].(map[string]any)
+	if got["actor"] != actor || got["actorAgentId"] != agentID || !reflect.DeepEqual(got["roles"], roles) {
+		t.Errorf("recorded as %v (%v) with the roles %v, want %s (%v), %v alone", got["actor"], got["actorAgentId"], got["roles"], actor, agentID, roles)
 	}
 }

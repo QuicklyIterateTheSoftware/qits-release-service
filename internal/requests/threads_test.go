@@ -289,6 +289,15 @@ func TestAnUnresolvedThreadBlocksApproval(t *testing.T) {
 	if th, err = s.SetResolved(ctx, repo, v.ID, th.ID, ptr(true), bob); err != nil || !th.Resolved {
 		t.Fatalf("%+v %v", th, err)
 	}
+	// An admin agent does as a person does, and is named (qits-5558).
+	for _, resolved := range []bool{false, true} {
+		if th, err = s.SetResolved(ctx, repo, v.ID, th.ID, ptr(resolved), fox); err != nil || th.Resolved != resolved {
+			t.Fatalf("%+v %v", th, err)
+		}
+	}
+	if text(th.ResolvedBy) != fox.Principal || text(th.ResolvedByAgentID) != fox.AgentID {
+		t.Fatalf("resolved by %+v", th)
+	}
 	v, _ = s.Get(ctx, repo, v.ID)
 	if req := requirement(v, requests.ReqThreadsResolved); req == nil || !req.Satisfied {
 		t.Fatalf("%+v", req)

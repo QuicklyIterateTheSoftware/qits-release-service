@@ -19,8 +19,8 @@ import (
 )
 
 // The parity view's actions (qits-3721): from an entry of the project's
-// parity, a person files a ticket to make the operation in the app that
-// lacks it (add) or to drop it from the app that makes it (remove), or has
+// parity, a caller files a ticket to make the operation in the app that
+// lacks it (add) or to drop it from the app that makes it (remove), or an admin has
 // it ignored: the exclusion is committed to the release.yml of the app
 // that lacks it, which is where the check reads it, on a maintenance
 // branch that goes on a release request like every other automation's.

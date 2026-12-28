@@ -1719,7 +1719,7 @@ const buildkitDetail = "Owed: this step builds an image through BuildKit (buildc
 // exists (qits-3750).
 const automationBuildkitDetail = "Owed: this automation builds through BuildKit (buildctl). It needs BUILDKIT_HOST and a " +
 	"credential, and a step that runs the repository's code is given neither. It is owed to the platform until a tapes " +
-	"kit exists (qits-3750); a person waives the fold's automations."
+	"kit exists (qits-3750); a person, an admin agent or the delivery desk waives the fold's automations."
 
 // runnable is the step as a container runs it: a builtin that reads the
 // worktree (the lockfile origin check, the consistency check) becomes a
