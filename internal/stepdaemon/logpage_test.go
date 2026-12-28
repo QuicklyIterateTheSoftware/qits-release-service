@@ -148,7 +148,7 @@ func wholeLog(log string, secrets [][]byte) string {
 }
 
 func TestTheEndOfALogInsideASecret(t *testing.T) {
-	secrets := [][]byte{[]byte("known secret"), []byte("gehéimnis")}
+	secrets := [][]byte{[]byte("known secret"), []byte("gehéimnis"), []byte("secret door")}
 	for _, c := range []struct {
 		log         string
 		offset      int64
@@ -165,6 +165,8 @@ func TestTheEndOfALogInsideASecret(t *testing.T) {
 		{"known known", 0, false, "known known", 11, 0}, // five characters
 		{"known known ", 0, false, "known ***", 12, 0},  // six, and only at the end
 		{"known known ", 0, true, "known ", 6, 0},
+		{"x known secret", 0, true, "x ***", 14, 0}, // whole, and its end starts another
+		{"x known secret d", 0, true, "x ***", 14, 0},
 		{"x k", 0, true, "x ", 2, 0},
 		{"x k", 2, false, "k", 3, 0},
 		{"gehéi", 0, false, "gehéi", 6, 0}, // six bytes, five characters
