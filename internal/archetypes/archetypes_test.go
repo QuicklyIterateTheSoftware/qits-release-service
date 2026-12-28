@@ -294,7 +294,7 @@ func TestGoServiceWithoutDeployedPacts(t *testing.T) {
 	const sha = "0123456789abcdef0123456789abcdef01234567"
 	const said = "NO CONTRACT WAS VERIFIED: no deployed consumer has a pact for qits-x-service, and this platform never had one for qits-x-goservice"
 	// The provider's own check, as qits-workspace-godaemon has it.
-	const check = `if m, _ := filepath.Glob(os.Getenv("QITS_DEPLOYED_PACTS_DIR") + "/*/*/*.json"); len(m) == 0 { t.Fatal("no pact") }`
+	const check = `if m, _ := filepath.Glob(os.Getenv("QITS_DEPLOYED_PACTS_DIR") + "/*/*/*.json"); len(m) != 2 { t.Fatal("no pact, or not every one: ", m) }`
 	for name, c := range map[string]struct {
 		had           string // what qits-release told the step
 		fetched, pact bool
@@ -325,12 +325,14 @@ func TestGoServiceWithoutDeployedPacts(t *testing.T) {
 				}
 			}
 			if c.pact {
-				consumer := filepath.Join(fetched, "qits-y-service", "2026.1.1")
-				if err := os.MkdirAll(consumer, 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(consumer, "qits-y-service_qits-x-service.json"), []byte("{}"), 0o644); err != nil {
-					t.Fatal(err)
+				for _, name := range []string{"qits-y-service", "qits-z-service"} {
+					consumer := filepath.Join(fetched, name, "2026.1.1")
+					if err := os.MkdirAll(consumer, 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(consumer, name+"_qits-x-service.json"), []byte("{}"), 0o644); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
 			out, _, err := tryStep(t, step, dir, bin, "QITS_CI_REPO_NAME=qits-x-goservice", "QITS_CI_SHA="+sha,

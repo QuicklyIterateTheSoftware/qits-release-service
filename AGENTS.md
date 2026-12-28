@@ -66,6 +66,9 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
   never from the absence of a failure.
 - **Values reach a step through its environment**, checked against a strict pattern first, never
   spliced into the script's text.
+- **No script copies a file with `cp`** (qits-5574, `TestNoScriptCopiesWithCp`): `cp` of a file just
+  written waits on ZFS for the disks of the whole node, up to a minute. A platform step uses `qits_copy`
+  (`into.sh`, which also replaces a planted link), the others `cat` or `tar` to `tar` with `pipefail`.
 - Never edit an applied migration; add `V<next>__<name>.sql`.
 - The module path is `qits.<QITS_DOMAIN>/qits-release-service`; the domain is never built into
   addresses, which come from the environment. The prefix of the platform's modules is

@@ -136,7 +136,7 @@ qits_confine_probe() (
     qits_git --git-dir=../store --work-tree=. add -- f || exit
     qits_git --git-dir=../store --work-tree=. -c user.name=qits-release -c user.email=qits-release@localhost \
       commit --quiet --message=probe || exit
-    rm -- f && cp -- ../store/HEAD ../admin/HEAD && printf '../store\n' > ../admin/commondir || exit
+    rm -- f && cat ../store/HEAD > ../admin/HEAD && printf '../store\n' > ../admin/commondir || exit
     export GIT_COMMON_DIR=../store
     qits_git_by="qits_confined . ../admin --"
     qits_git --git-dir=../admin --work-tree=. checkout --quiet --force --detach HEAD -- || exit

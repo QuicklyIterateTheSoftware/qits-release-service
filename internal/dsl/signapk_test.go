@@ -35,6 +35,7 @@ case "$1" in
       shift
     done
     { cat -- "$1"; echo signed; } > "$out"
+    [ -z "${FAKE_PLANT:-}" ] || ln -sf -- "$FAKE_PLANT" "$FAKE_PLANT_AT"
     ;;
   verify)
     echo "$*" >> "$FAKE_SEEN/verify"
