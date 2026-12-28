@@ -2,6 +2,7 @@ package requests_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	deploymentsgoldenmasters "qits.wohlben.eu/qits-deployments-goservice-golden-masters"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/pglock"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
@@ -797,16 +799,15 @@ func TestARefusedDeployRerunFails(t *testing.T) {
 // A deployment of the version that stands already is waited for and no second
 // one is started; its verdict settles the release, also its failure.
 func TestADeployRerunTakesTheDeploymentThatStands(t *testing.T) {
-	held := deploymentRow("held", "", -time.Second)
-	yes := true
-	held.DeployHold = &yes
+	held := goldenRow(t, "a-deployment-request-held-for-approval/getDeploymentRequest", -time.Second)
 	for name, c := range map[string]struct {
 		row  requests.DeploymentRequestView
 		says string
 	}{
-		"queued":   {deploymentRow("other", "QUEUED", -time.Second), "under way already"},
-		"starting": {deploymentRow("other", "STARTING", -time.Second), "under way already"},
-		"held":     {held, "held for a manual start"},
+		"queued":                   {deploymentRow("other", "QUEUED", -time.Second), "under way already"},
+		"starting":                 {deploymentRow("other", "STARTING", -time.Second), "under way already"},
+		"held":                     {held, "held for a manual start"},
+		"started by its criterion": {goldenRow(t, "a-deployment-request-started-by-its-criterion/getDeploymentRequest", -time.Second), "under way already"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, _, list, d, v := redeploying(t)
@@ -850,8 +851,10 @@ func TestADeployRerunTakesTheDeploymentThatStands(t *testing.T) {
 // after it is the answer to it, so a successor may supersede the release.
 func TestADeployRerunAfterADecline(t *testing.T) {
 	s, gh, list, d, v := redeploying(t)
-	declined := deploymentRow("held", "", -time.Hour)
-	declined.DeclinedAt = ptr(time.Now().Add(-time.Second).UTC().Format(time.RFC3339Nano))
+	declined := goldenRow(t, "a-deployment-request-held-for-decline/declineDeploymentRequest", -time.Second)
+	if declined.GateSettledAt == nil || text(declined.QualityGate) != "UNMET" {
+		t.Fatalf("a declined request is settled and UNMET: %+v", declined)
+	}
 	list.rows = []requests.DeploymentRequestView{declined}
 	rerunDeploy(t, s, v)
 	pass(t, s)
@@ -860,11 +863,140 @@ func TestADeployRerunAfterADecline(t *testing.T) {
 	}
 	waits(t, s, v, "asked for again")
 	list.rows[0].DeclinedAt = ptr(time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano))
+	list.rows[0].GateSettledAt = list.rows[0].DeclinedAt
 	next := open(t, s, branch(gh, "ticket/qits-2")).Request
 	verdict(t, s, next, requests.VerdictGreen, "")
 	evaluate(t, s, next)
 	if got := get(t, s, v.ID); got.State != requests.Obsolete {
 		t.Fatalf("%s %+v", got.State, got.Release)
+	}
+}
+
+// goldenRow is the deployment request in a golden master of qits-deployments,
+// <state>/<operation>, with the instants it has moved to now and age.
+func goldenRow(t *testing.T, master string, age time.Duration) requests.DeploymentRequestView {
+	t.Helper()
+	raw, err := deploymentsgoldenmasters.FS.ReadFile("golden-masters/" + master + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answer struct {
+		DeploymentRequest requests.DeploymentRequestView `json:"deploymentRequest"`
+	}
+	if err := json.Unmarshal(raw, &answer); err != nil {
+		t.Fatal(err)
+	}
+	d := answer.DeploymentRequest
+	if d.ID == "" || d.CreatedAt == nil || d.QualityGate == nil {
+		t.Fatalf("%s holds no deployment request: %+v", master, d)
+	}
+	at := time.Now().Add(age).UTC().Format(time.RFC3339Nano)
+	d.CreatedAt = &at
+	if d.GateSettledAt != nil {
+		d.GateSettledAt = &at
+	}
+	if d.DeclinedAt != nil {
+		d.DeclinedAt = &at
+	}
+	return d
+}
+
+const refusedWhy = "[deployment spec unreadable: no .config/qits/deployments.yml]"
+
+// refusedRow is a request that qits-deployments refused, or skipped, after now
+// by age. No golden master holds one: it is the held one, settled, as
+// Engine.refuseRelease and recordSkipped of qits-deployments write it.
+func refusedRow(t *testing.T, hold bool, age time.Duration) requests.DeploymentRequestView {
+	t.Helper()
+	d := goldenRow(t, "a-deployment-request-held-for-approval/getDeploymentRequest", age)
+	d.GateSettledAt, d.GateDetail, d.DeployHold = d.CreatedAt, ptr(refusedWhy), &hold
+	return d
+}
+
+// qits-5550: a version refused before the rerun is handed over again, once and
+// with the rerun's key; a second refusal fails the release again, and the next
+// rerun asks with a key of its own.
+func TestADeployRerunAfterARefusal(t *testing.T) {
+	for name, hold := range map[string]bool{"without a deploy hold": false, "with a deploy hold": true} {
+		t.Run(name, func(t *testing.T) {
+			s, _, list, d, v := redeploying(t)
+			list.rows = []requests.DeploymentRequestView{refusedRow(t, hold, -time.Second)}
+			rerunDeploy(t, s, v)
+			first := rerunKey(t, s, v, "DEPLOY")
+			pass(t, s)
+			pass(t, s)
+			if len(d.asks) != 1 || d.asks[0].IdempotencyKey != first {
+				t.Fatalf("%+v, want one ask with %s", d.asks, first)
+			}
+			waits(t, s, v, "asked for again")
+			// The refusal before the rerun is not shown as the answer to it.
+			if p := phaseOf(t, get(t, s, v.ID), requests.PhaseDeploy); p.State != requests.PipelineRunning || p.RunID != nil {
+				t.Fatalf("%+v", p)
+			}
+
+			list.rows = append([]requests.DeploymentRequestView{refusedRow(t, hold, 0)}, list.rows...)
+			deployed(t, s, requests.NameDeploymentFailed, ended(v, "DECLARATION_REFUSED", 0))
+			if got := get(t, s, v.ID); got.State != requests.Failed || !got.Retryable || len(d.asks) != 1 {
+				t.Fatalf("%s %+v %v", got.State, got.Release, d.asks)
+			}
+			rerunDeploy(t, s, v)
+			second := rerunKey(t, s, v, "DEPLOY")
+			pass(t, s)
+			if len(d.asks) != 2 || d.asks[1].IdempotencyKey != second || second == first {
+				t.Fatalf("%+v, want a second ask with %s, not %s", d.asks, second, first)
+			}
+		})
+	}
+}
+
+// A refusal, or a skip, after the rerun is the answer to it, whose verdict is
+// on its way: nothing is asked, and it is not called held.
+func TestADeployRerunThatIsRefusedWaitsForItsVerdict(t *testing.T) {
+	for event, want := range map[string]string{requests.NameDeploymentFailed: requests.Failed, requests.NameDeploymentSkipped: requests.Finalized} {
+		t.Run(event, func(t *testing.T) {
+			s, _, list, d, v := redeploying(t)
+			d.err = errors.New("timeout") // the ask is taken, its answer is lost
+			rerunDeploy(t, s, v)
+			pass(t, s)
+			list.rows = append([]requests.DeploymentRequestView{refusedRow(t, false, 0)}, list.rows...)
+			forceDue(t, s, v.ID)
+			pass(t, s)
+			waits(t, s, v, "which qits-deployments refused: "+refusedWhy)
+			if len(d.asks) != 1 {
+				t.Fatalf("%+v, want the one ask", d.asks)
+			}
+			deployed(t, s, event, ended(v, "DECLARATION_REFUSED", 0))
+			if got := get(t, s, v.ID); got.State != want || len(d.asks) != 1 {
+				t.Fatalf("%s %+v %v, want %s", got.State, got.Release, d.asks, want)
+			}
+		})
+	}
+}
+
+// qits-deployments answers an accepted request without its status when it
+// cannot read that. It is settled as a refused one is, but MET: deploying it
+// again would deploy it twice, so its status is asked for again.
+func TestADeployRerunDoesNotRepeatAnAcceptedDeploymentWithoutAStatus(t *testing.T) {
+	s, _, list, d, v := redeploying(t)
+	accepted := goldenRow(t, "a-deployment-request-held-for-approval/approveDeploymentRequest", -time.Second)
+	status := accepted.DeploymentStatus
+	if status == nil || accepted.GateSettledAt == nil || text(accepted.QualityGate) != "MET" {
+		t.Fatalf("an accepted request is settled and MET: %+v", accepted)
+	}
+	accepted.DeploymentStatus = nil
+	list.rows = []requests.DeploymentRequestView{accepted}
+	rerunDeploy(t, s, v)
+	for range 2 {
+		forceDue(t, s, v.ID)
+		pass(t, s)
+		waits(t, s, v, "is asked again: it accepted a deployment and names no status of it")
+	}
+	list.rows[0].DeploymentStatus = status
+	forceDue(t, s, v.ID)
+	pass(t, s)
+	waits(t, s, v, "under way already")
+	if len(d.asks) != 0 {
+		t.Fatalf("deployed twice: %+v", d.asks)
 	}
 }
 

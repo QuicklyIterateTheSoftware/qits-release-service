@@ -253,3 +253,41 @@ func TestPipelinePublishAndDeployLink(t *testing.T) {
 		t.Fatalf("expected replaced-deployment SUCCESS with link, got %+v", dep)
 	}
 }
+
+// qits-5550: the DEPLOY phase of a version that qits-deployments refused is
+// FAILED with the reason, also with a deploy hold, and names the request.
+func TestTheDeployPhaseOfARefusedVersionIsFailed(t *testing.T) {
+	for name, hold := range map[string]bool{"without a deploy hold": false, "with a deploy hold": true} {
+		t.Run(name, func(t *testing.T) {
+			_, s, gh := releasing(t)
+			gh.SetFile(repo, ".config/qits/deployments.yml", "application: qits-ci\n")
+			v := toReady(t, s, gh)
+			row := refusedRow(t, hold, 0)
+			s.Deployments = &stubDeployments{rows: []requests.DeploymentRequestView{row}}
+			verdict := ended(get(t, s, v.ID), "DECLARATION_REFUSED", 0)
+			verdict["detail"] = refusedWhy
+			deployed(t, s, requests.NameDeploymentFailed, verdict)
+			got := get(t, s, v.ID)
+			p := phaseOf(t, got, requests.PhaseDeploy)
+			if got.State != requests.Failed || p.State != requests.PipelineFailed || text(p.Detail) != "DECLARATION_REFUSED: "+refusedWhy ||
+				text(p.RunID) != row.ID || string(p.StartedAt) != `"`+*row.CreatedAt+`"` {
+				t.Fatalf("%s %q %s %s", p.State, text(p.Detail), text(p.RunID), p.StartedAt)
+			}
+		})
+	}
+}
+
+// A declined request is settled and UNMET as a refused one is, but the decline
+// itself is the answer, also before its verdict is heard here.
+func TestTheDeployPhaseOfADeclinedVersionIsFailedAtOnce(t *testing.T) {
+	_, s, gh := releasing(t)
+	gh.SetFile(repo, ".config/qits/deployments.yml", "application: qits-ci\n")
+	v := toReady(t, s, gh)
+	row := goldenRow(t, "a-deployment-request-held-for-decline/declineDeploymentRequest", 0)
+	s.Deployments = &stubDeployments{rows: []requests.DeploymentRequestView{row}}
+	got := get(t, s, v.ID)
+	if p := phaseOf(t, got, requests.PhaseDeploy); text(got.Release.DeployState) == requests.PhaseFailed || p.State != requests.PipelineFailed ||
+		text(p.Detail) != text(row.GateDetail) || text(p.RunID) != row.ID {
+		t.Fatalf("%s %q %s", p.State, text(p.Detail), text(p.RunID))
+	}
+}

@@ -345,6 +345,12 @@ func (s *Service) deployPhase(ctx context.Context, r store.ReleaseRequest, rel s
 	if text(rel.DeployState) == PhasePending && overBefore(newest, s.rerunAt(ctx, r.ID)) {
 		return fallback
 	}
+	// A refused request names no status: the verdict stored here says what
+	// became of it (qits-5550).
+	if refused(newest) {
+		fallback.RunID, fallback.StartedAt = ptr(newest.ID), sent(newest.CreatedAt)
+		return fallback
+	}
 	wentLive := text(rel.DeployState) == PhasePassed
 	state := deploymentStatusToPhaseState(newest.DeploymentStatus)
 	detail := rel.DeployDetail

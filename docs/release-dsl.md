@@ -1101,9 +1101,10 @@ qits-deployments starts one deployment for them also when an answer is lost (qit
 phase (qits-5295): the release waits in `DEPLOYING` for a new verdict, and the next pass asks. Somebody
 else may have deployed the version, so the pass first reads its deployments: one that is queued, under
 way or held for a manual start is waited for, a live one is the verdict, and only else it asks.
-A failure that ended before the rerun does not count for it. A later version of the repository is a
-409, and so is an image the failed deployment missed (`IMAGE_MISSING`) that is still not in the
-registry: rerun `PUBLISH` then.
+A failure that ended before the rerun does not count for it, nor does a version that qits-deployments
+refused before it: that is asked for again, once per rerun (qits-5550). A later version of the
+repository is a 409, and so is an image the failed deployment missed (`IMAGE_MISSING`) that is still
+not in the registry: rerun `PUBLISH` then.
 
 An image's own SBOM is not asked for: the step submits it where it can, and its failure fails nothing.
 
