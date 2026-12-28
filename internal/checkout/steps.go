@@ -1871,7 +1871,8 @@ const (
 // readLog reads a step's log from the start, page by page, as far as
 // qits-system has it now: its newest part of at most maxLogTail bytes and
 // what a failed step keeps of it (logKeeper), both redacted. A step that
-// exited still has its container, so it is read before its lease ends.
+// exited still has its container, so it is read before its lease ends. The log
+// is redacted (tool.Pages) before any of them cuts it (qits-5633).
 // qits-system may drop lines at a page boundary (ticket qits-3497).
 func (s *Service) readLog(ctx context.Context, leaseID string) (stepLog, error) {
 	ctx, cancel := context.WithTimeout(ctx, maxLogRead)
@@ -1880,7 +1881,14 @@ func (s *Service) readLog(ctx context.Context, leaseID string) (stepLog, error) 
 	var k logKeeper
 	whole := logKeeper{bounds: wholeBounds}
 	cut := false
+	var pages tool.Pages
+	take := func(text string) {
+		b.WriteString(text)
+		k.write(text)
+		whole.write(text)
+	}
 	done := func(err error) (stepLog, error) {
+		take(pages.End())
 		// A read that failed past its first page leaves the rest unread;
 		// one that read nothing keeps nothing.
 		if err != nil && b.Len() > 0 {
@@ -1899,9 +1907,7 @@ func (s *Service) readLog(ctx context.Context, leaseID string) (stepLog, error) 
 		if err != nil {
 			return done(err)
 		}
-		b.WriteString(p.Text)
-		k.write(p.Text)
-		whole.write(p.Text)
+		take(pages.Next(p.Text))
 		if b.Len() > 2*maxLogTail {
 			kept := rawTail(b.String(), maxLogTail)
 			b.Reset()
@@ -1944,11 +1950,9 @@ func (s *Service) readLog(ctx context.Context, leaseID string) (stepLog, error) 
 		text := p.Text
 		if i == 0 && start > from {
 			// It starts inside a line: a line that ends on this page goes with the middle.
-			text = fromLine(text)
+			pages, text = pagesFromLine(text)
 		}
-		b.WriteString(text)
-		k.write(text)
-		whole.write(text)
+		take(pages.Next(text))
 		if b.Len() > 2*maxLogTail {
 			kept := rawTail(b.String(), maxLogTail)
 			b.Reset()
@@ -2086,6 +2090,16 @@ func fromLine(text string) string {
 		return rest
 	}
 	return strings.TrimLeftFunc(text, tool.InBearer)
+}
+
+// pagesFromLine is the page text of a log that is read from where a seek led,
+// from its first whole line on, and the tool.Pages that redacts it and what
+// follows. A page without a line end starts inside a word, for all that is known.
+func pagesFromLine(text string) (tool.Pages, string) {
+	if _, rest, ok := strings.Cut(text, "\n"); ok {
+		return tool.Pages{}, rest
+	}
+	return tool.PagesInside(""), text
 }
 
 // tokenQueue is the part of a step token's life kept for its lease's wait

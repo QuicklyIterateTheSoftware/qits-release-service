@@ -37,19 +37,29 @@ var nonceRule = regexp.MustCompile(`^[0-9a-f]{32}$`)
 // IsNonce says whether s has a nonce's shape.
 func IsNonce(s string) bool { return nonceRule.MatchString(s) }
 
-// bearer is anything shaped like a JWT or a commissioned qits-idp token.
-var bearer = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*|qits_tok_[A-Za-z0-9_-]+`)
+// bearer is anything shaped like a JWT or a commissioned qits-idp token, with
+// the JWTs that follow it without a character between: the last part of the
+// first would take the header of the second, and leave the rest (qits-5633).
+var bearer = regexp.MustCompile(strings.NewReplacer(
+	`JWT`, `eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.`, `W`, `[A-Za-z0-9_-]`,
+).Replace(`(?:JWT|qits_tok_(?:W*JWT|W))(?:W*JWT)*W*`))
 
 // Redact is s with every bearer in it replaced: a log line, an error or a
 // report never carries one into the store.
-func Redact(s string) string { return bearer.ReplaceAllString(s, "<redacted>") }
+func Redact(s string) string {
+	// Most texts have none, and this is much faster than the expression.
+	if !strings.Contains(s, "eyJ") && !strings.Contains(s, "qits_tok_") {
+		return s
+	}
+	return bearer.ReplaceAllString(s, redacted)
+}
 
 // maxStart is how much of a text RedactStart reads: more than a name or a line
 // that is kept shows, with several bearers in it.
 const maxStart = 16 << 10
 
-// cutBearer is a JWT without its end, in the InBearer characters a text ends
-// with. Right behind a letter or a digit it is one only with the usual first
+// cutBearer is a JWT without its end, in the word a text ends with (behind
+// Settled). Right behind a letter or a digit it is one only with the usual first
 // words of a header (alg, typ, kid): TestKeyJson is a name.
 var cutBearer = regexp.MustCompile(`(^|[._-])eyJ[A-Za-z0-9._-]*$|eyJ(?:hbGciO|0eXAiO|raWQiO)[A-Za-z0-9._-]*$`)
 
@@ -58,50 +68,8 @@ var cutBearer = regexp.MustCompile(`(^|[._-])eyJ[A-Za-z0-9._-]*$|eyJ(?:hbGciO|0e
 // bearer that lost its end there is replaced too (qits-5561).
 func RedactCut(s string) string {
 	s = Redact(s)
-	before := strings.TrimRightFunc(s, InBearer)
+	before := s[:Settled(s)]
 	return before + cutBearer.ReplaceAllString(s[len(before):], "${1}<redacted>")
-}
-
-// Unfinished is where the InBearer characters that s ends with start, when what
-// follows s may make them, or some of them, a bearer or a longer one; else it
-// is len(s). s cut there cuts no bearer in two (qits-5606).
-func Unfinished(s string) int {
-	run := len(strings.TrimRightFunc(s, InBearer))
-	// A bearer has at most two dots, so its start is in the last three words.
-	rest, last := s[run:], ""
-	for words := 0; words < 3; words++ {
-		dot := strings.LastIndexByte(rest, '.')
-		word := rest[dot+1:]
-		if words == 0 {
-			if strings.Contains(word, tokenStart) || endsInStart(word, tokenStart) || strings.Contains(word, jwtStart) || endsInStart(word, jwtStart) {
-				return run
-			}
-		} else if i := strings.Index(word, jwtStart); i >= 0 && len(word)-i-len(jwtStart) >= minWord && (words == 1 || len(last) >= minWord) {
-			return run
-		}
-		if dot < 0 {
-			break
-		}
-		rest, last = rest[:dot], word
-	}
-	return len(s)
-}
-
-// The parts of bearer that Unfinished looks for.
-const (
-	jwtStart   = "eyJ"
-	tokenStart = "qits_tok_"
-	minWord    = 4
-)
-
-// endsInStart says whether s ends in the first characters of start.
-func endsInStart(s, start string) bool {
-	for n := min(len(s), len(start)); n > 0; n-- {
-		if strings.HasSuffix(s, start[:n]) {
-			return true
-		}
-	}
-	return false
 }
 
 // RedactStart is Redact for a text of which only the start is kept, so that it

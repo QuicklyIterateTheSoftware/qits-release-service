@@ -158,9 +158,9 @@ func TestRedactCut(t *testing.T) {
 	}
 }
 
-// Cut where Unfinished says, a text and what follows it are redacted as the
+// Cut where Settled says, a text and what follows it are redacted as the
 // whole is, wherever the edge is (qits-5606).
-func TestUnfinishedCutsNoBearer(t *testing.T) {
+func TestSettledCutsNoBearer(t *testing.T) {
 	parts := []string{"eyJ", "e", "y", "J", "qits_tok_", "qits_", "q", "tok_", ".", ".", ".", "abcd", "a", "-", "_", " ", "\n", "é"}
 	rnd := rand.New(rand.NewPCG(5606, 1))
 	bearers := 0
@@ -174,7 +174,7 @@ func TestUnfinishedCutsNoBearer(t *testing.T) {
 			bearers++
 		}
 		for edge := range len(s) + 1 {
-			cut := Unfinished(s[:edge])
+			cut := Settled(s[:edge])
 			if got, want := Redact(s[:cut])+Redact(s[cut:]), Redact(s); got != want {
 				t.Fatalf("%q at %d, cut at %d: %q, want %q", s, edge, cut, got, want)
 			}
@@ -183,10 +183,88 @@ func TestUnfinishedCutsNoBearer(t *testing.T) {
 	if bearers < 1000 {
 		t.Fatalf("only %d texts had a bearer", bearers)
 	}
-	// What cannot be the start of one is not held back.
-	for _, s := range []string{"", "a line\n", "50.", "......", "ok pkg/a", "eyJ of a word", "eyJab.x", "eyJabcd.abcd.abcd.x"} {
-		if got := Unfinished(s); got != len(s) {
-			t.Errorf("%q is cut at %d", s, got)
+	// Only the last word is held back, and not what stands before "..".
+	for s, want := range map[string]int{"": 0, "a line\n": 7, "......": 6, "Downloading...": 14, "ok pkg/a": 7, "TestKeyJson": 0, "a..b.c": 3, "é50.": 2} {
+		if got := Settled(s); got != want {
+			t.Errorf("%q is cut at %d, want %d", s, got, want)
 		}
+	}
+}
+
+// The JWTs glued to a token go with it, and only they (qits-5633).
+func TestRedactTakesGluedTokens(t *testing.T) {
+	const jwt, other = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJtYWRlIn0.bWFkZS11cA", "eyJraWQiOiJ4In0.eyJwYXkiOiIyIn0.c2lnMg"
+	for s, want := range map[string]string{
+		jwt + other:                             "<redacted>",
+		jwt + "-" + other + jwt + " x":          "<redacted> x",
+		"qits_tok_abc" + other + "\n":           "<redacted>\n",
+		"qits_tok_" + other:                     "<redacted>",
+		jwt + "." + other:                       "<redacted>.<redacted>",
+		jwt + ".." + other:                      "<redacted>..<redacted>",
+		jwt + ".x":                              "<redacted>.x",
+		jwt + ".TestKeyJson":                    "<redacted>.TestKeyJson",
+		"eyJhbGciOiJub25lIn0.eyJzdWIiOiJ9. end": "<redacted> end",
+	} {
+		if got := Redact(s); got != want {
+			t.Errorf("%q became %q, want %q", s, got, want)
+		}
+	}
+}
+
+// Pages answers a log in pages as Redact does the whole, wherever they end,
+// and leaves out a word of MaxWord bytes, up to its end or a "..".
+func TestPages(t *testing.T) {
+	read := func(p Pages, size int, s string) string {
+		var b strings.Builder
+		for ; len(s) > size; s = s[size:] {
+			b.WriteString(p.Next(s[:size]))
+		}
+		return b.String() + p.Next(s) + p.End()
+	}
+	const jwt = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJtYWRlIn0.bWFkZS11cA"
+	s := "a é..." + jwt + jwt + "\nqits_tok_abc..x TestKeyJson " + jwt[:25]
+	for size := 1; size <= len(s); size++ {
+		if got, want := read(Pages{}, size, s), RedactCut(s); got != want {
+			t.Errorf("pages of %d: %q, want %q", size, got, want)
+		}
+	}
+	long := strings.Repeat("w", MaxWord)
+	for size := MaxWord - 4; size <= MaxWord; size++ {
+		for s, want := range map[string]string{
+			"a " + long[1:] + " b":         "a " + long[1:] + " b",
+			"a " + long + " b":             "a <redacted> b",
+			"a " + long + long + ".b.\nb":  "a <redacted>\nb",
+			"a " + long + long + "..b":     "a <redacted>b",
+			"a " + long + ".c" + long[4:]:  "a <redacted>",
+			long + "..." + jwt + " b":      "<redacted>.<redacted> b",
+			strings.Repeat(".", 2*MaxWord): strings.Repeat(".", 2*MaxWord),
+		} {
+			if got := read(Pages{}, size, s); got != want {
+				t.Errorf("pages of %d: %d bytes %.30q, want %d %.30q", size, len(got), got, len(want), want)
+			}
+		}
+	}
+	for _, c := range []struct{ before, s, want string }{{"a", "b.c d", " d"}, {"a", "b..c", "c"}, {".", ".c d", "c d"}, {"a", " d", " d"}} {
+		for size := 1; size <= len(c.s); size++ {
+			if got := read(PagesInside(c.before), size, c.s); got != c.want {
+				t.Errorf("behind %q, %q in pages of %d: %q, want %q", c.before, c.s, size, got, c.want)
+			}
+		}
+	}
+}
+
+func BenchmarkRedact(b *testing.B) {
+	for name, s := range map[string]string{
+		"lines":  strings.Repeat("an ordinary line of a log, 0123456789\n", 4<<20/38),
+		"word":   strings.Repeat("w", 4<<20),
+		"starts": strings.Repeat("eyJabcd.", 4<<20/8),
+		"glued":  strings.Repeat("eyJabcd.abcd.eyJ", 4<<20/16),
+	} {
+		b.Run(name, func(b *testing.B) {
+			b.SetBytes(int64(len(s)))
+			for b.Loop() {
+				Redact(s)
+			}
+		})
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // The log of a running image build (qits-5234). A release's images build
@@ -276,7 +277,8 @@ func lastLogLines(ctx context.Context, sys system.System, ref string, n int) (st
 	if err != nil {
 		return "", err
 	}
-	tail, pages, inside := p.Text, maxLogPages, false
+	var redacted tool.Pages
+	tail, pages, inside := redacted.Next(p.Text), maxLogPages, false
 	if from, ok := byteCursor(p.Next); p.Truncated && ok && seekableOf(sys, ref) {
 		end, err := logEndOf(ctx, sys, ref, from)
 		if err != nil {
@@ -298,13 +300,13 @@ func lastLogLines(ctx context.Context, sys system.System, ref string, n int) (st
 		text := p.Text
 		if inside {
 			// The first line read starts inside one.
-			text = fromLine(text)
+			redacted, text = pagesFromLine(text)
 			inside = false
 		}
-		tail = rawTail(tail+text, maxLogTail)
+		tail = rawTail(tail+redacted.Next(text), maxLogTail)
 		if p.Next == after {
 			break
 		}
 	}
-	return lastLines(logTail(tail), n), nil
+	return lastLines(logTail(tail+redacted.End()), n), nil
 }
