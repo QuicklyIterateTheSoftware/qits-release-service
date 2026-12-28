@@ -101,7 +101,7 @@ func TestAStepsEventNamesItsProject(t *testing.T) {
 			t.Fatal(err)
 		}
 		seen = true
-		if p.ReleaseRequestID != "" || p.ProjectID != "" || p.RepoID != "" || p.ReleaseRequestQualifiedID != r.QualifiedID ||
+		if p.ReleaseRequestID != "" || p.ProjectID != "" || p.RepoID != r.RepoID || p.ReleaseRequestQualifiedID != r.QualifiedID ||
 			p.ProjectSlug != *r.ProjectSlug || p.RepoName != *r.RepoName {
 			t.Fatalf("event %+v of %+v", p, r)
 		}

@@ -38,10 +38,10 @@ func TestTheEventsOfARequestWithoutARepositoryName(t *testing.T) {
 	}
 }
 
-// An event names its project by the slug and its repository by the name alone,
-// and by the id where the request knows none and a reader needs one (qits-4928).
-func TestAnEventNamesItsProjectAndRepositoryOneWay(t *testing.T) {
-	for _, tc := range []struct{ slug, project, name, repo any }{{"qits", nil, "qits-ci-service", nil}, {nil, "p1", nil, repo}} {
+// An event names its project by the slug alone, and by the id where the request
+// knows no slug (qits-4928). Some still send the id of the repository beside its name.
+func TestAnEventNamesItsProjectOneWay(t *testing.T) {
+	for _, tc := range []struct{ slug, project, name any }{{"qits", nil, "qits-ci-service"}, {nil, "p1", nil}} {
 		env, s, gh := stallSetup(t)
 		v := open(t, s, branch(gh, "ticket/qits-1")).Request
 		open(t, s, branch(gh, "ticket/qits-2"))
@@ -76,8 +76,8 @@ func TestAnEventNamesItsProjectAndRepositoryOneWay(t *testing.T) {
 				if e["projectSlug"] != tc.slug || e["projectId"] != tc.project {
 					t.Errorf("%s of a request with the slug %v: %s", name, tc.slug, raw)
 				}
-				id := tc.repo
-				if name != events.NameChanged {
+				var id any = repo
+				if slices.Contains([]string{events.NameThreadCommented, events.NameStateChanged, events.NameBranchDeliveryChanged}, name) {
 					id = nil
 				}
 				if e["repoId"] != id || name != events.NameBranchDeliveryChanged && name != events.NameThreadCommented && e["repoName"] != tc.name {

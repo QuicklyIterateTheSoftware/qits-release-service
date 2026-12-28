@@ -693,7 +693,7 @@ func anchorOf(t store.ReleaseThread) *events.ThreadAnchor {
 }
 
 func resolvedEvent(r store.ReleaseRequest, t store.ReleaseThread, resolved bool, by string, ended bool) events.ThreadResolved {
-	return events.ThreadResolved{ProjectID: events.IDUnnamed(r.ProjectID, text(r.ProjectSlug)), ProjectSlug: text(r.ProjectSlug), RepoName: text(r.RepoName),
+	return events.ThreadResolved{ProjectID: events.IDUnnamed(r.ProjectID, text(r.ProjectSlug)), ProjectSlug: text(r.ProjectSlug), RepoID: r.RepoID, RepoName: text(r.RepoName),
 		ReleaseRequestQualifiedID: r.QualifiedID,
 		ThreadID:                  t.ID, StartedBy: t.StartedBy, Resolved: resolved, By: by, RequestEnded: ended}
 }

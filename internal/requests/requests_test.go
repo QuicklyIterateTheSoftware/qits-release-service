@@ -103,7 +103,7 @@ func TestOpenFoldsANewRequest(t *testing.T) {
 		t.Fatalf("changed events: %v", env.Bus.Names())
 	}
 	c := changed[0].Payload.(events.Changed)
-	if c.MergedSha != *r.MergedSha || c.BackingBranch != "rel/ci-rr-1/fold" || c.PreRun != "PENDING" || c.Priority != "MEDIUM" || c.ProjectID != "" || c.RepoID != "" || c.RepoName == nil || *c.RepoName != "qits-ci-service" || c.ProjectSlug != "qits" {
+	if c.MergedSha != *r.MergedSha || c.BackingBranch != "rel/ci-rr-1/fold" || c.PreRun != "PENDING" || c.Priority != "MEDIUM" || c.ProjectID != "" || c.RepoID != repo || c.RepoName == nil || *c.RepoName != "qits-ci-service" || c.ProjectSlug != "qits" {
 		t.Fatalf("%+v", c)
 	}
 }

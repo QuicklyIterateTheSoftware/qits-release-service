@@ -33,7 +33,7 @@ func (s *Service) stepEvent(ctx context.Context, run store.ReleaseStepRun) event
 	return events.StepChanged{
 		ReleaseRequestID: events.IDUnnamed(run.RequestID, k.QualifiedID), ReleaseRequestQualifiedID: k.QualifiedID,
 		ProjectID: events.IDUnnamed(k.ProjectID, k.ProjectSlug), ProjectSlug: k.ProjectSlug,
-		RepoID: events.IDUnnamed(k.RepoID, k.RepoName), RepoName: k.RepoName,
+		RepoID: k.RepoID, RepoName: k.RepoName,
 		TargetID: events.IDUnnamed(text(run.TargetID), target), TargetName: target, MemoryMB: run.MemoryMb, StepRunID: run.ID, PipelineID: s.pipelineOfJob(ctx, run.JobID), JobID: run.JobID,
 		WorktreeID: run.WorktreeID, Generation: run.Generation,
 		Phase: run.Phase, Step: run.Step, Sha: run.Sha, State: run.State, Attempt: run.Attempt, LeaseID: run.LeaseID,

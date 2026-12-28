@@ -583,7 +583,7 @@ func (s *Service) announceRequirement(ctx context.Context, q *store.Queries, r s
 		project = *r.ProjectSlug
 	}
 	e := events.ApprovalRequirementChanged{
-		ReleaseRequestQualifiedID: r.QualifiedID, ProjectID: project, RepoName: r.RepoName,
+		ReleaseRequestQualifiedID: r.QualifiedID, ProjectID: project, RepoID: r.RepoID, RepoName: r.RepoName,
 		MergedSha: sha, RequirementID: req.ID, Reason: req.Reason, Admits: nonNil(req.Admits), ExcludesAuthors: req.ExcludesAuthors,
 		Authors: nonNil(authors), State: state, ChangedAt: events.Instant(at),
 	}
@@ -627,7 +627,7 @@ func (s *Service) announcePreRun(ctx context.Context, q *store.Queries, r store.
 	}
 	e := events.Changed{
 		ProjectID: events.IDUnnamed(r.ProjectID, text(r.ProjectSlug)), ProjectSlug: text(r.ProjectSlug),
-		RepoID: events.IDUnnamed(r.RepoID, text(r.RepoName)), RepoName: r.RepoName, ReleaseRequestQualifiedID: r.QualifiedID, BackingBranch: r.FoldBranch, MergedSha: *r.MergedSha,
+		RepoID: r.RepoID, RepoName: r.RepoName, ReleaseRequestQualifiedID: r.QualifiedID, BackingBranch: r.FoldBranch, MergedSha: *r.MergedSha,
 		ChangedAt: events.Instant(at), Priority: priorityOfSources(sources), PreRun: "DONE",
 	}
 	box.add(func(ctx context.Context) { _ = s.Events.Publish(ctx, events.NameChanged, at, e) })

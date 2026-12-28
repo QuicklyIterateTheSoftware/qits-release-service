@@ -10,6 +10,7 @@
   "pipelineId": 33,
   "projectSlug": "contract",
   "releaseRequestQualifiedId": "csa-rr-3",
+  "repoId": "00000000-0000-4000-8000-000000000002",
   "repoName": "contract-suite-app",
   "sha": "0000000000000000000000000000000000000001",
   "state": "FAILED",
