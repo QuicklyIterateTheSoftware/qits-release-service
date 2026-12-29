@@ -265,7 +265,12 @@ func (s *Service) ListProject(ctx context.Context, project string, l ProjectList
 			rows, err = s.queries().ListRepositoryRequests(ctx, l.Repository)
 			rows = slices.DeleteFunc(rows, func(r store.ReleaseRequest) bool { return r.ProjectID != project && text(r.ProjectSlug) != project })
 		default:
-			rows, err = s.queries().ListProjectRequests(ctx, project)
+			finalized := 0
+			if recentFinalized {
+				finalized = RecentFinalizedLimit
+			}
+			rows, err = s.queries().ListProjectRequests(ctx, store.ListProjectRequestsParams{
+				Project: project, States: keep, Finalized: int32(finalized)})
 		}
 		if err != nil {
 			return nil, err
