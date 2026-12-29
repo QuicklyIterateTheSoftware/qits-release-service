@@ -893,3 +893,54 @@ func TestTheScript(t *testing.T) {
 		t.Errorf("without a cache the tables are\n%s", got)
 	}
 }
+
+// A container of nodes-control builds through the socket of its node's builder, which
+// the runner has nothing to do with (qits-5342).
+func TestABuildThroughTheSocket(t *testing.T) {
+	e := setup(t)
+	type place struct{ ofNodes, socket bool }
+	places := map[string]place{"box-1": {true, true}, "box-2": {true, false}}
+	e.s.InRelease = func(_ context.Context, id string) (bool, bool, error) {
+		p := places[id]
+		return p.ofNodes, p.socket, nil
+	}
+	for i, id := range []string{"box-1", "box-2", "lease-1"} {
+		e.request(fmt.Sprintf("a%d", i+1), id, node)
+	}
+	none := func(when, id string) {
+		t.Helper()
+		if at, _, err := e.s.BeginImageBuild(t.Context(), id, "b-"+when, "x"); !errors.Is(err, target.ErrNoSharedBuilder) {
+			t.Errorf("%s the build of %s gets %q, %v", when, id, at, err)
+		}
+	}
+	none("without a builder", "box-1")
+	e.up()
+	none("without a socket", "box-1")
+	if e.s.HasSocket(t.Context(), node) || len(e.nodes.last.SharedVolumes) != 0 {
+		t.Error("a builder has a socket that nobody asked for")
+	}
+	e.s.WithSocket = func(_ context.Context, id string) bool { return id == node }
+	e.converge()
+	e.clock.pass(3 * time.Minute)
+	e.converge()
+	e.nodes.set(nodescontrol.StateRunning)
+	e.converge()
+	if !e.s.HasSocket(t.Context(), node) || !slices.Equal(e.nodes.last.SharedVolumes, []nodescontrol.Mount{{Name: "qits-release-builder", Path: "/builder"}}) {
+		t.Fatalf("the builder has no socket: %v", e.nodes.last.SharedVolumes)
+	}
+	none("in a container that does not mount it", "box-2")
+	if got := e.begin("box-1", "b1", "x"); got != "unix:///builder/buildkitd.sock" {
+		t.Errorf("the build gets %q", got)
+	}
+	env, err := e.s.BuildEnv(t.Context(), "box-1", "b1")
+	if err != nil || !maps.Equal(env, map[string]string{target.EnvSharedBuildCaches: "project"}) {
+		t.Errorf("%d variables beside it, %v: the socket has no TLS", len(env), err)
+	}
+	e.end("box-1", "b1")
+	if len(e.runner.begun) != 0 || len(e.runner.ended) != 0 {
+		t.Errorf("the runner was asked: %v %v", e.runner.begun, e.runner.ended)
+	}
+	if got := e.begin("lease-1", "b1", "x"); !strings.HasPrefix(got, "tcp://nodes-") {
+		t.Errorf("a lease gets %q", got)
+	}
+}

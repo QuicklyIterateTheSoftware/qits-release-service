@@ -98,7 +98,7 @@ func speaks(row store.ReleasePreparerSpec, hash string) bool {
 // hash is the hash of the spec qits-system holds. Without a connected daemon
 // it is not known, and nothing starts there: mayStart looks again.
 func (t *Target) held(ctx context.Context, lease, hash string) (bool, error) {
-	if t.Hub == nil {
+	if t.Hub == nil || hash == "" { // nodes-control has the container: internal/releasefiles says it
 		return false, nil
 	}
 	p, connected := t.Hub.Peer(lease)
@@ -117,7 +117,18 @@ func (t *Target) held(ctx context.Context, lease, hash string) (bool, error) {
 // back offer, which was stored and is not sent. When the step was offered before,
 // its daemon is asked whether it has it: the row holds up the exchange (Write).
 func (t *Target) mayStart(ctx context.Context, conn *daemonhost.Conn, containerID, key string, offer *string) error {
-	if !t.isPreparer(containerID) {
+	kind, err := t.nodeKind(ctx, containerID)
+	if err != nil {
+		return err
+	}
+	if kind == nodePreparer {
+		err := t.nodeMayStart(ctx, containerID, key)
+		if errors.Is(err, target.ErrReplacing) {
+			return t.takeBack(ctx, conn, containerID, key, offer)
+		}
+		return err
+	}
+	if kind != "" || !t.isPreparer(containerID) {
 		return nil
 	}
 	p, connected := t.Hub.Peer(containerID)
@@ -138,6 +149,12 @@ func (t *Target) mayStart(ctx context.Context, conn *daemonhost.Conn, containerI
 	if !speaks(row, t.heldHash()) || onSpec(row, p) {
 		return nil
 	}
+	return t.takeBack(ctx, conn, containerID, key, offer)
+}
+
+// takeBack answers that a command waits for the exchange of its preparer. Its offer,
+// when it was stored just now, was not sent.
+func (t *Target) takeBack(ctx context.Context, conn *daemonhost.Conn, containerID, key string, offer *string) error {
 	if offer != nil {
 		if err := t.q().DeleteUnsentDaemonStep(ctx, store.DeleteUnsentDaemonStepParams{LeaseID: containerID, Key: key, Offer: *offer}); err != nil {
 			return err
@@ -176,6 +193,9 @@ func (t *Target) PreparersOnSpec(ctx context.Context) ([]target.PreparerOnSpec, 
 	}
 	var out []target.PreparerOnSpec
 	for _, c := range list {
+		if c.SpecHash == "" { // of nodes-control
+			continue
+		}
 		if !speaks(row, c.SpecHash) {
 			return nil, nil
 		}

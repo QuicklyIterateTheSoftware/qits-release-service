@@ -155,6 +155,32 @@ Steps for switching a node on:
   pnpm; and `/usr/local/bin/qits-release-service`, `cyclonedx-gomod` and `sqlc` in tools images from
   before qits-5760. Whoever runs one of them as root there runs what a build could have put there.
 
+## The files of releases on a node of nodes-control
+
+`internal/releasefiles` gives a release that runs in a container from nodes-control (qits-5342) what a lease of
+qits-system's runner has. While no node is on the list it asks nobody for anything.
+
+- **The container** (`request.go`): the request's directory at `/workspace` and at `/work/<work key>`, its git store
+  read-only, the objects of its repository in the node's git mirror, the node's Go cache, a directory in memory for Go,
+  shared memory for browsers, swap (4 GiB, whatever the memory is), KVM, and the addresses of the node's mirror in place
+  of the platform's registries. `TestRequestHasWhatALeaseHas` names every item: most are missed only by slowness.
+- **The directories** are `/srv/qits/releases/<work key>` on the node, each with a row in `release_node_directory` from
+  before it is made until it is deleted. So one whose node was away when its request ended is deleted when the node is back.
+  It is first moved to `.purged`, so a request that comes back gets a new one at once.
+- **The keeper** is a small standing container of each node (128 MB, root). It makes, moves and deletes the directories
+  through its step daemon: Docker makes `/srv/qits/releases` for root, and a request's own BuildKit leaves files of other
+  users. Its scripts (`scripts.go`) go through no link and can be cut off at any place.
+- **The preparer** of each node has all directories and the whole git mirror. When the tools image or anything else in its
+  request changes, no command starts there any more, and it is exchanged once none runs (qits-5451); a command starts again
+  when the step daemon of the new container is connected. The keeper gets a new image first: nodes-control ends a container
+  whose next image cannot be pulled, and the preparer waits for no pull that way.
+- **The caches:** the pnpm store of an ended request becomes its repository's (`.pnpm/<prefix>`), without the files nobody
+  uses, and the next request of the repository begins with links to it (qits-5495); a store that nobody handed on for a day
+  goes. Of the Go cache, a day goes 3 hours after it ended, and compiled results that nobody used for 3 hours (qits-5474).
+- **The node's image builder** is reached through a socket in the volume `qits-release-builder`, which such a container
+  mounts at `/builder`: it is on no network with the builder. That needs a tools image that has `/builder`. The socket has
+  no TLS, so every step of a request on that node can use the builder.
+
 ## Release requests
 
 - **A request** is `<short slug>-rr-<n>`, numbered from 1 per repository. The short slug is the

@@ -11,6 +11,8 @@ import (
 	nodescontrolgm "qits.wohlben.eu/qits-release-service/internal/contracts/foreign/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/imagebuilder"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
+	"qits.wohlben.eu/qits-release-service/internal/releasefiles"
+	"qits.wohlben.eu/qits-release-service/internal/target"
 )
 
 // stateBearer is a provider state's Authorization value as the client's token source.
@@ -30,7 +32,7 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 	on := func(base string, op contracts.Operation) *nodescontrol.Client {
 		return nodescontrol.New(base, stateBearer(op.Params["authorization"]))
 	}
-	rows := imageBuilderRows(t, client, auth, on)
+	rows := append(imageBuilderRows(t, client, auth, on), releaseFileRows(t, client, auth, on)...)
 	return contracts.MustReadGoldenMasters(t, nodescontrolgm.FS, "nodes-control-goservice").Pact(t, "qits-release-service", nil, append(rows,
 		contracts.GoldenRow{
 			Trigger: trigger, State: "the resources of nodes, asked by an agent of the platform", OperationID: "listNodeResources", Client: client,
@@ -70,6 +72,67 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 			},
 		},
 	)...)
+}
+
+// releaseFileRows are the calls that give releases on a node what they need beside their
+// container (qits-5342, internal/releasefiles). What its standing containers are asked
+// for beside these requests is what imageBuilderRows asks.
+func releaseFileRows(t *testing.T, client string, auth map[string]string, on func(string, contracts.Operation) *nodescontrol.Client) []contracts.GoldenRow {
+	pass := contracts.OnSchedule("releasefiles.Service.Converge")
+	const (
+		image   = "registry.qits.example.test/qits/build-images/release-tools"
+		node    = "0198c0de-0000-4000-8000-000000000001"
+		mine    = "a node whose mirror its agent has, asked by an admin"
+		sandbox = "a node whose agent knows the process sandbox, asked by a service of the project qits"
+	)
+	pinned := image + "@sha256:" + strings.Repeat("a", 64)
+	var m nodescontrol.ReportedMirror
+	if err := json.Unmarshal([]byte(`{"addresses":{"git":"http://172.20.0.1:47380/git/","packages":"http://172.20.0.1:47380/artifacts/registry/","images":"http://172.21.0.1:47381"},
+		"statusVolume":"qits-system-runner-node-git-0198c0de","directory":"/srv/qits/mirror/githost"}`), &m); err != nil {
+		t.Fatal(err)
+	}
+	put := func(variant string, r nodescontrol.Request) contracts.GoldenRow {
+		r.Node = "laptop"
+		if r.Secrets == nil {
+			r.Secrets = map[string]string{}
+		}
+		r.Secrets["QITS_RELEASE_DAEMON_TOKEN"] = "qits_tok_contract"
+		r.RegistryLogin = &nodescontrol.RegistryLogin{Username: "token", Password: "qits_tok_contract"}
+		raw, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return contracts.GoldenRow{Trigger: pass, State: sandbox, OperationID: "putContainer", Client: client, Variant: variant, RequestHeaders: auth,
+			Body: raw, BodyType: "application/json", Consumes: []string{"id", "generation", "state", "problem"}, Exact: []string{"state"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				_, err := on(base, op).Put(ctx, op.Params["container"], r)
+				return err
+			}}
+	}
+	release, err := releasefiles.RequestOf(releasefiles.Ask{NodeID: node, ContainerID: node, WorkKey: "rel-qrels-rr-12", OwnerRef: "rel-qrels-rr-12-c1",
+		Spec: target.Spec{Image: pinned, User: "1001", Env: map[string]string{"QITS_RELEASE_IMAGE_BUILDER": "rootless-buildkit"}, ProjectID: node, Repository: "repo", GitReadOnly: true}},
+		m, "registry.qits.example.test", true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release.MemoryMB = 2048 // what internal/nodehome asks with: no tmpfs may be larger
+	return []contracts.GoldenRow{
+		put("a request", release),
+		put("preparer", releasefiles.PreparerOf(node, node, pinned, nil, m)),
+		put("keeper", releasefiles.KeeperOf(node, pinned)),
+		{Trigger: pass, State: mine, OperationID: "listMirrors", Client: client, RequestHeaders: auth,
+			Consumes: []string{"$[*].node.id", "$[*].serves", "$[*].reported.addresses.git", "$[*].reported.addresses.packages", "$[*].reported.addresses.images",
+				"$[*].reported.statusVolume", "$[*].reported.directory"},
+			KeepsElements: []string{"$"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				got, err := on(base, op).Mirrors(ctx)
+				if err == nil && (len(got) == 0 || !got[0].Serves || got[0].Node.ID == "" || got[0].Reported == nil || got[0].Reported.Addresses == nil ||
+					got[0].Reported.Addresses.Git == "" || got[0].Reported.StatusVolume == "" || got[0].Reported.Directory == "") {
+					err = fmt.Errorf("the mirrors read %+v", got)
+				}
+				return err
+			}},
+	}
 }
 
 // imageBuilderRows are the calls that keep the shared image builder of a node

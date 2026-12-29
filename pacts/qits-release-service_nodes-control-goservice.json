@@ -2490,6 +2490,774 @@
       },
       "transport": "http",
       "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "listMirrors"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "releasefiles.Service.Converge"
+          }
+        }
+      },
+      "description": "releasefiles.Service.Converge: listMirrors",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a node whose mirror its agent has, asked by an admin",
+          "params": {
+            "authorization": "Bearer contract-qits-admin",
+            "node": "laptop"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-qits-admin"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/nodes/api/mirrors"
+      },
+      "response": {
+        "body": {
+          "content": [
+            {
+              "node": {
+                "id": "00000000-0000-4000-8000-000000000001"
+              },
+              "reported": {
+                "addresses": {
+                  "git": "http://172.20.0.1:47380/git/",
+                  "images": "http://172.21.0.1:47381",
+                  "packages": "http://172.20.0.1:47380/artifacts/registry/"
+                },
+                "directory": "/srv/qits/mirror/githost",
+                "statusVolume": "qits-system-runner-node-git-0198c0de"
+              },
+              "serves": true
+            },
+            {
+              "node": {
+                "id": "00000000-0000-4000-8000-000000000002"
+              },
+              "reported": null,
+              "serves": false
+            },
+            {
+              "node": {
+                "id": "00000000-0000-4000-8000-000000000003"
+              },
+              "reported": null,
+              "serves": false
+            }
+          ],
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$[0].node.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[0].reported.addresses.git": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[0].reported.addresses.images": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[0].reported.addresses.packages": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[0].reported.directory": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[0].reported.statusVolume": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[0].serves": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[1].node.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[1].serves": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[2].node.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[2].serves": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putContainer"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "releasefiles.Service.Converge"
+          }
+        }
+      },
+      "description": "releasefiles.Service.Converge: putContainer a request",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a node whose agent knows the process sandbox, asked by a service of the project qits",
+          "params": {
+            "authorization": "Bearer contract-service-of-qits",
+            "container": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "command": [
+              "-c",
+              "cd /workspace || exit\nexec 2>&1\nexec bash -c \"$QITS_RELEASE_STEP\"\n"
+            ],
+            "consumer": "qits-release",
+            "directories": [
+              {
+                "path": "/workspace",
+                "source": "/srv/qits/releases/rel-qrels-rr-12"
+              },
+              {
+                "path": "/work/rel-qrels-rr-12",
+                "source": "/srv/qits/releases/rel-qrels-rr-12"
+              },
+              {
+                "path": "/workspace/git",
+                "readOnly": true,
+                "source": "/srv/qits/releases/rel-qrels-rr-12/git"
+              },
+              {
+                "path": "/work/rel-qrels-rr-12/git",
+                "readOnly": true,
+                "source": "/srv/qits/releases/rel-qrels-rr-12/git"
+              },
+              {
+                "path": "/qits-node-git/0198c0de-0000-4000-8000-000000000001/repo.git/objects",
+                "readOnly": true,
+                "source": "/srv/qits/mirror/githost/0198c0de-0000-4000-8000-000000000001/repo.git/objects"
+              }
+            ],
+            "dropCapabilities": true,
+            "entrypoint": [
+              "/bin/sh"
+            ],
+            "environment": {
+              "QITS_GO_TMP": "/go-tmp",
+              "QITS_LEASE_ID": "0198c0de-0000-4000-8000-000000000001",
+              "QITS_NODE_GIT_OBJECTS": "/qits-node-git/0198c0de-0000-4000-8000-000000000001/repo.git/objects",
+              "QITS_NODE_GIT_URL": "http://172.20.0.1:47380/git/",
+              "QITS_NODE_GO_CACHE": "/caches/go",
+              "QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG": "W3JlZ2lzdHJ5LiJkb2NrZXIuaW8iXQogIG1pcnJvcnMgPSBbIjE3Mi4yMS4wLjE6NDczODEvci9odWIiLCAicmVnaXN0cnkucWl0cy5leGFtcGxlLnRlc3QvaHViIl0KW3JlZ2lzdHJ5LiJxdWF5LmlvIl0KICBtaXJyb3JzID0gWyIxNzIuMjEuMC4xOjQ3MzgxL3IvcXVheSIsICJyZWdpc3RyeS5xaXRzLmV4YW1wbGUudGVzdC9xdWF5Il0KW3JlZ2lzdHJ5LiJyZWdpc3RyeS5hY2Nlc3MucmVkaGF0LmNvbSJdCiAgbWlycm9ycyA9IFsiMTcyLjIxLjAuMTo0NzM4MS9yL3JlZGhhdCIsICJyZWdpc3RyeS5xaXRzLmV4YW1wbGUudGVzdC9yZWRoYXQiXQpbcmVnaXN0cnkuInJlZ2lzdHJ5LnFpdHMuZXhhbXBsZS50ZXN0Il0KICBtaXJyb3JzID0gWyIxNzIuMjEuMC4xOjQ3MzgxL3IiXQpbcmVnaXN0cnkuIjE3Mi4yMS4wLjE6NDczODEiXQogIGh0dHAgPSB0cnVlCg==",
+              "QITS_RELEASE_IMAGE_BUILDER": "rootless-buildkit",
+              "QITS_TARGET_ID": "0198c0de-0000-4000-8000-000000000001"
+            },
+            "image": "registry.qits.example.test/qits/build-images/release-tools@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "imageBuilds": true,
+            "init": true,
+            "job": true,
+            "memoryMb": 2048,
+            "node": "laptop",
+            "reference": "rel-qrels-rr-12-c1",
+            "registryLogin": {
+              "password": "qits_tok_contract",
+              "username": "token"
+            },
+            "secrets": {
+              "QITS_RELEASE_DAEMON_TOKEN": "qits_tok_contract"
+            },
+            "sharedMemoryMb": 1024,
+            "sharedVolumes": [
+              {
+                "name": "qits-system-runner-go-0198c0de",
+                "path": "/caches/go"
+              },
+              {
+                "name": "qits-system-runner-node-git-0198c0de",
+                "path": "/run/qits-node-mirror",
+                "readOnly": true
+              },
+              {
+                "name": "qits-release-builder",
+                "path": "/builder",
+                "readOnly": true
+              }
+            ],
+            "swapMb": 4096,
+            "tmpfs": [
+              {
+                "path": "/go-tmp",
+                "sizeMb": 2048
+              }
+            ],
+            "user": "1001"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/nodes/api/containers/${container}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-service-of-qits"
+          ],
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/containers/00000000-0000-4000-8000-000000000001"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "generation": 1,
+            "id": "00000000-0000-4000-8000-000000000001",
+            "problem": null,
+            "state": "waiting"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.generation": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 201
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putContainer"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "releasefiles.Service.Converge"
+          }
+        }
+      },
+      "description": "releasefiles.Service.Converge: putContainer keeper",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a node whose agent knows the process sandbox, asked by a service of the project qits",
+          "params": {
+            "authorization": "Bearer contract-service-of-qits",
+            "container": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "command": [
+              "-c",
+              "cd /work || exit\nexec 2>&1\nexec bash -c \"$QITS_RELEASE_STEP\"\n"
+            ],
+            "consumer": "qits-release",
+            "directories": [
+              {
+                "create": true,
+                "path": "/work",
+                "source": "/srv/qits/releases"
+              }
+            ],
+            "entrypoint": [
+              "/bin/sh"
+            ],
+            "image": "registry.qits.example.test/qits/build-images/release-tools@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "init": true,
+            "memoryMb": 128,
+            "noNewPrivileges": true,
+            "node": "laptop",
+            "reference": "keeper of the release directories",
+            "registryLogin": {
+              "password": "qits_tok_contract",
+              "username": "token"
+            },
+            "restart": {
+              "policy": "unless-stopped"
+            },
+            "secrets": {
+              "QITS_RELEASE_DAEMON_TOKEN": "qits_tok_contract"
+            },
+            "sharedVolumes": [
+              {
+                "name": "qits-system-runner-go-0198c0de",
+                "path": "/caches/go"
+              }
+            ],
+            "user": "0"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/nodes/api/containers/${container}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-service-of-qits"
+          ],
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/containers/00000000-0000-4000-8000-000000000001"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "generation": 1,
+            "id": "00000000-0000-4000-8000-000000000001",
+            "problem": null,
+            "state": "waiting"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.generation": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 201
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putContainer"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "releasefiles.Service.Converge"
+          }
+        }
+      },
+      "description": "releasefiles.Service.Converge: putContainer preparer",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a node whose agent knows the process sandbox, asked by a service of the project qits",
+          "params": {
+            "authorization": "Bearer contract-service-of-qits",
+            "container": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "command": [
+              "-c",
+              "cd /work || exit\nexec 2>&1\nexec bash -c \"$QITS_RELEASE_STEP\"\n"
+            ],
+            "consumer": "qits-release",
+            "directories": [
+              {
+                "path": "/work",
+                "source": "/srv/qits/releases"
+              },
+              {
+                "path": "/qits-node-git",
+                "readOnly": true,
+                "source": "/srv/qits/mirror/githost"
+              }
+            ],
+            "dropCapabilities": true,
+            "entrypoint": [
+              "/bin/sh"
+            ],
+            "environment": {
+              "QITS_LEASE_ID": "0198c0de-0000-4000-8000-000000000001",
+              "QITS_NODE_GIT_MIRROR": "/qits-node-git",
+              "QITS_NODE_GIT_URL": "http://172.20.0.1:47380/git/",
+              "QITS_NODE_GO_CACHE": "/caches/go",
+              "QITS_TARGET_ID": "0198c0de-0000-4000-8000-000000000001"
+            },
+            "image": "registry.qits.example.test/qits/build-images/release-tools@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "init": true,
+            "job": true,
+            "memoryMb": 512,
+            "noNewPrivileges": true,
+            "node": "laptop",
+            "reference": "preparer",
+            "registryLogin": {
+              "password": "qits_tok_contract",
+              "username": "token"
+            },
+            "restart": {
+              "policy": "unless-stopped"
+            },
+            "secrets": {
+              "QITS_RELEASE_DAEMON_TOKEN": "qits_tok_contract"
+            },
+            "sharedVolumes": [
+              {
+                "name": "qits-system-runner-go-0198c0de",
+                "path": "/caches/go"
+              },
+              {
+                "name": "qits-system-runner-node-git-0198c0de",
+                "path": "/run/qits-node-mirror",
+                "readOnly": true
+              }
+            ],
+            "swapMb": 4096,
+            "user": "1001"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/nodes/api/containers/${container}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-service-of-qits"
+          ],
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/containers/00000000-0000-4000-8000-000000000001"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "generation": 1,
+            "id": "00000000-0000-4000-8000-000000000001",
+            "problem": null,
+            "state": "waiting"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.generation": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 201
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
     }
   ],
   "metadata": {

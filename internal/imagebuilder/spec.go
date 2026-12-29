@@ -28,6 +28,8 @@ const (
 	SocketVolume, SocketPath = "qits-release-builder", "/builder"
 	// Local is the builder's address in its own container.
 	Local = "unix:///tmp/qits-buildkit/buildkitd.sock"
+	// Shared is its address in a container that mounts SocketVolume.
+	Shared = "unix://" + SocketPath + "/buildkitd.sock"
 )
 
 // The variables of Script.

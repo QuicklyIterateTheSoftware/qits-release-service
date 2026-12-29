@@ -1,0 +1,752 @@
+package releasefiles
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/target"
+	"qits.wohlben.eu/qits-release-service/internal/testkit"
+)
+
+const (
+	nodeID = "0a1b2c3d-0000-4000-8000-000000000001"
+	image1 = "registry.example.test/qits/release-tools@sha256:1"
+	image2 = "registry.example.test/qits/release-tools@sha256:2"
+	secret = "tok-of-the-daemon"
+)
+
+// world is a node, nodes-control as its contract has it, and the step daemons in the
+// standing containers, which run the scripts for real on a disk of the test's.
+type world struct {
+	t    *testing.T
+	s    *Service
+	disk *disk
+	logs *bytes.Buffer
+
+	mu         sync.Mutex
+	at         time.Time
+	listed     []Node
+	kept       []Node
+	calls      []string
+	containers map[string]*nodescontrol.Container
+	requests   map[string]nodescontrol.Request
+	// marks are the marks of the daemons that are connected.
+	marks   map[string]string
+	refuse  map[string]error
+	lose    bool // the answer of the next Put
+	mirrors []nodescontrol.Mirror
+	image   string
+	bad     map[string]bool // images that cannot be pulled
+	states  map[string]target.ExecState
+	texts   map[string]string
+	ran     []string
+	slow    chan struct{} // commands of the keeper wait for it
+	onCount func()
+	builder bool
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	w := &world{t: t, disk: newDisk(t), logs: &bytes.Buffer{}, at: time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC), listed: []Node{{ID: nodeID, Name: "laptop"}},
+		containers: map[string]*nodescontrol.Container{}, requests: map[string]nodescontrol.Request{}, marks: map[string]string{}, refuse: map[string]error{},
+		image: image1, bad: map[string]bool{}, states: map[string]target.ExecState{}, texts: map[string]string{}}
+	w.mirrors = []nodescontrol.Mirror{mirror()}
+	w.s = &Service{DB: testkit.Database(t), Containers: w, Daemon: w, Nodes: w, Builder: w,
+		Image:       func(context.Context) (string, error) { return w.image, w.call("image") },
+		Environment: registries(), Registry: "registry.example.test", Logger: slog.New(slog.NewTextHandler(w.logs, nil)),
+		Now: func() time.Time { w.mu.Lock(); defer w.mu.Unlock(); return w.at }}
+	return w
+}
+
+func mirror() nodescontrol.Mirror {
+	var m nodescontrol.Mirror
+	if err := json.Unmarshal([]byte(`{"node":{"id":"`+nodeID+`","target":"laptop"},"serves":true,"reported":{"addresses":{"git":"http://172.20.0.1:47380/git/",
+"packages":"http://172.20.0.1:47380/artifacts/registry/","images":"http://172.21.0.1:47381"},"statusVolume":"qits-system-runner-node-git-0a1b2c3d","directory":"/srv/qits/mirror/githost"}}`), &m); err != nil {
+		panic(err)
+	}
+	return m
+}
+
+func registries() map[string]string {
+	r := "https://registry.example.test/artifacts"
+	return map[string]string{"QITS_MAVEN_REPOSITORY_URL": r + "/maven/maven", "QITS_MAVEN_GOOGLE_URL": r + "/maven/google", "QITS_MAVEN_CENTRAL_URL": r + "/maven/central",
+		"QITS_NPM_REGISTRY_URL": r + "/npm/npm/", "QITS_NPM_PROXY_URL": r + "/npm/npmjs/", "GOPROXY": r + "/go/go," + r + "/go/golang,off", "GONOSUMDB": "example.test/*"}
+}
+
+func (w *world) pass(d time.Duration) { w.mu.Lock(); w.at = w.at.Add(d); w.mu.Unlock() }
+
+func (w *world) Listed(context.Context) ([]Node, error) { return w.listed, w.refuse["listed"] }
+func (w *world) Kept(context.Context) ([]Node, error)   { return w.kept, nil }
+func (w *world) HasSocket(context.Context, string) bool { return w.builder }
+func (w *world) DaemonSpec(id string) (string, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	m, ok := w.marks[id]
+	return m, ok
+}
+func (w *world) Cancel(context.Context, string, string) error     { return nil }
+func (w *world) ForgetBuilder(_ context.Context, id string) error { w.call("forget " + id); return nil }
+
+func (w *world) call(name string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.calls = append(w.calls, name)
+	return w.refuse[strings.Fields(name)[0]]
+}
+
+func (w *world) count(name string) (n int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, c := range w.calls {
+		if strings.Fields(c)[0] == name {
+			n++
+		}
+	}
+	return n
+}
+
+func (w *world) Mirrors(context.Context) ([]nodescontrol.Mirror, error) {
+	return w.mirrors, w.call("mirrors")
+}
+
+func (w *world) Put(_ context.Context, id string, r nodescontrol.Request) (nodescontrol.Container, error) {
+	if err := w.call("put " + id); err != nil {
+		return nodescontrol.Container{}, err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	c := w.containers[id]
+	if c == nil {
+		c = &nodescontrol.Container{ID: id, Wanted: "running"}
+		w.containers[id] = c
+	}
+	old, _ := json.Marshal(w.requests[id])
+	now, _ := json.Marshal(r)
+	if !bytes.Equal(old, now) {
+		c.Generation++
+		c.State = nodescontrol.StatePulling
+		w.requests[id] = r
+	}
+	if w.lose {
+		w.lose = false
+		return nodescontrol.Container{}, errors.New("the answer was lost")
+	}
+	return *c, nil
+}
+
+func (w *world) Container(_ context.Context, id string) (nodescontrol.Container, bool, error) {
+	if err := w.call("get " + id); err != nil {
+		return nodescontrol.Container{}, false, err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if c := w.containers[id]; c != nil {
+		return *c, true, nil
+	}
+	return nodescontrol.Container{}, false, nil
+}
+
+func (w *world) Start(_ context.Context, id string) (nodescontrol.Container, error) {
+	return *w.containers[id], w.call("start " + id)
+}
+
+func (w *world) GiveUp(_ context.Context, id string) (bool, error) {
+	err := w.call("giveup " + id)
+	if err != nil || w.containers[id] == nil {
+		return false, err
+	}
+	w.containers[id].State = nodescontrol.StateEnding
+	delete(w.marks, id)
+	return true, nil
+}
+
+// agents has the node do what is wanted: it pulls and starts, and the daemons connect.
+func (w *world) agents() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for id, c := range w.containers {
+		if c.State != nodescontrol.StatePulling {
+			continue
+		}
+		if r := w.requests[id]; w.bad[r.Image] {
+			// The one from before is stopped and does not come back (contract, 14).
+			c.State, c.Problem = nodescontrol.StateFailed, new("the image cannot be pulled")
+			delete(w.marks, id)
+		} else {
+			c.State, c.Problem = nodescontrol.StateRunning, nil
+			w.marks[id] = r.Environment[daemonproto.EnvPreparerSpec]
+		}
+	}
+}
+
+func (w *world) BuilderEnv(_ context.Context, id string) (map[string]string, map[string]string, error) {
+	return map[string]string{daemonproto.EnvURL: "wss://door"}, map[string]string{daemonproto.EnvToken: secret + id}, nil
+}
+
+func (w *world) Run(_ context.Context, id string, e target.Exec) (target.ExecState, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, ok := w.marks[id]; !ok {
+		return target.ExecState{}, &target.DaemonAwayError{ContainerID: id, Key: e.ID}
+	}
+	if st, ok := w.states[e.ID]; ok {
+		return st, nil
+	}
+	w.ran = append(w.ran, e.ID)
+	env := maps.Clone(e.Env)
+	for k, v := range map[string]string{"QITS_FILES_ROOT": w.disk.root, "QITS_FILES_GO": w.disk.go_, "QITS_FILES_USER": fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())} {
+		if _, has := env[k]; has {
+			env[k] = v
+		}
+	}
+	if p, has := env["QITS_FILES_OBJECTS"]; has {
+		env["QITS_FILES_OBJECTS"] = strings.Replace(p, dsl.NodeGitDir, w.disk.out, 1)
+	}
+	run := func() target.ExecState {
+		out, err := w.disk.try(e.Script, env)
+		code := 0
+		if err != nil {
+			code = 1
+		}
+		w.texts[e.ID] = out
+		return target.ExecState{ID: e.ID, State: target.ExecExited, ExitCode: &code}
+	}
+	if slow := w.slow; slow != nil && strings.HasPrefix(e.ID, "files-") && !strings.HasPrefix(e.ID, "files-objects") {
+		w.states[e.ID] = target.ExecState{ID: e.ID, State: target.ExecRunning}
+		go func() {
+			<-slow
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.states[e.ID] = run()
+		}()
+		return w.states[e.ID], nil
+	}
+	w.states[e.ID] = run()
+	return w.states[e.ID], nil
+}
+
+func (w *world) State(_ context.Context, _, key string) (target.ExecState, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if st, ok := w.states[key]; ok {
+		return st, nil
+	}
+	return target.ExecState{}, target.ErrNotFound
+}
+
+func (w *world) Log(_ context.Context, _, key, _ string) (target.LogPage, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return target.LogPage{Text: w.texts[key]}, nil
+}
+
+func (w *world) ForgetCommand(_ context.Context, _, key string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.states, key)
+}
+
+func (w *world) converge() {
+	w.t.Helper()
+	if err := w.s.Converge(w.t.Context(), nil); err != nil {
+		w.t.Fatal(err)
+	}
+	w.agents()
+}
+
+// up brings the node to where it takes requests.
+func (w *world) up() {
+	w.t.Helper()
+	for range 3 {
+		w.converge()
+	}
+	if err := w.s.Ready(w.t.Context(), nodeID); err != nil {
+		w.t.Fatalf("the node is not ready: %v", err)
+	}
+}
+
+func (w *world) row(kind string) store.ReleaseNodeContainer {
+	w.t.Helper()
+	r, err := w.s.q().GetNodeContainer(w.t.Context(), store.GetNodeContainerParams{NodeID: nodeID, Kind: kind})
+	if err != nil {
+		w.t.Fatalf("the %s: %v", kind, err)
+	}
+	return r
+}
+
+func (w *world) exec(sql string, args ...any) {
+	w.t.Helper()
+	if _, err := w.s.DB.Exec(w.t.Context(), sql, args...); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func ask() Ask {
+	env := registries()
+	env["QITS_RELEASE_STEP"], env[daemonproto.EnvURL], env[daemonproto.EnvToken] = "exec daemon", "wss://door", secret
+	env["QITS_RELEASE_IMAGE_BUILDER"] = "rootless-buildkit"
+	return Ask{NodeID: nodeID, NodeName: "laptop", ContainerID: "c-1", WorkKey: "rel-a-rr-1", OwnerRef: "rel-a-rr-1-c1",
+		Spec: target.Spec{Image: image1, User: User, Env: env, ProjectID: "project", Repository: "repo", GitReadOnly: true}}
+}
+
+func waits(t *testing.T, err error, why string) {
+	t.Helper()
+	n, ok := errors.AsType[*NotReady](err)
+	if !ok || !strings.Contains(n.Why, why) {
+		t.Errorf("answered %v, want NotReady with %q", err, why)
+	}
+}
+
+// Without a node on the list nobody is asked anything.
+func TestNoNode(t *testing.T) {
+	w := newWorld(t)
+	w.listed = nil
+	w.converge()
+	if err := w.s.startCleaning(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s.Sync(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.calls) != 0 || len(w.ran) != 0 {
+		t.Errorf("asked %v, ran %v", w.calls, w.ran)
+	}
+}
+
+func TestStandingContainersComeUp(t *testing.T) {
+	w := newWorld(t)
+	waits(t, w.s.Ready(t.Context(), nodeID), "no preparer yet")
+	w.converge()
+	if n := w.count("put"); n != 1 {
+		t.Fatalf("%d containers were requested before the keeper ran", n)
+	}
+	w.converge()
+	w.converge()
+	if err := w.s.Ready(t.Context(), nodeID); err != nil {
+		t.Fatal(err)
+	}
+	keeper, preparer := w.row(Keeper), w.row(PreparerKind)
+	k, p := w.requests[keeper.ContainerID], w.requests[preparer.ContainerID]
+	if k.User != "0" || k.DropCapabilities || k.Job || !slices.Equal(k.Directories, []nodescontrol.Directory{{Source: Root, Path: "/work", Create: true}}) {
+		t.Errorf("the keeper is %s", k)
+	}
+	if !p.Job || p.User != "1001" || p.MemoryMB != 512 || p.SwapMB == 0 || !p.Init || !p.DropCapabilities || !p.NoNewPrivileges || p.ImageBuilds || p.Restart.Policy != "unless-stopped" ||
+		len(p.Tmpfs) != 0 || p.SharedMemoryMB != 0 {
+		t.Errorf("the preparer is %s", p)
+	}
+	if want := []nodescontrol.Directory{{Source: Root, Path: "/work"}, {Source: "/srv/qits/mirror/githost", Path: "/qits-node-git", ReadOnly: true}}; !slices.Equal(p.Directories, want) {
+		t.Errorf("the preparer's directories are %v, want %v", p.Directories, want)
+	}
+	if want := []nodescontrol.Mount{{Name: "qits-system-runner-go-0a1b2c3d", Path: "/caches/go"}, {Name: "qits-system-runner-node-git-0a1b2c3d", Path: "/run/qits-node-mirror", ReadOnly: true}}; !slices.Equal(p.SharedVolumes, want) {
+		t.Errorf("the preparer's volumes are %v, want %v", p.SharedVolumes, want)
+	}
+	want := nodeEnvironment()
+	want["QITS_NODE_GIT_MIRROR"] = "/qits-node-git"
+	want["QITS_LEASE_ID"], want["QITS_TARGET_ID"] = preparer.ContainerID, nodeID
+	want["QITS_RELEASE_STEP"] = "exec /usr/local/bin/qits-release-service step-daemon"
+	want[daemonproto.EnvURL], want[daemonproto.EnvPreparerSpec] = "wss://door", preparer.RequestHash
+	if !maps.Equal(p.Environment, want) {
+		t.Errorf("the preparer's environment is\n%v, want\n%v", p.Environment, want)
+	}
+	if p.Secrets[daemonproto.EnvToken] != secret+preparer.ContainerID {
+		t.Error("the preparer has no token of its own")
+	}
+	got, err := w.s.Preparers(t.Context())
+	if err != nil || !slices.Equal(got, []Preparer{{NodeID: nodeID, ContainerID: preparer.ContainerID}}) {
+		t.Errorf("the preparers are %+v, %v", got, err)
+	}
+	puts := w.count("put")
+	w.pass(time.Hour)
+	w.converge()
+	if w.count("put") != puts {
+		t.Error("nothing changed, and a container was requested again")
+	}
+	if strings.Contains(w.logs.String(), secret) {
+		t.Error("the log has a token")
+	}
+}
+
+// exchange has another image wanted for long enough.
+func (w *world) exchange() {
+	w.t.Helper()
+	w.image = image2
+	w.converge() // wanted since now
+	w.pass(settleTime)
+	w.converge() // the keeper
+	w.converge() // proven, and wanted for the preparer
+	w.pass(settleTime)
+}
+
+func (w *world) command(state string, ago time.Duration) {
+	w.t.Helper()
+	at := time.Now().Add(-ago)
+	w.exec(`insert into release_daemon_step (lease_id, key, state, offered_at, started_at, created_at) values ($1, 'step-1', $2, $3, $3, $3)
+		on conflict (lease_id, key) do update set state = excluded.state, offered_at = excluded.offered_at, started_at = excluded.started_at, ended_at = null`,
+		w.row(PreparerKind).ContainerID, state, at)
+}
+
+// The exchange of a preparer waits for the commands in it, and no command starts
+// meanwhile, nor before the new one is connected (qits-5451).
+func TestExchangeWaitsForCommands(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	id := w.row(PreparerKind).ContainerID
+	w.command("RUNNING", time.Minute)
+	w.exchange()
+	w.converge()
+	p, err := w.s.Preparer(t.Context(), nodeID)
+	if err != nil || !p.Replacing || !w.s.Pending(t.Context(), nodeID) || w.requests[id].Image != image1 {
+		t.Fatalf("with a command: %+v, %v, image %s", p, err, w.requests[id].Image)
+	}
+	waits(t, w.s.Ready(t.Context(), nodeID), target.ReplacingDetail)
+	waits(t, w.s.Prepare(t.Context(), ask()), target.ReplacingDetail)
+
+	w.exec(`update release_daemon_step set ended_at = now(), state = 'EXITED'`)
+	if err := w.s.Sync(t.Context(), func(node string) bool { return node == nodeID }); err != nil || w.requests[id].Image != image1 {
+		t.Fatalf("while the caller is busy there: %v, image %s", err, w.requests[id].Image)
+	}
+	if err := w.s.Sync(t.Context(), func(string) bool { return false }); err != nil || w.requests[id].Image != image2 {
+		t.Fatalf("after the command: %v, image %s", err, w.requests[id].Image)
+	}
+	// The old container runs on, with its daemon, until the new one is made.
+	if p, _ := w.s.Preparer(t.Context(), nodeID); !p.Replacing || p.ContainerID != id {
+		t.Errorf("before the new container: %+v", p)
+	}
+	w.agents()
+	if p, _ := w.s.Preparer(t.Context(), nodeID); p.Replacing || p.Why != "" {
+		t.Errorf("with the new container: %+v", p)
+	}
+}
+
+func TestWhichCommandsHoldUpAnExchange(t *testing.T) {
+	for name, c := range map[string]struct {
+		state string
+		ago   time.Duration
+		holds bool
+	}{
+		"runs":                             {"RUNNING", 2 * time.Hour, true},
+		"runs past every limit":            {"RUNNING", 3 * time.Hour, false},
+		"was offered now":                  {"OFFERED", 0, true},
+		"was offered, and taken by nobody": {"OFFERED", time.Minute, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.up()
+			w.command(c.state, c.ago)
+			w.exchange()
+			w.converge()
+			if held := w.requests[w.row(PreparerKind).ContainerID].Image == image1; held != c.holds {
+				t.Errorf("held up is %v, want %v", held, c.holds)
+			}
+		})
+	}
+}
+
+// An image that cannot be pulled ends the container that asked for it, so the preparer
+// never asks for one that the keeper does not run.
+func TestImageThatDoesNotRun(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	w.bad[image2] = true
+	w.image = image2
+	w.converge()
+	w.pass(settleTime)
+	w.converge()
+	keeper, preparer := w.row(Keeper).ContainerID, w.row(PreparerKind).ContainerID
+	if w.requests[keeper].Image != image2 {
+		t.Fatal("the keeper did not try the image")
+	}
+	for range 4 {
+		w.converge()
+		w.pass(Interval)
+	}
+	if w.requests[keeper].Image != image1 || w.requests[preparer].Image != image1 {
+		t.Errorf("the keeper has %s, the preparer %s", w.requests[keeper].Image, w.requests[preparer].Image)
+	}
+	if err := w.s.Ready(t.Context(), nodeID); err != nil {
+		t.Errorf("the node does not work on: %v", err)
+	}
+	delete(w.bad, image2) // it is there now
+	w.pass(failedWait)
+	for range 4 {
+		w.converge()
+		w.pass(settleTime)
+	}
+	if w.requests[keeper].Image != image2 || w.requests[preparer].Image != image2 {
+		t.Errorf("later the keeper has %s, the preparer %s", w.requests[keeper].Image, w.requests[preparer].Image)
+	}
+}
+
+func TestExchangeWhoseAnswerIsLost(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	w.exchange()
+	w.lose = true
+	w.converge()
+	if p, _ := w.s.Preparer(t.Context(), nodeID); !p.Replacing {
+		t.Errorf("a command may start while nobody knows: %+v", p)
+	}
+	w.converge()
+	if p, _ := w.s.Preparer(t.Context(), nodeID); p.Why != "" {
+		t.Errorf("after asking again: %+v", p)
+	}
+	if g := w.containers[w.row(PreparerKind).ContainerID].Generation; g != 2 {
+		t.Errorf("asking again made generation %d", g)
+	}
+}
+
+func TestRefusedExchange(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	w.exchange()
+	w.refuse["put"] = &nodescontrol.Problem{Status: 409, Code: nodescontrol.CodeNoSpace, Message: "no room"}
+	w.converge()
+	if p, _ := w.s.Preparer(t.Context(), nodeID); p.Why != "" {
+		t.Errorf("the preparer from before does not work on: %+v", p)
+	}
+	puts := w.count("put")
+	w.converge()
+	if w.count("put") != puts {
+		t.Error("asked again at once")
+	}
+	if !strings.Contains(w.row(PreparerKind).Problem, "no room") {
+		t.Errorf("the problem is %q", w.row(PreparerKind).Problem)
+	}
+}
+
+func TestContainerThatEndedOrWasGivenUp(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	id := w.row(PreparerKind).ContainerID
+	w.containers[id].State = nodescontrol.StateExited
+	w.converge()
+	if w.count("start") != 1 {
+		t.Error("a preparer that ended is not started")
+	}
+	w.containers[id].State = nodescontrol.StateRunning
+	w.pass(refusedWait)
+	w.containers[id].State = nodescontrol.StateEnding
+	w.converge()
+	w.converge()
+	if now := w.row(PreparerKind).ContainerID; now == id || w.requests[now].Image != image1 {
+		t.Errorf("after it was given up the node has %s", now)
+	}
+	w.containers[w.row(Keeper).ContainerID].State = nodescontrol.StateNodeAway
+	puts := w.count("put")
+	w.image = image2
+	w.converge()
+	w.pass(settleTime)
+	w.converge()
+	if w.count("put") != puts {
+		t.Error("something was requested on a node that is away")
+	}
+}
+
+func TestPrepareAndRequest(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	if _, err := w.s.Request(t.Context(), ask()); err == nil {
+		t.Error("a request without a directory")
+	}
+	if err := w.s.Prepare(t.Context(), ask()); err != nil {
+		t.Fatal(err)
+	}
+	w.disk.wants(true, w.disk.root+"/rel-a-rr-1/git")
+	r, err := w.s.Request(t.Context(), ask())
+	if err != nil || r.Environment["QITS_NODE_GIT_OBJECTS"] != "" || slices.ContainsFunc(r.Directories, func(d nodescontrol.Directory) bool { return strings.Contains(d.Source, "mirror") }) {
+		t.Errorf("a repository that the mirror has not: %v, %v", r.Directories, err)
+	}
+	// The mirror has it now, and the builder a socket: the next container gets both.
+	if err := os.MkdirAll(w.disk.out+"/project/repo.git/objects", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w.builder = true
+	w.disk.write(w.disk.root+"/rel-a-rr-1/fold/x", "")
+	w.disk.write(w.disk.root+"/.pnpm/a/v11/files/00/x", "") // too late for this one: it works already
+	if err := w.s.Prepare(t.Context(), ask()); err != nil {
+		t.Fatal(err)
+	}
+	w.disk.wants(true, w.disk.root+"/rel-a-rr-1/fold/x")
+	w.disk.wants(false, w.disk.root+"/rel-a-rr-1/cache")
+	if r, err = w.s.Request(t.Context(), ask()); err != nil || r.Environment["QITS_NODE_GIT_OBJECTS"] != "/qits-node-git/project/repo.git/objects" {
+		t.Errorf("a repository that the mirror has: %v", err)
+	}
+	if !slices.Contains(r.SharedVolumes, nodescontrol.Mount{Name: "qits-release-builder", Path: "/builder", ReadOnly: true}) {
+		t.Errorf("no socket: %v", r.SharedVolumes)
+	}
+	if err := os.RemoveAll(w.disk.out + "/project"); err != nil { // disk looks at what is left
+		t.Fatal(err)
+	}
+	w.mirrors[0].Serves = false
+	w.pass(time.Minute)
+	_, err = w.s.Request(t.Context(), ask())
+	waits(t, err, "mirror")
+	waits(t, w.s.Ready(t.Context(), nodeID), "mirror")
+}
+
+// Making takes longer than a call may: the call answers, and a later one finds it done.
+func TestPrepareDoesNotBlock(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	w.slow = make(chan struct{})
+	begun := time.Now()
+	waits(t, w.s.Prepare(t.Context(), ask()), "being made")
+	if took := time.Since(begun); took > 3*time.Second {
+		t.Errorf("it took %v", took)
+	}
+	close(w.slow)
+	for end := time.Now().Add(20 * time.Second); w.s.Prepare(t.Context(), ask()) != nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("it is never made")
+		}
+	}
+	if n := len(slices.DeleteFunc(slices.Clone(w.ran), func(k string) bool { return !strings.HasPrefix(k, "files-make") })); n != 1 {
+		t.Errorf("it was made %d times", n)
+	}
+}
+
+// A request ends while its node is away: its directory goes when the node is back, and
+// the preparer of a node that nothing uses only after that.
+func TestDirectoryOfANodeThatWasAway(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	if err := w.s.Prepare(t.Context(), ask()); err != nil {
+		t.Fatal(err)
+	}
+	marks := w.marks
+	w.marks = map[string]string{}
+	if err := w.s.Delete(t.Context(), nodeID, "rel-a-rr-1"); err != nil {
+		t.Fatalf("while the node is away: %v", err)
+	}
+	if err := w.s.Delete(t.Context(), nodeID, "rel-a-rr-1"); err != nil {
+		t.Fatalf("once more: %v", err)
+	}
+	waits(t, w.s.Clean(t.Context(), nodeID), "not connected")
+	w.listed = nil
+	w.converge()
+	w.converge()
+	w.disk.wants(true, w.disk.root+"/rel-a-rr-1")
+	if w.count("giveup") != 1 { // the preparer
+		t.Errorf("given up: %d", w.count("giveup"))
+	}
+	w.marks = marks
+	if err := w.s.Clean(t.Context(), nodeID); err != nil {
+		t.Fatal(err)
+	}
+	w.disk.wants(false, w.disk.root+"/rel-a-rr-1", w.disk.root+"/.purged/rel-a-rr-1")
+	if left, _ := os.ReadDir(w.disk.root + "/.purged"); len(left) != 0 {
+		t.Errorf("left: %v", left)
+	}
+	w.converge()
+	if rows, _ := w.s.q().ListNodeContainers(t.Context()); len(rows) != 0 || w.count("giveup") != 2 {
+		t.Errorf("left on the node: %v", rows)
+	}
+}
+
+// A request that comes back to a node finds none of its old files, though they are not
+// deleted yet, and what is deleted then is only the old directory.
+func TestDirectoryOfARequestThatComesBack(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	for i, name := range []string{"old", "new"} {
+		if err := w.s.Prepare(t.Context(), ask()); err != nil {
+			t.Fatal(err)
+		}
+		w.disk.wants(false, w.disk.root+"/rel-a-rr-1/old")
+		w.disk.write(w.disk.root+"/rel-a-rr-1/"+name, "")
+		if i == 0 {
+			if err := w.s.Delete(t.Context(), nodeID, "rel-a-rr-1"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := w.s.Clean(t.Context(), nodeID); err != nil {
+		t.Fatal(err)
+	}
+	w.disk.wants(true, w.disk.root+"/rel-a-rr-1/new")
+	if left, _ := os.ReadDir(w.disk.root + "/.purged"); len(left) != 0 {
+		t.Errorf("left: %v", left)
+	}
+}
+
+func TestCachesAreSweptOnceAnHour(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	w.disk.write(w.disk.go_+"/20261228/build/x", "")
+	w.disk.write(w.disk.go_+"/20261229/build/x", "")
+	sweeps := func() int {
+		if err := w.s.Clean(t.Context(), nodeID); err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, k := range w.ran {
+			if k == "files-sweep" {
+				n++
+			}
+		}
+		return n
+	}
+	if sweeps() != 1 || sweeps() != 1 {
+		t.Errorf("swept %d times at once", sweeps())
+	}
+	w.disk.wants(false, w.disk.go_+"/20261228")
+	w.disk.wants(true, w.disk.go_+"/20261229/build/x")
+	w.pass(13 * time.Hour) // 01:00 of the next day: a step from before midnight may still run
+	if sweeps() != 2 {
+		t.Error("not swept an hour later")
+	}
+	w.disk.wants(true, w.disk.go_+"/20261229")
+	w.pass(2 * time.Hour)
+	sweeps()
+	w.disk.wants(false, w.disk.go_+"/20261229")
+}
+
+// The image builder asks this for each build: a container of qits-system is none of
+// ours, and one of nodes-control has the socket or not, also while its last build is ended.
+func TestSocketOfAContainer(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	if !w.s.Used(t.Context(), nodeID) || w.s.Used(t.Context(), "another") {
+		t.Error("the node that releases use is not known")
+	}
+	w.exec(`insert into release_request (id, repo_id, project_id, short_slug, number, qualified_id, fold_branch, main_branch, state, version, created_at, updated_at)
+		values ('r1', 'repo', 'project', 'r', 1, 'a-rr-1', 'fold', 'main', 'PENDING', '2026.1229.1', now(), now())`)
+	w.exec(`insert into release_volume (request_id, work_key, state, target_id, due_at, created_at, updated_at) values ('r1', 'rel-a-rr-1', 'HELD', $1, now(), now(), now())`, nodeID)
+	w.exec(`insert into release_container (request_id, owner_ref, container_id, image, fold_generation, state, created_at, updated_at)
+		values ('r1', 'rel-a-rr-1-c1', 'c-1', 'i', 1, 'LIVE', now(), now())`)
+	is := func(when string, ofNodes, socket bool) {
+		t.Helper()
+		if o, s, err := w.s.Socket(t.Context(), "c-1"); err != nil || o != ofNodes || s != socket {
+			t.Errorf("%s: of nodes-control %v, socket %v, %v; want %v, %v", when, o, s, err, ofNodes, socket)
+		}
+	}
+	is("a lease of qits-system", false, false)
+	if err := w.s.Prepare(t.Context(), ask()); err != nil {
+		t.Fatal(err)
+	}
+	is("without a builder", true, false)
+	w.builder = true
+	if err := w.s.Prepare(t.Context(), ask()); err != nil {
+		t.Fatal(err)
+	}
+	is("with a builder", true, true)
+	if err := w.s.Delete(t.Context(), nodeID, "rel-a-rr-1"); err != nil {
+		t.Fatal(err)
+	}
+	is("after its end", true, true)
+}

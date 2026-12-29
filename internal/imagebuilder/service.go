@@ -86,6 +86,12 @@ type Service struct {
 	// OnRunner says whether the node named so builds on its runner's builder when it is
 	// not switched on here (QITS_RELEASE_SHARED_BUILDERS); nil: every one does.
 	OnRunner func(node string) bool
+	// WithSocket says whether the builder of a node also makes its socket, for containers
+	// that nodes-control has (qits-5342); nil: none does.
+	WithSocket func(ctx context.Context, nodeID string) bool
+	// InRelease says whether nodes-control has a release container, which the runner then
+	// cannot join to a network, and whether it mounts the socket; nil: it has none.
+	InRelease func(ctx context.Context, containerID string) (ofNodes, socket bool, err error)
 	// Pins are the images that qits-maintenance found named; nil: nothing is deleted.
 	Pins Pins
 	// Image is the tools image by its digest, and Login one for its pull, nil when the
@@ -327,7 +333,7 @@ func (s *Service) request(ctx context.Context, r *store.ReleaseImageBuilder) (no
 	}
 	maps.Copy(secrets, keys)
 	return Spec{Node: r.NodeID, MemoryMB: int(r.MemoryMb), Image: image, Registry: s.Registry, Cache: r.ImageCache,
-		Network: LeaseNetwork(r.NodeID), Env: env, Secrets: secrets}.Request(), nil
+		Network: LeaseNetwork(r.NodeID), Socket: s.WithSocket != nil && s.WithSocket(ctx, r.NodeID), Env: env, Secrets: secrets}.Request(), nil
 }
 
 // put requests the container. start: it ended, and has to be started as well when the
@@ -359,7 +365,7 @@ func (s *Service) put(ctx context.Context, r store.ReleaseImageBuilder, req node
 	}
 	s.log().Info("an image builder was requested", "node", r.NodeName, "container", r.ContainerID, "generation", c.Generation, "memory_mb", req.MemoryMB)
 	if err := q.AcceptImageBuilder(ctx, store.AcceptImageBuilderParams{NodeID: r.NodeID, ContainerID: r.ContainerID, RequestHash: hash(req),
-		State: c.State, Problem: clip(deref(c.Problem))}); err != nil {
+		Socket: len(req.SharedVolumes) > 0, State: c.State, Problem: clip(deref(c.Problem))}); err != nil {
 		return err
 	}
 	if start {

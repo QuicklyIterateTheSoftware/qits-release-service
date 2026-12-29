@@ -8,7 +8,9 @@ from release_image_builder b order by b.node_name, b.node_id;
 select * from release_image_builder where node_id = $1;
 
 -- name: HasImageBuilderContainer :one
-select exists (select 1 from release_image_builder where container_id = $1);
+-- Also a standing container of internal/releasefiles: neither is a lease of qits-system.
+select (exists (select 1 from release_image_builder b where b.container_id = $1)
+    or exists (select 1 from release_node_container n where n.container_id = $1))::boolean;
 
 -- name: EnableImageBuilder :exec
 -- Switches a node on, or changes its memory. A row that is there keeps its
@@ -75,7 +77,7 @@ update release_image_builder set requested_at = @requested_at::timestamptz where
 -- name: AcceptImageBuilder :exec
 -- nodes-control took the request.
 update release_image_builder
-set request_hash = @request_hash::text, exchanging = false, state = @state, problem = @problem, address = '', retry_at = null
+set request_hash = @request_hash::text, socket = @socket, exchanging = false, state = @state, problem = @problem, address = '', retry_at = null
 where node_id = @node_id and container_id = @container_id;
 
 -- name: RefuseImageBuilder :exec

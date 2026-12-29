@@ -134,6 +134,13 @@ func (s *Service) BuildEnv(ctx context.Context, lease, build string) (map[string
 	if err != nil {
 		return nil, err
 	}
+	in, err := s.placeOf(ctx, lease)
+	if err != nil {
+		return nil, err
+	}
+	if in.ofNodes { // the socket has no TLS
+		return map[string]string{target.EnvSharedBuildCaches: k.ProjectID}, nil
+	}
 	c, err := certificate("image build", []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, s.now(), clientKeyLife)
 	if err != nil {
 		return nil, err

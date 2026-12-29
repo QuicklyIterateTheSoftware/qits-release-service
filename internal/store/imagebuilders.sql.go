@@ -12,12 +12,13 @@ import (
 
 const acceptImageBuilder = `-- name: AcceptImageBuilder :exec
 update release_image_builder
-set request_hash = $1::text, exchanging = false, state = $2, problem = $3, address = '', retry_at = null
-where node_id = $4 and container_id = $5
+set request_hash = $1::text, socket = $2, exchanging = false, state = $3, problem = $4, address = '', retry_at = null
+where node_id = $5 and container_id = $6
 `
 
 type AcceptImageBuilderParams struct {
 	RequestHash string
+	Socket      bool
 	State       string
 	Problem     string
 	NodeID      string
@@ -28,6 +29,7 @@ type AcceptImageBuilderParams struct {
 func (q *Queries) AcceptImageBuilder(ctx context.Context, arg AcceptImageBuilderParams) error {
 	_, err := q.db.Exec(ctx, acceptImageBuilder,
 		arg.RequestHash,
+		arg.Socket,
 		arg.State,
 		arg.Problem,
 		arg.NodeID,
@@ -378,7 +380,7 @@ func (q *Queries) ForgetSharedBuild(ctx context.Context, arg ForgetSharedBuildPa
 }
 
 const getImageBuilder = `-- name: GetImageBuilder :one
-select node_id, node_name, enabled, memory_mb, changed_at, changed_by, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, ending, image_cache, state, problem, address, retry_at, clean_asked_at, clean_retry_at, cleaned_at, clean_result, disk_bytes, oom_kills from release_image_builder where node_id = $1
+select node_id, node_name, enabled, memory_mb, changed_at, changed_by, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, ending, image_cache, state, problem, address, retry_at, clean_asked_at, clean_retry_at, cleaned_at, clean_result, disk_bytes, oom_kills, socket from release_image_builder where node_id = $1
 `
 
 func (q *Queries) GetImageBuilder(ctx context.Context, nodeID string) (ReleaseImageBuilder, error) {
@@ -409,6 +411,7 @@ func (q *Queries) GetImageBuilder(ctx context.Context, nodeID string) (ReleaseIm
 		&i.CleanResult,
 		&i.DiskBytes,
 		&i.OomKills,
+		&i.Socket,
 	)
 	return i, err
 }
@@ -457,19 +460,21 @@ func (q *Queries) GetSharedBuild(ctx context.Context, arg GetSharedBuildParams) 
 }
 
 const hasImageBuilderContainer = `-- name: HasImageBuilderContainer :one
-select exists (select 1 from release_image_builder where container_id = $1)
+select (exists (select 1 from release_image_builder b where b.container_id = $1)
+    or exists (select 1 from release_node_container n where n.container_id = $1))::boolean
 `
 
+// Also a standing container of internal/releasefiles: neither is a lease of qits-system.
 func (q *Queries) HasImageBuilderContainer(ctx context.Context, containerID string) (bool, error) {
 	row := q.db.QueryRow(ctx, hasImageBuilderContainer, containerID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const listImageBuilders = `-- name: ListImageBuilders :many
 
-select b.node_id, b.node_name, b.enabled, b.memory_mb, b.changed_at, b.changed_by, b.container_id, b.requested_at, b.request_hash, b.wanted_hash, b.wanted_since, b.exchanging, b.ending, b.image_cache, b.state, b.problem, b.address, b.retry_at, b.clean_asked_at, b.clean_retry_at, b.cleaned_at, b.clean_result, b.disk_bytes, b.oom_kills, (select count(*) from release_shared_build i where i.container_id = b.container_id and i.ended_at is null)::int as builds
+select b.node_id, b.node_name, b.enabled, b.memory_mb, b.changed_at, b.changed_by, b.container_id, b.requested_at, b.request_hash, b.wanted_hash, b.wanted_since, b.exchanging, b.ending, b.image_cache, b.state, b.problem, b.address, b.retry_at, b.clean_asked_at, b.clean_retry_at, b.cleaned_at, b.clean_result, b.disk_bytes, b.oom_kills, b.socket, (select count(*) from release_shared_build i where i.container_id = b.container_id and i.ended_at is null)::int as builds
 from release_image_builder b order by b.node_name, b.node_id
 `
 
@@ -498,6 +503,7 @@ type ListImageBuildersRow struct {
 	CleanResult  string
 	DiskBytes    int64
 	OomKills     int64
+	Socket       bool
 	Builds       int32
 }
 
@@ -536,6 +542,7 @@ func (q *Queries) ListImageBuilders(ctx context.Context) ([]ListImageBuildersRow
 			&i.CleanResult,
 			&i.DiskBytes,
 			&i.OomKills,
+			&i.Socket,
 			&i.Builds,
 		); err != nil {
 			return nil, err
@@ -624,7 +631,7 @@ func (q *Queries) ListSharedBuilds(ctx context.Context, containerID string) ([]L
 }
 
 const lockImageBuilder = `-- name: LockImageBuilder :one
-select node_id, node_name, enabled, memory_mb, changed_at, changed_by, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, ending, image_cache, state, problem, address, retry_at, clean_asked_at, clean_retry_at, cleaned_at, clean_result, disk_bytes, oom_kills from release_image_builder where node_id = $1 for update
+select node_id, node_name, enabled, memory_mb, changed_at, changed_by, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, ending, image_cache, state, problem, address, retry_at, clean_asked_at, clean_retry_at, cleaned_at, clean_result, disk_bytes, oom_kills, socket from release_image_builder where node_id = $1 for update
 `
 
 // Held to the end of the transaction: a build is let in, or the builder is taken
@@ -657,6 +664,7 @@ func (q *Queries) LockImageBuilder(ctx context.Context, nodeID string) (ReleaseI
 		&i.CleanResult,
 		&i.DiskBytes,
 		&i.OomKills,
+		&i.Socket,
 	)
 	return i, err
 }
@@ -883,7 +891,7 @@ update release_image_builder
 set wanted_since = case when wanted_hash = $1::text then wanted_since else $2::timestamptz end,
     wanted_hash = $1::text
 where node_id = $3 and container_id = $4
-returning node_id, node_name, enabled, memory_mb, changed_at, changed_by, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, ending, image_cache, state, problem, address, retry_at, clean_asked_at, clean_retry_at, cleaned_at, clean_result, disk_bytes, oom_kills
+returning node_id, node_name, enabled, memory_mb, changed_at, changed_by, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, ending, image_cache, state, problem, address, retry_at, clean_asked_at, clean_retry_at, cleaned_at, clean_result, disk_bytes, oom_kills, socket
 `
 
 type WantImageBuilderParams struct {
@@ -927,6 +935,7 @@ func (q *Queries) WantImageBuilder(ctx context.Context, arg WantImageBuilderPara
 		&i.CleanResult,
 		&i.DiskBytes,
 		&i.OomKills,
+		&i.Socket,
 	)
 	return i, err
 }

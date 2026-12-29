@@ -125,6 +125,8 @@ type Target struct {
 	mu        sync.Mutex
 	targetOf  map[string]string
 	preparers map[string]bool
+	// nodeKinds: nodefiles.go.
+	nodeKinds map[string]string
 	// specHash is the hash of the preparers' spec qits-system held when it
 	// was last asked; recorded: the inner target writes its puts to spec.go's
 	// record.
@@ -246,7 +248,10 @@ func (t *Target) remember(c target.Container, preparer bool) {
 		t.targetOf[c.ID] = c.TargetID
 	}
 	if preparer {
-		t.preparers[c.ID], t.specHash = true, c.SpecHash
+		t.preparers[c.ID] = true
+		if c.SpecHash != "" { // one of nodes-control has none
+			t.specHash = c.SpecHash
+		}
 	}
 }
 
@@ -452,11 +457,15 @@ func notConnected(containerID, key string) error {
 // the offer is stored (daemonhost.Hub.Offer).
 func (t *Target) offer(ctx context.Context, conn *daemonhost.Conn, containerID string, e target.Exec, builder map[string]string) (target.ExecState, error) {
 	run := daemonproto.Run{Type: daemonproto.TypeRun, Key: e.ID, Script: e.Script, Env: buildEnv(e.Env, builder), Workdir: e.Workdir, SecretFiles: e.SecretFiles}
-	if t.isPreparer(containerID) {
+	kind, err := t.nodeKind(ctx, containerID)
+	if err != nil {
+		return target.ExecState{}, err
+	}
+	if kind == nodePreparer || t.isPreparer(containerID) {
 		run.WorkKey = e.WorkKey
 	}
 	var row store.ReleaseDaemonStep
-	err := t.offering(ctx, containerID, e.ID, func(q *store.Queries) (err error) {
+	err = t.offering(ctx, containerID, e.ID, func(q *store.Queries) (err error) {
 		row, err = q.OfferDaemonStep(ctx, store.OfferDaemonStepParams{LeaseID: containerID, Key: e.ID})
 		return err
 	})
@@ -645,12 +654,13 @@ func (t *Target) forget(ctx context.Context, lease string) error {
 	}
 	t.mu.Lock()
 	delete(t.targetOf, lease)
+	delete(t.nodeKinds, lease)
 	t.mu.Unlock()
 	return nil
 }
 
-// gone says whether a lease ended or qits-system holds none. An image builder is no
-// lease: it is there until this service gives it up.
+// gone says whether a lease ended or qits-system holds none. An image builder, and what
+// internal/releasefiles keeps, is no lease: it is there until this service gives it up.
 func (t *Target) gone(ctx context.Context, lease string) (bool, error) {
 	if builder, err := t.q().HasImageBuilderContainer(ctx, lease); err != nil || builder {
 		return false, err

@@ -255,6 +255,7 @@ type ReleaseImageBuilder struct {
 	CleanResult  string
 	DiskBytes    int64
 	OomKills     int64
+	Socket       bool
 }
 
 type ReleaseImageBuilderKey struct {
@@ -291,6 +292,39 @@ type ReleaseJoblessMove struct {
 	Generation int64
 	Sha        string
 	CreatedAt  time.Time
+}
+
+type ReleaseNodeContainer struct {
+	NodeID      string
+	Kind        string
+	NodeName    string
+	ContainerID string
+	RequestedAt *time.Time
+	RequestHash string
+	WantedHash  string
+	WantedSince *time.Time
+	Exchanging  bool
+	Image       string
+	ProvenImage string
+	FailedImage string
+	FailedAt    *time.Time
+	State       string
+	Problem     string
+	RetryAt     *time.Time
+	SweptAt     *time.Time
+}
+
+type ReleaseNodeDirectory struct {
+	ID         string
+	NodeID     string
+	WorkKey    string
+	CreatedAt  time.Time
+	MadeAt     *time.Time
+	EndedAt    *time.Time
+	MovedAt    *time.Time
+	GitObjects bool
+	Socket     bool
+	Problem    string
 }
 
 type ReleaseParityAction struct {
