@@ -8,7 +8,7 @@
       "name": "internal/mavenpoms.Client.read",
       "reason": "the Maven repository layout is a wire protocol with no golden masters",
       "where": [
-        "internal/mavenpoms/mavenpoms.go:120"
+        "internal/mavenpoms/mavenpoms.go"
       ],
       "count": 1,
       "stale": false
@@ -18,7 +18,7 @@
       "name": "internal/reports.put",
       "reason": "the tool half of this binary calls this service itself",
       "where": [
-        "internal/reports/upload.go:89"
+        "internal/reports/upload.go"
       ],
       "count": 1,
       "stale": false
@@ -28,7 +28,7 @@
       "name": "telemetry.Setup",
       "reason": "the OTLP export to qits-observability is an exporter's protocol, not a REST API; the Java services exclude it too",
       "where": [
-        "main.go:158"
+        "main.go"
       ],
       "count": 1,
       "stale": false
