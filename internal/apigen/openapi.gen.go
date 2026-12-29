@@ -2654,6 +2654,8 @@ type ProjectFlakyTestsDto struct {
 
 // FlakyTestDto is the document's schema.
 type FlakyTestDto struct {
+	// The project of the test's repository (qits-5892).
+	ProjectSlug        *string   `json:"projectSlug"`
 	RepoName           *string   `json:"repoName"`
 	Name               string    `json:"name"`
 	Failures           int32     `json:"failures"`
@@ -3956,10 +3958,17 @@ var OpListReleaseRequests = apicall.Operation{ID: "listReleaseRequests", Pattern
 // ListReleaseRequestsCall is a call of listReleaseRequests.
 type ListReleaseRequestsCall struct{ isListReleaseRequestsCall apicall.Call }
 
-// Agent is the query parameter agent. Required: only the requests this agent takes part in:
-// it opened or joined them, or added a branch. The agent's id at qits-workspaces, or the name
-// of a long-running agent, of any project. An agent that takes part in none, or that nobody
-// knows, has an empty list.
+// Project is the query parameter project. Only this project: its slug, name or id.
+// Repeatable, for several together. Left out: every project. One that nobody knows is a 404,
+// also beside known ones; a blank one is a 400.
+func (c ListReleaseRequestsCall) Project() []string {
+	return c.isListReleaseRequestsCall.Texts("project")
+}
+
+// Agent is the query parameter agent. Only the requests this agent takes part in: it opened
+// or joined them, or added a branch. The agent's id at qits-workspaces, or the name of a
+// long-running agent, of any project. An agent that takes part in none, or that nobody knows,
+// has an empty list. Left out: every request.
 func (c ListReleaseRequestsCall) Agent() string {
 	return c.isListReleaseRequestsCall.Text("query", "agent")
 }
@@ -4010,9 +4019,308 @@ func ListReleaseRequests403() ListReleaseRequestsAnswer {
 	return ListReleaseRequestsAnswer{apicall.Empty(403)}
 }
 
-// ListReleaseRequests400 answers 400. No agent, or a malformed state or limit
+// ListReleaseRequests400 answers 400. A blank project or agent, or a malformed state or limit
 func ListReleaseRequests400(body APIError) ListReleaseRequestsAnswer {
 	return ListReleaseRequestsAnswer{apicall.JSON(400, body)}
+}
+
+// ListReleaseRequests404 answers 404. It is not there
+func ListReleaseRequests404(body APIError) ListReleaseRequestsAnswer {
+	return ListReleaseRequestsAnswer{apicall.JSON(404, body)}
+}
+
+// ListReleaseRequests409 answers 409. It cannot be done now, or the name names several
+func ListReleaseRequests409(body APIError) ListReleaseRequestsAnswer {
+	return ListReleaseRequestsAnswer{apicall.JSON(409, body)}
+}
+
+// ListReleaseRequests503 answers 503. A service this one needs is not there
+func ListReleaseRequests503(body APIError) ListReleaseRequestsAnswer {
+	return ListReleaseRequestsAnswer{apicall.JSON(503, body)}
+}
+
+// OpListPlacesOfReleaseRequests is the operation listPlacesOfReleaseRequests.
+var OpListPlacesOfReleaseRequests = apicall.Operation{ID: "listPlacesOfReleaseRequests", Pattern: "GET /release/api/release-requests/places"}
+
+// ListPlacesOfReleaseRequestsCall is a call of listPlacesOfReleaseRequests.
+type ListPlacesOfReleaseRequestsCall struct{ isListPlacesOfReleaseRequestsCall apicall.Call }
+
+// Project is the query parameter project. Only this project: its slug, name or id.
+// Repeatable, for several together. Left out: every project. One that nobody knows is a 404,
+// also beside known ones; a blank one is a 400.
+func (c ListPlacesOfReleaseRequestsCall) Project() []string {
+	return c.isListPlacesOfReleaseRequestsCall.Texts("project")
+}
+
+// Requests is the query parameter requests. The requests' qualified ids, separated by commas,
+// at most 200.
+func (c ListPlacesOfReleaseRequestsCall) Requests() string {
+	return c.isListPlacesOfReleaseRequestsCall.Text("query", "requests")
+}
+
+// ListPlacesOfReleaseRequestsAnswer is an answer of listPlacesOfReleaseRequests. Only the functions below make one.
+type ListPlacesOfReleaseRequestsAnswer struct{ isListPlacesOfReleaseRequestsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListPlacesOfReleaseRequestsAnswer) With(name, value string) ListPlacesOfReleaseRequestsAnswer {
+	return ListPlacesOfReleaseRequestsAnswer{a.isListPlacesOfReleaseRequestsAnswer.With(name, value)}
+}
+
+// ListPlacesOfReleaseRequests200 answers 200. OK
+func ListPlacesOfReleaseRequests200(body ReleaseRequestPlacesDto) ListPlacesOfReleaseRequestsAnswer {
+	return ListPlacesOfReleaseRequestsAnswer{apicall.JSON(200, body)}
+}
+
+// ListPlacesOfReleaseRequests400 answers 400. No request is named, or more than 200, or a
+// blank project
+func ListPlacesOfReleaseRequests400(body APIError) ListPlacesOfReleaseRequestsAnswer {
+	return ListPlacesOfReleaseRequestsAnswer{apicall.JSON(400, body)}
+}
+
+// ListPlacesOfReleaseRequests401 answers 401. Not Authorized
+func ListPlacesOfReleaseRequests401() ListPlacesOfReleaseRequestsAnswer {
+	return ListPlacesOfReleaseRequestsAnswer{apicall.Empty(401)}
+}
+
+// ListPlacesOfReleaseRequests403 answers 403. Not Allowed
+func ListPlacesOfReleaseRequests403() ListPlacesOfReleaseRequestsAnswer {
+	return ListPlacesOfReleaseRequestsAnswer{apicall.Empty(403)}
+}
+
+// ListPlacesOfReleaseRequests404 answers 404. It is not there
+func ListPlacesOfReleaseRequests404(body APIError) ListPlacesOfReleaseRequestsAnswer {
+	return ListPlacesOfReleaseRequestsAnswer{apicall.JSON(404, body)}
+}
+
+// ListPlacesOfReleaseRequests409 answers 409. It cannot be done now, or the name names
+// several
+func ListPlacesOfReleaseRequests409(body APIError) ListPlacesOfReleaseRequestsAnswer {
+	return ListPlacesOfReleaseRequestsAnswer{apicall.JSON(409, body)}
+}
+
+// ListPlacesOfReleaseRequests503 answers 503. A service this one needs is not there
+func ListPlacesOfReleaseRequests503(body APIError) ListPlacesOfReleaseRequestsAnswer {
+	return ListPlacesOfReleaseRequestsAnswer{apicall.JSON(503, body)}
+}
+
+// OpGetReleaseRequestByRef is the operation getReleaseRequestByRef.
+var OpGetReleaseRequestByRef = apicall.Operation{ID: "getReleaseRequestByRef", Pattern: "GET /release/api/release-requests/{ref}"}
+
+// GetReleaseRequestByRefCall is a call of getReleaseRequestByRef.
+type GetReleaseRequestByRefCall struct{ isGetReleaseRequestByRefCall apicall.Call }
+
+// Ref is the path parameter ref. The release request: its qualified id
+// (qits-ci-service-rr-12) in any case, or its id.
+func (c GetReleaseRequestByRefCall) Ref() string {
+	return c.isGetReleaseRequestByRefCall.Text("path", "ref")
+}
+
+// GetReleaseRequestByRefAnswer is an answer of getReleaseRequestByRef. Only the functions below make one.
+type GetReleaseRequestByRefAnswer struct{ isGetReleaseRequestByRefAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetReleaseRequestByRefAnswer) With(name, value string) GetReleaseRequestByRefAnswer {
+	return GetReleaseRequestByRefAnswer{a.isGetReleaseRequestByRefAnswer.With(name, value)}
+}
+
+// GetReleaseRequestByRef200 answers 200. OK
+func GetReleaseRequestByRef200(body ProjectReleaseRequest) GetReleaseRequestByRefAnswer {
+	return GetReleaseRequestByRefAnswer{apicall.JSON(200, body)}
+}
+
+// GetReleaseRequestByRef401 answers 401. Not Authorized
+func GetReleaseRequestByRef401() GetReleaseRequestByRefAnswer {
+	return GetReleaseRequestByRefAnswer{apicall.Empty(401)}
+}
+
+// GetReleaseRequestByRef403 answers 403. Not Allowed
+func GetReleaseRequestByRef403() GetReleaseRequestByRefAnswer {
+	return GetReleaseRequestByRefAnswer{apicall.Empty(403)}
+}
+
+// GetReleaseRequestByRef404 answers 404. NO_SUCH_RELEASE_REQUEST: no such request
+func GetReleaseRequestByRef404(body APIError) GetReleaseRequestByRefAnswer {
+	return GetReleaseRequestByRefAnswer{apicall.JSON(404, body)}
+}
+
+// GetReleaseRequestByRef409 answers 409. The reference names several
+func GetReleaseRequestByRef409(body APIError) GetReleaseRequestByRefAnswer {
+	return GetReleaseRequestByRefAnswer{apicall.JSON(409, body)}
+}
+
+// OpListFlakyTests is the operation listFlakyTests.
+var OpListFlakyTests = apicall.Operation{ID: "listFlakyTests", Pattern: "GET /release/api/flaky-tests"}
+
+// ListFlakyTestsCall is a call of listFlakyTests.
+type ListFlakyTestsCall struct{ isListFlakyTestsCall apicall.Call }
+
+// Project is the query parameter project. Only this project: its slug, name or id.
+// Repeatable, for several together. Left out: every project. One that nobody knows is a 404,
+// also beside known ones; a blank one is a 400.
+func (c ListFlakyTestsCall) Project() []string { return c.isListFlakyTestsCall.Texts("project") }
+
+// ListFlakyTestsAnswer is an answer of listFlakyTests. Only the functions below make one.
+type ListFlakyTestsAnswer struct{ isListFlakyTestsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListFlakyTestsAnswer) With(name, value string) ListFlakyTestsAnswer {
+	return ListFlakyTestsAnswer{a.isListFlakyTestsAnswer.With(name, value)}
+}
+
+// ListFlakyTests200 answers 200. OK
+func ListFlakyTests200(body ProjectFlakyTestsDto) ListFlakyTestsAnswer {
+	return ListFlakyTestsAnswer{apicall.JSON(200, body)}
+}
+
+// ListFlakyTests400 answers 400. A blank project
+func ListFlakyTests400(body APIError) ListFlakyTestsAnswer {
+	return ListFlakyTestsAnswer{apicall.JSON(400, body)}
+}
+
+// ListFlakyTests401 answers 401. Not Authorized
+func ListFlakyTests401() ListFlakyTestsAnswer { return ListFlakyTestsAnswer{apicall.Empty(401)} }
+
+// ListFlakyTests403 answers 403. Not Allowed
+func ListFlakyTests403() ListFlakyTestsAnswer { return ListFlakyTestsAnswer{apicall.Empty(403)} }
+
+// ListFlakyTests404 answers 404. It is not there
+func ListFlakyTests404(body APIError) ListFlakyTestsAnswer {
+	return ListFlakyTestsAnswer{apicall.JSON(404, body)}
+}
+
+// ListFlakyTests409 answers 409. It cannot be done now, or the name names several
+func ListFlakyTests409(body APIError) ListFlakyTestsAnswer {
+	return ListFlakyTestsAnswer{apicall.JSON(409, body)}
+}
+
+// ListFlakyTests503 answers 503. A service this one needs is not there
+func ListFlakyTests503(body APIError) ListFlakyTestsAnswer {
+	return ListFlakyTestsAnswer{apicall.JSON(503, body)}
+}
+
+// OpListReleaseSteps is the operation listReleaseSteps.
+var OpListReleaseSteps = apicall.Operation{ID: "listReleaseSteps", Pattern: "GET /release/api/steps"}
+
+// ListReleaseStepsCall is a call of listReleaseSteps.
+type ListReleaseStepsCall struct{ isListReleaseStepsCall apicall.Call }
+
+// Project is the query parameter project. Only this project: its slug, name or id.
+// Repeatable, for several together. Left out: every project. One that nobody knows is a 404,
+// also beside known ones; a blank one is a 400.
+func (c ListReleaseStepsCall) Project() []string { return c.isListReleaseStepsCall.Texts("project") }
+
+// State is the query parameter state. Only these groups or step states, comma separated and
+// in any case: RUNNING, NEXT, WAITING, STOPPED, FINISHED, LIVE, or QUEUED, LEASED, FAILED and
+// the other step states. Left out: every live step and the newest ended ones.
+func (c ListReleaseStepsCall) State() string { return c.isListReleaseStepsCall.Text("query", "state") }
+
+// HasState reports whether the call has the parameter state, be it empty.
+func (c ListReleaseStepsCall) HasState() bool {
+	return c.isListReleaseStepsCall.Given("query", "state")
+}
+
+// Repository is the query parameter repository. Only the steps of this repository: its name
+// or id.
+func (c ListReleaseStepsCall) Repository() string {
+	return c.isListReleaseStepsCall.Text("query", "repository")
+}
+
+// HasRepository reports whether the call has the parameter repository, be it empty.
+func (c ListReleaseStepsCall) HasRepository() bool {
+	return c.isListReleaseStepsCall.Given("query", "repository")
+}
+
+// Request is the query parameter request. Only the steps of this release request: its
+// qualified id in any case, or its id.
+func (c ListReleaseStepsCall) Request() string {
+	return c.isListReleaseStepsCall.Text("query", "request")
+}
+
+// HasRequest reports whether the call has the parameter request, be it empty.
+func (c ListReleaseStepsCall) HasRequest() bool {
+	return c.isListReleaseStepsCall.Given("query", "request")
+}
+
+// Limit is the query parameter limit. At most this many ended steps, the newest, from 1 to
+// 500. Live steps are always all listed. Left out: 50.
+func (c ListReleaseStepsCall) Limit() (*int32, error) {
+	return apicall.Optional(c.isListReleaseStepsCall, "query", "limit", apicall.Int32)
+}
+
+// ListReleaseStepsAnswer is an answer of listReleaseSteps. Only the functions below make one.
+type ListReleaseStepsAnswer struct{ isListReleaseStepsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListReleaseStepsAnswer) With(name, value string) ListReleaseStepsAnswer {
+	return ListReleaseStepsAnswer{a.isListReleaseStepsAnswer.With(name, value)}
+}
+
+// ListReleaseSteps200 answers 200. OK
+func ListReleaseSteps200(body ReleaseProjectStepRunsDto) ListReleaseStepsAnswer {
+	return ListReleaseStepsAnswer{apicall.JSON(200, body)}
+}
+
+// ListReleaseSteps400 answers 400. A state or limit this API does not know, or a blank
+// project
+func ListReleaseSteps400(body APIError) ListReleaseStepsAnswer {
+	return ListReleaseStepsAnswer{apicall.JSON(400, body)}
+}
+
+// ListReleaseSteps401 answers 401. Not Authorized
+func ListReleaseSteps401() ListReleaseStepsAnswer { return ListReleaseStepsAnswer{apicall.Empty(401)} }
+
+// ListReleaseSteps403 answers 403. Not Allowed
+func ListReleaseSteps403() ListReleaseStepsAnswer { return ListReleaseStepsAnswer{apicall.Empty(403)} }
+
+// ListReleaseSteps404 answers 404. It is not there
+func ListReleaseSteps404(body APIError) ListReleaseStepsAnswer {
+	return ListReleaseStepsAnswer{apicall.JSON(404, body)}
+}
+
+// ListReleaseSteps409 answers 409. It cannot be done now, or the name names several
+func ListReleaseSteps409(body APIError) ListReleaseStepsAnswer {
+	return ListReleaseStepsAnswer{apicall.JSON(409, body)}
+}
+
+// ListReleaseSteps503 answers 503. A service this one needs is not there
+func ListReleaseSteps503(body APIError) ListReleaseStepsAnswer {
+	return ListReleaseStepsAnswer{apicall.JSON(503, body)}
+}
+
+// OpGetReleaseStep is the operation getReleaseStep.
+var OpGetReleaseStep = apicall.Operation{ID: "getReleaseStep", Pattern: "GET /release/api/steps/{stepRunId}"}
+
+// GetReleaseStepCall is a call of getReleaseStep.
+type GetReleaseStepCall struct{ isGetReleaseStepCall apicall.Call }
+
+// StepRunID is the path parameter stepRunId. The step: its id, as `release-request steps`
+// shows it.
+func (c GetReleaseStepCall) StepRunID() (int64, error) {
+	return apicall.Required(c.isGetReleaseStepCall, "path", "stepRunId", apicall.Int64)
+}
+
+// GetReleaseStepAnswer is an answer of getReleaseStep. Only the functions below make one.
+type GetReleaseStepAnswer struct{ isGetReleaseStepAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetReleaseStepAnswer) With(name, value string) GetReleaseStepAnswer {
+	return GetReleaseStepAnswer{a.isGetReleaseStepAnswer.With(name, value)}
+}
+
+// GetReleaseStep200 answers 200. OK
+func GetReleaseStep200(body ReleaseProjectStepRunAnswerDto) GetReleaseStepAnswer {
+	return GetReleaseStepAnswer{apicall.JSON(200, body)}
+}
+
+// GetReleaseStep401 answers 401. Not Authorized
+func GetReleaseStep401() GetReleaseStepAnswer { return GetReleaseStepAnswer{apicall.Empty(401)} }
+
+// GetReleaseStep403 answers 403. Not Allowed
+func GetReleaseStep403() GetReleaseStepAnswer { return GetReleaseStepAnswer{apicall.Empty(403)} }
+
+// GetReleaseStep404 answers 404. NO_SUCH_STEP_RUN: no such step run
+func GetReleaseStep404(body APIError) GetReleaseStepAnswer {
+	return GetReleaseStepAnswer{apicall.JSON(404, body)}
 }
 
 // OpListProjectLastReleases is the operation listProjectLastReleases.
@@ -8360,7 +8668,7 @@ func RegisterBranchDeliveriesController(mux apicall.Mux, h BranchDeliveriesContr
 // LiveEndpoints are the operations of the tag Live.
 type LiveEndpoints interface {
 	// StreamReleaseRequests answers GET /release/api/live.
-	// Follow a release request, or a project's, as it changes
+	// Follow a release request, or those of some or all projects, as they change
 	// It is raw: a stream of events
 	StreamReleaseRequests(w http.ResponseWriter, r *http.Request)
 }
@@ -8445,8 +8753,23 @@ type ProjectReleaseRequestsControllerEndpoints interface {
 	// The project's release requests, across all of its repositories
 	ListProjectReleaseRequests(ctx context.Context, call ListProjectReleaseRequestsCall) (ListProjectReleaseRequestsAnswer, error)
 	// ListReleaseRequests answers GET /release/api/release-requests.
-	// The release requests an agent takes part in, of all projects
+	// The release requests of all projects
 	ListReleaseRequests(ctx context.Context, call ListReleaseRequestsCall) (ListReleaseRequestsAnswer, error)
+	// ListPlacesOfReleaseRequests answers GET /release/api/release-requests/places.
+	// Where some release requests of any project stand and run
+	ListPlacesOfReleaseRequests(ctx context.Context, call ListPlacesOfReleaseRequestsCall) (ListPlacesOfReleaseRequestsAnswer, error)
+	// GetReleaseRequestByRef answers GET /release/api/release-requests/{ref}.
+	// One release request of any project, by its id or qualified id
+	GetReleaseRequestByRef(ctx context.Context, call GetReleaseRequestByRefCall) (GetReleaseRequestByRefAnswer, error)
+	// ListFlakyTests answers GET /release/api/flaky-tests.
+	// The flaky tests of all projects
+	ListFlakyTests(ctx context.Context, call ListFlakyTestsCall) (ListFlakyTestsAnswer, error)
+	// ListReleaseSteps answers GET /release/api/steps.
+	// The step runs of all projects, in execution order
+	ListReleaseSteps(ctx context.Context, call ListReleaseStepsCall) (ListReleaseStepsAnswer, error)
+	// GetReleaseStep answers GET /release/api/steps/{stepRunId}.
+	// One step run, with its request, its project and its place in the queue
+	GetReleaseStep(ctx context.Context, call GetReleaseStepCall) (GetReleaseStepAnswer, error)
 	// ListProjectLastReleases answers GET /release/api/projects/{projectId}/last-releases.
 	// Each repository's last release request
 	ListProjectLastReleases(ctx context.Context, call ListProjectLastReleasesCall) (ListProjectLastReleasesAnswer, error)
@@ -8488,6 +8811,26 @@ func RegisterProjectReleaseRequestsController(mux apicall.Mux, h ProjectReleaseR
 	mux.Handle(OpListReleaseRequests.Pattern, gate(OpListReleaseRequests, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListReleaseRequests(ctx, ListReleaseRequestsCall{c})
 		return a.isListReleaseRequestsAnswer, err
+	}, options...)))
+	mux.Handle(OpListPlacesOfReleaseRequests.Pattern, gate(OpListPlacesOfReleaseRequests, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListPlacesOfReleaseRequests(ctx, ListPlacesOfReleaseRequestsCall{c})
+		return a.isListPlacesOfReleaseRequestsAnswer, err
+	}, options...)))
+	mux.Handle(OpGetReleaseRequestByRef.Pattern, gate(OpGetReleaseRequestByRef, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetReleaseRequestByRef(ctx, GetReleaseRequestByRefCall{c})
+		return a.isGetReleaseRequestByRefAnswer, err
+	}, options...)))
+	mux.Handle(OpListFlakyTests.Pattern, gate(OpListFlakyTests, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListFlakyTests(ctx, ListFlakyTestsCall{c})
+		return a.isListFlakyTestsAnswer, err
+	}, options...)))
+	mux.Handle(OpListReleaseSteps.Pattern, gate(OpListReleaseSteps, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListReleaseSteps(ctx, ListReleaseStepsCall{c})
+		return a.isListReleaseStepsAnswer, err
+	}, options...)))
+	mux.Handle(OpGetReleaseStep.Pattern, gate(OpGetReleaseStep, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetReleaseStep(ctx, GetReleaseStepCall{c})
+		return a.isGetReleaseStepAnswer, err
 	}, options...)))
 	mux.Handle(OpListProjectLastReleases.Pattern, gate(OpListProjectLastReleases, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListProjectLastReleases(ctx, ListProjectLastReleasesCall{c})

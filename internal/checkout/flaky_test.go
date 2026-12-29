@@ -76,7 +76,7 @@ func (b *board) Status(context.Context, string) (string, error) {
 
 func (f *fixture) flaky() []requests.FlakyTest {
 	f.t.Helper()
-	v, err := (&requests.Service{DB: f.s.DB}).ProjectFlakyTests(f.ctx, "project-1")
+	v, err := (&requests.Service{DB: f.s.DB}).FlakyTestsOf(f.ctx, []string{"project-1"})
 	if err != nil {
 		f.t.Fatal(err)
 	}

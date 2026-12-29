@@ -117,6 +117,31 @@ func (s *Service) ResolveProject(ctx context.Context, ref string) (string, error
 	return "", refuse(http.StatusConflict, "%s is the name of more than one project: %s. Name it by its slug.", ref, strings.Join(which, ", "))
 }
 
+// ResolveProjects is what the projects that a list is narrowed to are stored
+// under, as ResolveProject, each once and in order; none when refs is empty,
+// which is every project. One that nobody knows is refused, also among known
+// ones, and so is a blank one: neither may read as every project.
+func (s *Service) ResolveProjects(ctx context.Context, refs []string) ([]string, error) {
+	var out, asked []string
+	for _, ref := range refs {
+		ref = strings.TrimSpace(ref)
+		if ref == "" {
+			return nil, refuse(http.StatusBadRequest, "project names a project by its slug, name or id; leave it out for every project.")
+		}
+		if slices.Contains(asked, ref) {
+			continue
+		}
+		asked = append(asked, ref)
+		id, err := s.ResolveProject(ctx, ref)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
 func projectsUnavailable(ref string) error {
 	return &Problem{Status: http.StatusServiceUnavailable, Code: "PROJECTS_UNAVAILABLE",
 		Message: "qits-projects could not be read to find the project " + ref + "; ask again shortly."}

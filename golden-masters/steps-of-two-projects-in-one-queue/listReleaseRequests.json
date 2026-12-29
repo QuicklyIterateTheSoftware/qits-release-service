@@ -1,0 +1,665 @@
+{
+  "requests": [
+    {
+      "qualifiedId": "csa-rr-2",
+      "projectSlug": "contract",
+      "repoName": "contract-suite-app",
+      "backingBranch": "rel/csa-rr-2/fold",
+      "sources": [
+        {
+          "kind": "BRANCH",
+          "name": "main",
+          "ref": "refs/heads/main",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "addedByAgentId": null,
+          "feature": false,
+          "explicitJoin": false,
+          "headSha": "0000000000000000000000000000000000000001"
+        },
+        {
+          "kind": "BRANCH",
+          "name": "ticket/qits-12",
+          "ref": "refs/heads/ticket/qits-12",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "addedByAgentId": null,
+          "feature": true,
+          "explicitJoin": false,
+          "headSha": "0000000000000000000000000000000000000002"
+        }
+      ],
+      "priority": "MEDIUM",
+      "mergedSha": "0000000000000000000000000000000000000003",
+      "state": "FOLDED",
+      "detail": null,
+      "conflict": null,
+      "queuedBehindQualifiedId": null,
+      "queuedNextQualifiedId": null,
+      "featureFreeze": {
+        "features": 1,
+        "threshold": 3,
+        "frozen": false,
+        "source": "PLATFORM"
+      },
+      "participants": [
+        "a-person"
+      ],
+      "participantDetails": [
+        {
+          "name": "a-person",
+          "agentId": null
+        }
+      ],
+      "automatic": false,
+      "sourceMoves": [],
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "attemptStartedAt": "2026-01-01T00:00:00Z",
+      "attemptFinishedAt": null,
+      "releaseSeconds": null,
+      "p95ReleaseSeconds": null,
+      "timing": {
+        "elapsedSeconds": 0,
+        "activeStartedAt": "2026-01-01T00:00:00Z",
+        "steps": [
+          {
+            "stepRunId": 311,
+            "phase": "checkout",
+            "step": "checkout",
+            "state": "SUCCEEDED",
+            "durationSeconds": 30,
+            "startedAt": null
+          },
+          {
+            "stepRunId": 312,
+            "phase": "build",
+            "step": "npm test",
+            "state": "RUNNING",
+            "durationSeconds": null,
+            "startedAt": "2026-01-01T00:00:00Z"
+          }
+        ]
+      },
+      "qualityGates": [],
+      "buildVerdict": null,
+      "approvalRequired": false,
+      "approvalState": null,
+      "approvedBy": null,
+      "approvedByAgentId": null,
+      "approvedAt": null,
+      "approvalNote": null,
+      "approvalRequirements": [],
+      "version": null,
+      "releasedSha": null,
+      "mergedToMainAt": null,
+      "retryable": false,
+      "deployHold": false,
+      "deployHoldBy": null,
+      "deployHoldByAgentId": null,
+      "deployHoldAt": null,
+      "deployHoldReason": null,
+      "release": null,
+      "pipeline": {
+        "phases": [
+          {
+            "phase": "QA",
+            "state": "PENDING",
+            "runId": null,
+            "startedAt": "2026-01-01T00:00:00Z",
+            "finishedAt": null,
+            "detail": null
+          },
+          {
+            "phase": "PUBLISH",
+            "state": "PENDING",
+            "runId": null,
+            "startedAt": null,
+            "finishedAt": null,
+            "detail": null
+          }
+        ],
+        "gates": []
+      },
+      "queue": {
+        "group": "RUNNING",
+        "position": null,
+        "reason": null,
+        "predictedStartAt": null,
+        "predictedFinishAt": null
+      },
+      "placement": {
+        "node": "lab",
+        "volume": "HELD",
+        "containerId": "lease-csa-rr-2",
+        "containerState": "RUNNING",
+        "memoryMb": 6000,
+        "requestedMb": null,
+        "stepRunId": 312,
+        "phase": "build",
+        "step": "npm test",
+        "since": "2026-01-01T00:00:00Z",
+        "tests": null,
+        "wait": null,
+        "waitNode": null,
+        "detail": null
+      },
+      "now": "build/npm test"
+    },
+    {
+      "qualifiedId": "csa-rr-3",
+      "projectSlug": "contract",
+      "repoName": "contract-suite-app",
+      "backingBranch": "rel/csa-rr-3/fold",
+      "sources": [
+        {
+          "kind": "BRANCH",
+          "name": "main",
+          "ref": "refs/heads/main",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "addedByAgentId": null,
+          "feature": false,
+          "explicitJoin": false,
+          "headSha": "0000000000000000000000000000000000000001"
+        },
+        {
+          "kind": "BRANCH",
+          "name": "ticket/qits-12",
+          "ref": "refs/heads/ticket/qits-12",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "addedByAgentId": null,
+          "feature": true,
+          "explicitJoin": false,
+          "headSha": "0000000000000000000000000000000000000002"
+        }
+      ],
+      "priority": "MEDIUM",
+      "mergedSha": "0000000000000000000000000000000000000003",
+      "state": "FOLDED",
+      "detail": null,
+      "conflict": null,
+      "queuedBehindQualifiedId": null,
+      "queuedNextQualifiedId": "csa-rr-4",
+      "featureFreeze": {
+        "features": 1,
+        "threshold": 3,
+        "frozen": false,
+        "source": "PLATFORM"
+      },
+      "participants": [
+        "a-person"
+      ],
+      "participantDetails": [
+        {
+          "name": "a-person",
+          "agentId": null
+        }
+      ],
+      "automatic": false,
+      "sourceMoves": [],
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "attemptStartedAt": "2026-01-01T00:00:00Z",
+      "attemptFinishedAt": null,
+      "releaseSeconds": null,
+      "p95ReleaseSeconds": null,
+      "timing": {
+        "elapsedSeconds": 0,
+        "activeStartedAt": "2026-01-01T00:00:00Z",
+        "steps": [
+          {
+            "stepRunId": 321,
+            "phase": "checkout",
+            "step": "checkout",
+            "state": "SUCCEEDED",
+            "durationSeconds": 40,
+            "startedAt": null
+          }
+        ]
+      },
+      "qualityGates": [],
+      "buildVerdict": null,
+      "approvalRequired": false,
+      "approvalState": null,
+      "approvedBy": null,
+      "approvedByAgentId": null,
+      "approvedAt": null,
+      "approvalNote": null,
+      "approvalRequirements": [],
+      "version": null,
+      "releasedSha": null,
+      "mergedToMainAt": null,
+      "retryable": false,
+      "deployHold": false,
+      "deployHoldBy": null,
+      "deployHoldByAgentId": null,
+      "deployHoldAt": null,
+      "deployHoldReason": null,
+      "release": null,
+      "pipeline": {
+        "phases": [
+          {
+            "phase": "QA",
+            "state": "PENDING",
+            "runId": null,
+            "startedAt": null,
+            "finishedAt": null,
+            "detail": null
+          },
+          {
+            "phase": "PUBLISH",
+            "state": "PENDING",
+            "runId": null,
+            "startedAt": null,
+            "finishedAt": null,
+            "detail": null
+          }
+        ],
+        "gates": []
+      },
+      "queue": {
+        "group": "NEXT",
+        "position": 1,
+        "reason": "build/npm test: Waiting: target lab has 4000 of 10000 MB free",
+        "predictedStartAt": "2026-01-01T00:00:00Z",
+        "predictedFinishAt": "2026-01-01T00:00:00Z"
+      },
+      "placement": {
+        "node": "lab",
+        "volume": "HELD",
+        "containerId": "lease-csa-rr-3",
+        "containerState": "RUNNING",
+        "memoryMb": 1000,
+        "requestedMb": 6000,
+        "stepRunId": 322,
+        "phase": "build",
+        "step": "npm test",
+        "since": null,
+        "tests": null,
+        "wait": "MEMORY",
+        "waitNode": "lab",
+        "detail": "build/npm test: Waiting: target lab has 4000 of 10000 MB free"
+      },
+      "now": "MEMORY on lab: build/npm test: Waiting: target lab has 4000 of 10000 MB free"
+    },
+    {
+      "qualifiedId": "sec-rr-1",
+      "projectSlug": "second",
+      "repoName": "second-service",
+      "backingBranch": "rel/sec-rr-1/fold",
+      "sources": [
+        {
+          "kind": "BRANCH",
+          "name": "main",
+          "ref": "refs/heads/main",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "addedByAgentId": null,
+          "feature": false,
+          "explicitJoin": false,
+          "headSha": "0000000000000000000000000000000000000001"
+        },
+        {
+          "kind": "BRANCH",
+          "name": "ticket/qits-12",
+          "ref": "refs/heads/ticket/qits-12",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "addedByAgentId": null,
+          "feature": true,
+          "explicitJoin": false,
+          "headSha": "0000000000000000000000000000000000000002"
+        }
+      ],
+      "priority": "MEDIUM",
+      "mergedSha": "0000000000000000000000000000000000000003",
+      "state": "FOLDED",
+      "detail": null,
+      "conflict": null,
+      "queuedBehindQualifiedId": null,
+      "queuedNextQualifiedId": null,
+      "featureFreeze": {
+        "features": 1,
+        "threshold": 3,
+        "frozen": false,
+        "source": "PLATFORM"
+      },
+      "participants": [
+        "a-person"
+      ],
+      "participantDetails": [
+        {
+          "name": "a-person",
+          "agentId": null
+        }
+      ],
+      "automatic": false,
+      "sourceMoves": [],
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "attemptStartedAt": "2026-01-01T00:00:00Z",
+      "attemptFinishedAt": null,
+      "releaseSeconds": null,
+      "p95ReleaseSeconds": null,
+      "timing": {
+        "elapsedSeconds": 0,
+        "activeStartedAt": "2026-01-01T00:00:00Z",
+        "steps": []
+      },
+      "qualityGates": [],
+      "buildVerdict": null,
+      "approvalRequired": false,
+      "approvalState": null,
+      "approvedBy": null,
+      "approvedByAgentId": null,
+      "approvedAt": null,
+      "approvalNote": null,
+      "approvalRequirements": [],
+      "version": null,
+      "releasedSha": null,
+      "mergedToMainAt": null,
+      "retryable": false,
+      "deployHold": false,
+      "deployHoldBy": null,
+      "deployHoldByAgentId": null,
+      "deployHoldAt": null,
+      "deployHoldReason": null,
+      "release": null,
+      "pipeline": {
+        "phases": [
+          {
+            "phase": "QA",
+            "state": "PENDING",
+            "runId": null,
+            "startedAt": null,
+            "finishedAt": null,
+            "detail": null
+          },
+          {
+            "phase": "PUBLISH",
+            "state": "PENDING",
+            "runId": null,
+            "startedAt": null,
+            "finishedAt": null,
+            "detail": null
+          }
+        ],
+        "gates": []
+      },
+      "queue": {
+        "group": "NEXT",
+        "position": 2,
+        "reason": "build/go test: Waiting: target lab has 4000 of 10000 MB free",
+        "predictedStartAt": null,
+        "predictedFinishAt": null
+      },
+      "placement": {
+        "node": "lab",
+        "volume": null,
+        "containerId": null,
+        "containerState": null,
+        "memoryMb": null,
+        "requestedMb": null,
+        "stepRunId": 342,
+        "phase": "build",
+        "step": "go test",
+        "since": null,
+        "tests": null,
+        "wait": "MEMORY",
+        "waitNode": "lab",
+        "detail": "build/go test: Waiting: target lab has 4000 of 10000 MB free"
+      },
+      "now": "MEMORY on lab: build/go test: Waiting: target lab has 4000 of 10000 MB free"
+    },
+    {
+      "qualifiedId": "csa-rr-4",
+      "projectSlug": "contract",
+      "repoName": "contract-suite-app",
+      "backingBranch": "rel/csa-rr-4/fold",
+      "sources": [
+        {
+          "kind": "BRANCH",
+          "name": "main",
+          "ref": "refs/heads/main",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "addedByAgentId": null,
+          "feature": false,
+          "explicitJoin": false,
+          "headSha": null
+        },
+        {
+          "kind": "BRANCH",
+          "name": "ticket/qits-12",
+          "ref": "refs/heads/ticket/qits-12",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "addedByAgentId": null,
+          "feature": true,
+          "explicitJoin": false,
+          "headSha": null
+        }
+      ],
+      "priority": "MEDIUM",
+      "mergedSha": null,
+      "state": "QUEUED",
+      "detail": null,
+      "conflict": null,
+      "queuedBehindQualifiedId": "csa-rr-3",
+      "queuedNextQualifiedId": null,
+      "featureFreeze": {
+        "features": 1,
+        "threshold": 3,
+        "frozen": false,
+        "source": "PLATFORM"
+      },
+      "participants": [
+        "a-person"
+      ],
+      "participantDetails": [
+        {
+          "name": "a-person",
+          "agentId": null
+        }
+      ],
+      "automatic": false,
+      "sourceMoves": [],
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "attemptStartedAt": "2026-01-01T00:00:00Z",
+      "attemptFinishedAt": null,
+      "releaseSeconds": null,
+      "p95ReleaseSeconds": null,
+      "timing": {
+        "elapsedSeconds": 0,
+        "activeStartedAt": null,
+        "steps": []
+      },
+      "qualityGates": [],
+      "buildVerdict": null,
+      "approvalRequired": false,
+      "approvalState": null,
+      "approvedBy": null,
+      "approvedByAgentId": null,
+      "approvedAt": null,
+      "approvalNote": null,
+      "approvalRequirements": [],
+      "version": null,
+      "releasedSha": null,
+      "mergedToMainAt": null,
+      "retryable": false,
+      "deployHold": false,
+      "deployHoldBy": null,
+      "deployHoldByAgentId": null,
+      "deployHoldAt": null,
+      "deployHoldReason": null,
+      "release": null,
+      "pipeline": null,
+      "queue": {
+        "group": "WAITING",
+        "position": null,
+        "reason": "Queued behind csa-rr-3: it folds when that request ends or takes no more branches.",
+        "predictedStartAt": null,
+        "predictedFinishAt": null
+      },
+      "placement": {
+        "node": null,
+        "volume": null,
+        "containerId": null,
+        "containerState": null,
+        "memoryMb": null,
+        "requestedMb": null,
+        "stepRunId": null,
+        "phase": null,
+        "step": null,
+        "since": null,
+        "tests": null,
+        "wait": "REQUEST",
+        "waitNode": null,
+        "detail": "Queued behind csa-rr-3: it folds when that request ends or takes no more branches."
+      },
+      "now": "REQUEST: Queued behind csa-rr-3: it folds when that request ends or takes no more branches."
+    },
+    {
+      "qualifiedId": "csa-rr-1",
+      "projectSlug": "contract",
+      "repoName": "contract-suite-app",
+      "backingBranch": "rel/csa-rr-1/fold",
+      "sources": [
+        {
+          "kind": "BRANCH",
+          "name": "main",
+          "ref": "refs/heads/main",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "addedByAgentId": null,
+          "feature": false,
+          "explicitJoin": false,
+          "headSha": "0000000000000000000000000000000000000001"
+        },
+        {
+          "kind": "BRANCH",
+          "name": "ticket/qits-12",
+          "ref": "refs/heads/ticket/qits-12",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "addedByAgentId": null,
+          "feature": true,
+          "explicitJoin": false,
+          "headSha": "0000000000000000000000000000000000000002"
+        }
+      ],
+      "priority": "MEDIUM",
+      "mergedSha": "0000000000000000000000000000000000000003",
+      "state": "FINALIZED",
+      "detail": null,
+      "conflict": null,
+      "queuedBehindQualifiedId": null,
+      "queuedNextQualifiedId": null,
+      "featureFreeze": {
+        "features": 1,
+        "threshold": 3,
+        "frozen": false,
+        "source": "PLATFORM"
+      },
+      "participants": [
+        "a-person"
+      ],
+      "participantDetails": [
+        {
+          "name": "a-person",
+          "agentId": null
+        }
+      ],
+      "automatic": false,
+      "sourceMoves": [],
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "attemptStartedAt": "2026-01-01T00:00:00Z",
+      "attemptFinishedAt": null,
+      "releaseSeconds": null,
+      "p95ReleaseSeconds": null,
+      "timing": {
+        "elapsedSeconds": null,
+        "activeStartedAt": null,
+        "steps": []
+      },
+      "qualityGates": [],
+      "buildVerdict": null,
+      "approvalRequired": false,
+      "approvalState": null,
+      "approvedBy": null,
+      "approvedByAgentId": null,
+      "approvedAt": null,
+      "approvalNote": null,
+      "approvalRequirements": [],
+      "version": null,
+      "releasedSha": null,
+      "mergedToMainAt": null,
+      "retryable": false,
+      "deployHold": false,
+      "deployHoldBy": null,
+      "deployHoldByAgentId": null,
+      "deployHoldAt": null,
+      "deployHoldReason": null,
+      "release": null,
+      "pipeline": {
+        "phases": [
+          {
+            "phase": "QA",
+            "state": "PENDING",
+            "runId": null,
+            "startedAt": "2026-01-01T00:00:00Z",
+            "finishedAt": "2026-01-01T00:00:00Z",
+            "detail": null
+          },
+          {
+            "phase": "PUBLISH",
+            "state": "PENDING",
+            "runId": null,
+            "startedAt": null,
+            "finishedAt": null,
+            "detail": null
+          }
+        ],
+        "gates": []
+      },
+      "queue": {
+        "group": "FINISHED",
+        "position": null,
+        "reason": null,
+        "predictedStartAt": null,
+        "predictedFinishAt": null
+      },
+      "placement": {
+        "node": null,
+        "volume": null,
+        "containerId": null,
+        "containerState": null,
+        "memoryMb": null,
+        "requestedMb": null,
+        "stepRunId": null,
+        "phase": null,
+        "step": null,
+        "since": null,
+        "tests": null,
+        "wait": null,
+        "waitNode": null,
+        "detail": null
+      },
+      "now": null
+    }
+  ]
+}

@@ -30,7 +30,7 @@ func (s *Service) Builds(ctx context.Context, repoID, ref string, pipelines func
 	if err != nil {
 		return apigen.ReleaseRequestBuildsDto{}, err
 	}
-	views, err := s.render(ctx, q, []store.ReleaseRequest{r}, false)
+	views, err := s.render(ctx, q, []store.ReleaseRequest{r}, false, nil)
 	if err != nil {
 		return apigen.ReleaseRequestBuildsDto{}, err
 	}

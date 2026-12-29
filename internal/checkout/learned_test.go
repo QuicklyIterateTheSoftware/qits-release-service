@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -335,11 +336,97 @@ func TestThePeakIsReadFromTheLogsLastLineOnly(t *testing.T) {
 	if mb, ok := checkout.PeakOf("built\nqits-release: memory peak 532 MB\n"); !ok || mb != 532 {
 		t.Fatalf("%d %v", mb, ok)
 	}
+	if mb, ok := checkout.PeakOf("built\nqits-release: memory peak 532 MB\n" + checkout.LingeringMarker + "sleep (<1 MB)\n"); !ok || mb != 532 {
+		t.Fatalf("with lingering footer: %d %v", mb, ok)
+	}
+	if mb, ok := checkout.PeakOf("built\nqits-release: memory peak 532 MB\n" + checkout.OtherProcessesMarker + "qemu 2048 MB\n" + checkout.LingeringMarker + "sleep (1 MB)\n"); !ok || mb != 532 {
+		t.Fatalf("with both footers: %d %v", mb, ok)
+	}
 	if _, ok := checkout.PeakOf("qits-release: memory peak 532 MB\nmore output\n"); ok {
 		t.Fatal("a peak line that is not the last one is not the step's")
 	}
+	if _, ok := checkout.PeakOf("qits-release: memory peak 532 MB\nmore output\n" + checkout.LingeringMarker + "sleep (<1 MB)\n"); ok {
+		t.Fatal("arbitrary output before a footer must still reject the peak")
+	}
 	if _, ok := checkout.PeakOf(""); ok {
 		t.Fatal("no log, no peak")
+	}
+}
+
+// qits-5884: when an OOM kill happens, Measured reports the largest non-step
+// processes in the container, and OtherProcessesOf extracts them.
+func TestMeasuredReportsOtherProcessesOnOOMKill(t *testing.T) {
+	cg := fakeCgroup(t)
+	if err := os.WriteFile(filepath.Join(cg, "memory.events"), []byte("oom 0\noom_kill 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// p2 writes a fake /proc entry with a custom process name.
+	const fakeProcNamed = `pn() { mkdir -p "$QITS_MEMORY_PROC/$1"; printf 'HOME=/x\0%s\0' "$3" > "$QITS_MEMORY_PROC/$1/environ"; echo "$1 ($2) S ${5:-0} 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 9 9999 $4 0 0" > "$QITS_MEMORY_PROC/$1/stat"; }
+`
+	pagesPerMB := 1048576 / os.Getpagesize()
+	script := fakeProcNamed +
+		"pn 1 init PATH=/bin " + strconv.Itoa(500*pagesPerMB) + "\n" +
+		"pn 10 mystep \"" + checkout.MemoryTagEnv + "=$" + checkout.MemoryTagEnv + "\" " + strconv.Itoa(400*pagesPerMB) + "\n" +
+		"pn 20 qemu-system-x86 " + checkout.MemoryTagEnv + "=OTHER1234567890 " + strconv.Itoa(2048*pagesPerMB) + "\n" +
+		"pn 30 KotlinCompileDa PATH=/bin " + strconv.Itoa(1024*pagesPerMB) + "\n" +
+		"pn 40 tiny PATH=/bin 10\n" +
+		"echo 734003200 > \"$QITS_MEMORY_CGROUP/memory.current\"\n" +
+		"echo 'oom 1\noom_kill 1' > \"$QITS_MEMORY_CGROUP/memory.events\"\n" +
+		"exit 137\n"
+	cmd := exec.Command("bash", "-c", checkout.Measured(script))
+	cmd.Env = append(os.Environ(), "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+t.TempDir())
+	out, _ := cmd.CombinedOutput()
+	got := string(out)
+	wantOthers := "qemu-system-x86 2048 MB, KotlinCompileDa 1024 MB"
+	if others := checkout.OtherProcessesOf(got); others != wantOthers {
+		t.Fatalf("OtherProcessesOf = %q, want %q\nfull output:\n%s", others, wantOthers, got)
+	}
+	if mb, ok := checkout.PeakOf(got); !ok || mb == 0 {
+		t.Fatalf("PeakOf failed: %d %v\n%s", mb, ok, got)
+	}
+}
+
+// qits-5884: an OOM-killed step includes the largest non-step processes from
+// the container in its failure detail.
+func TestOOMFailureDetailIncludesOtherProcesses(t *testing.T) {
+	f := newFixture(t)
+	tgt := f.usePipeline(4)
+	tgt.Capacity = 20000
+	ownVolumes(t, tgt)
+	cg := fakeCgroup(t)
+	if err := os.WriteFile(filepath.Join(cg, "memory.events"), []byte("oom_kill 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	procDir := t.TempDir()
+	pagesPerMB := 1048576 / os.Getpagesize()
+	if err := os.MkdirAll(filepath.Join(procDir, "20"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(procDir, "20", "environ"), []byte("PATH=/bin\x00"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stat := "20 (qemu-system-x86) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 9 9999 " + strconv.Itoa(1536*pagesPerMB) + " 0 0\n"
+	if err := os.WriteFile(filepath.Join(procDir, "20", "stat"), []byte(stat), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tgt.Env = append(tgt.Env, "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+procDir)
+	steps := "build:\n  - name: test\n    memory: 6000\n    script: |\n" +
+		"      echo 'oom_kill 1' > \"$QITS_MEMORY_CGROUP/memory.events\"\n" +
+		"      echo qits-test: oom\n" +
+		"      exit 137\n"
+	f.repo.Commit("main", ".config/qits/release-steps.yml", steps)
+	r, _ := f.folded()
+	f.untilLong("the step failed", func() bool {
+		for _, s := range f.steps(r.ID) {
+			if s.Step == "test" && s.State.String() == apigen.ReleaseStepStateFailed.String() {
+				return true
+			}
+		}
+		return false
+	})
+	failed := f.testStep(r.ID)
+	if !strings.Contains(detail(failed.Detail), "other processes in the container: qemu-system-x86 1536 MB") {
+		t.Fatalf("expected other processes in detail, got: %q", detail(failed.Detail))
 	}
 }
 

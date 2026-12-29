@@ -342,13 +342,15 @@ events; qits-events carries what others act on, this carries the rest and keeps 
 - **`?request=<qualified id>`**: the rows of the request, then `ready`, then each row that changes or
   goes: `request`, `step`, `automation`, `worktree`, `volume`, as `GET …/{requestId}`, `…/steps`,
   `…/automations` and `…/checkout` answer them.
-- **`?project=<slug>`**: at most once a second the qualified ids (`requests`) of what changed, and of
-  the requests whose place in the queue moved: `GET …/release-requests/places` reads those places.
+- **`?project=<slug>`**, repeatable, or no parameter for every project (qits-5892): at most once a second
+  the qualified ids (`requests`) of what changed, and of the requests whose place in the queue moved.
+  `GET /release/api/release-requests/places` with the same `project` parameters reads those places. One
+  connection follows them all, and the places are those of the one queue of the chosen projects.
 - **A write waits for nothing.** It only says that something was written (`OnChange`), which does
   nothing while no stream is open. One goroutine then looks, at most once a second however many writes
   there were: one statement compares a print of each watched request with the last one (about 5 ms
   for 60 open requests among 8,000; it takes in a row's `xmin`, so it needs no `updated_at`), and one
-  per project reads the queue. A followed request with another print is read again, about 30
+  per project, or set of projects, that is followed reads the queue. A followed request with another print is read again, about 30
   statements, as opening its page does; nothing else is read. A followed open request is also
   read every 30 seconds, for what qits-system and qits-deployments say of it.
 - **Two instances** run during a deployment: every 5 seconds the look comes by itself, while somebody
@@ -1012,12 +1014,23 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   from qits-system's targets, kept a minute), the memory its lease asks and holds, its times, exit
   code, failure and the path of its log; and its job (`jobId`, `place`, qits-4253): `PREPARER` or
   `CONTAINER` as stored when the job was planned, so a changed rule of places rewrites no history,
-  both null for a step older than jobs.
+  both null for a step older than jobs. The ended ones are sought among the newest 2,000 of all projects,
+  by an index, and among all only when those do not fill the answer (qits-5892).
+- **Several projects in one list** (qits-5892): `GET /release/api/release-requests`, `…/steps`,
+  `…/flaky-tests` and `…/release-requests/places` take `project`, repeatable, and none for every project;
+  an unknown one is a 404, a blank one a 400. The rows are those of the projects' own lists, each with
+  its `projectSlug`, but they stand in ONE queue, as the scheduler serves all projects by one order:
+  "next #1" is there once. So a position, and the times predicted from it, are those of the projects
+  asked for; states, gates, approvals, reasons and placement never depend on them. The 10 newest
+  FINALIZED requests, and `limit`, count over all of them together. The page of one request
+  (`GET /release/api/release-requests/{ref}`) and of one step (`GET /release/api/steps/{stepRunId}`)
+  give the place in the request's own project. `agent` without a project keeps the places of each
+  request's own project (qits-5418).
 - **`GET …/projects/{projectId}/release-requests/places?requests=<qualified ids>`** (qits-5566)
   answers `queue` and `placement` alone, of at most 200 requests, as the list answers them: for a page
   that reads them again when the order moved. One statement reads the live steps, one the requests, one
-  their volumes and containers, and one more for each request that waits for a gate or its release
-  (seven at most). The expected step times are the dearest statement of the lists; this read keeps
+  their volumes and containers, and a few more for all that wait for a gate, a review thread or their
+  release. The expected step times are the dearest statement of the lists; this read keeps
   them for a minute.
 - **`GET /release/api/preparers`** (qits-4253, the step reads' roles) answers each target's standing
   release preparer: its lease's state, detail, start and memory at qits-system (held, waited for, the
@@ -1517,13 +1530,14 @@ operation's own words.
 | `GET …/projects/{projectId}/steps`, `…/projects/{projectId}/steps/{stepRunId}`, `POST …/{requestId}/steps/{stepRunId}/cancel`, `…/rerun` (new: the project's steps in execution order, a step's cancel and rerun) | 4 | qits-3953, served |
 | `GET /release/api/preparers` (new: each target's release preparer and what it runs) | 1 | qits-4253, served |
 | `GET /release/api/nodes` (new: which nodes take release requests, and about how many more fit) | 1 | qits-5764, served |
-| `GET /release/api/live` (new: every change of a request, or which of a project's changed; see "The live API") | 1 | qits-5566, served |
+| `GET /release/api/live` (new: every change of a request, or which of some or all projects' changed; see "The live API") | 1 | qits-5566, served |
 | `GET …/projects/{projectId}/release-requests/places` (new: the queue and placement of some requests alone) | 1 | qits-5566, served |
 | `GET …/projects/{projectId}/last-releases` (new: each repository's newest open request, else its newest released one) | 1 | qits-4011, served |
 | `GET …/{requestId}/reports` (new: the fold's pact parity report, with what it adds to and closes of the newest release's), `GET …/projects/{projectId}/parity` (new: each repository's parity at its newest release, its own operations only, each with its actions); stored from the parity check's log in `release_request_report`, never a gate. `POST …/projects/{projectId}/parity/tickets` and `…/parity/ignores` (new: the parity view's actions, see "Parity actions") | 4 | qits-3721, served |
 | `GET …/{requestId}/test-report`, `…/test-report/tests`, `…/test-report/tests/{position}`, `…/test-report/details`, `…/test-report/changed-coverage` (new: the full test report of the newest build, see "The full report") | 5 | qits-5225, qits-5227, served |
 | `GET …/projects/{projectId}/flaky-tests` (new: the project's flaky tests, each with how often it failed, its newest failure and its ticket) | 1 | qits-4741, served |
-| `GET /release/api/release-requests?agent=` (new: the release requests an agent takes part in, of all projects, each with its `projectSlug`; 400 without `agent`, and at most the 200 newest ended ones without `limit`) | 1 | qits-5418, served |
+| `GET /release/api/release-requests` (new: the release requests of some projects (`project`, repeatable) or of all, each with its `projectSlug`; with `agent` those an agent takes part in; at most the 200 newest ended ones without `limit`) | 1 | qits-5418, qits-5892, served |
+| `GET /release/api/release-requests/places`, `…/release-requests/{ref}`, `GET /release/api/steps`, `…/steps/{stepRunId}`, `GET /release/api/flaky-tests` (new: the project's doors of the same names without a project in the path; see "Several projects in one list") | 5 | qits-5892, served |
 | `/release/api/signing-keys/android` (get, generate), `…/keystore` (import), `…/export` (new: the Android signing key, see "The signing key") | 4 | qits-4180, served |
 | `GET /release/q/health/ready`, `…/live`, `…/started`, `GET /release/q/openapi` | | |
 

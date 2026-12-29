@@ -2,6 +2,8 @@ package stepdaemon
 
 import (
 	"bufio"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,6 +66,7 @@ type accepted struct {
 	// restarted withholds the log of a step with any.
 	Secrets    int       `json:"secrets"`
 	AcceptedAt time.Time `json:"acceptedAt"`
+	Tag        string    `json:"tag,omitempty"`
 }
 
 // step is one step the daemon holds.
@@ -77,11 +80,13 @@ type step struct {
 	endedAt   *time.Time
 	pid       int
 	born      uint64 // its shell's start (proc.born)
+	tag       string // unique QITS_STEP_TAG value
 	secrets   [][]byte
 	withheld  bool
 	forgotten bool
 	cancelled bool
 	shm       string
+	tmpDir    string
 	done      chan struct{} // closed once it has ended
 	// ending is there once the step is being ended, closed when no process of
 	// it is left.
@@ -194,7 +199,7 @@ func (d *Daemon) run(r *daemonproto.Run) {
 		d.refuseLocked(r.Key, false, "the step was not accepted: "+err.Error())
 		return
 	}
-	s := &step{key: r.Key, dir: dir, state: daemonproto.StateRunning, done: make(chan struct{})}
+	s := &step{key: r.Key, dir: dir, state: daemonproto.StateRunning, tag: acc.Tag, done: make(chan struct{})}
 	for _, k := range sortedKeys(r.Env) {
 		if v := r.Env[k]; utf8.RuneCountInString(v) >= MinSecret && IsSecret(k) {
 			s.secrets = append(s.secrets, []byte(v))
@@ -207,7 +212,15 @@ func (d *Daemon) run(r *daemonproto.Run) {
 // accept checks r and is what of it is written down; secretFiles are the
 // variables that go to files.
 func (d *Daemon) accept(r *daemonproto.Run) (accepted, []string, error) {
-	acc := accepted{Key: r.Key, Script: r.Script, SecretFiles: r.SecretFiles, AcceptedAt: time.Now().UTC()}
+	var tagBytes [8]byte
+	_, _ = rand.Read(tagBytes[:])
+	acc := accepted{
+		Key:         r.Key,
+		Script:      r.Script,
+		SecretFiles: r.SecretFiles,
+		AcceptedAt:  time.Now().UTC(),
+		Tag:         hex.EncodeToString(tagBytes[:]),
+	}
 	// Also beside a Workdir: run looks for its folder under WorkRoot.
 	if r.WorkKey != "" && !validKey(r.WorkKey) {
 		return acc, nil, fmt.Errorf("%q is not a work key", r.WorkKey)
@@ -275,6 +288,16 @@ func (d *Daemon) startLocked(s *step, r *daemonproto.Run, acc accepted, secretFi
 		return
 	}
 	env := mergeEnv(d.Environ, r.Env)
+	env = append(dropEnv(env, []string{stepTagEnv}), stepTagEnv+"="+s.tag)
+	if r.Env["TMPDIR"] == "" {
+		tmpDir := filepath.Join(os.TempDir(), "qits-step-"+s.tag)
+		if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+			d.failLocked(s, logf, "qits: cannot create the step's temporary directory: "+err.Error())
+			return
+		}
+		s.tmpDir = tmpDir
+		env = append(dropEnv(env, []string{"TMPDIR"}), "TMPDIR="+tmpDir)
+	}
 	if len(secretFiles) > 0 {
 		s.shm = filepath.Join(d.ShmRoot, "qits-step."+s.key)
 		files, err := writeSecretFiles(s.shm, secretFiles, r.Env)
@@ -320,11 +343,42 @@ func (d *Daemon) startLocked(s *step, r *daemonproto.Run, acc accepted, secretFi
 		defer d.wg.Done()
 		err := cmd.Wait()
 		ended := time.Now()
-		logf.Close()
 		code := exitCode(cmd.ProcessState, err)
+
+		// Reap any lingering processes left by this step (qits-5884) before
+		// closing logf and marking the step ended.
+		f := &family{pid: s.pid, born: s.born, tag: s.tag, seen: map[int]uint64{}}
+		lingering, _ := f.left()
+		d.mu.Lock()
+		ending := s.ending
+		if ending == nil && len(lingering) > 0 {
+			s.ending = make(chan struct{})
+			ending = s.ending
+			d.mu.Unlock()
+			d.endProcesses(s.key, f)
+			close(ending)
+		} else if ending != nil {
+			d.mu.Unlock()
+			<-ending
+		} else {
+			d.mu.Unlock()
+		}
+
+		if len(lingering) > 0 {
+			line := formatLingering(lingering)
+			d.Log.Info("step daemon: stopped lingering processes", "key", s.key, "processes", line)
+			fmt.Fprintln(logf, line)
+		}
+		oom := oomKills(d.MemoryEvents) > oom0
+		if oom && killedBySignal(cmd.ProcessState) && !logHasOOMFooter(logPath) {
+			if others := otherProcesses(f); len(others) > 0 {
+				fmt.Fprintln(logf, formatOtherProcesses(others))
+			}
+		}
+		logf.Close()
+
 		d.lockEnded(s)
 		defer d.mu.Unlock()
-		oom := oomKills(d.MemoryEvents) > oom0
 		last, measured := d.Meter.Read()
 		if s.usage != nil && measured {
 			s.usage.End = last
@@ -363,6 +417,9 @@ func (d *Daemon) failLocked(s *step, logf *os.File, line string) {
 func (d *Daemon) endLocked(s *step, state string, code *int, oom bool, detail string) {
 	if s.shm != "" {
 		os.RemoveAll(s.shm)
+	}
+	if s.tmpDir != "" {
+		os.RemoveAll(s.tmpDir)
 	}
 	now := time.Now().UTC()
 	s.state, s.exitCode, s.oom, s.detail, s.endedAt = state, code, oom, detail, &now
@@ -446,6 +503,14 @@ func exitCode(ps *os.ProcessState, err error) int {
 	return ps.ExitCode()
 }
 
+func killedBySignal(ps *os.ProcessState) bool {
+	if ps == nil {
+		return false
+	}
+	ws, ok := ps.Sys().(syscall.WaitStatus)
+	return ok && ws.Signaled() && ws.Signal() == syscall.SIGKILL
+}
+
 // forget drops an ended step's log and files and keeps its key, its exit and
 // a forgotten marker.
 func (d *Daemon) forget(key string) {
@@ -514,6 +579,10 @@ func (d *Daemon) Recover() error {
 			if p, err := readProc(pid); err == nil {
 				s.born = p.born
 			}
+			s.tag = acc.Tag
+			if s.tag != "" && acc.Env["TMPDIR"] == "" {
+				s.tmpDir = filepath.Join(os.TempDir(), "qits-step-"+s.tag)
+			}
 			d.Log.Info("step daemon: a step from before runs on", "key", s.key, "pid", pid)
 			d.wg.Add(1)
 			go d.poll(s)
@@ -534,6 +603,30 @@ func (d *Daemon) poll(s *step) {
 	}
 	for alive(s.pid, started) {
 		time.Sleep(500 * time.Millisecond)
+	}
+	f := &family{pid: s.pid, born: s.born, tag: s.tag, seen: map[int]uint64{}}
+	lingering, _ := f.left()
+	d.mu.Lock()
+	ending := s.ending
+	if ending == nil && len(lingering) > 0 {
+		s.ending = make(chan struct{})
+		ending = s.ending
+		d.mu.Unlock()
+		d.endProcesses(s.key, f)
+		close(ending)
+	} else if ending != nil {
+		d.mu.Unlock()
+		<-ending
+	} else {
+		d.mu.Unlock()
+	}
+	if len(lingering) > 0 {
+		line := formatLingering(lingering)
+		d.Log.Info("step daemon: stopped lingering processes", "key", s.key, "processes", line)
+		if logf, err := os.OpenFile(filepath.Join(s.dir, fileLog), os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+			fmt.Fprintln(logf, line)
+			logf.Close()
+		}
 	}
 	d.lockEnded(s)
 	defer d.mu.Unlock()

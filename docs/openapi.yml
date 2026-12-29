@@ -2028,9 +2028,12 @@ components:
             $ref: "#/components/schemas/FlakyTestDto"
     FlakyTestDto:
       type: object
-      required: [repoName, name, failures, firstFailedAt, lastFailedAt, sha, requestQualifiedId,
+      required: [projectSlug, repoName, name, failures, firstFailedAt, lastFailedAt, sha, requestQualifiedId,
         step, lines, ticket]
       properties:
+        projectSlug:
+          type: [string, "null"]
+          description: "The project of the test's repository (qits-5892)."
         repoName:
           type: [string, "null"]
         name:
@@ -3011,8 +3014,8 @@ paths:
             - qits:agent
   /release/api/live:
     get:
-      summary: "Follow a release request, or a project's, as it changes"
-      description: "Server-sent events without an event name (qits-5566), each one JSON object. Exactly one of request and project. With request: first the present rows, then {\"kind\":\"ready\"}, then each row that changes, {\"kind\":…,\"id\":…,\"row\":…}, and {\"kind\":…,\"id\":…,\"gone\":true} for one that is no more. The rows are those of the read doors: request (getReleaseRequest's request, by its qualified id), step (getReleaseRequestSteps, by its id), automation (listReleaseRequestAutomations, by its kind), worktree and volume (getReleaseRequestCheckout, by id and work key). With project: ready, then {\"kind\":\"requests\",\"ids\":[…]}, at most once a second, with the qualified ids of the requests that changed or whose place in the queue moved; listReleaseRequestPlaces reads their places. {\"kind\":\"ping\"} comes every 25 seconds. A slow reader misses states in between, never the last one. There is no replay: after a reconnect the present rows come again, and a row that is not among them is no more. The stream ends with the caller's token and with a deployment; dial again. A later version may add a kind: pass over one you do not know."
+      summary: "Follow a release request, or those of some or all projects, as they change"
+      description: "Server-sent events without an event name (qits-5566), each one JSON object. With request, one release request; else those of the projects named with project, or of all projects (qits-5892), on this one connection. With request: first the present rows, then {\"kind\":\"ready\"}, then each row that changes, {\"kind\":…,\"id\":…,\"row\":…}, and {\"kind\":…,\"id\":…,\"gone\":true} for one that is no more. The rows are those of the read doors: request (getReleaseRequest's request, by its qualified id), step (getReleaseRequestSteps, by its id), automation (listReleaseRequestAutomations, by its kind), worktree and volume (getReleaseRequestCheckout, by id and work key). Without request: ready, then {\"kind\":\"requests\",\"ids\":[…]}, at most once a second, with the qualified ids of the requests that changed or whose place in the queue moved; listPlacesOfReleaseRequests with the same project parameters reads their places: a place is the one in the queue of these projects together. {\"kind\":\"ping\"} comes every 25 seconds. A slow reader misses states in between, never the last one. There is no replay: after a reconnect the present rows come again, and a row that is not among them is no more. The stream ends with the caller's token and with a deployment; dial again. A later version may add a kind: pass over one you do not know."
       operationId: streamReleaseRequests
       x-qits-raw: "a stream of events"
       parameters:
@@ -3023,9 +3026,11 @@ paths:
             type: string
         - name: project
           in: query
-          description: "The project whose release requests to follow: its slug, name or id."
+          description: "The project whose release requests to follow: its slug, name or id. Repeatable, for several together. Left out: every project. One that nobody knows is a 404, also beside known ones; a blank one is a 400."
           schema:
-            type: string
+            type: array
+            items:
+              type: string
       responses:
         "200":
           description: OK
@@ -3034,7 +3039,7 @@ paths:
               schema:
                 type: string
         "400":
-          description: "Neither request nor project, or both"
+          description: "Both request and project, or a blank project"
           content:
             application/json:
               schema:
@@ -3589,13 +3594,20 @@ paths:
             - qits:agent
   /release/api/release-requests:
     get:
-      summary: "The release requests an agent takes part in, of all projects"
-      description: "The list of one project with agent (listProjectReleaseRequests), over all projects (qits-5418): the same requests in the same order, each with its project in projectSlug. It needs agent: the requests of all projects are never answered whole. Without limit it answers every open request but at most the 200 newest ended ones (FINALIZED, OBSOLETE, WITHDRAWN); limit reads further. Every role that may read one project's list may read this one."
+      summary: "The release requests of all projects"
+      description: "The list of a project (listProjectReleaseRequests) over the projects named with project, or over all of them (qits-5892), each request with its project in projectSlug. With no state it is every open request and the last 10 FINALIZED of all these projects together. They stand in one queue: position 1, 2, … counts through all of them, as the scheduler serves them all; what a request waits for, its gates and its approval are those of its project's list. Without limit it answers every open request but at most the 200 newest ended ones (FINALIZED, OBSOLETE, WITHDRAWN); limit reads further. With agent alone (qits-5418) a position counts within the request's own project. Every role that may read one project's list may read this one."
       operationId: listReleaseRequests
       parameters:
+        - name: project
+          in: query
+          description: "Only this project: its slug, name or id. Repeatable, for several together. Left out: every project. One that nobody knows is a 404, also beside known ones; a blank one is a 400."
+          schema:
+            type: array
+            items:
+              type: string
         - name: agent
           in: query
-          description: "Required: only the requests this agent takes part in: it opened or joined them, or added a branch. The agent's id at qits-workspaces, or the name of a long-running agent, of any project. An agent that takes part in none, or that nobody knows, has an empty list."
+          description: "Only the requests this agent takes part in: it opened or joined them, or added a branch. The agent's id at qits-workspaces, or the name of a long-running agent, of any project. An agent that takes part in none, or that nobody knows, has an empty list. Left out: every request."
           schema:
             type: string
         - name: limit
@@ -3622,7 +3634,306 @@ paths:
         "403":
           description: Not Allowed
         "400":
-          description: "No agent, or a malformed state or limit"
+          description: "A blank project or agent, or a malformed state or limit"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Project Release Requests Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/release-requests/places:
+    get:
+      summary: "Where some release requests of any project stand and run"
+      description: "listReleaseRequestPlaces without a project in the path (qits-5892). The places are those of listReleaseRequests with the same project parameters, as a position counts through the projects asked for: name here the ones the list was read with. In the order asked. A request of a project that is not among them is left out."
+      operationId: listPlacesOfReleaseRequests
+      parameters:
+        - name: project
+          in: query
+          description: "Only this project: its slug, name or id. Repeatable, for several together. Left out: every project. One that nobody knows is a 404, also beside known ones; a blank one is a 400."
+          schema:
+            type: array
+            items:
+              type: string
+        - name: requests
+          in: query
+          description: "The requests' qualified ids, separated by commas, at most 200."
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseRequestPlacesDto"
+        "400":
+          description: "No request is named, or more than 200, or a blank project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Project Release Requests Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/release-requests/{ref}:
+    get:
+      summary: "One release request of any project, by its id or qualified id"
+      description: "getProjectReleaseRequest without a project in the path (qits-5892): the same answer. Its place in the queue is the one among its own project's requests, as on every read of one request. A reference that names requests of two repositories is a 409, never one of them."
+      operationId: getReleaseRequestByRef
+      parameters:
+        - name: ref
+          in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, or its id."
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectReleaseRequest"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "NO_SUCH_RELEASE_REQUEST: no such request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "The reference names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Project Release Requests Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/flaky-tests:
+    get:
+      summary: "The flaky tests of all projects"
+      description: "listProjectFlakyTests without a project in the path (qits-5892): the same entries, the newest failure first, over the projects named with project, or over all. Each names its project in projectSlug."
+      operationId: listFlakyTests
+      parameters:
+        - name: project
+          in: query
+          description: "Only this project: its slug, name or id. Repeatable, for several together. Left out: every project. One that nobody knows is a 404, also beside known ones; a blank one is a 400."
+          schema:
+            type: array
+            items:
+              type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectFlakyTestsDto"
+        "400":
+          description: "A blank project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Project Release Requests Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/steps:
+    get:
+      summary: "The step runs of all projects, in execution order"
+      description: "listProjectReleaseSteps without a project in the path (qits-5892): the same rows, over the projects named with project, or over all. They stand in one queue: position 1, 2, … counts through all of them, as the scheduler serves them all. Each row names its project in projectSlug. limit caps the ended steps of all these projects together."
+      operationId: listReleaseSteps
+      parameters:
+        - name: project
+          in: query
+          description: "Only this project: its slug, name or id. Repeatable, for several together. Left out: every project. One that nobody knows is a 404, also beside known ones; a blank one is a 400."
+          schema:
+            type: array
+            items:
+              type: string
+        - name: state
+          in: query
+          description: "Only these groups or step states, comma separated and in any case: RUNNING, NEXT, WAITING, STOPPED, FINISHED, LIVE, or QUEUED, LEASED, FAILED and the other step states. Left out: every live step and the newest ended ones."
+          schema:
+            type: string
+        - name: repository
+          in: query
+          description: "Only the steps of this repository: its name or id."
+          schema:
+            type: string
+        - name: request
+          in: query
+          description: "Only the steps of this release request: its qualified id in any case, or its id."
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: "At most this many ended steps, the newest, from 1 to 500. Live steps are always all listed. Left out: 50."
+          schema:
+            type: integer
+            format: int32
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseProjectStepRunsDto"
+        "400":
+          description: "A state or limit this API does not know, or a blank project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Project Release Requests Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/steps/{stepRunId}:
+    get:
+      summary: "One step run, with its request, its project and its place in the queue"
+      description: "getProjectReleaseStep without a project in the path (qits-5892): a step run's id is unique on the platform. Its place is the one among its own project's steps. Its log is at logPath."
+      operationId: getReleaseStep
+      parameters:
+        - name: stepRunId
+          in: path
+          description: "The step: its id, as `release-request steps` shows it."
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseProjectStepRunAnswerDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "NO_SUCH_STEP_RUN: no such step run"
           content:
             application/json:
               schema:

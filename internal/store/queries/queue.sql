@@ -1,8 +1,8 @@
 -- The project-wide reads of the step runs and the order they run in (qits-3953).
 
 -- name: ListQueueLiveSteps :many
--- The live step runs of a project's requests, with the request and the
--- worktree they belong to. turn_at is when the step's turn in its pipeline
+-- The live step runs of the projects' requests (ids or slugs; all
+-- with @every_project), with the request and the worktree they belong to. turn_at is when the step's turn in its pipeline
 -- came: when the step before it in the same move ended, else when it was
 -- planned. The pipeline asks for its lease then, so it is the step's place
 -- in the scheduler's queue. priority is the highest of the request's
@@ -24,7 +24,7 @@ from release_step_run s
 join release_request r on r.id = s.request_id
 join release_worktree w on w.id = s.worktree_id
 left join release_job j on j.id = s.job_id
-where (r.project_id = @project::text or r.project_slug = @project::text)
+where (@every_project::bool or r.project_id = any(@projects::text[]) or r.project_slug = any(@projects::text[]))
   and s.state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING')
 order by s.id
 limit 5000;
@@ -45,22 +45,61 @@ order by s.id
 limit 5000;
 
 -- name: ListQueueEndedSteps :many
--- The ended step runs of a project's requests, newest first. job_place is ''
+-- The ended step runs of the projects' requests (ids or slugs; all
+-- with @every_project), newest first. job_place is ''
 -- without a job, and a subquery, not a join: Postgres then reads the jobs of
 -- the rows it answers alone, not of every ended step before it sorts them
 -- (qits-4253: 330 ms against 190 on 98,000 steps).
+-- That all projects are meant is a parameter of its own (qits-5892): an empty
+-- @projects alone names none.
 select sqlc.embed(s), r.qualified_id, r.state as request_state, r.project_id, r.project_slug, r.repo_id,
        coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name,
        coalesce((select j.place from release_job j where j.id = s.job_id), '')::text as job_place
 from release_step_run s
 join release_request r on r.id = s.request_id
 join release_worktree w on w.id = s.worktree_id
-where (r.project_id = @project::text or r.project_slug = @project::text)
+where (@every_project::bool or r.project_id = any(@projects::text[]) or r.project_slug = any(@projects::text[]))
   and s.state = any(@states::text[])
   and (sqlc.narg(repository)::text is null or r.repo_id = sqlc.narg(repository)::text or r.repo_name = sqlc.narg(repository)::text)
   and (sqlc.narg(request)::text is null or r.id = sqlc.narg(request)::text or lower(r.qualified_id) = lower(sqlc.narg(request)::text))
 order by coalesce(s.finished_at, s.updated_at) desc, s.id desc
 limit @max_rows::int;
+
+-- name: ListQueueNewestEndedSteps :many
+-- ListQueueEndedSteps among the newest 2,000 ended step runs of all projects
+-- alone (qits-5892), which ix_release_step_run_ended gives without reading the
+-- others. As many rows as @max_rows are the whole answer: an older step comes
+-- after them. Fewer are not, and ListQueueEndedSteps has to be asked.
+-- The 2,000 and the states stand here as they are, and each of the 2,000 looks
+-- its request up by itself (offset 0 keeps that subquery one): a connection
+-- keeps one plan for any parameters, and without these that plan read all steps
+-- of all requests, for minutes.
+with newest as materialized (
+  select n.id, n.request_id, n.state, coalesce(n.finished_at, n.updated_at) as ended_at
+  from release_step_run n
+  where n.state in ('SUCCEEDED', 'FAILED', 'SKIPPED', 'SUPERSEDED', 'OWED')
+  order by coalesce(n.finished_at, n.updated_at) desc, n.id desc
+  limit 2000
+), page as materialized (
+  select n.id
+  from newest n
+  cross join lateral (select q.project_id, q.project_slug, q.repo_id, q.repo_name, q.qualified_id
+                      from release_request q where q.id = n.request_id offset 0) r
+  where (@every_project::bool or r.project_id = any(@projects::text[]) or r.project_slug = any(@projects::text[]))
+    and n.state = any(@states::text[])
+    and (sqlc.narg(repository)::text is null or r.repo_id = sqlc.narg(repository)::text or r.repo_name = sqlc.narg(repository)::text)
+    and (sqlc.narg(request)::text is null or n.request_id = sqlc.narg(request)::text or lower(r.qualified_id) = lower(sqlc.narg(request)::text))
+  order by n.ended_at desc, n.id desc
+  limit @max_rows::int
+)
+select sqlc.embed(s), r.qualified_id, r.state as request_state, r.project_id, r.project_slug, r.repo_id,
+       coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name,
+       coalesce((select j.place from release_job j where j.id = s.job_id), '')::text as job_place
+from page
+join release_step_run s on s.id = page.id
+join release_request r on r.id = s.request_id
+join release_worktree w on w.id = s.worktree_id
+order by coalesce(s.finished_at, s.updated_at) desc, s.id desc;
 
 -- name: GetQueueStep :one
 -- One step run of a project's requests, or of any project's when project is empty.
