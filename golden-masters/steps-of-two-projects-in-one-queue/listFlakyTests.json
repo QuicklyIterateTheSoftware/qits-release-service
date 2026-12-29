@@ -1,0 +1,34 @@
+{
+  "tests": [
+    {
+      "projectSlug": "second",
+      "repoName": "second-service",
+      "name": "TestOrder",
+      "failures": 1,
+      "firstFailedAt": "2026-01-01T00:00:00Z",
+      "lastFailedAt": "2026-01-01T00:00:00Z",
+      "sha": "0000000000000000000000000000000000000001",
+      "requestQualifiedId": "sec-rr-1",
+      "step": "build",
+      "lines": [
+        "got 1, want 2"
+      ],
+      "ticket": "qits-900"
+    },
+    {
+      "projectSlug": "contract",
+      "repoName": "contract-suite-app",
+      "name": "TestLease",
+      "failures": 1,
+      "firstFailedAt": "2026-01-01T00:00:00Z",
+      "lastFailedAt": "2026-01-01T00:00:00Z",
+      "sha": "0000000000000000000000000000000000000001",
+      "requestQualifiedId": "csa-rr-2",
+      "step": "build",
+      "lines": [
+        "got 1, want 2"
+      ],
+      "ticket": "qits-900"
+    }
+  ]
+}

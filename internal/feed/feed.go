@@ -1,6 +1,7 @@
 // Package feed is what GET /release/api/live tells (qits-5566): the rows of one
 // release request as its read doors answer them, whenever they change, or the
-// qualified ids of a project's requests that changed or moved in the queue.
+// qualified ids of the requests of some projects, or of all, that changed or
+// moved in the queue.
 //
 // Nothing that writes tells what it wrote. It only says that it did (Changed),
 // which costs it no read and no wait, and nothing at all while no stream is
@@ -15,10 +16,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -32,7 +35,7 @@ import (
 )
 
 // The kinds of the frames. A request's stream has all but KindRequests, a
-// project's has that one alone.
+// stream of projects has that one alone.
 const (
 	// KindRequest is the request, by its qualified id: getReleaseRequest's
 	// request.
@@ -46,7 +49,7 @@ const (
 	// work key: both of getReleaseRequestCheckout.
 	KindWorktree = "worktree"
 	KindVolume   = "volume"
-	// KindRequests carries the qualified ids of a project's requests that
+	// KindRequests carries the qualified ids of the projects' requests that
 	// changed.
 	KindRequests = "requests"
 	// The leases of a request have no kind of their own: what a page shows of
@@ -63,13 +66,13 @@ const (
 	// though its print is the same: what qits-system and qits-deployments say of
 	// it is in no table here.
 	rereadEvery = 30 * time.Second
-	// endedFor is how long a project's stream still tells changes of a request
+	// endedFor is how long a stream of projects still tells changes of a request
 	// that ended.
 	endedFor = time.Hour
 )
 
-// scope is what a frame belongs to.
-type scope struct{ request, project string }
+// scope is what a frame belongs to: a request, or a projectsWatch by its key.
+type scope struct{ request, projects string }
 
 // Feed serves the live streams. Create it with New.
 type Feed struct {
@@ -88,7 +91,7 @@ type Feed struct {
 	looking  sync.Mutex // one look at a time
 	mu       sync.Mutex // the maps
 	watched  map[string]*requestWatch
-	projects map[string]*projectWatch
+	projects map[string]*projectsWatch
 }
 
 // requestWatch is a request that at least one stream follows.
@@ -104,11 +107,13 @@ type requestWatch struct {
 
 type rowKey struct{ kind, id string }
 
-// projectWatch is a project that at least one stream follows. key is its id or
-// slug.
-type projectWatch struct {
-	key     string
-	streams int
+// projectsWatch is a set of projects that at least one stream follows: their ids
+// or slugs, sorted, or none for all projects. Its requests stand in one queue, so
+// the prints of a set are not those of its projects.
+type projectsWatch struct {
+	key      string
+	projects []string
+	streams  int
 
 	mu   sync.Mutex
 	seen map[string]string // the prints by request id; nil before the first look
@@ -118,7 +123,7 @@ type projectWatch struct {
 // waits for an open page. Run has to run for changes to be told at once.
 func New(ctx context.Context, pool *db.Pool, r *requests.Service, c *checkout.Service, log *slog.Logger) *Feed {
 	f := &Feed{db: pool, requests: r, checkout: c, log: log, gap: lookGap, kick: make(chan struct{}, 1),
-		watched: map[string]*requestWatch{}, projects: map[string]*projectWatch{}}
+		watched: map[string]*requestWatch{}, projects: map[string]*projectsWatch{}}
 	f.rev.Store(time.Now().UnixMicro())
 	f.Hub = live.NewHub(ctx, live.Options{Log: log, Look: func(ctx context.Context, _ time.Time) error { return f.look(ctx) }})
 	return f
@@ -186,20 +191,34 @@ func (f *Feed) ServeRequest(w http.ResponseWriter, r *http.Request, repoID, id s
 			if err != nil {
 				return nil, err
 			}
-			return f.reread(ctx, rw, prints[id].print)
+			p, err := prints.one(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			return f.reread(ctx, rw, p.print)
 		},
 	})
 }
 
-// ServeProject streams the qualified ids of the project's requests (its id or
-// slug) that change, at most once a second. It has no present rows: the reader
+// keyOf names a set of projects; no id or slug has either sign.
+func keyOf(projects []string) string {
+	if len(projects) == 0 {
+		return "*"
+	}
+	return strings.Join(projects, "\n")
+}
+
+// ServeProjects streams the qualified ids of the projects' requests (ids or
+// slugs, sorted, each once; none is all projects) that change, at most once a
+// second. It has no present rows: the reader
 // reads its list once the stream is ready.
-func (f *Feed) ServeProject(w http.ResponseWriter, r *http.Request, project string, until time.Time) error {
+func (f *Feed) ServeProjects(w http.ResponseWriter, r *http.Request, projects []string, until time.Time) error {
+	key := keyOf(projects)
 	f.mu.Lock()
-	pw := f.projects[project]
+	pw := f.projects[key]
 	if pw == nil {
-		pw = &projectWatch{key: project}
-		f.projects[project] = pw
+		pw = &projectsWatch{key: key, projects: projects}
+		f.projects[key] = pw
 	}
 	pw.streams++
 	f.mu.Unlock()
@@ -207,14 +226,14 @@ func (f *Feed) ServeProject(w http.ResponseWriter, r *http.Request, project stri
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if pw.streams--; pw.streams == 0 {
-			delete(f.projects, project)
+			delete(f.projects, key)
 		}
 	}()
 	return f.Hub.Serve(w, r, live.Subscription{
 		Until: until,
 		Sees: func(fr live.Frame) bool {
 			s, ok := fr.Scope.(scope)
-			return ok && fr.Kind == KindRequests && s.project == project
+			return ok && fr.Kind == KindRequests && s.projects == key
 		},
 		State: func(ctx context.Context) ([]live.Frame, error) {
 			pw.mu.Lock()
@@ -222,12 +241,12 @@ func (f *Feed) ServeProject(w http.ResponseWriter, r *http.Request, project stri
 			if pw.seen != nil {
 				return nil, nil
 			}
-			prints, err := f.prints(ctx, []string{project}, nil)
+			prints, err := f.prints(ctx, []*projectsWatch{pw}, nil)
 			if err != nil {
 				return nil, err
 			}
-			pw.seen = printsOf(prints, project)
-			return nil, nil
+			pw.seen, err = prints.of(ctx, pw)
+			return nil, err
 		},
 	})
 }
@@ -242,25 +261,27 @@ func (f *Feed) look(ctx context.Context) error {
 	for id, rw := range f.watched {
 		watched, ids = append(watched, rw), append(ids, id)
 	}
-	projects := make([]*projectWatch, 0, len(f.projects))
-	keys := make([]string, 0, len(f.projects))
-	for key, pw := range f.projects {
-		projects, keys = append(projects, pw), append(keys, key)
-	}
+	projects := slices.Collect(maps.Values(f.projects))
 	f.mu.Unlock()
-	if len(ids)+len(keys) == 0 {
+	if len(ids)+len(projects) == 0 {
 		return nil
 	}
-	prints, err := f.prints(ctx, keys, ids)
+	prints, err := f.prints(ctx, projects, ids)
 	if err != nil {
 		return err
 	}
 	for _, pw := range projects {
-		f.touch(pw, prints)
+		if err := f.touch(ctx, pw, prints); err != nil {
+			return err
+		}
 	}
 	var failed error
 	for _, rw := range watched {
-		p, ok := prints[rw.id]
+		_, ok := prints.rows[rw.id]
+		p, err := prints.one(ctx, rw.id)
+		if err != nil {
+			return err
+		}
 		rw.mu.Lock()
 		due := ok && (rw.seen != p.print || p.open && time.Since(rw.read) >= rereadEvery)
 		rw.mu.Unlock()
@@ -276,70 +297,114 @@ func (f *Feed) look(ctx context.Context) error {
 	return failed
 }
 
-// touch tells the project's streams which requests have another print.
-func (f *Feed) touch(pw *projectWatch, prints map[string]printed) {
+// touch tells the streams of the projects which requests have another print.
+func (f *Feed) touch(ctx context.Context, pw *projectsWatch, prints *prints) error {
 	pw.mu.Lock()
 	defer pw.mu.Unlock()
 	if pw.seen == nil {
-		return // its first stream is about to read them
+		return nil // its first stream is about to read them
 	}
-	now := printsOf(prints, pw.key)
+	now, err := prints.of(ctx, pw)
+	if err != nil {
+		return err
+	}
 	var changed []string
 	for id, print := range now {
 		if pw.seen[id] != print {
-			changed = append(changed, prints[id].qualifiedID)
+			changed = append(changed, prints.rows[id].qualifiedID)
 		}
 	}
 	pw.seen = now
 	slices.Sort(changed)
-	f.Hub.Touch(KindRequests, scope{project: pw.key}, changed...)
+	f.Hub.Touch(KindRequests, scope{projects: pw.key}, changed...)
+	return nil
 }
 
-// printed is a request's print: what is stored of it, and its place.
+// printed is a request's print: what is stored of it, without its place.
 type printed struct {
 	qualifiedID, projectID, projectSlug, print string
 	open                                       bool
 }
 
-func printsOf(all map[string]printed, project string) map[string]string {
-	out := map[string]string{}
-	for id, p := range all {
-		if p.projectID == project || p.projectSlug == project {
-			out[id] = p.print
-		}
-	}
-	return out
+// prints are the prints of one look, and the queues their places are read from:
+// one for each set of projects that is asked for.
+type prints struct {
+	rows   map[string]printed // by request id
+	q      *store.Queries
+	reader *queue.Reader
+	queues map[string]map[string]queue.Summary
 }
 
-// prints reads the prints of the projects' requests and of the named ones: one
-// statement, and one for the queue of each project with an open one.
-func (f *Feed) prints(ctx context.Context, projects, ids []string) (map[string]printed, error) {
+// prints reads the prints of the watched projects' requests and of the named
+// ones, in one statement. Each queue is one more, when a place in it is read.
+func (f *Feed) prints(ctx context.Context, watches []*projectsWatch, ids []string) (*prints, error) {
 	q := store.Open(f.db)
-	rows, err := q.ListRequestPrints(ctx, store.ListRequestPrintsParams{Requests: append([]string{}, ids...), Projects: append([]string{}, projects...),
+	projects, every := []string{}, false
+	for _, pw := range watches {
+		projects = append(projects, pw.projects...)
+		every = every || len(pw.projects) == 0
+	}
+	rows, err := q.ListRequestPrints(ctx, store.ListRequestPrintsParams{Requests: append([]string{}, ids...), Projects: projects, EveryProject: every,
 		Ended: requests.EndedStates, Since: time.Now().Add(-endedFor)})
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]printed, len(rows))
-	places := map[string]map[string]queue.Summary{}
+	out := &prints{rows: make(map[string]printed, len(rows)), q: q, reader: f.requests.QueueReader(), queues: map[string]map[string]queue.Summary{}}
 	for _, r := range rows {
-		p := printed{qualifiedID: r.QualifiedID, projectID: r.ProjectID, projectSlug: r.ProjectSlug, print: r.Print,
+		out.rows[r.ID] = printed{qualifiedID: r.QualifiedID, projectID: r.ProjectID, projectSlug: r.ProjectSlug, print: r.Print,
 			open: !slices.Contains(requests.EndedStates, r.State)}
-		if p.open {
-			if places[r.ProjectID] == nil {
-				plan, err := f.requests.QueueReader().PlanAt(ctx, q, r.ProjectID, time.Time{})
-				if err != nil {
-					return nil, err
-				}
-				places[r.ProjectID] = plan.Requests()
-			}
-			if s, ok := places[r.ProjectID][r.ID]; ok {
-				p.print += placePrint(s)
-			}
-		}
-		out[r.ID] = p
 	}
 	return out, nil
+}
+
+// placed is p's print with the place of the request in the queue of the
+// projects; an ended one has none.
+func (ps *prints) placed(ctx context.Context, id string, p printed, projects []string) (string, error) {
+	if !p.open {
+		return p.print, nil
+	}
+	key := keyOf(projects)
+	places, ok := ps.queues[key]
+	if !ok {
+		plan, err := ps.reader.PlanAt(ctx, ps.q, projects, time.Time{})
+		if err != nil {
+			return "", err
+		}
+		places = plan.Requests()
+		ps.queues[key] = places
+	}
+	if s, ok := places[id]; ok {
+		return p.print + placePrint(s), nil
+	}
+	return p.print, nil
+}
+
+// of are the prints of the watched projects' requests, by request id.
+func (ps *prints) of(ctx context.Context, pw *projectsWatch) (map[string]string, error) {
+	out := map[string]string{}
+	for id, p := range ps.rows {
+		if len(pw.projects) > 0 && !slices.Contains(pw.projects, p.projectID) && !slices.Contains(pw.projects, p.projectSlug) {
+			continue
+		}
+		print, err := ps.placed(ctx, id, p, pw.projects)
+		if err != nil {
+			return nil, err
+		}
+		out[id] = print
+	}
+	return out, nil
+}
+
+// one is the request's print, with its place in the queue of its own project, as
+// its page shows it; empty when it is not among the rows.
+func (ps *prints) one(ctx context.Context, id string) (printed, error) {
+	p, ok := ps.rows[id]
+	if !ok {
+		return p, nil
+	}
+	var err error
+	p.print, err = ps.placed(ctx, id, p, []string{p.projectID})
+	return p, err
 }
 
 // placePrint is a request's place in the queue. Its predictions are made at no

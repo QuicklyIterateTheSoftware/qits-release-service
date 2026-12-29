@@ -20,6 +20,17 @@ import (
 // same target, and one queued behind it.
 const stateQueue = "a project with steps running, next and waiting"
 
+// The provider state of the lists over several projects (qits-5892), as
+// landing's Releases pages read them without a project in the path: stateQueue,
+// and a second project's request, whose test waits for memory behind csa-rr-3's
+// and which a flaky test failed. So the one queue has two next ones.
+const (
+	stateAcross    = "steps of two projects in one queue"
+	secondRequest  = "00000000-0000-4000-8000-000000000025"
+	secondProject  = "00000000-0000-4000-8000-000000000021"
+	secondNextStep = 342
+)
+
 // The requests of stateQueue, oldest first, and the steps the reads name.
 const (
 	queueDone    = "00000000-0000-4000-8000-000000000021"
@@ -137,6 +148,11 @@ func (s *states) queueStates() map[string]func() params {
 			s.queue()
 			return params{"projectId": projectID, "repoId": repoID, "requestId": queueNext, "stepRunId": fmt.Sprint(nextStep)}
 		},
+		stateAcross: func() params {
+			s.queue()
+			s.secondProject()
+			return params{"projectSlug": projectSlug, "otherProjectSlug": "second", "repoId": secondRepo.id, "requestId": secondRequest, "stepRunId": fmt.Sprint(secondNextStep)}
+		},
 		stateStopped: func() params {
 			s.stopped()
 			return params{"projectId": projectID, "repoId": repoID, "requestId": stoppedRequest}
@@ -197,6 +213,40 @@ func (s *states) preparing() {
 			values ($1, $2, $3, 1, 0, $4, 'checkout', $5, $6, $7, $8, $9, 1, $10, $11, $12, $11, 320, $13, $12, $14)`,
 			c.run, c.request, c.worktree, string(dsl.Checkout), string(dsl.OwnerPlatform), sourceSHA, digest, c.state,
 			fmt.Sprintf("00000000-0000-4000-8000-%012d", c.run), c.detail, at, c.started, targetID, c.job)
+	}
+}
+
+// secondRepo is the second project's repository.
+var secondRepo = repoRow{id: "00000000-0000-4000-8000-000000000026", name: "second-service", slug: "sec"}
+
+// secondProject adds to stateQueue the second project's part of stateAcross.
+func (s *states) secondProject() {
+	const qid = "sec-rr-1"
+	s.insertRequestOf(secondRepo, request{id: secondRequest, qualifiedID: qid, number: 1, state: requests.Folded, mergedSHA: ptr(foldSHA),
+		created: instant(-30), updated: instant(-30)})
+	s.exec(`update release_request set project_id = $2, project_slug = 'second' where id = $1`, secondRequest, secondProject)
+	s.exec(`insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state,
+		updated_at) values (36, $1, $2, $3, $4, $3, $5, 1, 1, $5, $6, $7)`,
+		secondRequest, apigen.ReleaseWorktreeKindFold.String(), "rel/"+qid+"/fold", dsl.FoldWorktree, foldSHA, checkout.InBuild, at)
+	s.exec(`insert into release_pipeline (id, request_id, fold_sha, created_at) values (36, $1, $2, $3)`, secondRequest, foldSHA, at)
+	s.exec(`insert into release_job (id, pipeline_id, position, name, place, worktree_id, generation, sha, kind, created_at)
+		values (361, 36, 1, 'build in the container', $1, 36, 1, $2, $3, $4)`,
+		apigen.ReleaseStepPlaceContainer.String(), foldSHA, apigen.ReleaseWorktreeKindFold.String(), at)
+	s.exec(`insert into release_step_run (id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest,
+		state, lease_id, attempt, detail, created_at, updated_at, memory_mb, target_id, job_id)
+		values ($1, $2, 36, 1, 1, $3, 'go test', $4, $5, $6, $7, $8, 1, $9, $10, $10, 6000, $11, 361)`,
+		secondNextStep, secondRequest, string(dsl.Build), string(dsl.OwnerArchetype), foldSHA, digest, apigen.ReleaseStepStateLeased.String(),
+		fmt.Sprintf("00000000-0000-4000-8000-%012d", secondNextStep), "Waiting: target "+targetName+" has 4000 of 10000 MB free", instant(60), targetID)
+	for i, f := range []struct{ project, slug, repo, repoName, request, qid, name string }{
+		{projectID, projectSlug, repoID, repoName, queueRunning, shortSlug + "-rr-2", "TestLease"},
+		{secondProject, "second", secondRepo.id, secondRepo.name, secondRequest, qid, "TestOrder"},
+	} {
+		failed := instant(-3000 + 60*i)
+		s.exec(`insert into release_test_failure (project_id, project_slug, repo_id, repo_name, request_id, qualified_id, step_run_id,
+			step, attempt, sha, name, lines, failed_at, passed_at, flaky, reported_at)
+			values ($1, $2, $3, $4, $5, $6, $7, 'build', 1, $8, $9, '["got 1, want 2"]', $10, $11, true, $11)`,
+			f.project, f.slug, f.repo, f.repoName, f.request, f.qid, 9+i, foldSHA, f.name, failed, failed.Add(time.Minute))
+		s.exec(`insert into release_flaky_ticket (repo_id, name, ticket, filed_at) values ($1, $2, $3, $4)`, f.repo, f.name, filedTicket, failed)
 	}
 }
 

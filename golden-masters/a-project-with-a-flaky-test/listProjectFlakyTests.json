@@ -1,6 +1,7 @@
 {
   "tests": [
     {
+      "projectSlug": "contract",
       "repoName": "contract-suite-app",
       "name": "qits.wohlben.eu/contract-suite/internal/server.TestLease/a_waiting_lease_is_ended",
       "failures": 2,

@@ -58,13 +58,13 @@ insert into release_flaky_ticket (repo_id, name, ticket, filed_at) values (@repo
 on conflict (repo_id, name) do update set ticket = excluded.ticket, filed_at = excluded.filed_at;
 
 -- name: ListFlakyTests :many
--- The flaky tests of a project, the newest failure first, each with how
+-- The flaky tests of the projects (ids or slugs; all with @every_project), the newest failure first, each with how
 -- often it failed and its newest failure.
-select distinct on (f.repo_id, f.name) f.repo_name, f.name, f.sha, f.qualified_id, f.step, f.lines,
+select distinct on (f.repo_id, f.name) f.project_slug, f.repo_name, f.name, f.sha, f.qualified_id, f.step, f.lines,
     f.failed_at as last_failed_at, t.ticket,
     (count(*) over (partition by f.repo_id, f.name))::integer as failures,
     (min(f.failed_at) over (partition by f.repo_id, f.name))::timestamptz as first_failed_at
 from release_test_failure f
 left join release_flaky_ticket t on t.repo_id = f.repo_id and t.name = f.name
-where f.flaky and (f.project_id = @project::text or f.project_slug = @project::text)
+where f.flaky and (@every_project::bool or f.project_id = any(@projects::text[]) or f.project_slug = any(@projects::text[]))
 order by f.repo_id, f.name, f.failed_at desc, f.id desc;

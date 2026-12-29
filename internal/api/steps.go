@@ -23,7 +23,7 @@ func (a API) listProjectReleaseSteps(ctx context.Context, call apigen.ListProjec
 	if err != nil {
 		return none, &requests.Problem{Status: http.StatusBadRequest, Message: err.Error() + "."}
 	}
-	v, err := a.Requests.QueueReader().Steps(ctx, call.ProjectID(), f)
+	v, err := a.Requests.QueueReader().Steps(ctx, []string{call.ProjectID()}, f)
 	if err != nil {
 		return none, err
 	}
@@ -43,6 +43,39 @@ func (a API) getProjectReleaseStep(ctx context.Context, call apigen.GetProjectRe
 		return none, err
 	}
 	return apigen.GetProjectReleaseStep200(apigen.ReleaseProjectStepRunAnswerDto{Step: v}), nil
+}
+
+// listReleaseSteps is listProjectReleaseSteps over some projects or all of them,
+// in one queue (qits-5892).
+func (a API) listReleaseSteps(ctx context.Context, call apigen.ListReleaseStepsCall) (none apigen.ListReleaseStepsAnswer, _ error) {
+	f, err := queue.ParseFilter(call.State(), call.Repository(), call.Request(), calls.QueryText(ctx, "limit"))
+	if err != nil {
+		return none, &requests.Problem{Status: http.StatusBadRequest, Message: err.Error() + "."}
+	}
+	projects, err := a.Requests.ResolveProjects(ctx, call.Project())
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Requests.QueueReader().Steps(ctx, projects, f)
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListReleaseSteps200(v), nil
+}
+
+func (a API) getReleaseStep(ctx context.Context, call apigen.GetReleaseStepCall) (none apigen.GetReleaseStepAnswer, _ error) {
+	id, err := call.StepRunID()
+	if err != nil {
+		return none, noStep(ctx)
+	}
+	v, err := a.Requests.QueueReader().Step(ctx, "", id)
+	if errors.Is(err, queue.ErrNoStep) {
+		return none, noStep(ctx)
+	}
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetReleaseStep200(apigen.ReleaseProjectStepRunAnswerDto{Step: v}), nil
 }
 
 func noStep(ctx context.Context) error {

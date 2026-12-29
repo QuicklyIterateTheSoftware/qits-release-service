@@ -159,6 +159,20 @@ func (a API) getProjectReleaseRequest(ctx context.Context, call apigen.GetProjec
 	return apigen.GetProjectReleaseRequest200(apigen.ProjectReleaseRequest{Request: v.ReleaseRequestDto, Checkout: w}), nil
 }
 
+// getReleaseRequestByRef is getProjectReleaseRequest for a request of any project
+// (qits-5892).
+func (a API) getReleaseRequestByRef(ctx context.Context, call apigen.GetReleaseRequestByRefCall) (none apigen.GetReleaseRequestByRefAnswer, _ error) {
+	v, err := a.Requests.GetAny(ctx, call.Ref())
+	if err != nil {
+		return none, err
+	}
+	w, err := a.Checkout.Watch(ctx, v.ID)
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetReleaseRequestByRef200(apigen.ProjectReleaseRequest{Request: v.ReleaseRequestDto, Checkout: w}), nil
+}
+
 func (a API) listReleaseRequestCommits(ctx context.Context, call apigen.ListReleaseRequestCommitsCall) (none apigen.ListReleaseRequestCommitsAnswer, _ error) {
 	v, err := a.Requests.CommitsOf(ctx, call.RepoID(), call.RequestID())
 	if err != nil {
@@ -587,17 +601,34 @@ func (a API) listProjectReleaseRequests(ctx context.Context, call apigen.ListPro
 }
 
 func (a API) listReleaseRequestPlaces(ctx context.Context, call apigen.ListReleaseRequestPlacesCall) (none apigen.ListReleaseRequestPlacesAnswer, _ error) {
-	var ids []string
-	for id := range strings.SplitSeq(call.Requests(), ",") {
-		if id = strings.TrimSpace(id); id != "" {
-			ids = append(ids, id)
-		}
-	}
-	places, err := a.Requests.Places(ctx, call.ProjectID(), ids)
+	places, err := a.Requests.Places(ctx, []string{call.ProjectID()}, listed(call.Requests()))
 	if err != nil {
 		return none, err
 	}
 	return apigen.ListReleaseRequestPlaces200(apigen.ReleaseRequestPlacesDto{Requests: places}), nil
+}
+
+func (a API) listPlacesOfReleaseRequests(ctx context.Context, call apigen.ListPlacesOfReleaseRequestsCall) (none apigen.ListPlacesOfReleaseRequestsAnswer, _ error) {
+	projects, err := a.Requests.ResolveProjects(ctx, call.Project())
+	if err != nil {
+		return none, err
+	}
+	places, err := a.Requests.Places(ctx, projects, listed(call.Requests()))
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListPlacesOfReleaseRequests200(apigen.ReleaseRequestPlacesDto{Requests: places}), nil
+}
+
+// listed are the words of a comma list.
+func listed(s string) []string {
+	var out []string
+	for w := range strings.SplitSeq(s, ",") {
+		if w = strings.TrimSpace(w); w != "" {
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 // limit is the query's limit, 0 without one.
@@ -618,7 +649,15 @@ func (a API) listReleaseRequests(ctx context.Context, call apigen.ListReleaseReq
 	if err != nil {
 		return none, err
 	}
-	v, err := a.Requests.ListAgent(ctx, strings.TrimSpace(call.Agent()), call.State(), n)
+	agent := strings.TrimSpace(call.Agent())
+	if agent == "" && call.HasAgent() { // a caller's mistake, not every request
+		return none, &requests.Problem{Status: http.StatusBadRequest, Message: "agent names an agent: its id, or the name of a long-running one. Leave it out for every release request."}
+	}
+	projects, err := a.Requests.ResolveProjects(ctx, call.Project())
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Requests.ListAcross(ctx, projects, agent, call.State(), n)
 	if err != nil {
 		return none, err
 	}
@@ -682,11 +721,25 @@ func (a API) getReleaseRequestReports(ctx context.Context, call apigen.GetReleas
 // listProjectFlakyTests answers the project's flaky tests, the newest failure
 // first (qits-4741).
 func (a API) listProjectFlakyTests(ctx context.Context, call apigen.ListProjectFlakyTestsCall) (none apigen.ListProjectFlakyTestsAnswer, _ error) {
-	v, err := a.Requests.ProjectFlakyTests(ctx, call.ProjectID())
+	v, err := a.Requests.FlakyTestsOf(ctx, []string{call.ProjectID()})
 	if err != nil {
 		return none, err
 	}
 	return apigen.ListProjectFlakyTests200(v), nil
+}
+
+// listFlakyTests is listProjectFlakyTests over some projects or all of them
+// (qits-5892).
+func (a API) listFlakyTests(ctx context.Context, call apigen.ListFlakyTestsCall) (none apigen.ListFlakyTestsAnswer, _ error) {
+	projects, err := a.Requests.ResolveProjects(ctx, call.Project())
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Requests.FlakyTestsOf(ctx, projects)
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListFlakyTests200(v), nil
 }
 
 // getProjectParity answers each repository's pact parity at its newest release
