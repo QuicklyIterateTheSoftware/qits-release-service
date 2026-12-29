@@ -157,7 +157,7 @@ while read -r d f; do case $d in file_dirty|file_writeback) w=$((w + f)) ;; esac
 echo "@clientwritten $w"
 for l in /tmp/*.log; do
   n=$(basename $l .log)
-  awk -v n="$n" "/^#[0-9]+ \\[/ && !/^#[0-9]+ \\[internal\\]/ && !(\$1 in s) {k=\$1; \$1=\"\"; s[k]=substr(\$0,2,90)} /^#[0-9]+ (CACHED|DONE)/ && (\$1 in s) {print \"@step \" n \" \" (\$2 == \"CACHED\" ? \"cached\" : \"built\") \" \" s[\$1]; delete s[\$1]}" $l
+  awk -v n="$n" "/^#[0-9]+ \\[/ && !/^#[0-9]+ \\[internal\\]/ && !(\$1 in s) {k=\$1; \$1=\"\"; sub(/ [0-9]+\/[0-9]+\]/, \"]\"); s[k]=substr(\$0,2,90)} /^#[0-9]+ (CACHED|DONE)/ && (\$1 in s) && !d[\$1]++ {print \"@step \" n \" \" (\$2 == \"CACHED\" ? \"cached\" : \"built\") \" \" s[\$1]}" $l
   grep -q "^error" $l && grep -ohE "[^ ]+@[^ ]+: module lookup disabled by GOPROXY=off|reading [^ ]+: 404 Not Found|failed to resolve source metadata for [^ ]+: .*not found|ERR_PNPM_FETCH_404.*|npm (ERR!|error) 404 .*" $l | sort -u | head -5 | cut -c1-250 | sed "s/^/@missing $n /"
 done
 grep -hoE "trial-says.*" /tmp/*.log | grep -v "[\"\$]"
