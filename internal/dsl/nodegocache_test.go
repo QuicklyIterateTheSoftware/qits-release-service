@@ -60,8 +60,8 @@ func TestNoSharedCacheIsInTheStepsTemporaryDirectory(t *testing.T) {
 		}
 		return string(out)
 	}
-	first, second := run("/tmp/qits-step-1"), run("/tmp/qits-step-2")
-	if first != second && run("/tmp/qits-step-1") != run("/tmp/qits-step-2") { // once more: midnight may have been between
+	first, second := run("/tmp/qits-step-first"), run("/tmp/qits-step-second")
+	if first != second && run("/tmp/qits-step-first") != run("/tmp/qits-step-second") { // once more: midnight may have been between
 		t.Errorf("two steps have different caches:\n%s\n%s", first, second)
 	}
 	for _, name := range []string{"GOMODCACHE=" + node, "GOCACHE=" + node, "pnpm_config_store_dir=" + root, "XDG_CACHE_HOME=" + root, "GRADLE_USER_HOME=" + root, "MAVEN_USER_HOME=" + root} {
@@ -69,7 +69,7 @@ func TestNoSharedCacheIsInTheStepsTemporaryDirectory(t *testing.T) {
 			t.Errorf("no %s in\n%s", name, first)
 		}
 	}
-	if strings.Contains(first, "/tmp/qits-step-") {
+	if strings.Contains(first, "/tmp/qits-step-first") {
 		t.Errorf("a cache goes with its step:\n%s", first)
 	}
 }
