@@ -2,6 +2,7 @@ package nodehome_test
 
 import (
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -107,6 +108,13 @@ func TestWhatIsNoAbsence(t *testing.T) {
 			e.api.Before = nil
 			e.look()
 		}},
+		// Its container ended at a gate, say.
+		{"only the daemon of its preparer is connected", func(e *env, _ string) {
+			e.files.PreparerID = map[string]string{n1: "prep"}
+			e.conn["prep"] = true
+			e.api.Away(n1, true)
+			e.looks(10 * time.Minute)
+		}},
 		{"its daemon is connected", func(e *env, id string) {
 			e.conn[id] = true
 			e.api.Away(n1, true)
@@ -209,6 +217,7 @@ func TestRefusalsOfAContainer(t *testing.T) {
 		{nodescontrol.CodeDirectoryRefused, 0, true},
 		{nodescontrol.CodeNodeUnfit, 0, false},
 		{nodescontrol.CodeNodeUnfit, 6 * time.Minute, true},
+		{nodescontrol.CodeNodeUnfit, 4 * time.Minute, false},
 		{nodescontrol.CodeNoSpace, time.Hour, false},
 	} {
 		t.Run(c.code+" "+c.after.String(), func(t *testing.T) {
@@ -231,6 +240,79 @@ func TestRefusalsOfAContainer(t *testing.T) {
 				t.Errorf("%+v, %v", got, err)
 			}
 		})
+	}
+}
+
+// A container that waited for memory for long does not fail at the first moment in which its node
+// is away, nor when that lasts: then the request goes elsewhere. A node that is there and unfit
+// has five minutes from when it was first so, and any other answer begins them anew.
+func TestAnAbsenceAfterALongWait(t *testing.T) {
+	e := setup(t)
+	e.list("ws-proof")
+	a := e.request("rel-a")
+	e.hold("rel-b")
+	e.resize(a, 19000)
+	ask := func() (target.Container, error) {
+		e.pass(2*time.Minute - time.Second)
+		e.look()
+		return e.Containers().Start(t.Context(), spec("rel-b", 1))
+	}
+	for range 10 {
+		if c, err := ask(); err != nil || c.State != target.Queued || c.RoomMB != 2048 {
+			t.Fatalf("while it waits: %+v, %v", c, err)
+		}
+	}
+	e.api.Away(n1, true)
+	for range 2 {
+		e.pass(2 * time.Second)
+		if c, err := ask(); err != nil || c.State != target.Queued || c.RoomMB != 0 {
+			t.Errorf("a short absence: %+v, %v", c, err)
+		}
+	}
+	e.api.Away(n1, false)
+	// Now its Docker does not answer.
+	unfit := true
+	e.api.Before = func(call, _ string) error {
+		if call == "put" && unfit {
+			return &nodescontrol.Problem{Status: 409, Code: nodescontrol.CodeNodeUnfit, Message: "the node ws-proof cannot take it: it has no Docker that answers"}
+		}
+		return nil
+	}
+	for _, broken := range []bool{true, true, false, true, true, true} {
+		e.pass(2 * time.Second)
+		unfit = broken
+		if c, err := ask(); err != nil || c.State != target.Queued {
+			t.Fatalf("unfit %v: %+v, %v", broken, c, err)
+		}
+	}
+	e.pass(2 * time.Second)
+	_, err := ask()
+	if refused, _ := errors.AsType[*target.RefusedError](err); refused == nil || !strings.Contains(refused.Detail, "no Docker") {
+		t.Errorf("after more than five minutes: %v", err)
+	}
+	// The other way out: the node stays away.
+	e.api.Before = nil
+	e.api.Away(n1, true)
+	e.looks(6 * time.Minute)
+	if _, err := e.Containers().Start(t.Context(), spec("rel-b", 1)); !system.Lost(err) {
+		t.Errorf("after a long absence: %v", err)
+	}
+}
+
+// A place that is lost is told, also when the request has no container there.
+func TestALostPlaceIsToldWithoutAContainer(t *testing.T) {
+	e := setup(t)
+	e.list("ws-proof")
+	var log strings.Builder
+	kicks := 0
+	e.Logger, e.Kick = slog.New(slog.NewTextHandler(&log, nil)), func() { kicks++ }
+	e.hold("rel-a")
+	e.api.Away(n1, true)
+	e.looks(4 * time.Minute)
+	kicks = 0
+	e.looks(2 * time.Minute)
+	if n := strings.Count(log.String(), "away for too long"); n != 1 || kicks != 1 {
+		t.Errorf("told %d times, %d kicks:\n%s", n, kicks, log.String())
 	}
 }
 
@@ -289,9 +371,13 @@ func TestPreparers(t *testing.T) {
 		t.Errorf("%+v, %v", all, err)
 	}
 	e.api.Before = nil
-	// One that is being exchanged takes no command.
+	// One that is being exchanged takes no command, and is still the one where a command
+	// that began before is looked for.
 	e.files.Replacing = true
-	if c, err := e.Containers().PreparerOf(ctx, n1, "rel-a"); err != nil || c.State != target.Queued || c.Detail != target.ReplacingDetail {
+	if c, err := e.Containers().PreparerOf(ctx, n1, "rel-a"); err != nil || c.ID != "prep" || c.Home != target.AtNodesControl || c.State != target.Queued || c.Detail != target.ReplacingDetail {
+		t.Errorf("%+v, %v", c, err)
+	}
+	if c, err := e.Containers().PreparerOf(ctx, n1, "rel-old"); err != nil || c.ID != "lease-preparer" || c.Home != "" {
 		t.Errorf("%+v, %v", c, err)
 	}
 	e.ok(e.Containers().SyncPreparer(ctx, false))

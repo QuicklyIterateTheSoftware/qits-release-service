@@ -298,6 +298,11 @@ func stepWait(f Facts, sum Summary, node *string) Wait {
 		w.Kind = apigen.ReleasePlacementDtoWaitNode.String()
 		return w
 	}
+	if sum.Group == Next && sum.Step.Step.WaitRoomMb != nil && !strings.Contains(w.Detail, " is in maintenance ") {
+		// So does its container at nodes-control (qits-5342).
+		w.Kind, w.Node = apigen.ReleasePlacementDtoWaitMemory.String(), node
+		return w
+	}
 	if sum.Group == Next && strings.Contains(w.Detail, "downloads the image") {
 		w.Kind, w.Node = apigen.ReleasePlacementDtoWaitNode.String(), node
 		return w

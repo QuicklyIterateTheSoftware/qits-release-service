@@ -327,7 +327,8 @@ func (t *Target) PreparerOf(ctx context.Context, targetID, workKey string) (targ
 		return target.Container{}, err
 	}
 	if held {
-		return target.Container{TargetID: targetID, State: target.Queued, Root: c.Root, Detail: target.ReplacingDetail}, nil
+		// Its id stays: a command that began in it before is found there.
+		c.State, c.Detail = target.Queued, target.ReplacingDetail
 	}
 	return c, nil
 }

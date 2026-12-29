@@ -104,7 +104,8 @@ every call reaches qits-system as before and nodes-control is asked nothing abou
 - **Placement** (`place.go`, `internal/room`). The node with the most free memory that has what the request
   requires, among those of both homes. A node takes none while its CPUs are 90 % busy or all its work waits
   for the disk half of the time, while it is in maintenance or quarantined in either home (the windows of
-  qits-system are not known to nodes-control), and when two requests began there within the last two minutes.
+  qits-system are not known to nodes-control), and when two requests began there that its load does not show yet:
+  the figures have to be newer than their beginning by about 20 seconds.
 - **A container** (`containers.go`) is written down with its id before it is asked for, so that one whose
   answer was lost is found. One that is gone, or was started anew, is asked for again under a new id with
   the same files. Three that fail in a row fail the step.
@@ -112,10 +113,14 @@ every call reaches qits-system as before and nodes-control is asked nothing abou
   (`PUT .../memory`) and starts once that limit is in force. nodes-control keeps no place for who waits, so
   the order is made here: the preparer, then by priority and by which request came first. What an earlier
   one still needs, and what a running one had at most, is kept from those behind it. A step that no node
-  could run when it is empty fails at once.
+  could run when it is empty fails at once. A container that nodes-control has no room for keeps its turn in
+  the same order (`release_node_container.room_mb`), and its request may move to a node with room: a field
+  says that it waits for room (`release_step_run.wait_room_mb`), not the words of nodes-control.
 - **A node that is away for 5 minutes** (`loop.go`) loses its requests: they begin again elsewhere, as with
   a volume that qits-system lost. Their containers are given up, so nodes-control ends them when the node
-  is back. While nodes-control does not answer, no node counts as away.
+  is back. While nodes-control does not answer, no node counts as away, nor does one whose preparer or
+  container still talks to this service. A node that is there and cannot run a container fails the step
+  after 5 minutes in a row.
 - The files, the preparer and the container's request are behind `nodehome.Files`. While `main.go` sets
   none, the list cannot be set.
 

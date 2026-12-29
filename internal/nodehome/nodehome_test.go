@@ -294,6 +294,58 @@ func TestFewBeginAtOnce(t *testing.T) {
 	}
 }
 
+// A wave begins two by two, each pair as soon as the load of the node shows the one before: at
+// most one report of the agent later than that takes. Once it is busy, nobody else begins.
+func TestAWaveBeginsAsFastAsTheLoadIsKnown(t *testing.T) {
+	e := setup(t)
+	e.api.Node(n1, "", 200000)
+	e.list("ws-proof")
+	for i := range e.first.rooms {
+		e.first.rooms[i].RequestsFree = 0
+	}
+	placed, unseen, began := 0, 0, e.now()
+	var at []time.Time
+	for e.now().Sub(began) < time.Hour && placed < 36 {
+		for {
+			if _, err := e.System().HoldVolume(t.Context(), fmt.Sprintf("rel-%d", placed), nil); err != nil {
+				break
+			}
+			placed++
+			at = append(at, e.now())
+		}
+		n := 0
+		for _, b := range at {
+			if e.now().Sub(b) < 20*time.Second {
+				n++
+			}
+		}
+		unseen = max(unseen, n)
+		// The pass of the steps.
+		e.pass(10 * time.Second)
+	}
+	took := at[len(at)-1].Sub(began)
+	t.Logf("36 requests began within %s", took)
+	if placed != 36 || took > 10*time.Minute || unseen > 2 {
+		t.Errorf("%d began within %s, up to %d within 20 seconds", placed, took, unseen)
+	}
+	e.pass(time.Minute)
+	e.api.Busy(n1, 90)
+	if _, err := e.System().HoldVolume(t.Context(), "rel-more", nil); !errors.Is(err, system.ErrTargetsBusy) {
+		t.Errorf("on a busy node: %v", err)
+	}
+}
+
+// One placement reads the rooms once.
+func TestAPlacementReadsTheRoomsOnce(t *testing.T) {
+	e := setup(t)
+	e.list("ws-proof", "workstation")
+	e.hold("rel-a")
+	if r, a, n := e.api.Count("resources"), e.api.Count("allotments"), e.api.Count("nodes"); r != 1 || a != 1 || n != 2 {
+		// The list was set with one reading of the nodes.
+		t.Errorf("%d resources, %d allotments, %d nodes", r, a, n)
+	}
+}
+
 // What a container is asked for with: the largest tmpfs for a moment, then as little as an idle
 // one has, a job, the login for the pull; and what is secret is not in the database.
 func TestTheRequest(t *testing.T) {
@@ -302,7 +354,17 @@ func TestTheRequest(t *testing.T) {
 	e.Login = func(_ context.Context, id string) (*nodescontrol.RegistryLogin, error) {
 		return &nodescontrol.RegistryLogin{Username: "token", Password: "s3cret login"}, nil
 	}
+	prepared := 0
+	e.files.Before = func(call string) error {
+		if call == "prepare" {
+			prepared++
+		}
+		return nil
+	}
 	id := e.request("rel-a")
+	if prepared != 1 {
+		t.Errorf("its directory was made %d times", prepared)
+	}
 	r := e.api.Request(id)
 	if r.Node != n1 || r.MemoryMB != 2048 || !r.Job || r.Secrets["TOKEN"] != "s3cret of rel-a" || e.api.MemoryMB(id) != 128 {
 		t.Errorf("%+v with %d MB", r, e.api.MemoryMB(id))
@@ -475,6 +537,67 @@ func fault(t *testing.T, at int, after, crash bool) (hit string) {
 		t.Errorf("%s: %v", hit, err)
 	}
 	return hit
+}
+
+// The token of a login that nodes-control did not take is deleted, and never one that it may use.
+func TestALoginThatIsNotTakenIsDeleted(t *testing.T) {
+	e := small(t, 10000)
+	made, dropped := 0, []string{}
+	e.Login = func(context.Context, string) (*nodescontrol.RegistryLogin, error) {
+		made++
+		return &nodescontrol.RegistryLogin{Username: "token", Password: "p", TokenID: fmt.Sprint("t", made)}, nil
+	}
+	e.DropLogin = func(_ context.Context, id string) { dropped = append(dropped, id) }
+	a := e.request("rel-a")
+	e.resize(a, 9000)
+	e.force("rel-b")
+	for range 3 {
+		e.start("rel-b", 1)
+		e.pass(3 * time.Minute)
+	}
+	e.resize(a, 0)
+	if c := e.start("rel-b", 1); c.State != target.Running {
+		t.Fatalf("%+v", c)
+	}
+	if made != 5 || !slices.Equal(dropped, []string{"t2", "t3", "t4"}) {
+		t.Errorf("of %d were deleted: %q", made, dropped)
+	}
+}
+
+// A process whose answer comes late, after another one took the container and its step got its
+// memory, changes nothing: neither when it was taken, nor when it was refused.
+func TestALateSecondProcess(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		e := setup(t)
+		e.list("ws-proof")
+		e.hold("rel-a")
+		other, first := e.process(), true
+		meanwhile := func(call, _ string) error {
+			if call != "put" || !first {
+				return nil
+			}
+			first = false
+			c, err := other.Containers().Start(t.Context(), spec("rel-a", 1))
+			e.ok(err)
+			if c, err = other.Containers().Resize(t.Context(), c.ID, 6000); err != nil || !has(c) {
+				t.Errorf("the other process: %+v, %v", c, err)
+			}
+			if refused {
+				return &nodescontrol.Problem{Status: 409, Code: nodescontrol.CodeInvalidRequest, Message: "from before"}
+			}
+			return nil
+		}
+		if refused {
+			e.api.Before = meanwhile
+		} else {
+			e.api.After = meanwhile
+		}
+		c := e.start("rel-a", 1)
+		e.look()
+		if got := e.get(c.ID); !has(got) || got.GrantedMB != 6000 || e.api.MemoryMB(c.ID) != 6000 || len(e.api.Live()) != 1 {
+			t.Errorf("refused %v: %+v with %d MB", refused, got, e.api.MemoryMB(c.ID))
+		}
+	}
 }
 
 // Two processes at once, as during a deploy: one container, one generation, no refusal.

@@ -256,7 +256,7 @@ func (q *Queries) EndNodeContainer(ctx context.Context, arg EndNodeContainerPara
 }
 
 const getNodeContainer = `-- name: GetNodeContainer :one
-select c.container_id, c.volume_id, c.owner_ref, c.request, c.created_at, c.requested_at, c.generation, c.ending_at, c.ending_why, v.work_key, v.node_id, v.node_name, v.requires, v.held_at, v.priority, v.peak_mb, v.failures, v.failed_at, v.lost, v.left_at
+select c.container_id, c.volume_id, c.owner_ref, c.request, c.created_at, c.requested_at, c.generation, c.unfit_since, c.room_mb, c.room_at, c.ending_at, c.ending_why, v.work_key, v.node_id, v.node_name, v.requires, v.held_at, v.priority, v.peak_mb, v.failures, v.failed_at, v.lost, v.left_at
 from release_node_container c join release_node_volume v on v.id = c.volume_id where c.container_id = $1
 `
 
@@ -268,6 +268,9 @@ type GetNodeContainerRow struct {
 	CreatedAt   time.Time
 	RequestedAt *time.Time
 	Generation  *int64
+	UnfitSince  *time.Time
+	RoomMb      *int32
+	RoomAt      *time.Time
 	EndingAt    *time.Time
 	EndingWhy   string
 	WorkKey     string
@@ -294,6 +297,9 @@ func (q *Queries) GetNodeContainer(ctx context.Context, containerID string) (Get
 		&i.CreatedAt,
 		&i.RequestedAt,
 		&i.Generation,
+		&i.UnfitSince,
+		&i.RoomMb,
+		&i.RoomAt,
 		&i.EndingAt,
 		&i.EndingWhy,
 		&i.WorkKey,
@@ -312,7 +318,7 @@ func (q *Queries) GetNodeContainer(ctx context.Context, containerID string) (Get
 }
 
 const getNodeContainerOf = `-- name: GetNodeContainerOf :one
-select c.container_id, c.volume_id, c.owner_ref, c.request, c.created_at, c.requested_at, c.generation, c.ending_at, c.ending_why, v.work_key, v.node_id, v.node_name, v.requires, v.held_at, v.priority, v.peak_mb, v.failures, v.failed_at, v.lost, v.left_at
+select c.container_id, c.volume_id, c.owner_ref, c.request, c.created_at, c.requested_at, c.generation, c.unfit_since, c.room_mb, c.room_at, c.ending_at, c.ending_why, v.work_key, v.node_id, v.node_name, v.requires, v.held_at, v.priority, v.peak_mb, v.failures, v.failed_at, v.lost, v.left_at
 from release_node_container c join release_node_volume v on v.id = c.volume_id where c.owner_ref = $1
 `
 
@@ -324,6 +330,9 @@ type GetNodeContainerOfRow struct {
 	CreatedAt   time.Time
 	RequestedAt *time.Time
 	Generation  *int64
+	UnfitSince  *time.Time
+	RoomMb      *int32
+	RoomAt      *time.Time
 	EndingAt    *time.Time
 	EndingWhy   string
 	WorkKey     string
@@ -350,6 +359,9 @@ func (q *Queries) GetNodeContainerOf(ctx context.Context, ownerRef string) (GetN
 		&i.CreatedAt,
 		&i.RequestedAt,
 		&i.Generation,
+		&i.UnfitSince,
+		&i.RoomMb,
+		&i.RoomAt,
 		&i.EndingAt,
 		&i.EndingWhy,
 		&i.WorkKey,
@@ -433,6 +445,35 @@ func (q *Queries) HasReleaseVolumeAt(ctx context.Context, workKey string) (HasRe
 	var i HasReleaseVolumeAtRow
 	err := row.Scan(&i.VolumeName, &i.TargetID)
 	return i, err
+}
+
+const holdNodeContainer = `-- name: HoldNodeContainer :one
+update release_node_container set room_mb = $1::int,
+    room_at = case when $1::int is not null then $2::timestamptz end,
+    unfit_since = case when $3::boolean then coalesce(unfit_since, $2::timestamptz) end
+where container_id = $4 and generation is null
+returning unfit_since
+`
+
+type HoldNodeContainerParams struct {
+	RoomMb      *int32
+	Now         time.Time
+	Unfit       bool
+	ContainerID string
+}
+
+// nodes-control does not have it, for want of room (@room_mb), as its node is unfit, or for
+// another reason. No row when it was taken meanwhile: then what was heard is old.
+func (q *Queries) HoldNodeContainer(ctx context.Context, arg HoldNodeContainerParams) (*time.Time, error) {
+	row := q.db.QueryRow(ctx, holdNodeContainer,
+		arg.RoomMb,
+		arg.Now,
+		arg.Unfit,
+		arg.ContainerID,
+	)
+	var unfit_since *time.Time
+	err := row.Scan(&unfit_since)
+	return unfit_since, err
 }
 
 const leaveNodeVolume = `-- name: LeaveNodeVolume :many
@@ -535,7 +576,7 @@ func (q *Queries) ListLeaseHomeTargets(ctx context.Context) ([]string, error) {
 }
 
 const listNodeContainers = `-- name: ListNodeContainers :many
-select c.container_id, c.volume_id, c.owner_ref, c.request, c.created_at, c.requested_at, c.generation, c.ending_at, c.ending_why, v.work_key, v.node_id, v.node_name, v.requires, v.held_at, v.priority, v.peak_mb, v.failures, v.failed_at, v.lost, v.left_at
+select c.container_id, c.volume_id, c.owner_ref, c.request, c.created_at, c.requested_at, c.generation, c.unfit_since, c.room_mb, c.room_at, c.ending_at, c.ending_why, v.work_key, v.node_id, v.node_name, v.requires, v.held_at, v.priority, v.peak_mb, v.failures, v.failed_at, v.lost, v.left_at
 from release_node_container c join release_node_volume v on v.id = c.volume_id order by c.created_at, c.container_id
 `
 
@@ -547,6 +588,9 @@ type ListNodeContainersRow struct {
 	CreatedAt   time.Time
 	RequestedAt *time.Time
 	Generation  *int64
+	UnfitSince  *time.Time
+	RoomMb      *int32
+	RoomAt      *time.Time
 	EndingAt    *time.Time
 	EndingWhy   string
 	WorkKey     string
@@ -579,6 +623,9 @@ func (q *Queries) ListNodeContainers(ctx context.Context) ([]ListNodeContainersR
 			&i.CreatedAt,
 			&i.RequestedAt,
 			&i.Generation,
+			&i.UnfitSince,
+			&i.RoomMb,
+			&i.RoomAt,
 			&i.EndingAt,
 			&i.EndingWhy,
 			&i.WorkKey,
@@ -731,30 +778,45 @@ func (q *Queries) LockReleaseNodes(ctx context.Context) error {
 	return err
 }
 
-const loseNodeVolume = `-- name: LoseNodeVolume :execrows
+const loseNodeVolume = `-- name: LoseNodeVolume :many
 with lost as (
     update release_node_volume v set lost = true
-    where v.id = $2 and v.left_at is null and not v.lost and v.away_since is not null and v.away_since <= $3::timestamptz
+    where v.id = $1 and v.left_at is null and not v.lost and v.away_since is not null and v.away_since <= $2::timestamptz
     returning v.id
+), ended as (
+    update release_node_container set ending_at = coalesce(ending_at, $3::timestamptz),
+        ending_why = case when ending_at is null then 'its node was away for too long' else ending_why end
+    where volume_id in (select id from lost)
 )
-update release_node_container set ending_at = coalesce(ending_at, $1::timestamptz),
-    ending_why = case when ending_at is null then 'its node was away for too long' else ending_why end
-where volume_id in (select id from lost)
+select id from lost
 `
 
 type LoseNodeVolumeParams struct {
-	Now    time.Time
 	ID     int64
 	Before time.Time
+	Now    time.Time
 }
 
-// The node was away for too long: the place is lost, and its containers are given up.
-func (q *Queries) LoseNodeVolume(ctx context.Context, arg LoseNodeVolumeParams) (int64, error) {
-	result, err := q.db.Exec(ctx, loseNodeVolume, arg.Now, arg.ID, arg.Before)
+// The node was away for too long: the place is lost, and its containers are given up. It
+// answers the place also when it had no container.
+func (q *Queries) LoseNodeVolume(ctx context.Context, arg LoseNodeVolumeParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, loseNodeVolume, arg.ID, arg.Before, arg.Now)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const putReleaseNode = `-- name: PutReleaseNode :exec
@@ -868,8 +930,24 @@ func (q *Queries) SeeNodeBack(ctx context.Context, id int64) error {
 	return err
 }
 
-const takeNodeContainer = `-- name: TakeNodeContainer :exec
-update release_node_container set generation = $1::bigint where container_id = $2 and generation is null
+const seeNodeContainerWait = `-- name: SeeNodeContainerWait :exec
+update release_node_container set room_at = $1::timestamptz where container_id = $2 and generation is null and room_mb is not null
+`
+
+type SeeNodeContainerWaitParams struct {
+	Now         time.Time
+	ContainerID string
+}
+
+// Its step still waits for room.
+func (q *Queries) SeeNodeContainerWait(ctx context.Context, arg SeeNodeContainerWaitParams) error {
+	_, err := q.db.Exec(ctx, seeNodeContainerWait, arg.Now, arg.ContainerID)
+	return err
+}
+
+const takeNodeContainer = `-- name: TakeNodeContainer :execrows
+update release_node_container set generation = $1::bigint, unfit_since = null, room_mb = null, room_at = null
+where container_id = $2 and generation is null
 `
 
 type TakeNodeContainerParams struct {
@@ -877,10 +955,13 @@ type TakeNodeContainerParams struct {
 	ContainerID string
 }
 
-// nodes-control has it.
-func (q *Queries) TakeNodeContainer(ctx context.Context, arg TakeNodeContainerParams) error {
-	_, err := q.db.Exec(ctx, takeNodeContainer, arg.Generation, arg.ContainerID)
-	return err
+// nodes-control has it. Nothing when another process wrote that down already.
+func (q *Queries) TakeNodeContainer(ctx context.Context, arg TakeNodeContainerParams) (int64, error) {
+	result, err := q.db.Exec(ctx, takeNodeContainer, arg.Generation, arg.ContainerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const tookNodeMemory = `-- name: TookNodeMemory :exec

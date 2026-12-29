@@ -314,6 +314,55 @@ func TestAStepWaitsForItsMemoryAndSaysWhy(t *testing.T) {
 	n.until("the request is ready", f.all(r.ID, checkout.Ready))
 }
 
+// A request whose container finds no room on its node moves to an empty one, also when what it
+// waits for is the turn of a service that is named like a builder.
+func TestARequestWhoseContainerFindsNoRoomMoves(t *testing.T) {
+	for _, turn := range []string{"", "dev-qits-image-builder"} {
+		t.Run("the turn of "+turn, func(t *testing.T) {
+			f := newFixture(t)
+			n := f.useNodes(20000)
+			full := false
+			n.api.Before = func(call, id string) error {
+				// Somebody takes target-1 right before the first container is asked for.
+				if call != "put" || full || strings.HasPrefix(id, "other") {
+					return nil
+				}
+				full = true
+				_, err := n.api.Put(f.ctx, "other", nodescontrol.Request{Node: "target-1", MemoryMB: 18000})
+				n.api.Turn = turn
+				return err
+			}
+			f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+			r, _ := f.folded()
+			n.until("fetch waits", func() bool {
+				return f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateLeased.String())() &&
+					strings.Contains(detail(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "fetch").Detail), "no space available: 2048 MiB were asked for")
+			})
+			if on := n.nodeOf(r.ID); on != "target-1" {
+				t.Fatalf("it waits on %q", on)
+			}
+			// A release time leaves such a wait out.
+			waits := 0
+			if err := f.s.DB.QueryRow(f.ctx, "select count(*) from release_queue_wait where request_id = $1 and step_run_id is not null", r.ID).Scan(&waits); err != nil || waits == 0 {
+				t.Errorf("%d waits in the queue, %v", waits, err)
+			}
+			if turn != "" {
+				// On the other node it is not.
+				n.api.TurnOn = "target-1"
+			}
+			n.until("it moves", func() bool {
+				if n.nodeOf(r.ID) == "target-2" {
+					return true
+				}
+				n.clock.add(10 * time.Second)
+				return false
+			})
+			n.until("the request is ready", f.all(r.ID, checkout.Ready))
+			noExecTwice(t, n.boxes)
+		})
+	}
+}
+
 // A step that fits on no node, even an empty one, fails at once (criterion 6).
 func TestAStepThatFitsOnNoNodeFailsAtOnce(t *testing.T) {
 	f := newFixture(t)

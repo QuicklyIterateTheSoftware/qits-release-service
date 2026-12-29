@@ -87,11 +87,11 @@ func (s *Service) hold(ctx context.Context, workKey, targetID string, force bool
 		return s.QitsSystem.HoldVolumeOn(ctx, workKey, targetID, force, requires)
 	}
 	if targetID != "" {
-		return s.place(ctx, workKey, targetID, force, requires)
+		return s.place(ctx, workKey, targetID, force, requires, nil)
 	}
 
 	// qits-system does not know of the other home, so it is always told a node.
-	rooms, _, err := s.rooms(ctx, false)
+	rooms, f, err := s.rooms(ctx, false)
 	if err != nil {
 		return system.Volume{}, err
 	}
@@ -104,7 +104,7 @@ func (s *Service) hold(ctx context.Context, workKey, targetID string, force bool
 	for _, r := range rooms {
 		var got system.Volume
 		if listed(r.TargetID) {
-			got, err = s.place(ctx, workKey, r.TargetID, false, requires)
+			got, err = s.place(ctx, workKey, r.TargetID, false, requires, &reading{rooms, f})
 		} else {
 			got, err = s.QitsSystem.HoldVolumeOn(ctx, workKey, r.TargetID, false, requires)
 		}
@@ -126,14 +126,21 @@ func (s *Service) hold(ctx context.Context, workKey, targetID string, force bool
 var errFaster = errors.New("another request was faster")
 
 // place gives the request a place on a listed node. By name (force) it gets one also when
-// the node is full or overloaded, but never when it cannot run a request at all.
-func (s *Service) place(ctx context.Context, workKey, nodeID string, force bool, requires []string) (system.Volume, error) {
+// the node is full or overloaded, but never when it cannot run a request at all. read is a
+// reading of the rooms from just now, nil for none: one that another request was faster than
+// is noticed, and read anew.
+func (s *Service) place(ctx context.Context, workKey, nodeID string, force bool, requires []string, read *reading) (system.Volume, error) {
 	const op = "holdWorkVolume"
 	for range 3 {
-		rooms, f, err := s.rooms(ctx, false)
-		if err != nil {
-			return system.Volume{}, err
+		if read == nil {
+			rooms, f, err := s.rooms(ctx, false)
+			if err != nil {
+				return system.Volume{}, err
+			}
+			read = &reading{rooms, f}
 		}
+		rooms, f := read.rooms, read.f
+		read = nil
 		at := slices.IndexFunc(rooms, func(r system.Room) bool { return r.TargetID == nodeID })
 		if at < 0 {
 			return system.Volume{}, system.Refusal(op, 409, system.CodeTargetUnavailable)
@@ -145,7 +152,7 @@ func (s *Service) place(ctx context.Context, workKey, nodeID string, force bool,
 		case r.Away != "" || r.RequestsFree <= 0 && !force:
 			return system.Volume{}, &leases.Refused{Op: op, Status: 409, Code: system.CodeTargetUnavailable, Message: r.Detail}
 		}
-		err = s.tx(ctx, func(q *store.Queries) error {
+		err := s.tx(ctx, func(q *store.Queries) error {
 			if err := q.LockNode(ctx, nodeID); err != nil {
 				return err
 			}
@@ -184,6 +191,12 @@ func (s *Service) place(ctx context.Context, workKey, nodeID string, force bool,
 // facts is what the rooms were answered from: how many places were taken on each node.
 type facts struct{ taken map[string]int }
 
+// reading is one answer of rooms.
+type reading struct {
+	rooms []system.Room
+	f     facts
+}
+
 // rooms is the room of every node: qits-system's answer, and for the listed nodes what
 // internal/room says of them.
 func (s *Service) rooms(ctx context.Context, imageBuild bool) ([]system.Room, facts, error) {
@@ -201,7 +214,7 @@ func (s *Service) rooms(ctx context.Context, imageBuild bool) ([]system.Room, fa
 		if f.Targets, err = s.QitsSystem.ReleaseTargets(ctx); err != nil {
 			return nil, facts{}, err
 		}
-		read := room.Containers{API: s.API, Service: s.Subject, Placed: func(context.Context) (room.Placed, error) { return placed, nil }}
+		read := room.Containers{API: s.API, Service: s.Subject, Now: s.now, Placed: func(context.Context) (room.Placed, error) { return placed, nil }}
 		if _, f.NodesControl, err = read.Read(ctx); err != nil {
 			return nil, facts{}, err
 		}
@@ -268,7 +281,14 @@ func listedRoom(f room.Facts, t system.ReleaseTarget, capabilities []string, owe
 		if res.NodeID == t.ID && res.ContainerMemory != nil {
 			r.TotalMB = int(res.ContainerMemory.UsableBytes >> 20)
 			if r.Away == "" {
-				r.FreeMB = max(0, int(res.ContainerMemory.FreeBytes>>20)-owed)
+				free := res.ContainerMemory.FreeBytes >> 20
+				for _, m := range f.NodesControl.Memory {
+					if m.Node.ID == t.ID && m.NewJobMB != nil {
+						// Less when it is the turn of another service.
+						free = min(free, *m.NewJobMB)
+					}
+				}
+				r.FreeMB = max(0, int(free)-owed)
 			}
 		}
 	}
@@ -292,6 +312,10 @@ func (s *Service) largestMB(ctx context.Context, requires []string) (mb int, kno
 			continue
 		}
 		total := r.TotalMB
+		if total == 0 && r.Away != "" {
+			// Nobody knows how large it is.
+			known = false
+		}
 		if slices.ContainsFunc(listed, func(n Node) bool { return n.ID == r.TargetID }) {
 			if total == 0 {
 				known = false

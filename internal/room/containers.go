@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 )
@@ -21,6 +22,8 @@ type Containers struct {
 	// Placed answers, from this service's own rows, which nodes are listed and
 	// which requests are there.
 	Placed func(ctx context.Context) (Placed, error)
+	// Now is the clock that Placed.Began is of; nil is time.Now.
+	Now func() time.Time
 }
 
 // Read is what this service has at nodes-control and what that says of its nodes.
@@ -42,7 +45,11 @@ func (c *Containers) Read(ctx context.Context) (Placed, NodesControl, error) {
 	var both sync.WaitGroup
 	both.Go(func() { rows, memoryErr = c.API.Allotments(ctx, service) })
 	both.Go(func() { nodes, nodesErr = c.API.Nodes(ctx) })
-	out := NodesControl{Maintenance: map[string]nodescontrol.Maintenance{}, KVM: map[string]bool{}}
+	now := time.Now
+	if c.Now != nil {
+		now = c.Now
+	}
+	out := NodesControl{ReadAt: now(), Maintenance: map[string]nodescontrol.Maintenance{}, KVM: map[string]bool{}}
 	out.Resources, out.Err = c.API.Resources(ctx)
 	both.Wait()
 	for _, n := range nodes {

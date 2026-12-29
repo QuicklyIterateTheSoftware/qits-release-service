@@ -319,6 +319,11 @@ func waitsForRoom(live []store.ReleaseStepRun) (roomWait, bool) {
 			}
 			continue
 		}
+		if run.WaitRoomMb != nil {
+			// Its container says so itself, and its words may name anything: a service whose
+			// turn it is, say (qits-5342).
+			return roomWait{run: run, needMB: max(need, int(*run.WaitRoomMb))}, true
+		}
 		d := strings.ToLower(*run.Detail)
 		builder := strings.Contains(d, "builder")
 		if !builder && !strings.Contains(d, "memory") && !strings.Contains(d, "mb free") {

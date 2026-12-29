@@ -209,6 +209,13 @@ func (e *env) hold(key string) system.Volume {
 	return v
 }
 
+// force gives a request a place on ws-proof, also when that is full.
+func (e *env) force(key string) {
+	e.t.Helper()
+	_, err := e.System().HoldVolumeOn(e.t.Context(), key, n1, true, nil)
+	e.ok(err)
+}
+
 func spec(key string, n int) target.Spec {
 	return target.Spec{OwnerRef: fmt.Sprintf("%s-c%d", key, n), WorkKey: key, Image: "tools@sha256:1", User: "1001:1001",
 		Env: map[string]string{"A": "b", "TOKEN": "s3cret of " + key}}

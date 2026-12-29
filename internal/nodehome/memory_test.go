@@ -197,7 +197,14 @@ func TestAStepThatNeverFits(t *testing.T) {
 	if c := e.resize(a, 9300); !has(c) {
 		t.Errorf("the most that fits: %+v", c)
 	}
+	// Nor does a node of which nobody knows how large it is.
+	e.first.rooms[2].TotalMB, e.first.rooms[2].Away = 0, "it is not connected"
+	_, err := e.Containers().Resize(t.Context(), a, 25000)
+	if never, _ := errors.AsType[*target.NeverFitsError](err); never == nil || never.Nowhere {
+		t.Errorf("a node of unknown size: %+v, %v", never, err)
+	}
 	// Whoever does not answer does not make a step fail.
+	e.pass(time.Minute)
 	e.api.Before = func(call, _ string) error {
 		if call == "resources" {
 			return errors.New("away")
@@ -228,6 +235,116 @@ func TestAContainerWaitsForRoom(t *testing.T) {
 	if again := e.start("rel-b", 1); again.ID != c.ID || again.State != target.Running {
 		t.Errorf("once there is room: %+v", again)
 	}
+}
+
+// A container that waits for its place has its turn like a step that waits for memory: neither a
+// younger step nor a younger container overtakes it, and it does not overtake an older step. Its
+// turn ends when its step does not ask any more.
+func TestAContainerIsNotOvertaken(t *testing.T) {
+	e := small(t, 10000)
+	a, z := e.request("rel-a"), ""
+	e.hold("rel-b")
+	e.pass(3 * time.Minute)
+	z = e.request("rel-z")
+	e.resize(a, 9000) // 872 MB are free
+	if c := e.start("rel-b", 1); c.State != target.Queued || c.RoomMB != 2048 || !strings.Contains(c.Detail, "no space available: 2048 MiB were asked for, and the most that a fitting node has free is 872 MiB") {
+		t.Fatalf("%+v", c)
+	}
+	if c := e.resize(z, 900); has(c) || !strings.Contains(c.Detail, "kept for release requests before") {
+		t.Errorf("the younger step overtook the container: %+v", c)
+	}
+	e.force("rel-y")
+	e.resize(a, 7000) // 2872 MB
+	if c := e.start("rel-y", 1); c.State != target.Queued || c.RoomMB != 2048 || !strings.Contains(c.Detail, "kept for release requests before") {
+		t.Errorf("the younger container overtook it: %+v", c)
+	}
+	e.pass(2 * time.Minute)
+	if c := e.start("rel-b", 1); c.State != target.Running {
+		t.Errorf("its turn: %+v", c)
+	}
+
+	// Behind an older step that waits.
+	e = small(t, 10000)
+	a, b := e.request("rel-a"), e.request("rel-b")
+	e.force("rel-c")
+	e.resize(a, 5000)
+	e.resize(b, 7000)
+	if c := e.start("rel-c", 1); c.State != target.Queued || c.RoomMB != 2048 || e.api.Count("put") != 2 {
+		t.Errorf("it overtook the older step: %+v", c)
+	}
+
+	// Nobody waits for one that is not asked for any more.
+	e = small(t, 10000)
+	a = e.request("rel-a")
+	e.force("rel-b")
+	e.pass(time.Minute)
+	z = e.request("rel-z")
+	e.resize(a, 9000)
+	e.start("rel-b", 1)
+	if c := e.resize(z, 700); has(c) {
+		t.Errorf("while it is asked for: %+v", c)
+	}
+	e.pass(4 * time.Minute)
+	if c := e.resize(z, 700); !has(c) {
+		t.Errorf("once it is not: %+v", c)
+	}
+}
+
+// The turn of another service holds up new containers, in their order, and no step that runs.
+func TestTheTurnOfAnotherService(t *testing.T) {
+	e := small(t, 10000)
+	a := e.request("rel-a")
+	e.hold("rel-b")
+	e.pass(time.Minute)
+	e.force("rel-c")
+	e.api.Turn = "dev-qits-image-builder"
+	// As the node is, no request can begin there, whatever is free: whoever waits may go
+	// elsewhere (moves.go).
+	rooms, err := e.System().Room(t.Context(), false)
+	e.ok(err)
+	if rooms[0].TargetID != n1 || rooms[0].FreeMB != 0 {
+		t.Errorf("%+v", rooms[0])
+	}
+	if c := e.start("rel-b", 1); c.State != target.Queued || c.RoomMB != 2048 || !strings.Contains(c.Detail, "it is the turn of dev-qits-image-builder") {
+		t.Errorf("%+v", c)
+	}
+	n := e.api.Count("put")
+	if c := e.start("rel-c", 1); c.State != target.Queued || c.RoomMB != 2048 || e.api.Count("put") != n {
+		t.Errorf("the younger one: %+v", c)
+	}
+	if c := e.resize(a, 9000); !has(c) {
+		t.Errorf("a step that runs: %+v", c)
+	}
+}
+
+// The size of a node is not read for each step.
+func TestAStepReadsNoResources(t *testing.T) {
+	e := small(t, 10000)
+	a := e.request("rel-a")
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	done := make(chan struct{})
+	go func() { defer close(done); e.Run(ctx) }()
+	for range 100 {
+		if e.api.Count("get") > 0 && e.get(a).State == target.Running {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(300 * time.Millisecond)
+	e.resize(a, 1000)
+	n := e.api.Count("resources")
+	for mb := 1100; mb < 2000; mb += 100 {
+		if c := e.resize(a, mb); !has(c) {
+			t.Errorf("%+v", c)
+		}
+	}
+	// The loop may look once meanwhile.
+	if more := e.api.Count("resources") - n; more > 2 {
+		t.Errorf("nine steps read the resources %d times", more)
+	}
+	stop()
+	<-done
 }
 
 // With the live stream nobody has to ask: what becomes free is given on at once, and the

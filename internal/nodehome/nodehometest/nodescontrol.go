@@ -43,6 +43,9 @@ type NodesControl struct {
 	// Allotment, when not 0, refuses what would be more for this service on a node, without
 	// saying how much has to be free.
 	Allotment int
+	// Turn, when not "", is another service whose turn it is on every node: this one gets no
+	// new container, whatever is free. TurnOn, when not "", is the only node where it is so.
+	Turn, TurnOn string
 	// Now is the clock.
 	Now func() time.Time
 }
@@ -153,15 +156,26 @@ func (n *NodesControl) held(node string) int {
 
 func (n *NodesControl) free(node string) int { return n.nodes[node].usable - n.held(node) }
 
-func (n *NodesControl) room(m *machine, more int) error {
+func (n *NodesControl) turn(m *machine) bool {
+	return n.Turn != "" && (n.TurnOn == "" || n.TurnOn == m.id)
+}
+
+// room refuses mb for a container that has some of it, in the words of nodes-control
+// 2026.1229.73343 (its internal/nodes: placement.go and allotment.go).
+func (n *NodesControl) room(m *machine, mb, has int) error {
 	refused := func(why string, needed *int64) error {
-		return &nodescontrol.Problem{Status: 409, Code: nodescontrol.CodeNoSpace, Message: "no space available: " + why, Node: m.id, FreeMemoryNeededMB: needed}
+		return &nodescontrol.Problem{Status: 409, Code: nodescontrol.CodeNoSpace, Node: m.id, FreeMemoryNeededMB: needed,
+			Message: fmt.Sprintf("no space available: %d MiB were asked for, and the most that a fitting node has free is %d MiB%s", mb, max(0, n.free(m.id)), why)}
 	}
-	if more > n.free(m.id) {
-		return refused(fmt.Sprintf("%d MiB were asked for, and the node has %d MiB free", more, n.free(m.id)), new(int64(more)))
-	}
-	if n.Allotment > 0 && n.held(m.id)+more > n.Allotment {
-		return refused("the allotment of this service is used up", nil)
+	switch {
+	case n.turn(m) && has == 0:
+		return refused(fmt.Sprintf(" for %s. Its allotment on the node %s is the reason: 45 %%, which is 18432 MiB, is used up, and it is the turn of %s, which waits for memory there",
+			Service, m.name, n.Turn), nil)
+	case mb-has > n.free(m.id):
+		return refused("", new(int64(mb-has)))
+	case n.Allotment > 0 && n.held(m.id)+mb-has > n.Allotment:
+		return refused(fmt.Sprintf(" for %s. Its allotment on the node %s is the reason: 45 %%, which is %d MiB, and its other containers have %d MiB of it",
+			Service, m.name, n.Allotment, n.held(m.id)-has), nil)
 	}
 	return nil
 }
@@ -220,9 +234,9 @@ func (n *NodesControl) put(id string, r nodescontrol.Request) (none nodescontrol
 		case m.maintenance != nil:
 			return none, problem(409, nodescontrol.CodeNoSpace, "no space available. The node "+m.name+" is in maintenance until 18:00Z")
 		case m.away:
-			return none, problem(409, nodescontrol.CodeNodeUnfit, m.name+" is away")
+			return none, problem(409, nodescontrol.CodeNodeUnfit, "the node "+m.name+" cannot take it: it is away: its agent has not called for a minute")
 		}
-		if err := n.room(m, r.MemoryMB); err != nil {
+		if err := n.room(m, r.MemoryMB, 0); err != nil {
 			return none, err
 		}
 		c = &container{}
@@ -298,7 +312,7 @@ func (n *NodesControl) setMemory(id string, mb int) (none nodescontrol.Container
 		if n.nodes[c.Node.ID].away {
 			return none, problem(409, nodescontrol.CodeNodeUnfit, "the node is away")
 		}
-		if err := n.room(n.nodes[c.Node.ID], mb-c.MemoryMB); err != nil {
+		if err := n.room(n.nodes[c.Node.ID], mb, c.MemoryMB); err != nil {
 			return none, err
 		}
 	}
@@ -359,6 +373,8 @@ func (n *NodesControl) Resources(context.Context) (out []nodescontrol.Resources,
 	}
 	for _, m := range n.sorted() {
 		r := nodescontrol.Resources{NodeID: m.id, Target: m.name, State: nodescontrol.StateCurrent,
+			// An agent sends its figures every 15 seconds.
+			AgeSeconds:      new(n.Now().Unix() % 15),
 			ContainerMemory: &nodescontrol.ContainerMemory{FreeBytes: int64(max(0, n.free(m.id))) << 20, UsableBytes: int64(m.usable) << 20},
 			Load:            &nodescontrol.Load{Seconds: new(30), Busy: &nodescontrol.LoadBusy{Percent: m.busy}}}
 		if m.away {
@@ -389,6 +405,9 @@ func (n *NodesControl) newJob(m *machine) *int64 {
 	mb := n.free(m.id)
 	if n.Allotment > 0 {
 		mb = min(mb, n.Allotment-n.held(m.id))
+	}
+	if n.turn(m) {
+		mb = 0
 	}
 	return new(int64(max(0, mb)))
 }
