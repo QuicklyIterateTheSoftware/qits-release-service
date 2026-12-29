@@ -67,6 +67,20 @@ const BuilderUID = "1001"
 // builder in its container; the build then goes to the shared builder.
 const OwnBuildUnavailable = 75
 
+// OwnBuildNeedsRunner is the exit code of an own build whose Dockerfile needs what only
+// the runner's builder may do (qits-5760): a container that builds for itself may make no
+// network, nor may a builder of internal/imagebuilder. It built nothing, or nothing that
+// counts, and goes to the runner's builder alone: the container keeps its own for the rest.
+const OwnBuildNeedsRunner = 74
+
+// NoRunnerBuilderEnv, with any value, says to an own build that its container is not a
+// lease of qits-system, so there is no runner's builder to go to: it fails and says why.
+// Who requests the container from nodes-control sets it (qits-5342).
+const NoRunnerBuilderEnv = "QITS_RELEASE_NO_RUNNER_BUILDER"
+
+// toRunner says whether an own build that exited so goes to the runner's builder.
+func toRunner(exit int) bool { return exit == OwnBuildUnavailable || exit == OwnBuildNeedsRunner }
+
 // RegistryAuthEnv is the registry auth of an image build, as
 // SystemImageBuilds gives it (a docker config's auths, with the build's
 // own token).
@@ -370,9 +384,17 @@ func (p *pipeline) unavailableWhy(ctx context.Context, cid, ref string) string {
 	return why
 }
 
-// warnUnavailable logs an own build's exit OwnBuildUnavailable, with the
-// reason its script printed.
-func (p *pipeline) warnUnavailable(ctx context.Context, cid, ref string) {
+// goesToRunner logs that an own build goes to the runner's builder (toRunner), with the reason
+// its script printed. With OwnBuildUnavailable the container has no builder, and its later
+// builds go there at once.
+func (p *pipeline) goesToRunner(ctx context.Context, cid, ref string, exit int) {
+	if exit == OwnBuildNeedsRunner {
+		p.s.log().Info("an image build needs the runner's builder", "command", ref, "container", cid, "why", p.unavailableWhy(ctx, cid, ref))
+		return
+	}
+	p.mu.Lock()
+	p.unbuilt[cid] = true
+	p.mu.Unlock()
 	p.s.log().Warn("the request's container has no image builder of its own; the build takes the shared builder",
 		"command", ref, "container", cid, "why", p.unavailableWhy(ctx, cid, ref))
 }
@@ -433,17 +455,20 @@ func sharedImage(l system.StepLease) string {
 // sharesBuilder says whether the target that holds the request's volume
 // builds images on its shared builder.
 func (p *pipeline) sharesBuilder(ctx context.Context, workKey string) bool {
-	if len(p.s.SharedBuilders) == 0 {
-		return false
-	}
 	if slices.Contains(p.s.SharedBuilders, "*") {
 		return true
+	}
+	if len(p.s.SharedBuilders) == 0 && p.s.HasImageBuilder == nil {
+		return false
 	}
 	v, err := p.s.queries().GetVolumeByWorkKey(ctx, workKey)
 	if err != nil || v.TargetID == nil {
 		return false
 	}
-	return slices.Contains(p.s.SharedBuilders, p.s.targetNames(ctx)[*v.TargetID])
+	if p.s.HasImageBuilder != nil && p.s.HasImageBuilder(ctx, *v.TargetID) {
+		return true
+	}
+	return len(p.s.SharedBuilders) > 0 && slices.Contains(p.s.SharedBuilders, p.s.targetNames(ctx)[*v.TargetID])
 }
 
 // freshRun answers the command id a release image's own build runs under
@@ -466,6 +491,8 @@ func (p *pipeline) freshRun(ctx context.Context, workKey, owner string, mb int) 
 			return "", false, err
 		case e.State == target.ExecRunning:
 			return ref, false, nil
+		case e.State == target.ExecExited && e.ExitCode != nil && *e.ExitCode == OwnBuildNeedsRunner:
+			return ref, true, nil
 		case e.State == target.ExecExited && e.ExitCode != nil && *e.ExitCode == OwnBuildUnavailable:
 			p.mu.Lock()
 			p.unbuilt[cid] = true
@@ -605,13 +632,12 @@ func (p *pipeline) ownExited(ctx context.Context, cid, ref string, l system.Leas
 	if !image && !known {
 		// A step's own command, or a step's own build this process did
 		// not start: its exit stands, unless a shared lease took it over.
-		if *l.ExitCode == OwnBuildUnavailable {
+		if toRunner(*l.ExitCode) {
 			if got, found, err := p.System.FindStep(ctx, ref); err == nil && found {
 				p.mu.Lock()
 				p.shared[ref] = got.ID
-				p.unbuilt[cid] = true
 				p.mu.Unlock()
-				p.warnUnavailable(ctx, cid, ref)
+				p.goesToRunner(ctx, cid, ref, *l.ExitCode)
 				got.ID = ref
 				return got, true, nil
 			}
@@ -627,14 +653,11 @@ func (p *pipeline) ownExited(ctx context.Context, cid, ref string, l system.Leas
 		p.forget(ref)
 		return l, true, nil
 	}
-	if *l.ExitCode != OwnBuildUnavailable {
+	if !toRunner(*l.ExitCode) {
 		p.forget(ref)
 		return l, true, nil
 	}
-	p.mu.Lock()
-	p.unbuilt[cid] = true
-	p.mu.Unlock()
-	p.warnUnavailable(ctx, cid, ref)
+	p.goesToRunner(ctx, cid, ref, *l.ExitCode)
 	if known && !image {
 		got, err := p.toShared(ctx, ref, orig)
 		return got, err == nil, err
@@ -813,9 +836,19 @@ func (p *pipeline) tryPendingImages(ctx context.Context) error {
 // and runs there: its base images are unpacked once
 // for the node, and the runner deletes what nothing needs. The script waits
 // for a builder that went away and builds again, once; one that does not
-// answer or stays away leaves the build to the request's own.
+// answer or stays away leaves the build to the request's own. So does a step that is
+// killed for want of memory in a builder of internal/imagebuilder, and a build that such a
+// builder loses for the same reason (qits-5760). Such a
+// builder takes the build with the certificate that came with its address, and keeps the
+// cache mounts of each project apart; the runner's builder has neither.
 // QITS_IMAGE_SHARED_BUILD=1 tells the reader of the log that the build's
 // memory was the shared builder's.
+//
+// "RUN --network=none" and a frontend image ("# syntax=") need a network of their own,
+// which neither of the two builders may make: the seccomp profiles of nodes-control and of
+// the runner forbid it. BuildKit's log does not even say so for a frontend image. So the
+// script reads the Dockerfile first, and exits OwnBuildNeedsRunner for one that has them,
+// in whatever stage; with NoRunnerBuilderEnv it fails and names the line.
 //
 // buildkitd pulls as the shared builder does: the runner gives a container
 // with its own builder the node's buildkitd registry tables
@@ -858,6 +891,7 @@ cleanup() {
   st=$?
   if [ -n "$bk" ]; then kill "$bk" 2>/dev/null || true; wait "$bk" 2>/dev/null || true; fi
   rm -rf -- "$run" "$cfg" "$meta"
+  if [ -n "${tlsdir:-}" ]; then rm -rf -- "$tlsdir"; fi
   if [ "$st" -ne 0 ] && [ -n "${QITS_IMAGE_BUILD_LAYOUT:-}" ]; then
     # A failed build's layout is never pushed (qits-4285).
     rm -rf -- "$root/$QITS_IMAGE_BUILD_LAYOUT" || true
@@ -877,8 +911,95 @@ if [ -n "${QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG:-}" ]; then
     unavailable "the node's registry configuration does not decode"
   bkconfig=(--config "$run/buildkitd.toml")
 fi
+cd "$ctx"
+dfdir=${QITS_IMAGE_BUILD_DOCKERFILE_DIR:-}
+if [ -z "$dfdir" ]; then
+  # As the shared builder: the worktree's own Dockerfile, else docker/'s.
+  if [ -f "$QITS_IMAGE_BUILD_DOCKERFILE" ]; then dfdir=.; else dfdir=docker; fi
+fi
+# What in the Dockerfile needs a network of its own (qits-5760): special says what, instead
+# what to do about it. Read as BuildKit does: directives at the top, instructions over
+# several lines, comments within them, and no instruction inside a heredoc.
+special=''
+instead=''
+read_dockerfile() {
+  local line text rest flag word n=0 at=0 top=1 cut='\' cur='' marks=()
+  local directive='^[[:space:]]*#[[:space:]]*([A-Za-z][A-Za-z0-9]*)[[:space:]]*=[[:space:]]*(.*[^[:space:]])[[:space:]]*$'
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    line=${line%$'\r'}
+    if [ "$n" -eq 1 ]; then
+      line=${line#$'\xef\xbb\xbf'}
+      case "$line" in '#!'*) continue ;; esac
+    fi
+    if [ -n "$top" ]; then
+      if [[ "$line" =~ $directive ]]; then
+        case "${BASH_REMATCH[1],,}" in
+          escape) cut=${BASH_REMATCH[2]} ;;
+          syntax)
+            special="$dfdir/$QITS_IMAGE_BUILD_DOCKERFILE line $n has a frontend image of its own (# syntax=${BASH_REMATCH[2]})"
+            instead="take the line out, the builder knows the Dockerfile syntax of its own version"
+            return 0
+            ;;
+        esac
+        continue
+      fi
+      top=''
+    fi
+    if [ "${#marks[@]}" -gt 0 ]; then
+      word=${marks[0]}
+      text=$line
+      if [ "${word:0:1}" = - ]; then text=${text#"${text%%[!$'\t']*}"}; fi
+      if [ "$text" = "${word:1}" ]; then marks=("${marks[@]:1}"); fi
+      continue
+    fi
+    if [[ "$line" =~ ^[[:space:]]*(#|$) ]]; then continue; fi
+    if [ -z "$cur" ]; then at=$n; fi
+    text=${line%"${line##*[![:space:]]}"}
+    if [ "${text: -1}" = "$cut" ]; then
+      cur+="${text%?} "
+      continue
+    fi
+    cur+=$line
+    if [[ "$cur" =~ ^[[:space:]]*([A-Za-z]+)[[:space:]]+(.*)$ ]]; then
+      flag=${BASH_REMATCH[1],,}
+      rest=${BASH_REMATCH[2]}
+      case "$flag" in run | copy | add)
+        for word in $rest; do
+          if [[ "$word" =~ ^[0-9]*'<<'(-?)[\"\']?([^\<\"\']+)[\"\']?$ ]]; then marks+=("${BASH_REMATCH[1]:-+}${BASH_REMATCH[2]}"); fi
+        done
+        ;;
+      esac
+      while [ "$flag" = run ] && [[ "$rest" =~ ^[[:space:]]*(--[^[:space:]]+)(.*)$ ]]; do
+        rest=${BASH_REMATCH[2]}
+        word=${BASH_REMATCH[1]//[\"\']/}
+        if [ "${word,,}" = --network=none ]; then
+          special="$dfdir/$QITS_IMAGE_BUILD_DOCKERFILE line $at has a step with a network of its own (RUN --network=none)"
+          instead="take --network=none out, and let the command itself see to it that it reaches nothing"
+          return 0
+        fi
+      done
+    fi
+    cur=''
+  done
+}
+if [ -f "$dfdir/$QITS_IMAGE_BUILD_DOCKERFILE" ]; then
+  set -f
+  read_dockerfile < "$dfdir/$QITS_IMAGE_BUILD_DOCKERFILE"
+  set +f
+fi
+to_runner() {
+  if [ -n "${QITS_RELEASE_NO_RUNNER_BUILDER:-}" ]; then
+    echo "qits-release: $special, which the image builders of this node cannot run: $instead"
+    exit 1
+  fi
+  echo "qits-release: $special, which only the runner's builder can run; this image builds on the node's shared builder"
+  exit 74
+}
 own="unix://$run/buildkitd.sock"
 start_own() {
+if [ -n "$special" ]; then to_runner; fi
+if [ -n "$tlsdir" ]; then rm -rf -- "$tlsdir"; tls=(); fi
 rootlesskit --state-dir="$run/rk" --net=host --copy-up=/etc --copy-up=/run \
   buildkitd ${bkconfig[@]+"${bkconfig[@]}"} --root "$state" --addr "unix://$run/buildkitd.sock" --oci-worker-no-process-sandbox >"$run/buildkitd.log" 2>&1 &
 bk=$!
@@ -896,24 +1017,44 @@ addr=$own
 }
 # The node's shared builder, when its address was given (qits-5447).
 shared=${QITS_IMAGE_BUILD_BUILDKIT_HOST:-}
+# Whether it is one of this service (qits-5760), and not the runner's.
+ours=''
+case "$shared" in tcp://nodes-* | unix:*) ours=1 ;; esac
+if [ -n "$ours" ] && [ -n "$special" ]; then to_runner; fi
+# A builder of this service lets in who has a certificate of its own (qits-5760).
+tls=()
+tlsdir=''
+if [ -n "$shared" ] && [ -n "${QITS_IMAGE_BUILD_TLS_PRIVATE_KEY:-}" ]; then
+  tlsdir=$(mktemp -d /dev/shm/qits-build-tls.XXXXXX 2>/dev/null || mktemp -d "$run/tls.XXXXXX")
+  if printf '%s' "${QITS_IMAGE_BUILD_TLS_CA:-}" | base64 -d > "$tlsdir/ca.pem" 2>/dev/null &&
+    printf '%s' "${QITS_IMAGE_BUILD_TLS_CERT:-}" | base64 -d > "$tlsdir/cert.pem" 2>/dev/null &&
+    printf '%s' "$QITS_IMAGE_BUILD_TLS_PRIVATE_KEY" | base64 -d > "$tlsdir/key.pem" 2>/dev/null; then
+    tls=(--tlsservername ` + target.SharedBuilderName + ` --tlscacert "$tlsdir/ca.pem" --tlscert "$tlsdir/cert.pem" --tlskey "$tlsdir/key.pem")
+  else
+    echo "qits-release: the certificate for the node's shared builder cannot be read"
+    shared=''
+  fi
+fi
+# No process of a build in the request's own builder has it.
+unset QITS_IMAGE_BUILD_TLS_CA QITS_IMAGE_BUILD_TLS_CERT QITS_IMAGE_BUILD_TLS_PRIVATE_KEY
+# Asks for about $1 seconds. One that is just starting refuses at once and is asked each
+# second; one that lets the call hang is asked every 11 seconds.
 shared_up() {
-  for _ in $(seq 1 "$1"); do
-    if timeout 10 buildctl --addr "$shared" debug workers >/dev/null 2>&1; then return 0; fi
+  local left=$1 at
+  while :; do
+    at=$SECONDS
+    if timeout 10 buildctl --addr "$shared" ${tls[@]+"${tls[@]}"} debug workers >/dev/null 2>&1; then return 0; fi
+    left=$((left - 1 - (SECONDS - at)))
+    if [ "$left" -le 0 ]; then return 1; fi
     sleep 1
   done
-  return 1
 }
-if [ -n "$shared" ] && ! shared_up 10; then
+# A start takes up to 20 seconds; a builder that hangs is asked three times.
+if [ -n "$shared" ] && ! shared_up 25; then
   echo "qits-release: the node's shared builder does not answer"
   shared=''
 fi
 if [ -n "$shared" ]; then addr=$shared; else start_own; fi
-cd "$ctx"
-dfdir=${QITS_IMAGE_BUILD_DOCKERFILE_DIR:-}
-if [ -z "$dfdir" ]; then
-  # As the shared builder: the worktree's own Dockerfile, else docker/'s.
-  if [ -f "$QITS_IMAGE_BUILD_DOCKERFILE" ]; then dfdir=.; else dfdir=docker; fi
-fi
 args=(build --progress plain --frontend dockerfile.v0 --local "context=." --local "dockerfile=$dfdir" --opt "filename=$QITS_IMAGE_BUILD_DOCKERFILE")
 if [ -n "${QITS_IMAGE_BUILD_TARGET:-}" ]; then args+=(--opt "target=$QITS_IMAGE_BUILD_TARGET"); fi
 declare -A explicit=()
@@ -1013,9 +1154,31 @@ lost() {
   if tail -n 5 "$run/build.log" 2>/dev/null | grep -aqE '^error: .*code = Unavailable'; then return 0; fi
   ! shared_up 1
 }
+# Whether the step that failed was killed, as the kernel does when the builder's memory is
+# used up. BuildKit has no other word for it: the step ends with 137, or, when only a
+# child of its command was killed, with the command's own code and what that printed. So
+# only the lines of the failed step count, "#<number> <seconds> <text>"; what a step
+# printed that went on or was cancelled says nothing.
+killed() {
+  local n
+  if tail -n 5 "$run/build.log" 2>/dev/null | grep -aE '^error: .*exit code: 137' >/dev/null; then return 0; fi
+  for n in $(LC_ALL=C sed -nE 's/^#([0-9]+) ERROR: process .* did not complete successfully: exit code: [0-9]+$/\1/p' "$run/build.log" 2>/dev/null); do
+    if LC_ALL=C grep -aE "^#$n [0-9.]+ " "$run/build.log" |
+      LC_ALL=C grep -aE 'signal: killed|SIGKILL|Killed signal terminated program|(^#[0-9]+ [0-9.]+|[]:]) Killed[[:space:]]*$|line [0-9]+: +[0-9]+ Killed( |$)' >/dev/null; then return 0; fi
+  done
+  return 1
+}
+# A builder that has almost no memory left kills nothing, but is so slow that buildctl's
+# session with it ends. It answers, so it did not go away.
+starved() { tail -n 5 "$run/build.log" 2>/dev/null | grep -aE '^error: .*no active session for ' >/dev/null; }
 run_build() {
 if [ -n "${QITS_IMAGE_BUILD_LAYOUT:-}" ]; then rm -rf -- "$root/$QITS_IMAGE_BUILD_LAYOUT"; fi
-build=(timeout --kill-after=30 "${QITS_IMAGE_BUILD_TIMEOUT:-3600}" buildctl --addr "$addr" "${args[@]}")
+build=(timeout --kill-after=30 "${QITS_IMAGE_BUILD_TIMEOUT:-3600}" buildctl --addr "$addr" ${tls[@]+"${tls[@]}"} "${args[@]}")
+# The cache mounts of a builder of this service are apart for each project. The last
+# value of an option counts, so this is never the one of a Dockerfile's own arguments.
+if [ -n "$shared" ] && [ -n "${QITS_IMAGE_BUILD_CACHE_NS:-}" ]; then
+  build+=(--opt "build-arg:BUILDKIT_CACHE_MOUNT_NS=$QITS_IMAGE_BUILD_CACHE_NS")
+fi
 case "$year" in
   [0-9][0-9][0-9][0-9])
     rc=0
@@ -1040,7 +1203,7 @@ if [ -n "$shared" ]; then
   echo "qits-release: building on the node's shared builder"
   run_build || rc=$?
   # A build fails for its own reasons; only a builder that went away builds again.
-  if [ "$rc" -ne 0 ] && [ "$rc" -lt 124 ] && lost; then
+  if [ "$rc" -ne 0 ] && [ "$rc" -lt 124 ] && ! { [ -n "$ours" ] && starved; } && lost; then
     if shared_up 60; then
       echo "qits-release: the node's shared builder went away and is back; building again"
       rc=0
@@ -1048,6 +1211,26 @@ if [ -n "$shared" ]; then
     fi
     if [ "$rc" -ne 0 ] && lost; then
       echo "qits-release: the node's shared builder went away"
+      shared=''
+      start_own
+    fi
+  fi
+  # A shared image builder of this service has one memory limit for all builds at once
+  # (qits-5760), so a step killed there may well end here. And it takes
+  # frontend images of docker/dockerfile only, for the sake of the cache mounts.
+  if [ -n "$ours" ] && [ -n "$shared" ] && [ "$rc" -ne 0 ] && [ "$rc" -lt 124 ]; then
+    again=''
+    if killed; then
+      again="a build step was killed in the node's shared builder, as when its memory is used up"
+    elif starved; then
+      again="the node's shared builder lost this build, as when it has almost no memory left"
+    elif tail -n 5 "$run/build.log" 2>/dev/null | grep -aE '^error: .*is not an allowed gateway source' >/dev/null; then
+      special="this build has a frontend image of its own"
+      instead="build without it, the builder knows the Dockerfile syntax of its own version"
+      to_runner
+    fi
+    if [ -n "$again" ]; then
+      echo "qits-release: $again"
       shared=''
       start_own
     fi

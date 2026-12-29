@@ -178,6 +178,11 @@ var Routes = []Route{
 	// Which nodes take release requests (qits-5764): the reads' roles. qits-maintenance
 	// comes as every service does, with qits:system.
 	op(apigen.OpListReleaseNodes, callers...),
+	// The shared image builders (qits-5760): the reads' roles and the desks; and who
+	// may switch a node, which is the whole platform's.
+	op(apigen.OpListImageBuilders, callersAndDesk...),
+	op(apigen.OpPutImageBuilder, Admin, AdminAgent, DeskAdmin),
+	op(apigen.OpDeleteImageBuilder, Admin, AdminAgent, DeskAdmin),
 	// The signing key (qits-4180).
 	op(apigen.OpGetSigningKey, callers...),
 	op(apigen.OpCreateSigningKey, admins...),
@@ -210,6 +215,7 @@ func Register(mux app.Mux, guard app.Guard, a API) {
 	apigen.RegisterBranchDeliveriesController(mux, a, gate, failed, wire)
 	apigen.RegisterReleasePreparers(mux, a, gate, failed, wire)
 	apigen.RegisterReleaseNodes(mux, a, gate, failed, wire)
+	apigen.RegisterImageBuilders(mux, a, gate, failed, wire)
 	apigen.RegisterSigningKeys(mux, a, gate, failed, wire)
 	// It has no roles and is not in Routes: its caller has no token.
 	apigen.RegisterStepReports(mux, a, apicall.Open, failed, wire)

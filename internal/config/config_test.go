@@ -276,3 +276,15 @@ func TestLoadGoModulePrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestNodesControlIsBesideTheProject(t *testing.T) {
+	set(t)
+	t.Setenv("QITS_DOMAIN", "example.org")
+	if c, err := Load(); err != nil || c.NodesURL != "https://nodes.example.org" {
+		t.Errorf("%q %v", c.NodesURL, err)
+	}
+	t.Setenv("QITS_RELEASE_NODES_URL", "http://nodes:8080/")
+	if c, err := Load(); err != nil || c.NodesURL != "http://nodes:8080" {
+		t.Errorf("%q %v", c.NodesURL, err)
+	}
+}

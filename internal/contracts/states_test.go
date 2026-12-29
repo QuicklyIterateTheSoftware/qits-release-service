@@ -190,6 +190,9 @@ func (s *states) handlers() map[string]func() params {
 	for name, setup := range s.signingKeyStates() {
 		all[name] = setup
 	}
+	for name, setup := range s.imageBuilderStates() {
+		all[name] = setup
+	}
 	for name, setup := range s.flakyStates() {
 		all[name] = setup
 	}

@@ -1,6 +1,7 @@
 package checkout_test
 
 import (
+	"context"
 	"testing"
 
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
@@ -10,11 +11,15 @@ import (
 // the node's shared builder; one on any other target does not.
 func TestABuildAsksForTheSharedBuilderOnItsTargetsOnly(t *testing.T) {
 	parallel(t)
-	for name, want := range map[string]bool{"target-1": true, "elsewhere": false} {
+	// "own" is one with an image builder of this service (qits-5760).
+	for name, want := range map[string]bool{"target-1": true, "elsewhere": false, "own": true} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			tgt := ownPipeline(t, f)
-			f.s.SharedBuilders = []string{name}
+			if f.s.SharedBuilders = []string{name}; name == "own" {
+				f.s.SharedBuilders = nil
+				f.s.HasImageBuilder = func(_ context.Context, id string) bool { return id != "" }
+			}
 			fakeBuilder(t, tgt, false, 1)
 			f.repo.Commit("main", ".config/qits/release-steps.yml", buildImageSteps)
 			f.repo.Commit("main", "Dockerfile", "FROM scratch\n")

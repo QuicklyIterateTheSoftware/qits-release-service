@@ -236,6 +236,8 @@ var roleExceptions = map[string]string{
 	"editReleaseRequestThreadComment qits:agent":      "only the author edits a comment, here a person",
 	"editReleaseRequestThreadComment qits:desk-admin": "only the author edits a comment, here a person",
 	"setReleaseRequestThreadResolved qits:agent":      "an agent resolves only a thread it started, here a person's",
+	"putImageBuilder qits:desk-admin":                 "a desk changes a node only with qits:agent and qits:desk beside it",
+	"deleteImageBuilder qits:desk-admin":              "a desk changes a node only with qits:agent and qits:desk beside it",
 	"setReleaseRequestThreadResolved qits:desk-admin": "a desk resolves only with qits:agent and qits:desk beside it",
 }
 
@@ -618,6 +620,9 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 			Reads: []string{"targets[].name", "targets[].grantable", "targets[].detail"}},
 		leasepact.Row{Trigger: pass, State: "a target with a release lease", Call: leasepact.ListTargets,
 			Variant: "places", Reads: []string{"$[*].id", "$[*].name", "$[*].connected", "$[*].connectedSince", "$[*].quarantined", "$[*].maintenance.active", "$[*].releaseMemory.requestsFree"}},
+		// Which node a name is, when it is switched on for an image builder (qits-5760).
+		leasepact.Row{Trigger: contracts.OnOperation("putImageBuilder"), State: leasepact.DeclaredTarget, Call: leasepact.ListTargets,
+			Reads: []string{"$[*].id", "$[*].name"}},
 		// Which nodes take release requests, and how many (qits-5764).
 		leasepact.Row{Trigger: contracts.OnOperation("listReleaseNodes"), State: "a target with a release lease", Call: leasepact.ListTargets,
 			Variant: "nodes", Reads: []string{"$[*].id", "$[*].name", "$[*].connected", "$[*].quarantined", "$[*].maintenance.active",

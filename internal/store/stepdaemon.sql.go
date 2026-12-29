@@ -270,6 +270,20 @@ func (q *Queries) DeleteDaemonToken(ctx context.Context, ownerRef string) error 
 	return err
 }
 
+const deleteEndedDaemonStep = `-- name: DeleteEndedDaemonStep :exec
+delete from release_daemon_step where lease_id = $1 and key = $2 and state not in ('OFFERED', 'RUNNING') and build_seq = 0
+`
+
+type DeleteEndedDaemonStepParams struct {
+	LeaseID string
+	Key     string
+}
+
+func (q *Queries) DeleteEndedDaemonStep(ctx context.Context, arg DeleteEndedDaemonStepParams) error {
+	_, err := q.db.Exec(ctx, deleteEndedDaemonStep, arg.LeaseID, arg.Key)
+	return err
+}
+
 const deleteUnheldDaemonStep = `-- name: DeleteUnheldDaemonStep :exec
 delete from release_daemon_step
 where lease_id = $1 and key = $2 and state = 'OFFERED' and build_seq = 0 and offer is not distinct from $3

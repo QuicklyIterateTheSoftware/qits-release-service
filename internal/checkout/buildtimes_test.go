@@ -388,6 +388,33 @@ echo 'error: failed to receive status: rpc error: code = Unavailable desc = erro
 			t.Fatalf("exit %d:\n%s", code, log)
 		}
 	})
+	t.Run("a killed step fails on the runner's builder", func(t *testing.T) {
+		code, log := run(t, "exit 0", `echo "#1 on ${on%%:*}"; echo 'error: failed to solve: process "/bin/sh -c go build" did not complete successfully: exit code: 137' >&2; exit 1`)
+		if code != 1 || strings.Contains(log, builtFirst) {
+			t.Fatalf("exit %d:\n%s", code, log)
+		}
+	})
+	t.Run("a killed step is built again without a shared memory limit", func(t *testing.T) {
+		t.Parallel()
+		r := newOwnBuildRun(t, OwnBuildScript, `echo "#1 on ${on%%:*}"; [ "${on%%:*}" = unix ] ||
+{ echo 'error: failed to solve: process "/bin/sh -c go build" did not complete successfully: exit code: 137' >&2; exit 1; }`,
+			"QITS_IMAGE_BUILD_BUILDKIT_HOST=tcp://nodes-1:1234")
+		bin := strings.TrimPrefix(strings.SplitN(r.cmd.Env[0], ":", 2)[0], "PATH=")
+		b, err := os.ReadFile(filepath.Join(bin, "buildctl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bin, "buildctl"), []byte(strings.Replace(string(b), "#!/bin/bash\n", "#!/bin/bash\non=$2\n", 1)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		code, log := r.end(t)
+		if code != 0 || strings.Count(log, "#1 on") != 2 || !strings.Contains(log, "#1 on unix\n") || strings.Contains(log, marker) {
+			t.Fatalf("exit %d:\n%s", code, log)
+		}
+	})
 	t.Run("gone for good", func(t *testing.T) {
 		code, log := run(t, `[ ! -e "$GONE" ]; exit`, `if [ ! -e "$GONE" ]; then : > "$GONE"; exit 1; fi; echo "#1 on ${on%%:*}"`)
 		if code != 0 || !strings.Contains(log, "shared builder went away\n"+builtFirst) || !strings.Contains(log, "#1 on unix\n") || strings.Contains(log, marker) {

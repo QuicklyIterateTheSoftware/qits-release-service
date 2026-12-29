@@ -277,6 +277,40 @@ func TestAContainerWithoutABuilderSendsItsBuildsToTheSharedBuilder(t *testing.T)
 	}
 }
 
+// qits-5760: a build whose Dockerfile needs a network of its own goes to the runner's builder
+// before it built anything, and is followed there after a restart. The container has a
+// builder nevertheless: its next build runs there.
+func TestABuildThatNeedsTheRunnerGoesThereAlone(t *testing.T) {
+	f := newFixture(t)
+	tgt := ownPipeline(t, f)
+	dir := fakeBuilder(t, tgt, false, 0)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", `build:
+  - name: build image
+    memory: 4000
+    buildkit: true
+    script: 'echo unused'
+  - name: take the line out
+    memory: 500
+    script: 'echo "FROM scratch" > Dockerfile'
+  - name: build daemon
+    memory: 4000
+    buildkit: true
+    script: 'echo unused'
+`)
+	f.repo.Commit("main", "Dockerfile", "FROM scratch\nRUN --network=none true\n")
+	r, _ := f.folded()
+	f.until("build image takes the runner's builder", func() bool { return len(f.imageLeases()) == 1 })
+	if n := len(builds(t, dir, "args")); n != 0 {
+		t.Fatalf("%d builds ran in the container", n)
+	}
+	f.restart()
+	f.sys.set(f.sys.order[len(f.sys.order)-1], system.Exited, code(0), false)
+	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
+	if n, own := len(f.imageLeases()), len(builds(t, dir, "args")); n != 1 || own != 1 {
+		t.Fatalf("%d builds on the runner's builder and %d in the container, want one each", n, own)
+	}
+}
+
 // qits-4259, criteria 1 and 2: a release image builds in its request's
 // container with no registry or git token, and exports itself to its
 // layout on the request's volume, with the inline cache and the cache of

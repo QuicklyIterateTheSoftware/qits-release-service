@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -433,7 +434,28 @@ func maintenancePact(t *testing.T) contracts.ConsumerPact {
 			}
 			return err
 		}}
+	// The images that something still names, which the clean-up of an image builder
+	// keeps (qits-5760).
+	dockerPins := contracts.GoldenRow{Trigger: contracts.OnSchedule("imagebuilder.Service.Converge"), State: "manifests that pin artifacts",
+		OperationID: "listDependencyPins", Client: client, Consumes: []string{"pins[].ecosystem", "pins[].name", "pins[].version"},
+		Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+			// The pact answers each element as the first, which is of a daemon; that the images
+			// are found is TestThePins (internal/maintenance).
+			_, err := (&maintenance.Client{BaseURL: base, HTTP: http.DefaultClient}).DockerPins(ctx)
+			return err
+		}}
+	pinnedImages := contracts.GoldenRow{Trigger: contracts.OnSchedule("imagebuilder.Service.Converge"), State: "manifests that pin artifacts",
+		OperationID: "listImagePins", Client: client, Consumes: []string{"$[*].name", "$[*].version"},
+		Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+			got, err := (&maintenance.Client{BaseURL: base, HTTP: http.DefaultClient}).PinnedImages(ctx)
+			if err == nil && !slices.Contains(got, "hub/library/postgres:18.4") {
+				err = fmt.Errorf("want the pinned images of other registries, got %q", got)
+			}
+			return err
+		}}
 	return gm.Pact(t, "qits-release-service", nil,
+		dockerPins,
+		pinnedImages,
 		deployed,
 		pins,
 		artifacts("released artifacts, some behind", 5),

@@ -12,7 +12,7 @@
 // Each connection's frames are handled one at a time. Started, Exited and
 // Refused are sticky on the daemon's side: each is written idempotently and
 // acknowledged once it is stored. A Hello reconciles the lease's rows with
-// what the daemon holds. Forget is never sent (a step's log lives as long as
+// what the daemon holds. Forget is sent to an image builder only (a step's log lives as long as
 // its container).
 package daemonhost
 
@@ -295,6 +295,16 @@ func (c *conn) sendOffer(ctx context.Context, run daemonproto.Run, offer string)
 // Cancel sends Cancel for key to lease's daemon.
 func (h *Hub) Cancel(ctx context.Context, lease, key string) error {
 	return h.send(ctx, lease, daemonproto.Cancel{Type: daemonproto.TypeCancel, Key: key})
+}
+
+// Forget has lease's daemon delete the log and files of an ended step, and deletes
+// its row. Only for a container that lives much longer than what runs in it: an
+// image builder (qits-5760).
+func (h *Hub) Forget(ctx context.Context, lease, key string) error {
+	if err := h.q().DeleteEndedDaemonStep(ctx, store.DeleteEndedDaemonStepParams{LeaseID: lease, Key: key}); err != nil {
+		return err
+	}
+	return h.send(ctx, lease, daemonproto.Forget{Type: daemonproto.TypeForget, Key: key})
 }
 
 // answerWait is how long a log read waits for its page.

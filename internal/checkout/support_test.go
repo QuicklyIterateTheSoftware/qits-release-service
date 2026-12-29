@@ -37,6 +37,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/memtmp"
+	"qits.wohlben.eu/qits-release-service/internal/testkit/steptmp"
 )
 
 // TestMain removes the service binary binDir built: it is 37 MB, and
@@ -780,7 +781,7 @@ func (f *fixture) usePipeline(execs int) *targettest.Fake {
 // exec runs a step as the runner does.
 func (f *fakeSystem) exec(id string, l system.StepLease) {
 	text := strings.ReplaceAll(l.Env["QITS_RELEASE_STEP"], "/workspace", f.volume)
-	text = strings.ReplaceAll(text, "/tmp/qits-", filepath.Join(f.tmp, id)+"-")
+	text = steptmp.Replace(text, "/tmp/qits-", filepath.Join(f.tmp, id)+"-")
 	cmd := exec.Command("bash", "-c", text)
 	cmd.Env = f.stepEnv()
 	for k, v := range l.Env {

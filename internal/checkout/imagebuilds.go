@@ -1587,7 +1587,7 @@ type imageMeasurer interface {
 // and teaches the kill.
 func (sb *SystemImageBuilds) learn(ctx context.Context, b ImageBuild, l system.Lease) bool {
 	m, ok := sb.System.(imageMeasurer)
-	if !ok || !m.Measures(l.ID) || l.ExitCode == nil || *l.ExitCode == OwnBuildUnavailable {
+	if !ok || !m.Measures(l.ID) || l.ExitCode == nil || toRunner(*l.ExitCode) {
 		return false
 	}
 	_, mb, ok := imageRunOf(l.ID)

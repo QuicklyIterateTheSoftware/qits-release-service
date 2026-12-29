@@ -80,11 +80,95 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   the step to the container's step daemon ("The door"). qits-system-runner-godaemon deletes what
   neither a pin, an open request nor an image's latest build needs. When the builder goes away, the
   command waits for it up to a minute and builds again; without it, it uses the request's own. Such
-  a build teaches no memory figure.
+  a build teaches no memory figure. A node can have a builder of this service instead, see "The
+  shared image builder of a node".
 - **The fold is made in the githost**, through its merge API.
 - **Shadow run by toggle.** While a toggle in qits-toggles is off, the service mirrors every Java
   request and stops before the tag: no tag, no `SCMRelease`, no publish, no deploy, and its events
   carry a prefix. Turning the toggle on makes it the real flow.
+
+## The shared image builder of a node
+
+`internal/imagebuilder` (qits-5760). On a node that is switched on, this service requests one
+container from nodes-control (`https://nodes.<domain>`, contract section 14) in which BuildKit runs
+for the image builds of every release request there. No node is switched on by a release: the setting
+is a row of `release_image_builder`, and without one nothing of this calls anybody.
+
+    qits release-request image-builders set <node> [--memory-mb 8192]    # on, or another memory
+    qits release-request image-builders list
+    qits release-request image-builders off <node>                       # back
+
+**Before this service goes back to an older version, switch every node off** and wait until `list` is
+empty: a version without the builder gives none up, so each would keep its memory on its node, and that
+version's sweep deletes the token of its step daemon. Whoever switches a node on has to know that.
+
+Steps for switching a node on:
+
+1. The runner on it is a version that knows the builder (below), and the node has the memory free.
+2. `set <node>`, then `list` until it is `usable`: the first start pulls the tools image.
+3. Watch the builds of the next releases there. Each says in its log whether it builds on the shared builder.
+4. If something is wrong, `off <node>`. **If this service has to go back to an older version, first
+   `off` for every node that `list` shows, and wait until it shows none.**
+
+- **On:** the builder is requested within 15 seconds, and builds go to it once it runs. Until then, and
+  whenever it is not usable (it is exchanged, stopped, or its node is away), a build goes where it went
+  before: to the runner's builder on a node of `QITS_RELEASE_SHARED_BUILDERS`, else to its request's own.
+- **Off:** new builds go back at once, those in the builder end there, then it is given up and
+  its store is removed. Where nodes-control does not take the removal, the store stays on the node for a
+  week as an orphan volume. Once it is being given up that is done to the end: a
+  node that is switched on again meanwhile gets a new builder with an empty store.
+- **Only the step that starts a build gets in.** The RUN steps of all builds are on the builder's network,
+  and whoever reaches `buildkitd` controls it. So it takes only clients with a certificate of an authority
+  that is made with each container and kept as the step daemon's token is. A build gets a certificate of
+  its own, good for a day, with the address; the step daemon takes its key for a secret, and BuildKit gives
+  a RUN step nothing of the environment of its client. A handshake takes about 1 ms, and a GB to or from
+  the builder about 0.2 s of one processor more.
+- **What the keys open.** Whoever has the certificate of a build controls the builder for a day. It is in the
+  environment of that build's step in the release container, where a process of the same user can read it. So
+  it holds off RUN steps, not a repository whose own release steps look for it beside the build. The runner's
+  builder asks for none. A process of 1001 in the builder's container can read what the container was
+  started with, and no RUN step is one: the builder's own certificate, which is for a server and signs
+  nothing, and the token of its step daemon, which does not expire, but opens only the connection of the
+  step daemon of this one builder.
+- **Cache mounts are apart for each project** (`BUILDKIT_CACHE_MOUNT_NS`, the project's id). A project keeps
+  its warm caches. The first build of each project fills its own, and a RUN step with a cache mount without
+  an `id` is taken from the layers of its own project only. The builder takes frontend images
+  (`# syntax=`) of `docker/dockerfile` only, as another one could ignore that.
+- **No step gets a network of its own.** Neither this builder nor a request's own may make one, so
+  `RUN --network=none` and every frontend image (`# syntax=`) fail there. The build's script reads the
+  Dockerfile first, sends such a build to the runner's builder, whichever stage has the line, and names the
+  line in the log. In a container of nodes-control, which has no runner beside it
+  (`QITS_RELEASE_NO_RUNNER_BUILDER`), the build fails with that line and what to do: a check can keep itself
+  offline without `--network=none`, as those of qits-workspace-oci do.
+- **The runner has to know it:** qits-system-runner-godaemon joins a release container to the network of
+  the builder for a build, as long as releases run in leases (qits-5342). It has to be a version that
+  makes that network at its start, and does not count this builder as a build in its own.
+- **Memory:** 6144 MiB unless the setting names another, changed while it runs. The container is
+  permanent (no `job`), so all of it counts for this service on its node for as long as the node is on,
+  whether something builds or not. When the step that fails says that it or a process of it was killed, the
+  build is made once more in the request's own, whose result counts. So is one that the builder lost
+  (`no active session for`): with almost no memory left it kills nothing, but gets too slow for its client.
+  The first failure stays in the log.
+- **One per node:** the container's id is stored before it is asked for, and each request repeats it, so
+  a lost answer, a crash or a second process of this service never makes a second one. What to do about a
+  node is decided under one lock (`internal/pglock`).
+- **Updates:** a new tools image or another start script is a new generation of the container, made when no
+  build runs in it. After an hour without such a moment new builds go elsewhere until it is done. A builder
+  that ended is exchanged at once, and another memory never waits for an exchange. The
+  store is the container's own volume and stays.
+- **The clean-up** follows each build and each change of the pins, beside the builds, in the process the
+  builder's step daemon is connected to. It keeps what a running build or an open request uses, the
+  images that qits-maintenance finds pinned (`/maintenance/api/pins` and `/pins/images`), and the latest
+  build of each base image. While one of the two lists was never read it deletes nothing.
+- **Disk:** no build starts with less than 20 GiB free on the store's disk. The step waits and says so.
+- **Nothing in it ever runs as root.** It has `processSandbox`, with which a program that becomes user 0 of
+  the container can take over the machine (nodes-control's contract, 14.9). So it runs as 1001 with every
+  capability dropped but those that rootless BuildKit needs, and nobody may use `docker exec -u 0` in it,
+  add a set-user-ID program to the tools image without looking at what it lets one do, or have
+  anything run as root there. Some files of the image that root would run can be written by 1001:
+  `/etc/ssl/qits`, which `qits-trust-init` writes at each start, and `/opt/corepack`, where steps put their
+  pnpm; and `/usr/local/bin/qits-release-service`, `cyclonedx-gomod` and `sqlc` in tools images from
+  before qits-5760. Whoever runs one of them as root there runs what a build could have put there.
 
 ## Release requests
 
@@ -1674,6 +1758,7 @@ environment and takes each caller's credential form through the gate on both por
 | `QITS_RELEASE_STEP_START_TIMEOUT` | How long a step's lease may stay granted on a target and not start before it is ended and asked for again. Default `900s`: a cold pull of a step image on a slow target can take minutes. |
 | `QITS_RELEASE_CONTAINER_IDLE_CAP` | How long a request's container may idle at the memory floor (at a gate, an upstream wait, between its steps, between the build and the release) before it ends; the request gets a new one when it can run. Default `60m`. A kept container holds its node's request place. |
 | `QITS_RELEASE_SHARED_BUILDERS` | The targets whose image builds use the node's one shared BuildKit, comma-separated: `*` is every target, `none` is none. Default `workstation`. Elsewhere each request builds with its own (qits-5447). |
+| `QITS_RELEASE_NODES_URL` | nodes-control's origin, for the shared image builders ("The shared image builder of a node"). Default `https://nodes.<QITS_DOMAIN>`. |
 | `QITS_RELEASE_PREPARER_EXECS` | The most commands one preparer runs at once, for all requests on its target. Default `4`, from 1 to 64; any other value stops the start. |
 | `QITS_RELEASE_CONFINE_GIT` | Whether the checkout steps have the kernel hold git to the worktree (`docs/release-dsl.md`, "The volume"). Default `true`. If confined git breaks checkouts, `false` turns it off with no release, for every step that starts after the redeploy: `echo false \| qits deployments settings set --application qits-release --environment dev --key QITS_RELEASE_CONFINE_GIT && qits deployments redeploy --application qits-release --environment dev`. |
 | `QITS_RELEASE_TOOLS_IMAGE` | The step image, under `qits/build-images/` with a tag or a digest, that holds this service's binary: the image of every request container and preparer, whose first process is the step daemon, and of the checks that read the worktree (`internal/tool`). A step that names another image fails when it is planned. Default `qits/build-images/release-tools:latest`, which each request resolves to a digest once, as qits-ci does with its step images. Set it only to override: a fixed version tag breaks once the registry collects it. |
@@ -1745,7 +1830,7 @@ from `internal/contracts`:
   `oldPath`, which the review threads' anchors send for a rename), and this service always sends
   one. The work API calls of `internal/projects` (an unattended review thread's ticket and comments)
   are built from qits-projects-goservice's Go golden masters (`qits.<QITS_DOMAIN>/qits-projects-goservice-golden-masters`).
-  The two reads of nodes-control (`internal/nodescontrol`) are built from a committed copy of its
+  The calls to nodes-control (`internal/nodescontrol`) are built from a committed copy of its
   golden masters, `internal/contracts/foreign/nodescontrol`: it is of the project nodes (qits-5177).
 - **The OpenAPI document**, `docs/openapi.yml`: the release part of the Java qits-projects
   document, moved to `/release/api`, and the reads that are new here. Served at

@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket"
 	"qits.wohlben.eu/qits-release-service/internal/daemonhost"
 	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
+	"qits.wohlben.eu/qits-release-service/internal/stepdaemon"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/target/daemontarget"
@@ -482,4 +483,57 @@ func TestALostContainersBuildIsEnded(t *testing.T) {
 			}
 		})
 	}
+}
+
+// builders is a sharing with image builders of this service (qits-5760).
+type builders struct {
+	*sharing
+	env map[string]string
+	err error
+}
+
+func (b builders) BuildEnv(context.Context, string, string) (map[string]string, error) {
+	return maps.Clone(b.env), b.err
+}
+
+// What lets a build into a builder of this service reaches its step with the address, and
+// nobody else can set it.
+func TestABuildGetsItsCertificateWithTheAddress(t *testing.T) {
+	theirs := map[string]string{target.EnvSharedBuildCA: "ca", target.EnvSharedBuildCert: "cert", target.EnvSharedBuildKey: "key",
+		target.EnvSharedBuildCaches: "project-1"}
+	for name, want := range map[string]map[string]string{"a builder of this service": theirs, "the runner's": nil} {
+		t.Run(name, func(t *testing.T) {
+			e := setupShared(t)
+			e.dt.Builders = builders{sharing: e.s, env: want}
+			c := e.start("a")
+			d := e.connect(c, "a")
+			x := build()
+			x.Env[target.EnvSharedBuildKey], x.Env[target.EnvSharedBuildCaches] = "caller's", "project-2"
+			ch := e.runAsync(c.ID, x)
+			r := d.run()
+			if r.Env[target.EnvSharedBuildHost] != sharedAddr {
+				t.Errorf("the address is %q", r.Env[target.EnvSharedBuildHost])
+			}
+			for k := range theirs {
+				if r.Env[k] != want[k] {
+					t.Errorf("%s is %q, want %q", k, r.Env[k], want[k])
+				}
+			}
+			if !stepdaemon.IsSecret(target.EnvSharedBuildKey) {
+				t.Error("the step daemon writes the key down")
+			}
+			d.send(daemonproto.Started{Type: daemonproto.TypeStarted, Key: r.Key, StartedAt: time.Now()})
+			d.ack(daemonproto.TypeStarted, r.Key)
+			<-ch
+		})
+	}
+	t.Run("it cannot be had", func(t *testing.T) {
+		e := setupShared(t)
+		e.dt.Builders = builders{sharing: e.s, err: errors.New("no database")}
+		c := e.start("a")
+		e.connect(c, "a")
+		if _, err := e.dt.Run(t.Context(), c.ID, build()); err == nil {
+			t.Error("the build is offered without its certificate")
+		}
+	})
 }

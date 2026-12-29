@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -37,6 +38,15 @@ const (
 	askedAgain = 5 * time.Minute
 )
 
+// sharedBuilder is who gives an image build its node's shared builder.
+func (t *Target) sharedBuilder() (target.SharedBuilder, bool) {
+	if t.Builders != nil {
+		return t.Builders, true
+	}
+	b, ok := t.Inner.(target.SharedBuilder)
+	return b, ok
+}
+
 // openBuild says whether a build of r's was asked for and not ended.
 func openBuild(r store.ReleaseDaemonStep) bool { return r.BuildBegunAt != nil && r.BuildEndedAt == nil }
 
@@ -49,18 +59,22 @@ func buildID(r store.ReleaseDaemonStep) string {
 	return r.Key
 }
 
-// buildEnv is env with address as the shared builder's, and never the one the
+// sharedBuildEnv are the variables of a shared builder, which only runBuild sets.
+var sharedBuildEnv = []string{target.EnvSharedBuildHost, target.EnvSharedBuildCA, target.EnvSharedBuildCert, target.EnvSharedBuildKey,
+	target.EnvSharedBuildCaches}
+
+// buildEnv is env with builder, the shared builder's variables, and never the ones the
 // caller set. env itself is not changed.
-func buildEnv(env map[string]string, address string) map[string]string {
-	if _, set := env[target.EnvSharedBuildHost]; !set && address == "" {
+func buildEnv(env, builder map[string]string) map[string]string {
+	if len(builder) == 0 && !slices.ContainsFunc(sharedBuildEnv, func(k string) bool { _, set := env[k]; return set }) {
 		return env
 	}
-	out := make(map[string]string, len(env)+1)
+	out := make(map[string]string, len(env)+len(builder))
 	maps.Copy(out, env)
-	delete(out, target.EnvSharedBuildHost)
-	if address != "" {
-		out[target.EnvSharedBuildHost] = address
+	for _, k := range sharedBuildEnv {
+		delete(out, k)
 	}
+	maps.Copy(out, builder)
 	return out
 }
 
@@ -97,7 +111,7 @@ func (t *Target) runBuild(ctx context.Context, b target.SharedBuilder, conn *dae
 			return t.settled(r), nil
 		}
 		t.ownBuilder(containerID, e.ID, "it was cancelled, or its build before is still being ended")
-		return t.offer(ctx, conn, containerID, e, "")
+		return t.offer(ctx, conn, containerID, e, nil)
 	}
 	if err != nil {
 		return target.ExecState{}, err
@@ -114,6 +128,18 @@ func (t *Target) runBuild(ctx context.Context, b target.SharedBuilder, conn *dae
 		// The step waits, and asks again. The build may have begun: its row
 		// says so.
 		return target.ExecState{}, err
+	}
+	var builder map[string]string
+	if address != "" {
+		if t.Builders != nil {
+			if builder, err = t.Builders.BuildEnv(ctx, containerID, buildID(r)); err != nil {
+				return target.ExecState{}, err
+			}
+		}
+		if builder == nil {
+			builder = map[string]string{}
+		}
+		builder[target.EnvSharedBuildHost] = address
 	}
 	r, err = q.AnswerDaemonBuild(ctx, store.AnswerDaemonBuildParams{LeaseID: containerID, Key: e.ID, BuildSeq: r.BuildSeq})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -137,7 +163,7 @@ func (t *Target) runBuild(ctx context.Context, b target.SharedBuilder, conn *dae
 	if address == "" {
 		t.ownBuilder(containerID, e.ID, why)
 	}
-	return t.offer(ctx, conn, containerID, e, address)
+	return t.offer(ctx, conn, containerID, e, builder)
 }
 
 // ownBuilder logs, once per step and reason, why a build uses its request's own
@@ -201,7 +227,7 @@ func (t *Target) RunBuildEnds(ctx context.Context, every time.Duration) {
 // EndBuilds tries every end that is owed and due, of one lease or, with "", of
 // all. One that fails is due again later, each time after a longer wait.
 func (t *Target) EndBuilds(ctx context.Context, lease string) error {
-	b, ok := t.Inner.(target.SharedBuilder)
+	b, ok := t.sharedBuilder()
 	if !ok {
 		return nil
 	}
@@ -258,7 +284,7 @@ func (t *Target) endBuild(ctx context.Context, b target.SharedBuilder, r store.R
 func (t *Target) forgetSteps(ctx context.Context, lease string) error {
 	q := t.q()
 	tries := int32(0)
-	if _, ok := t.Inner.(target.SharedBuilder); ok {
+	if _, ok := t.sharedBuilder(); ok {
 		tries = endTriesGone
 		if err := q.LoseDaemonBuildSteps(ctx, store.LoseDaemonBuildStepsParams{LeaseID: lease, Detail: "the container ended", EndedAt: t.now()}); err != nil {
 			return err

@@ -86,6 +86,10 @@ type Config struct {
 	// shared builder (QITS_RELEASE_SHARED_BUILDERS, comma-separated, "*" for
 	// every one, "none" for none; default "workstation"; qits-5447).
 	SharedBuilders []string
+	// NodesURL is nodes-control's origin, which has the shared image builders of the
+	// nodes switched on for one (QITS_RELEASE_NODES_URL, default
+	// https://nodes.<QITS_DOMAIN>; qits-5760). It is of another project than qits.
+	NodesURL string
 	// ToolsImage is the step image that carries this service's binary: the
 	// image of every request container and preparer, whose first process is
 	// the step daemon (qits-5338), and of the checks that read a worktree
@@ -234,6 +238,13 @@ func Load() (Config, error) {
 		if c.DeploymentsURL, err = origin("QITS_RELEASE_DEPLOYMENTS_URL", "deployments"); err != nil {
 			return Config{}, err
 		}
+	}
+	if get("QITS_RELEASE_NODES_URL", "") != "" {
+		if c.NodesURL, err = origin("QITS_RELEASE_NODES_URL", ""); err != nil {
+			return Config{}, err
+		}
+	} else if c.Domain != "" {
+		c.NodesURL = "https://nodes." + c.Domain
 	}
 	return c, nil
 }

@@ -1478,7 +1478,8 @@ project and repository, and deleted when it ends. A build's or push's token is s
 a process starts it only while the build still holds that token, and the next ask after one that was cut
 off finds the running build or push and keeps its token (qits-4733).
 
-Where the request's container has no builder of its own (the command exits 75), the build goes to
+Where the request's container has no builder of its own (the command exits 75), or the Dockerfile has
+`RUN --network=none` or `# syntax=`, which that builder cannot run (74, qits-5760), the build goes to
 the node's shared builder, an `IMAGE_BUILD` lease outside every request's container, with the
 lease's registry auth: it pushes there itself, at the memory it declares, as before qits-3959.
 

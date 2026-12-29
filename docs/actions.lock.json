@@ -606,6 +606,35 @@
         }
       ]
     },
+    "release-request image-builders list": {},
+    "release-request image-builders off": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "release-request image-builders set": {
+      "args": [
+        {
+          "names": [
+            "--memory-mb"
+          ],
+          "type": "integer"
+        },
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "release-request join": {
       "args": [
         {

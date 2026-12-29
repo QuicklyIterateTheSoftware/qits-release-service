@@ -585,6 +585,34 @@ components:
         waiting: {type: integer, format: int32, description: "The release requests of the node that do nothing but wait for it now: for its memory, or for their turn there."}
         atMost: {type: integer, format: int32, description: "About how many it has room for at once, those that run included; 0 while it takes none however few run (AWAY, QUARANTINED, MAINTENANCE, NOT_OFFERED, UNKNOWN). At qits-system a fixed number; at nodes-control those that run and those that its free memory still fits."}
         fits: {type: integer, format: int32, description: "About how many more it takes now. At qits-system what its placement would admit; at nodes-control the free memory that this service may use there, less what the requests there are still expected to take, by the memory of a typical request."}
+    ImageBuildersDto:
+      type: object
+      required: [builders]
+      properties:
+        builders:
+          type: array
+          items:
+            $ref: "#/components/schemas/ImageBuilderDto"
+    ImageBuilderDto:
+      description: "The shared image builder of one node (qits-5760): a BuildKit in which the image builds of all release requests there run, and share what they have in common."
+      type: object
+      required: [node, on, usable, state, detail, memoryMb, builds, cleanedAt, cleaned, changedAt, changedBy]
+      properties:
+        node: {type: string, description: "The node's name."}
+        on: {type: boolean, description: "Whether the node is switched on. A builder that is switched off stays until its last build ended, and then goes from the list."}
+        usable: {type: boolean, description: "Whether new image builds of the node start in it now. Else they go where they went before the node was switched on."}
+        state: {type: string, description: "The container's state at nodes-control: waiting, pulling, starting, running, stopped, exited, failed, node-away, …; empty before it was requested."}
+        detail: {type: string, description: "What is wrong with it, or why it is not there yet; empty when nothing is."}
+        memoryMb: {type: integer, format: int32, description: "Its memory in MiB, which all builds in it share. It counts for this service on the node for as long as the builder is there."}
+        builds: {type: integer, format: int32, description: "The image builds that run in it now."}
+        cleanedAt: {type: [string, "null"], format: date-time, description: "When its store was last cleaned."}
+        cleaned: {type: string, description: "What the last clean-up did, or why it did nothing."}
+        changedAt: {type: string, format: date-time, description: "When the setting was last changed."}
+        changedBy: {type: string}
+    ImageBuilderRequest:
+      type: object
+      properties:
+        memoryMb: {type: [integer, "null"], format: int32, minimum: 1024, maximum: 1048576, description: "The builder's memory in MiB. Left out: as it is, and 6144 for a node that is switched on for the first time."}
     ReleasePreparersDto:
       type: object
       required: [preparers]
@@ -948,7 +976,7 @@ components:
           type: string
         code:
           type: string
-          description: "The refusal's name, where callers tell it from others: NO_SUCH_RELEASE_REQUEST, NO_SUCH_STEP_RUN, NO_SUCH_TEST, TEST_REPORT_REPLACED, TEST_REPORT_PRUNED, GITHOST_UNAVAILABLE, or the signing key's sealing-key-missing, no-signing-key, signing-key-exists, signing-key-differs, confirm-mismatch, invalid-keystore."
+          description: "The refusal's name, where callers tell it from others: NO_SUCH_RELEASE_REQUEST, NO_SUCH_STEP_RUN, NO_SUCH_TEST, TEST_REPORT_REPLACED, TEST_REPORT_PRUNED, GITHOST_UNAVAILABLE, UNKNOWN_NODE, INVALID_MEMORY, NODES_UNAVAILABLE, or the signing key's sealing-key-missing, no-signing-key, signing-key-exists, signing-key-differs, confirm-mismatch, invalid-keystore."
         error:
           type: string
           description: "The code of a refusal the Java services named this way."
@@ -3125,6 +3153,171 @@ paths:
             - qits:desk-admin
             - qits:system
             - qits:agent
+  /release/api/image-builders:
+    get:
+      summary: "The shared image builders of the nodes"
+      description: "Every node that is switched on for a shared image builder of this service (qits-5760), and those being switched off, by name. Image builds on every other node go to the builder of qits-system's runner or to the one of their own release container."
+      operationId: listImageBuilders
+      x-qits-action:
+        version: 1
+        command: release-request image-builders list
+        summary: "List the nodes with a shared image builder, how each is, and what its last clean-up did."
+        notes:
+          - "A node that is not listed builds images as before: in the builder of qits-system's runner, or in the release request's own container."
+          - "on and not usable: builds go where they went before, until detail is empty and it runs."
+        examples:
+          - "qits release-request image-builders list"
+        output:
+          rows: builders
+          columns: [node, on, usable, state, memoryMb, builds, cleanedAt, detail]
+      responses:
+        "200":
+          description: "Every image builder as it is now."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImageBuildersDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Image Builders
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:desk
+            - qits:agent
+  /release/api/image-builders/{node}:
+    put:
+      summary: "Switch a node on for a shared image builder, or change its memory"
+      description: "From then on this service keeps one image builder on the node, requested from nodes-control, and the image builds of release requests there go to it once it runs (qits-5760). Another memoryMb is set while it runs; it does not restart. Asking for what is already so changes nothing."
+      operationId: putImageBuilder
+      x-qits-action:
+        version: 1
+        command: release-request image-builders set
+        summary: "Switch a node on for a shared image builder, or change the memory of the one it has."
+        notes:
+          - "Its memory counts for qits-release on the node for as long as it is on, whether something builds or not."
+          - "It needs qits:admin, qits:admin-agent or qits:desk-admin (the platform's delivery desk)."
+          - "`qits release-request image-builders off` is the way back."
+        examples:
+          - "qits release-request image-builders set ws-proof"
+          - "qits release-request image-builders set ws-proof --memory-mb 8192"
+        args:
+          node: {position: 1, required: true, completes: "nodes list"}
+          body.memoryMb: {option: "--memory-mb"}
+        output:
+          rows: builders
+          columns: [node, on, usable, state, memoryMb, builds, cleanedAt, detail]
+      parameters:
+        - name: node
+          in: path
+          required: true
+          description: "The node's name, or its id."
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImageBuilderRequest"
+        required: true
+      responses:
+        "200":
+          description: "Every image builder as it is now."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImageBuildersDto"
+        "400":
+          description: "INVALID_MEMORY: memoryMb is not between 1024 and 1048576. Nothing changed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: "Not Allowed; also for the delivery desk of another project than the platform's"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "UNKNOWN_NODE: qits-system has no target with that name. Nothing changed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "NODES_UNAVAILABLE: qits-system could not be read. Nothing changed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Image Builders
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+    delete:
+      summary: "Switch a node off: it has no shared image builder of this service any more"
+      description: "New image builds of the node go where they went before it was switched on, at once. The builder ends after the last build in it, and its store is kept on the node for a week. A node that is not switched on stays as it is."
+      operationId: deleteImageBuilder
+      x-qits-action:
+        version: 1
+        command: release-request image-builders off
+        summary: "Switch a node off: new image builds there go where they went before, and its shared builder ends after the last build in it."
+        notes:
+          - "It needs qits:admin, qits:admin-agent or qits:desk-admin (the platform's delivery desk)."
+        examples:
+          - "qits release-request image-builders off ws-proof"
+        args:
+          node: {position: 1, required: true, completes: "nodes list"}
+        output:
+          rows: builders
+          columns: [node, on, usable, state, memoryMb, builds, cleanedAt, detail]
+      parameters:
+        - name: node
+          in: path
+          required: true
+          description: "The node's name, or its id."
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "Every image builder as it is now."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImageBuildersDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: "Not Allowed; also for the delivery desk of another project than the platform's"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Image Builders
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
   /release/api/projects/{projectId}/steps:
     get:
       summary: "The step runs of the project, in execution order"
@@ -8361,6 +8554,8 @@ x-qits-action-groups:
       - "A release request carries a list of approval requirements, each naming the roles that may satisfy it: person (an admin agent meets it too), agent (an agent of the request's own project, or one without a project claim whose branch the request carries) or agent@<project slug>. -o json has them, with whether each is satisfied and by whom."
   release-request comments:
     summary: "A release request's review threads and their comments."
+  release-request image-builders:
+    summary: "The shared image builder of a node: one BuildKit in which the image builds of all release requests there run."
   parity:
     summary: "CLI/landing feature parity: the operations one of the two mirrored apps (qits-platform-access-monorepo and qits-landing-app) makes and the other does not."
     notes:

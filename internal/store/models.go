@@ -230,6 +230,47 @@ type ReleaseImageBuildLog struct {
 	StoredAt   time.Time
 }
 
+type ReleaseImageBuilder struct {
+	NodeID       string
+	NodeName     string
+	Enabled      bool
+	MemoryMb     int32
+	ChangedAt    time.Time
+	ChangedBy    string
+	ContainerID  string
+	RequestedAt  *time.Time
+	RequestHash  *string
+	WantedHash   *string
+	WantedSince  *time.Time
+	Exchanging   bool
+	Ending       bool
+	ImageCache   string
+	State        string
+	Problem      string
+	Address      string
+	RetryAt      *time.Time
+	CleanAskedAt *time.Time
+	CleanRetryAt *time.Time
+	CleanedAt    *time.Time
+	CleanResult  string
+	DiskBytes    int64
+	OomKills     int64
+}
+
+type ReleaseImageBuilderKey struct {
+	ContainerID string
+	CaCert      string
+	CaKey       string
+	Cert        string
+	Key         string
+}
+
+type ReleaseImagePin struct {
+	Source string
+	Pins   []byte
+	ReadAt time.Time
+}
+
 type ReleaseJob struct {
 	ID         int64
 	PipelineID int64
@@ -467,6 +508,18 @@ type ReleaseRerun struct {
 	RequestID string
 	Phase     string
 	At        time.Time
+}
+
+type ReleaseSharedBuild struct {
+	LeaseID     string
+	BuildID     string
+	ContainerID string
+	RequestID   string
+	Image       string
+	StartedAt   time.Time
+	EndedAt     *time.Time
+	Layers      []byte
+	Reused      []byte
 }
 
 type ReleaseStepLog struct {

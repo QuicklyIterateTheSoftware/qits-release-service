@@ -5031,6 +5031,119 @@
           }
         }
       ]
+    },
+    {
+      "name": "a node with a shared image builder",
+      "slug": "a-node-with-a-shared-image-builder",
+      "params": {
+        "node": "workstation"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listImageBuilders",
+          "method": "GET",
+          "path": "/release/api/image-builders",
+          "status": 200,
+          "file": "a-node-with-a-shared-image-builder/listImageBuilders.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.builders[*].changedAt",
+              "$.builders[*].cleanedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putImageBuilder",
+          "method": "PUT",
+          "path": "/release/api/image-builders/{node}",
+          "body": {
+            "memoryMb": 8192
+          },
+          "status": 200,
+          "file": "a-node-with-a-shared-image-builder/putImageBuilder.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.builders[*].changedAt",
+              "$.builders[*].cleanedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteImageBuilder",
+          "method": "DELETE",
+          "path": "/release/api/image-builders/{node}",
+          "status": 200,
+          "file": "a-node-with-a-shared-image-builder/deleteImageBuilder.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.builders[*].changedAt",
+              "$.builders[*].cleanedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "no node with a shared image builder",
+      "slug": "no-node-with-a-shared-image-builder",
+      "params": {
+        "node": "workstation"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listImageBuilders",
+          "method": "GET",
+          "path": "/release/api/image-builders",
+          "status": 200,
+          "file": "no-node-with-a-shared-image-builder/listImageBuilders.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putImageBuilder",
+          "method": "PUT",
+          "path": "/release/api/image-builders/{node}",
+          "body": {},
+          "status": 200,
+          "file": "no-node-with-a-shared-image-builder/putImageBuilder.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.builders[*].changedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteImageBuilder",
+          "method": "DELETE",
+          "path": "/release/api/image-builders/{node}",
+          "status": 200,
+          "file": "no-node-with-a-shared-image-builder/deleteImageBuilder.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
     }
   ],
   "scenarios": [
