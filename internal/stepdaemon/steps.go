@@ -2,6 +2,8 @@ package stepdaemon
 
 import (
 	"bufio"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -77,6 +79,7 @@ type step struct {
 	endedAt   *time.Time
 	pid       int
 	born      uint64 // its shell's start (proc.born)
+	tag       string // unique QITS_STEP_TAG value
 	secrets   [][]byte
 	withheld  bool
 	forgotten bool
@@ -275,6 +278,10 @@ func (d *Daemon) startLocked(s *step, r *daemonproto.Run, acc accepted, secretFi
 		return
 	}
 	env := mergeEnv(d.Environ, r.Env)
+	var tagBytes [8]byte
+	_, _ = rand.Read(tagBytes[:])
+	s.tag = hex.EncodeToString(tagBytes[:])
+	env = append(dropEnv(env, []string{stepTagEnv}), stepTagEnv+"="+s.tag)
 	if len(secretFiles) > 0 {
 		s.shm = filepath.Join(d.ShmRoot, "qits-step."+s.key)
 		files, err := writeSecretFiles(s.shm, secretFiles, r.Env)
@@ -320,11 +327,42 @@ func (d *Daemon) startLocked(s *step, r *daemonproto.Run, acc accepted, secretFi
 		defer d.wg.Done()
 		err := cmd.Wait()
 		ended := time.Now()
-		logf.Close()
 		code := exitCode(cmd.ProcessState, err)
+
+		// Reap any lingering processes left by this step (qits-5884) before
+		// closing logf and marking the step ended.
+		f := &family{pid: s.pid, born: s.born, tag: s.tag, seen: map[int]uint64{}}
+		lingering, _ := f.left()
+		d.mu.Lock()
+		ending := s.ending
+		if ending == nil && len(lingering) > 0 {
+			s.ending = make(chan struct{})
+			ending = s.ending
+			d.mu.Unlock()
+			d.endProcesses(s.key, f)
+			close(ending)
+		} else if ending != nil {
+			d.mu.Unlock()
+			<-ending
+		} else {
+			d.mu.Unlock()
+		}
+
+		if len(lingering) > 0 {
+			line := formatLingering(lingering)
+			d.Log.Info("step daemon: stopped lingering processes", "key", s.key, "processes", line)
+			fmt.Fprintln(logf, line)
+		}
+		oom := oomKills(d.MemoryEvents) > oom0
+		if oom && killedBySignal(cmd.ProcessState) && !logHasOOMFooter(logPath) {
+			if others := otherProcesses(f); len(others) > 0 {
+				fmt.Fprintln(logf, formatOtherProcesses(others))
+			}
+		}
+		logf.Close()
+
 		d.lockEnded(s)
 		defer d.mu.Unlock()
-		oom := oomKills(d.MemoryEvents) > oom0
 		last, measured := d.Meter.Read()
 		if s.usage != nil && measured {
 			s.usage.End = last
@@ -446,6 +484,14 @@ func exitCode(ps *os.ProcessState, err error) int {
 	return ps.ExitCode()
 }
 
+func killedBySignal(ps *os.ProcessState) bool {
+	if ps == nil {
+		return false
+	}
+	ws, ok := ps.Sys().(syscall.WaitStatus)
+	return ok && ws.Signaled() && ws.Signal() == syscall.SIGKILL
+}
+
 // forget drops an ended step's log and files and keeps its key, its exit and
 // a forgotten marker.
 func (d *Daemon) forget(key string) {
@@ -514,6 +560,7 @@ func (d *Daemon) Recover() error {
 			if p, err := readProc(pid); err == nil {
 				s.born = p.born
 			}
+			s.tag = readStepTag(pid)
 			d.Log.Info("step daemon: a step from before runs on", "key", s.key, "pid", pid)
 			d.wg.Add(1)
 			go d.poll(s)
@@ -534,6 +581,30 @@ func (d *Daemon) poll(s *step) {
 	}
 	for alive(s.pid, started) {
 		time.Sleep(500 * time.Millisecond)
+	}
+	f := &family{pid: s.pid, born: s.born, tag: s.tag, seen: map[int]uint64{}}
+	lingering, _ := f.left()
+	d.mu.Lock()
+	ending := s.ending
+	if ending == nil && len(lingering) > 0 {
+		s.ending = make(chan struct{})
+		ending = s.ending
+		d.mu.Unlock()
+		d.endProcesses(s.key, f)
+		close(ending)
+	} else if ending != nil {
+		d.mu.Unlock()
+		<-ending
+	} else {
+		d.mu.Unlock()
+	}
+	if len(lingering) > 0 {
+		line := formatLingering(lingering)
+		d.Log.Info("step daemon: stopped lingering processes", "key", s.key, "processes", line)
+		if logf, err := os.OpenFile(filepath.Join(s.dir, fileLog), os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+			fmt.Fprintln(logf, line)
+			logf.Close()
+		}
 	}
 	d.lockEnded(s)
 	defer d.mu.Unlock()

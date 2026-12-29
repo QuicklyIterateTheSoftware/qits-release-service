@@ -389,26 +389,137 @@ func TestAProcessThatKillDoesNotEndKeepsItsStepRunning(t *testing.T) {
 }
 
 func TestParseStat(t *testing.T) {
-	const rest = " 1 7 7 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 %d 0 4242 0 0"
+	const rest = " 1 7 7 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 %d 0 4242 0 %d"
 	for name, c := range map[string]struct {
 		state   string
 		threads int
+		rss     int64
 		ended   bool
 	}{
-		"it runs":                          {"S", 1, false},
-		"it hangs in the kernel":           {"D", 1, false},
-		"a zombie":                         {"Z", 1, true},
-		"a zombie whose threads still run": {"Z", 3, false},
-		"dead":                             {"X", 1, true},
+		"it runs":                          {"S", 1, 256, false},
+		"it hangs in the kernel":           {"D", 1, 0, false},
+		"a zombie":                         {"Z", 1, 0, true},
+		"a zombie whose threads still run": {"Z", 3, 10, false},
+		"dead":                             {"X", 1, 0, true},
 	} {
-		p, err := parseStat("12 (a) Z (b) " + c.state + fmt.Sprintf(rest, c.threads) + "\n")
-		if err != nil || p != (proc{pid: 12, ppid: 1, pgrp: 7, sid: 7, threads: c.threads, born: 4242, state: c.state, name: "a) Z (b"}) || p.ended() != c.ended {
-			t.Errorf("%s: %#v, %v", name, p, err)
+		p, err := parseStat("12 (a) Z (b) " + c.state + fmt.Sprintf(rest, c.threads, c.rss) + "\n")
+		want := proc{pid: 12, ppid: 1, pgrp: 7, sid: 7, threads: c.threads, born: 4242, rssBytes: c.rss * int64(os.Getpagesize()), state: c.state, name: "a) Z (b"}
+		if err != nil || p != want || p.ended() != c.ended {
+			t.Errorf("%s: %#v, %v (want %#v)", name, p, err, want)
 		}
 	}
-	for _, s := range []string{"", "12 (a", "12 (a) S 1 2", "x (a) S" + fmt.Sprintf(rest, 1)} {
+	for _, s := range []string{"", "12 (a", "12 (a) S 1 2", "x (a) S" + fmt.Sprintf(rest, 1, 0)} {
 		if p, err := parseStat(s); err == nil {
 			t.Errorf("%q = %#v", s, p)
 		}
+	}
+}
+
+// qits-5884: processes left behind by a step (including setsid-detached ones
+// whose parent exited) are reaped before the step ends, and logged with their
+// names and memory.
+func TestALingeringProcessIsReapedWhenAStepEnds(t *testing.T) {
+	for name, script := range map[string]string{
+		"background child": `sleep 300 </dev/null >/dev/null 2>&1 & echo done`,
+		"setsid detached child": `setsid sleep 300 </dev/null >/dev/null 2>&1 &
+sleep 0.1
+echo done`,
+		"setsid child ignoring TERM": `setsid bash -c 'trap "" TERM; echo $$ > "$DIR/ready"; while :; do sleep 0.05; done' </dev/null >/dev/null 2>&1 &
+until [ -s "$DIR/ready" ]; do sleep 0.01; done
+echo done`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dr := newDoor(t)
+			d := testDaemon(t, dr.url())
+			serve(t, d)
+			p, _ := dr.accept(t)
+			dir := t.TempDir()
+			p.send(t, markedRun(t, "step-1", script, dir))
+			until[dp.Started](t, p, "step-1")
+			ex := until[dp.Exited](t, p, "step-1")
+			if ex.State != dp.StateExited || ex.ExitCode == nil || *ex.ExitCode != 0 {
+				t.Fatalf("exited = %#v", ex.Step)
+			}
+			if left := marked(t, dir); len(left) > 0 {
+				t.Fatalf("lingering process survived step end: %q", left)
+			}
+			logBytes, err := os.ReadFile(filepath.Join(d.State, "step-1", fileLog))
+			if err != nil {
+				t.Fatal(err)
+			}
+			logText := string(logBytes)
+			if !strings.Contains(logText, lingeringMarker) || !strings.Contains(logText, "MB)") {
+				t.Fatalf("expected lingering process log line, got:\n%s", logText)
+			}
+		})
+	}
+}
+
+// qits-5884: reaping a lingering process of one step never affects a concurrent
+// step running in the same daemon container.
+func TestReapingALingeringProcessDoesNotAffectAConcurrentStep(t *testing.T) {
+	dr := newDoor(t)
+	d := testDaemon(t, dr.url())
+	serve(t, d)
+	p, _ := dr.accept(t)
+
+	keepDir, lingerDir := t.TempDir(), t.TempDir()
+	p.send(t, markedRun(t, "step-keep", `echo $$ > "$DIR/ready"; while [ ! -e "$DIR/stop" ]; do sleep 0.05; done; echo kept`, keepDir))
+	until[dp.Started](t, p, "step-keep")
+	written(t, filepath.Join(keepDir, "ready"))
+
+	p.send(t, markedRun(t, "step-linger", `setsid sleep 300 </dev/null >/dev/null 2>&1 & sleep 0.1; echo done`, lingerDir))
+	until[dp.Started](t, p, "step-linger")
+	exLinger := until[dp.Exited](t, p, "step-linger")
+	if exLinger.State != dp.StateExited || exLinger.ExitCode == nil || *exLinger.ExitCode != 0 {
+		t.Fatalf("step-linger = %#v", exLinger.Step)
+	}
+	if left := marked(t, lingerDir); len(left) > 0 {
+		t.Fatalf("step-linger left process behind: %q", left)
+	}
+	if alive := marked(t, keepDir); len(alive) == 0 {
+		t.Fatal("step-keep was killed when step-linger reaped its lingering child")
+	}
+
+	if err := os.WriteFile(filepath.Join(keepDir, "stop"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exKeep := until[dp.Exited](t, p, "step-keep")
+	if exKeep.State != dp.StateExited || exKeep.ExitCode == nil || *exKeep.ExitCode != 0 {
+		t.Fatalf("step-keep = %#v", exKeep.Step)
+	}
+}
+
+// qits-5884: if the step's shell itself is SIGKILLed during an OOM kill before
+// Measured can print its footer, stepdaemon logs the largest non-step processes.
+func TestOOMFallbackLogsOtherProcessesWhenShellKilledBySIGKILL(t *testing.T) {
+	dr := newDoor(t)
+	d := testDaemon(t, dr.url())
+	serve(t, d)
+	p, _ := dr.accept(t)
+	dir := t.TempDir()
+	p.send(t, markedRun(t, "step-oom", `echo $$ > "$DIR/pid"; while :; do sleep 0.05; done`, dir))
+	until[dp.Started](t, p, "step-oom")
+	pidStr := written(t, filepath.Join(dir, "pid"))
+	var pid int
+	if _, err := fmt.Sscan(pidStr, &pid); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d.MemoryEvents, []byte("oom_kill 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	ex := until[dp.Exited](t, p, "step-oom")
+	if !ex.OOMKilled || ex.ExitCode == nil || *ex.ExitCode != 137 {
+		t.Fatalf("exited = %#v", ex.Step)
+	}
+	logBytes, err := os.ReadFile(filepath.Join(d.State, "step-oom", fileLog))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(logBytes), otherProcessesMarker) {
+		t.Fatalf("expected OOM fallback other processes line, got:\n%s", logBytes)
 	}
 }
