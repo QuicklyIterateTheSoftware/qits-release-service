@@ -64,6 +64,8 @@ type realWorld struct {
 	d     *real
 	stops map[string]func()
 	state string
+	// door is the process that the step daemons reach.
+	door atomic.Pointer[daemonhost.Hub]
 }
 
 // realUp is a node whose standing containers run real step daemons.
@@ -74,11 +76,12 @@ func realUp(t *testing.T) *realWorld {
 	idp := testkit.NewIdp(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	hub := &daemonhost.Hub{DB: w.s.DB, Log: log, Lifetime: t.Context()}
+	r := &realWorld{world: w, stops: map[string]func(){}, state: t.TempDir()}
+	r.door.Store(hub)
 	mux := http.NewServeMux()
-	mux.Handle(daemonproto.Path, idp.Validator().Middleware()(hub))
+	mux.Handle(daemonproto.Path, idp.Validator().Middleware()(http.HandlerFunc(func(rw http.ResponseWriter, q *http.Request) { r.door.Load().ServeHTTP(rw, q) })))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	r := &realWorld{world: w, stops: map[string]func(){}, state: t.TempDir()}
 	r.d = &real{w: w, Target: &daemontarget.Target{Hub: hub, DB: w.s.DB, Tokens: oneToken{t, idp}, Logger: log,
 		URL: "ws" + strings.TrimPrefix(srv.URL, "http") + daemonproto.Path, OfferWait: 5 * time.Second}}
 	w.s.Daemon = r.d
@@ -333,4 +336,61 @@ func TestACommandThatNeverEnds(t *testing.T) {
 		t.Errorf("the next one: %q, %v", out, err)
 	}
 	r.left(0)
+}
+
+// A deployment of qits-release: the next process serves beside the one before, each with
+// a door of its own, and the step daemons change over while a command runs. Both ask for
+// it all the time. It runs once, and the one that has the daemon hears its end.
+func TestACommandDuringADeployment(t *testing.T) {
+	r := realUp(t)
+	keeper := r.row(Keeper).ContainerID
+	old := r.door.Load()
+	hub := &daemonhost.Hub{DB: r.s.DB, Log: old.Log, Lifetime: t.Context()}
+	was := r.d.Target
+	next := &real{w: r.world, Target: &daemontarget.Target{Hub: hub, DB: was.DB, Tokens: was.Tokens, Logger: was.Logger, URL: was.URL, OfferWait: was.OfferWait}}
+	second := r.again()
+	second.Daemon = next
+	for round := 1; round <= 3; round++ {
+		r.d.slow = filepath.Join(t.TempDir(), "go")
+		next.slow = r.d.slow
+		ask := func(s *Service, within time.Duration) error {
+			_, err := s.command(t.Context(), keeper, "files-make-x", "echo made", nil, within)
+			return err
+		}
+		if err := ask(r.s, 50*time.Millisecond); !errors.Is(err, errRuns) {
+			t.Fatalf("round %d: the first process: %v", round, err)
+		}
+		// Without the daemon the second one joins what the store has.
+		if err := ask(second, 50*time.Millisecond); !errors.Is(err, errRuns) {
+			t.Fatalf("round %d: the second process: %v", round, err)
+		}
+		r.door.Store(hub)
+		old.Drop(keeper)
+		r.eventually("the daemon is at the second process", func() bool { _, there := next.DaemonSpec(keeper); return there })
+		if err := ask(second, 50*time.Millisecond); !errors.Is(err, errRuns) {
+			t.Fatalf("round %d: the second process, with the daemon: %v", round, err)
+		}
+		if err := os.WriteFile(r.d.slow, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r.eventually("it ends", func() bool {
+			var n int
+			_ = r.s.DB.QueryRow(t.Context(), `select count(*) from release_daemon_step where ended_at is not null`).Scan(&n)
+			return n == 1
+		})
+		// The first one cannot read the log any more, and spoils nothing for the second.
+		if err := ask(r.s, 5*time.Second); err == nil || errors.Is(err, errCommand) || errors.Is(err, errLogGone) {
+			t.Errorf("round %d: the process without the daemon answered %v", round, err)
+		}
+		if err := ask(second, 20*time.Second); err != nil {
+			t.Errorf("round %d: %v", round, err)
+		}
+		if n := r.starts("files-make-x"); n != round {
+			t.Errorf("round %d: it began %d times", round, n)
+		}
+		r.left(0)
+		r.door.Store(old)
+		hub.Drop(keeper)
+		r.eventually("the daemon is back", func() bool { _, there := r.d.DaemonSpec(keeper); return there })
+	}
 }
