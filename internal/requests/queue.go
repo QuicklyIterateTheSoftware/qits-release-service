@@ -29,7 +29,9 @@ func (s *Service) queueOf() *queue.Reader {
 func (s *Service) QueueReader() *queue.Reader { return s.queueOf() }
 
 // summaries are the places of rows' requests that have live steps, read
-// per project, so a position is the same in every list.
+// per project, so a position is the same in every list. The steps are read
+// now; the usual run times, which alone make the predictions, are up to a
+// minute old, the same ones that Places uses (qits-5573).
 func (s *Service) summaries(ctx context.Context, q *store.Queries, rows []store.ReleaseRequest) (map[string]queue.Summary, error) {
 	out := map[string]queue.Summary{}
 	seen := map[string]bool{}
@@ -38,7 +40,7 @@ func (s *Service) summaries(ctx context.Context, q *store.Queries, rows []store.
 			continue
 		}
 		seen[r.ProjectID] = true
-		plan, _, err := queue.OfProject(ctx, q, r.ProjectID, s.queueOf().Clock())
+		plan, err := s.queueOf().Plan(ctx, q, r.ProjectID)
 		if err != nil {
 			return nil, err
 		}

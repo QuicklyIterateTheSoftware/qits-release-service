@@ -26,7 +26,8 @@ var seededAt = time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
 // that a view shows of a fold: gates, a verdict and what failed in its step,
 // requirements and approvals of either kind, threads with comments, releases
 // in each stage. Everything also has rows of an earlier fold, which a view
-// must leave out. Each part varies on its own, by a hash of the number, so
+// must leave out. One request in ten is folded to the commit of the one before
+// it, with rows of its own. Each part varies on its own, by a hash of the number, so
 // the same call stores the same rows. The request many has more step runs
 // than a view reads.
 func seedRequests(t testing.TB, env *testkit.Env, n, steps int) {
@@ -42,7 +43,7 @@ func seedRequests(t testing.TB, env *testkit.Env, n, steps int) {
 		$$ select ((hashtext(k || '/' || i)::bigint + 2147483648) % m)::int $$`)
 	exec(`create function sha(k text, i bigint) returns text immutable language sql as
 		$$ select md5(k || i) || substr(md5(i || k), 1, 8) $$`)
-	exec(`create table seed as select i, 'seed-' || i as id, 'r' || i % 7 as repo, sha('fold', i) as fold, sha('old', i) as old, sha('release', i) as released,
+	exec(`create table seed as select i, 'seed-' || i as id, 'r' || i % 7 as repo, sha('fold', i - (i % 10 = 4)::int) as fold, sha('old', i) as old, sha('release', i) as released,
 			($3::text[])[1 + pick('state', i, array_length($3::text[], 1))] as state,
 			$2::timestamptz - i / 2 * interval '1 minute' as at
 		from generate_series(1, $1::int) as i`, n, seededAt, requests.AllStates)
@@ -58,8 +59,8 @@ func seedRequests(t testing.TB, env *testkit.Env, n, steps int) {
 		from seed, generate_series(0, 2) as b`)
 	// The kinds in an order that is not the answer's.
 	exec(`insert into release_gate (request_id, sha, kind, state, detail, checks, updated_at)
-		select id, f, k, (array['PENDING', 'PASSED', 'FAILED', 'SKIPPED'])[1 + pick(k || f, i, 4)], f || ' ' || k, case when pick('checks', i, 2) = 0 then array['a', k] else '{}' end, at
-		from seed, unnest(array[fold, old]) as f, unnest(array['upstream', 'build', 'automations', 'approval']) as k where pick('gate' || k || f, i, 5) > 0`)
+		select id, f, k, case when k = 'ci' and pick('red gate', i, 2) = 0 then 'FAILED' else (array['PENDING', 'PASSED', 'FAILED', 'SKIPPED'])[1 + pick(k || f, i, 4)] end, f || ' ' || k || ' of ' || id || '.', case when pick('checks', i, 2) = 0 then array['a', k] else '{}' end, at
+		from seed, unnest(array[fold, old]) as f, unnest(array['upstream-in-flight', 'ci', 'automations', 'approval']) as k where pick('gate' || k || f, i, 5) > 0`)
 	exec(`insert into release_worktree (request_id, kind, name, path, branch, state, updated_at)
 		select id, 'FOLD', 'fold-' || w, 'fold-' || w, 'b', 'READY', at from seed, generate_series(1, 2) as w`)
 	exec(`insert into release_step_run (request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, detail, failures, usage, log_tail,
@@ -83,7 +84,7 @@ func seedRequests(t testing.TB, env *testkit.Env, n, steps int) {
 		select id, f, (array['RED', 'GREEN', 'RED', 'WAITING', 'RED', 'RUNNING', 'BLOCKED', 'GREEN'])[1 + pick('verdict' || f, i, 8)], 'STEP',
 			case pick('red', i, 4) when 0 then null when 1 then (select max(s.id) from release_step_run s where s.request_id = seed.id)
 				when 2 then 999999999 else (select min(s.id) from release_step_run s where s.request_id = seed.id and s.state = 'FAILED') end,
-			case when pick('vdetail', i, 3) > 0 then 'verdict ' || f end, at, at - interval '1 hour'
+			case when pick('vdetail', i, 3) > 0 then 'verdict ' || f || ' of ' || id || '.' end, at, at - interval '1 hour'
 		from seed, unnest(array[fold, old]) as f where pick('judged' || f, i, 6) > 0`)
 	exec(`insert into release_approval_reading (request_id, sha, read_at, base)
 		select id, f, at, case when pick('base', i, 3) > 0 then 'base' end from seed, unnest(array[fold, old]) as f where pick('read' || f, i, 4) > 0`)
@@ -107,9 +108,9 @@ func seedRequests(t testing.TB, env *testkit.Env, n, steps int) {
 			deploy_state, deploy_detail, merged_sha, merged_at, detail, application, created_at, updated_at)
 		select id, f, 'REAL', (array['FINALIZED', 'PUBLISHING', 'DEPLOYING', 'MERGING', 'FAILED', 'TAGGED'])[1 + pick('stage' || f, i, 6)], '1.' || i, 'v1.' || i, '{"message": "m", "edits": []}', 1,
 			case when pick('tagged', i, 5) > 0 then released end, case when pick('tagged', i, 5) > 0 then at end,
-			(array['PASSED', 'PASSED', 'FAILED', 'PENDING', 'BLOCKED', null])[1 + pick('publish', i, 6)], case when pick('pdetail', i, 2) = 0 then 'published' end,
-			(array['PASSED', 'SKIPPED', 'FAILED', 'PENDING', null, null])[1 + pick('deploy', i, 6)], 'deployed ' || f, null, case when pick('merged', i, 3) > 0 then at end,
-			'release ' || f, case when pick('application', i, 2) = 0 then 'app' end, at, at
+			(array['PASSED', 'PASSED', 'FAILED', 'PENDING', 'BLOCKED', null])[1 + pick('publish', i, 6)], case when pick('pdetail', i, 2) = 0 then 'published of ' || id || '.' end,
+			(array['PASSED', 'SKIPPED', 'FAILED', 'PENDING', null, null])[1 + pick('deploy', i, 6)], 'deployed ' || f || ' of ' || id || '.', null, case when pick('merged', i, 3) > 0 then at end,
+			'release ' || f || ' of ' || id || '.', case when pick('application', i, 2) = 0 then 'app' end, at, at
 		from seed, unnest(array[fold, old]) as f where state in ('RELEASED', 'FINALIZED', 'FAILED', 'OBSOLETE') and pick('release' || f, i, 6) > 0`)
 	exec(`insert into release_queue_wait (request_id, step_run_id, started_at, ended_at)
 		select request_id, id, granted_at - interval '1 minute', granted_at from release_step_run where id % 9 = 0`)
@@ -167,6 +168,7 @@ func TestAListedRequestIsItsOwnPage(t *testing.T) {
 		t.Fatal(len(olds), err)
 	}
 	has := map[string]int{}
+	folded := map[string]int{} // the requests with gates by their commit
 	for _, project := range []string{"p1", "other"} {
 		list, err := s.ListProject(ctx, project, requests.ProjectList{State: "all", Limit: 1000})
 		if err != nil {
@@ -186,14 +188,18 @@ func TestAListedRequestIsItsOwnPage(t *testing.T) {
 			for _, g := range v.QualityGates {
 				shown = append(shown, text(g.Detail))
 			}
-			for _, r := range v.ApprovalRequirements {
-				shown = append(shown, r.Reason)
-			}
 			if v.BuildVerdict != nil {
 				shown = append(shown, text(v.BuildVerdict.Detail))
 			}
 			if v.Release != nil {
 				shown = append(shown, text(v.Release.Detail))
+			}
+			// Each names its request, which the commit alone does not tell.
+			if slices.ContainsFunc(shown, func(line string) bool { return line != "" && !strings.HasSuffix(line, " of "+v.ID+".") }) {
+				t.Fatalf("%s shows what is another request's: %q", v.ID, shown)
+			}
+			for _, r := range v.ApprovalRequirements {
+				shown = append(shown, r.Reason)
 			}
 			if slices.ContainsFunc(shown, func(line string) bool { return strings.Contains(line, olds[v.ID]) }) {
 				t.Fatalf("%s shows its earlier fold %s: %q", v.ID, olds[v.ID], shown)
@@ -204,7 +210,14 @@ func TestAListedRequestIsItsOwnPage(t *testing.T) {
 				}
 			}
 			count("requests", true)
-			count("gates", len(v.QualityGates) > 0)
+			for _, g := range v.QualityGates {
+				count("the gate "+g.Kind, true)
+				count("failures at the gate "+g.Kind, len(g.Failures) > 0)
+			}
+			if len(v.QualityGates) > 0 {
+				folded[*v.MergedSha]++
+				count("the commit of another one", folded[*v.MergedSha] == 2)
+			}
 			count("failures", v.BuildVerdict != nil && len(v.BuildVerdict.Failures) > 0)
 			count("release", v.Release != nil)
 			count("approved", v.ApprovedBy != nil)
@@ -215,7 +228,8 @@ func TestAListedRequestIsItsOwnPage(t *testing.T) {
 			count("phases with a time", v.Pipeline != nil && slices.ContainsFunc(v.Pipeline.Phases, func(p requests.PhaseView) bool { return p.StartedAt != nil }))
 		}
 	}
-	for _, what := range []string{"gates", "failures", "release", "approved", requests.ApprovalApproved, requests.ApprovalDeclined, requests.ApprovalWaiting,
+	for _, what := range []string{"the gate " + requests.KindAutomations, "the gate " + requests.KindUpstream, "the gate " + requests.KindBuild, "the gate " + requests.KindApproval,
+		"failures at the gate " + requests.KindBuild, "the commit of another one", "failures", "release", "approved", requests.ApprovalApproved, requests.ApprovalDeclined, requests.ApprovalWaiting,
 		requests.ApprovalNotRequired, "threads", "phases with a time"} {
 		if has[what] < 5 {
 			t.Errorf("%d requests with %s: the case proves little (%v)", has[what], what, has)
@@ -277,4 +291,115 @@ func TestAListSendsEachQueryOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	once("places", len(places))
+}
+
+// A list and the places share the usual run times of the steps, read once a
+// minute. All else that they answer is read each time (qits-5573).
+func TestAListKeepsTheRunTimesAlone(t *testing.T) {
+	env, _, _ := setup(t)
+	s := seeded(t, env, 300, 12)
+	now := seededAt.Add(time.Hour)
+	reader := func() *queue.Reader { return &queue.Reader{DB: s.DB, Now: func() time.Time { return now }} }
+	counted := &countedQueries{count: map[string]int{}}
+	cfg := s.DB.Config()
+	cfg.ConnConfig.Tracer = counted
+	pool, err := db.Open(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	s.DB, s.Queue = pool, reader()
+	// read is the default list, whose predictions must be the ones that Places
+	// answers, and how often the run times were read.
+	read := func() (string, int) {
+		t.Helper()
+		counted.count = map[string]int{}
+		list, err := s.ListProject(ctx, "p1", requests.ProjectList{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		predicted := 0
+		for _, v := range list {
+			names = append(names, v.QualifiedID)
+			if v.Queue.PredictedFinishAt != nil {
+				predicted++
+			}
+		}
+		places, err := s.Places(ctx, "p1", names)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, p := range places {
+			at := list[i].Queue
+			if got, want := asJSON(t, []any{p.Queue.Group, p.Queue.PredictedStartAt, p.Queue.PredictedFinishAt}), asJSON(t, []any{at.Group, at.PredictedStartAt, at.PredictedFinishAt}); got != want {
+				t.Fatalf("%s is predicted at %s, in the list at %s", p.QualifiedID, got, want)
+			}
+		}
+		if predicted < 5 {
+			t.Fatalf("%d predictions: the case proves nothing", predicted)
+		}
+		return asJSON(t, list), counted.count["ListStepDurations"]
+	}
+	exec := func(sql string) {
+		t.Helper()
+		if done, err := env.Deps.DB.Exec(ctx, sql); err != nil || done.RowsAffected() == 0 {
+			t.Fatalf("%v, %v in %s", done, err, sql)
+		}
+	}
+	first, n := read()
+	if n != 1 {
+		t.Fatalf("the list and the places read the run times %d times, not once", n)
+	}
+
+	// What is not a run time shows at once: the answer is a new reader's.
+	now = now.Add(59 * time.Second)
+	exec(`update release_gate set state = case state when 'PASSED' then 'FAILED' else 'PASSED' end`)
+	exec(`update release_approval set decision = 'DECLINED' where id like '%-0'`)
+	exec(`update release_request set state = 'REJECTED' where state = 'FOLDED' and number % 2 = 0`)
+	exec(`update release_step_run set state = 'FAILED', finished_at = updated_at where id in (select id from release_step_run where state = 'RUNNING' order by id limit 2)`)
+	changed, n := read()
+	if n != 0 {
+		t.Errorf("the run times were read %d times within the minute", n)
+	}
+	kept := s.Queue
+	s.Queue = reader()
+	fresh, _ := read()
+	if changed != fresh || changed == first {
+		t.Errorf("a list within the minute (changed: %v):\n%s\nread anew:\n%s", changed != first, changed, fresh)
+	}
+
+	// A run time shows after the minute, in both.
+	s.Queue = kept
+	exec(`update release_step_run set started_at = started_at - interval '1 day' where state = 'SUCCEEDED'`)
+	timed := func() string {
+		t.Helper()
+		v, err := s.Places(ctx, "p1", placed(t, s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asJSON(t, v)
+	}
+	before := timed()
+	now = now.Add(time.Second)
+	if _, n = read(); n != 1 {
+		t.Errorf("the run times were read %d times after the minute, not once", n)
+	}
+	if after := timed(); after == before {
+		t.Error("the predictions are the old ones after the minute")
+	}
+}
+
+// placed are the names of the open requests of p1.
+func placed(t *testing.T, s *requests.Service) []string {
+	t.Helper()
+	list, err := s.ListProject(ctx, "p1", requests.ProjectList{State: "FOLDED"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, v := range list {
+		names = append(names, v.QualifiedID)
+	}
+	return names
 }
