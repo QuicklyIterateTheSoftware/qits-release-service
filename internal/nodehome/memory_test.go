@@ -260,6 +260,13 @@ func TestTheLoopGivesOnWhatBecomesFree(t *testing.T) {
 	if c := e.resize(a, 2000); has(c) {
 		t.Errorf("without room: %+v", c)
 	}
+	// While nothing happens it looks only now and then.
+	time.Sleep(300 * time.Millisecond)
+	looks := e.api.Count("resources")
+	time.Sleep(time.Second)
+	if more := e.api.Count("resources") - looks; more > 2 {
+		t.Errorf("%d looks in a quiet second", more)
+	}
 	e.api.Node(n1, "", 10000)
 	e.api.Settle()
 	soon("what became free", func() bool { return e.api.MemoryMB(a) == 2000 })
