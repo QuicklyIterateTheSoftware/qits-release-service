@@ -1314,6 +1314,9 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 	why, failure := fmt.Sprintf("it exited with %d", *l.ExitCode), FailStep
 	if l.OOMKilled {
 		why, failure = why+": the kernel killed it for its memory", FailMemory
+		if others := OtherProcessesOf(log); others != "" {
+			why += " (other processes in the container: " + others + ")"
+		}
 	}
 	// The log was read above, before the lease ends and its container goes.
 	if logErr != nil {

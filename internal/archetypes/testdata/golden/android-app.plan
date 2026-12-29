@@ -74,6 +74,7 @@ script:
   status=0
   JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT" \
     -Pqits.domain="$QITS_DOMAIN" -Pqits.versionName=qa -Pqits.versionCode=1 \
+    -Pkotlin.compiler.execution.strategy=in-process \
     lintDebug testDebugUnitTest assembleDebug || status=$?
   # The JUnit XML goes where the report step collects JVM results: the
   # surefire directory a Maven build leaves (target/surefire-reports/TEST-*.xml).
@@ -114,6 +115,7 @@ script:
   esac
   JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT" \
     -Pqits.domain="$QITS_DOMAIN" -Pqits.versionName="$version_name" -Pqits.versionCode="$version_code" \
+    -Pkotlin.compiler.execution.strategy=in-process \
     assembleRelease
   out=app/build/outputs/apk/release
   if [ -f "$out/app-release-unsigned.apk" ]; then

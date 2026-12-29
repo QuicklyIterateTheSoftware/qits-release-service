@@ -164,8 +164,8 @@ func TestAndroidAppCallsGradleAsThePlatformDoes(t *testing.T) {
 	prefix := "JAVA_HOME=/opt/jdk-21 GRADLE_USER_HOME=/workspace/cache/gradle --no-daemon -I /tmp/qits-step.x/gradle-init.gradle.kts -Pqits.domain=example.test "
 	want := []string{
 		prefix + "-Pqits.versionName=qa -Pqits.versionCode=1 :app:dependencies",
-		prefix + "-Pqits.versionName=qa -Pqits.versionCode=1 lintDebug testDebugUnitTest assembleDebug",
-		prefix + "-Pqits.versionName=2026.1218.162526 -Pqits.versionCode=506425 assembleRelease",
+		prefix + "-Pqits.versionName=qa -Pqits.versionCode=1 -Pkotlin.compiler.execution.strategy=in-process lintDebug testDebugUnitTest assembleDebug",
+		prefix + "-Pqits.versionName=2026.1218.162526 -Pqits.versionCode=506425 -Pkotlin.compiler.execution.strategy=in-process assembleRelease",
 	}
 	if got := strings.Split(strings.TrimSpace(string(calls)), "\n"); !slices.Equal(got, want) {
 		t.Errorf("gradle ran\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
