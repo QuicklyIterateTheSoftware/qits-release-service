@@ -177,6 +177,9 @@ var Routes = []Route{
 	op(apigen.OpListImageBuilders, callersAndDesk...),
 	op(apigen.OpPutImageBuilder, Admin, AdminAgent, DeskAdmin),
 	op(apigen.OpDeleteImageBuilder, Admin, AdminAgent, DeskAdmin),
+	// The nodes at nodes-control (qits-5342): as the image builders.
+	op(apigen.OpListPlacementNodes, callersAndDesk...),
+	op(apigen.OpPutPlacementNodes, Admin, AdminAgent, DeskAdmin),
 	// The signing key (qits-4180).
 	op(apigen.OpGetSigningKey, callers...),
 	op(apigen.OpCreateSigningKey, admins...),
@@ -210,6 +213,7 @@ func Register(mux app.Mux, guard app.Guard, a API) {
 	apigen.RegisterReleasePreparers(mux, a, gate, failed, wire)
 	apigen.RegisterReleaseNodes(mux, a, gate, failed, wire)
 	apigen.RegisterImageBuilders(mux, a, gate, failed, wire)
+	apigen.RegisterPlacementNodes(mux, a, gate, failed, wire)
 	apigen.RegisterSigningKeys(mux, a, gate, failed, wire)
 	// It has no roles and is not in Routes: its caller has no token.
 	apigen.RegisterStepReports(mux, a, apicall.Open, failed, wire)

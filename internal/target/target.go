@@ -66,9 +66,26 @@ var ErrFixed = errors.New("target: the container's memory is fixed")
 
 // NeverFitsError: a size larger than the target's whole release memory. It
 // never runs there; the target's release memory is the setting to raise.
-type NeverFitsError struct{ Detail string }
+type NeverFitsError struct {
+	Detail string
+	// Nowhere: no node of either home is large enough, so waiting and moving are both in
+	// vain (qits-5342). Only the containers of nodes-control say it.
+	Nowhere bool
+}
 
 func (e *NeverFitsError) Error() string { return "target: " + e.Detail }
+
+// WaitsError: the container cannot be asked for yet; the step waits, and shows why
+// (qits-5342).
+type WaitsError struct{ Detail string }
+
+func (e *WaitsError) Error() string { return "target: " + e.Detail }
+
+// RefusedError: the container is not to be had, and asking again does not help: the step
+// fails with the reason (qits-5342).
+type RefusedError struct{ Detail string }
+
+func (e *RefusedError) Error() string { return "target: " + e.Detail }
 
 // ErrNotReady: the target did not start the command for now (its container's
 // step daemon is not connected, or refused it, as a preparer's does before the

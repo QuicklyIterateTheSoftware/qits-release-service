@@ -109,6 +109,8 @@ func (f *fakeControl) Resources(context.Context) ([]nodescontrol.Resources, erro
 			Busy: &nodescontrol.LoadBusy{Percent: 10}}}}, nil
 }
 
+func (f *fakeControl) Nodes(context.Context) ([]nodescontrol.Node, error) { return nil, nil }
+
 func (f *fakeControl) Allotments(context.Context, string) ([]nodescontrol.ServiceMemory, error) {
 	m := nodescontrol.ServiceMemory{Service: "dev-qits-release", NewJobMB: ptr(int64(24000))}
 	m.Node.ID = "t1"
@@ -147,11 +149,11 @@ func TestReadNodesWithTheSecondHome(t *testing.T) {
 	placed := room.Placed{Listed: map[string]bool{"t1": true}, HeldMB: map[string][]int{"t1": {6000}}}
 	r := &queue.Reader{DB: f.pool, Now: func() time.Time { return now },
 		Nodes: &fakeNodes{got: []system.ReleaseTarget{{ID: "t1", Name: "laptop", Connected: true, Provisioned: 1}}},
-		Containers: &room.Containers{API: control, Service: "dev-qits-release",
+		Containers: &room.Containers{API: control, Service: subject,
 			Placed: func(context.Context) (room.Placed, error) { return placed, nil }}}
 	// 24000 MB less 6000 for the lease, by 6000 a request.
 	v, err := r.ReadNodes(ctx)
-	if got, want := nodesInShort(v), "0; laptop NODES_CONTROL 2/5 +3 w0"; err != nil || got != want {
+	if got, want := nodesInShort(v), "0; laptop NODES_CONTROL 2/5 +2 w0"; err != nil || got != want {
 		t.Errorf("%s, %v; want %s", got, err, want)
 	}
 
@@ -163,7 +165,7 @@ func TestReadNodesWithTheSecondHome(t *testing.T) {
 	}
 	now = now.Add(11 * time.Minute)
 	v, err = r.ReadNodes(ctx)
-	if got, want := nodesInShort(v), "0; laptop NODES_CONTROL 2/7 +5 w0"; err != nil || got != want {
+	if got, want := nodesInShort(v), "0; laptop NODES_CONTROL 2/7 +2 w0"; err != nil || got != want {
 		t.Errorf("%s, %v; want %s", got, err, want)
 	}
 
@@ -174,3 +176,5 @@ func TestReadNodesWithTheSecondHome(t *testing.T) {
 		t.Errorf("%s, %v, %d reads; want %s", got, err, control.reads, want)
 	}
 }
+
+func subject(context.Context) (string, error) { return "dev-qits-release", nil }

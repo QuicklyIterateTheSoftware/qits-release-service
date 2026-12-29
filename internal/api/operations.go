@@ -44,6 +44,16 @@ func (a API) DeleteImageBuilder(ctx context.Context, call apigen.DeleteImageBuil
 	return calls.Refusals[apigen.DeleteImageBuilderAnswer]{403: apigen.DeleteImageBuilder403}.In(ctx, a.Log)(a.deleteImageBuilder(ctx, call))
 }
 
+// ListPlacementNodes answers GET /release/api/placement-nodes.
+func (a API) ListPlacementNodes(ctx context.Context, call apigen.ListPlacementNodesCall) (apigen.ListPlacementNodesAnswer, error) {
+	return calls.Refusals[apigen.ListPlacementNodesAnswer]{}.In(ctx, a.Log)(a.listPlacementNodes(ctx, call))
+}
+
+// PutPlacementNodes answers PUT /release/api/placement-nodes.
+func (a API) PutPlacementNodes(ctx context.Context, call apigen.PutPlacementNodesCall) (apigen.PutPlacementNodesAnswer, error) {
+	return calls.Refusals[apigen.PutPlacementNodesAnswer]{400: apigen.PutPlacementNodes400, 403: apigen.PutPlacementNodes403, 413: apigen.PutPlacementNodes413, 503: apigen.PutPlacementNodes503}.In(ctx, a.Log)(a.putPlacementNodes(ctx, call))
+}
+
 // ListProjectReleaseSteps answers GET /release/api/projects/{projectId}/steps.
 func (a API) ListProjectReleaseSteps(ctx context.Context, call apigen.ListProjectReleaseStepsCall) (apigen.ListProjectReleaseStepsAnswer, error) {
 	return calls.Refusals[apigen.ListProjectReleaseStepsAnswer]{400: apigen.ListProjectReleaseSteps400, 404: apigen.ListProjectReleaseSteps404, 409: apigen.ListProjectReleaseSteps409, 503: apigen.ListProjectReleaseSteps503}.In(ctx, a.Log)(a.listProjectReleaseSteps(ctx, call))

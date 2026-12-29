@@ -93,13 +93,13 @@ func TestANodeAtNodesControl(t *testing.T) {
 		running, atMost, fits int32
 		reason, detail        string
 	}{
-		{"empty", func(*room.Facts) {}, 0, 5, 5, "", ""},
+		{"empty", func(*room.Facts) {}, 0, 5, 2, "", ""},
 		{"the allotment leaves less than the node", func(f *room.Facts) { f.NodesControl.Memory[0].NewJobMB = ptr(int64(9000)) }, 0, 2, 2, "", ""},
 		{"the node leaves less than the allotment", func(f *room.Facts) { f.NodesControl.Resources[0].ContainerMemory.FreeBytes = 5000 * mib }, 0, 1, 1, "", ""},
 		// Each holds 128 MB while it waits, and will take 3872 more.
 		{"requests that hold little yet", func(f *room.Facts) { f.Placed.HeldMB["n1"] = []int{128, 128, 128} }, 3, 5, 2, "", ""},
-		{"a request that has all it needs", func(f *room.Facts) { f.Placed.HeldMB["n1"] = []int{6000} }, 1, 6, 5, "", ""},
-		{"requests that are still leases", func(f *room.Facts) { f.Targets[0].Provisioned = 2 }, 2, 5, 3, "", ""},
+		{"a request that has all it needs", func(f *room.Facts) { f.Placed.HeldMB["n1"] = []int{6000} }, 1, 6, 2, "", ""},
+		{"requests that are still leases", func(f *room.Facts) { f.Targets[0].Provisioned = 2 }, 2, 5, 2, "", ""},
 		{"no memory left", func(f *room.Facts) { f.NodesControl.Memory[0].NewJobMB = ptr(int64(3999)) }, 0, 0, 0, "FULL", "3999 MB are free"},
 		{"promised to the requests there", func(f *room.Facts) { f.Placed.HeldMB["n1"] = []int{0, 0, 0, 0, 0} }, 5, 5, 0, "FULL", "expected to take 20000 MB"},
 		{"the allotment used up", func(f *room.Facts) {
@@ -108,19 +108,32 @@ func TestANodeAtNodesControl(t *testing.T) {
 		}, 0, 0, 0, "FULL", "The node has 20000 MB free, but the allotment of this service (9000 of 8000 MB used)"},
 
 		{"CPUs at 90 %", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Busy.Percent = 90 }, 0, 5, 0, "BUSY", "CPUs are 90 % busy"},
-		// ws-proof once: the CPUs idle, the disk behind.
-		{"a load as high as the CPUs", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Average.OneMinute = 12 }, 0, 5, 0, "BUSY", "load is 12.0 on 12 CPUs"},
-		{"overloaded by the one figure that is known", func(f *room.Facts) {
-			f.NodesControl.Resources[0].Load = &nodescontrol.Load{Average: &nodescontrol.LoadAverage{OneMinute: 23.7, CPUs: ptr(12)}}
-		}, 0, 5, 0, "BUSY", "load is 23.7"},
-		{"just below both", func(f *room.Facts) {
-			l := f.NodesControl.Resources[0].Load
-			l.Busy.Percent, l.Average.OneMinute = 89.9, 11.9
-		}, 0, 5, 5, "", ""},
+		// workstation, 2026-12-29: tasks that hang are in the load average for ever.
+		{"a load as high as the CPUs, which are idle", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Average.OneMinute = 12 }, 0, 5, 2, "", ""},
+		{"nothing goes on but the disk", func(f *room.Facts) {
+			f.NodesControl.Resources[0].Load.Waiting = &nodescontrol.LoadWaiting{IOPercent: ptr(80.0), AllIOPercent: ptr(50.0)}
+		}, 0, 5, 0, "BUSY", "waits for the disk 50 %"},
+		{"some work waits for the disk", func(f *room.Facts) {
+			f.NodesControl.Resources[0].Load.Waiting = &nodescontrol.LoadWaiting{IOPercent: ptr(80.0), AllIOPercent: ptr(49.0)}
+		}, 0, 5, 2, "", ""},
+		{"just below", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Busy.Percent = 89.9 }, 0, 5, 2, "", ""},
 
 		{"no load", func(f *room.Facts) { f.NodesControl.Resources[0].Load = nil }, 0, 0, 0, "UNKNOWN", "load is not known"},
-		{"no load average", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Average = nil }, 0, 0, 0, "UNKNOWN", "load"},
-		{"no number of CPUs", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Average.CPUs = nil }, 0, 0, 0, "UNKNOWN", "load"},
+		{"no load average", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Average = nil }, 0, 5, 2, "", ""},
+
+		// Either home knows only its own windows.
+		{"a maintenance in qits-system", func(f *room.Facts) {
+			f.Targets[0].Maintenance = &leases.TargetMaintenance{Active: true, Reason: "disk"}
+		}, 0, 0, 0, "MAINTENANCE", "in maintenance: disk"},
+		{"a maintenance at nodes-control", func(f *room.Facts) {
+			f.NodesControl.Maintenance = map[string]nodescontrol.Maintenance{"n1": {Reason: ptr("kernel")}}
+			f.NodesControl.Memory[0].NewJobMB = nil
+		}, 0, 0, 0, "MAINTENANCE", "in maintenance: kernel"},
+		{"quarantined", func(f *room.Facts) { f.Targets[0].Quarantined = true }, 0, 0, 0, "QUARANTINED", "quarantined"},
+		{"its runner is not connected", func(f *room.Facts) { f.Targets[0].Connected = false }, 0, 5, 2, "", ""},
+		{"its mirror does not serve", func(f *room.Facts) { f.Placed.Unready = map[string]string{"n1": "its mirror does not serve"} }, 0, 0, 0, "AWAY", "its mirror does not serve"},
+		{"one began just now", func(f *room.Facts) { f.Placed.Began = map[string]int{"n1": 1} }, 0, 5, 1, "", ""},
+		{"as many began as may at once", func(f *room.Facts) { f.Placed.Began = map[string]int{"n1": 2} }, 0, 5, 0, "BUSY", "2 requests began there"},
 		{"no share of the CPUs", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Busy = nil }, 0, 0, 0, "UNKNOWN", "load"},
 		{"averaged over too short a time", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Seconds = ptr(9) }, 0, 0, 0, "UNKNOWN", "load"},
 		{"an old report", func(f *room.Facts) { f.NodesControl.Resources[0].State = "out-of-date" }, 0, 0, 0, "UNKNOWN", "too old"},
@@ -159,7 +172,7 @@ func TestBothHomesCountDuringTheMove(t *testing.T) {
 	}
 	// Taken off the list: three more than qits-system knows of.
 	check(t, got[0], 5, 6, 1, "", "")
-	check(t, got[1], 2, 6, 4, "", "")
+	check(t, got[1], 2, 6, 2, "", "")
 
 	f.Placed.HeldMB["n2"] = append(f.Placed.HeldMB["n2"], 128)
 	check(t, room.Nodes(f)[0], 6, 6, 0, "FULL", "")
@@ -173,7 +186,7 @@ func TestAListedNodeThatQitsSystemDoesNotHave(t *testing.T) {
 	if len(got) != 1 || got[0].Node != "ws-proof" || got[0].Waiting != 2 {
 		t.Fatalf("%+v", got)
 	}
-	check(t, got[0], 0, 5, 5, "", "")
+	check(t, got[0], 0, 5, 2, "", "")
 }
 
 // The memory of a typical request is what three of four of the newest 20 need;
@@ -205,11 +218,14 @@ func TestTypical(t *testing.T) {
 type api struct {
 	asked              []string
 	resources, allowed error
+	nodes              []nodescontrol.Node
 }
 
 func (a *api) Resources(context.Context) ([]nodescontrol.Resources, error) {
 	return facts().NodesControl.Resources, a.resources
 }
+
+func (a *api) Nodes(context.Context) ([]nodescontrol.Node, error) { return a.nodes, nil }
 
 func (a *api) Allotments(_ context.Context, service string) ([]nodescontrol.ServiceMemory, error) {
 	a.asked = append(a.asked, service)
@@ -223,7 +239,7 @@ func (a *api) Allotments(_ context.Context, service string) ([]nodescontrol.Serv
 func TestContainersRead(t *testing.T) {
 	ctx, a := context.Background(), &api{}
 	placed, err := facts().Placed, error(nil)
-	c := &room.Containers{API: a, Service: "dev-qits-release", Placed: func(context.Context) (room.Placed, error) { return placed, err }}
+	c := &room.Containers{API: a, Service: subject, Placed: func(context.Context) (room.Placed, error) { return placed, err }}
 	_, got, e := c.Read(ctx)
 	if e != nil || got.Err != nil || len(got.Resources) != 1 || len(got.Memory) != 1 || got.Memory[0].Service != "dev-qits-release" ||
 		strings.Join(a.asked, ",") != "dev-qits-release" {
@@ -246,3 +262,5 @@ func TestContainersRead(t *testing.T) {
 		t.Error("the list could not be read, and there was no error")
 	}
 }
+
+func subject(context.Context) (string, error) { return "dev-qits-release", nil }

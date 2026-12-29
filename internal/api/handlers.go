@@ -18,6 +18,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"qits.wohlben.eu/qits-release-service/internal/feed"
 	"qits.wohlben.eu/qits-release-service/internal/imagebuilder"
+	"qits.wohlben.eu/qits-release-service/internal/nodehome"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/signingkeys"
 )
@@ -29,8 +30,10 @@ type API struct {
 	Checkout *checkout.Service
 	Keys     *signingkeys.Service
 	Builders *imagebuilder.Service
-	Live     *feed.Feed
-	Log      *slog.Logger
+	// Nodes is the list of nodes with containers of nodes-control (qits-5342).
+	Nodes *nodehome.Service
+	Live  *feed.Feed
+	Log   *slog.Logger
 }
 
 // one is the Java envelope of a request.

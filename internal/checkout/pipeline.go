@@ -170,10 +170,12 @@ func (p *pipeline) provision(ctx context.Context, l system.StepLease) error {
 	if _, err := q.LiveContainer(ctx, v.RequestID); !errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
+	var waits *target.WaitsError
 	_, err = p.container(ctx, l)
 	switch {
 	case errors.Is(err, errWaitMove), errors.Is(err, errWaitPlace):
 		return err
+	case errors.As(err, &waits):
 	case err != nil && !errors.Is(err, errWaitContainer):
 		p.s.log().Warn("a request's container could not be made ahead of its steps", "work key", l.WorkKey, "error", err)
 	}
@@ -324,7 +326,7 @@ func (p *pipeline) containerFor(ctx context.Context, l system.StepLease, replace
 	if row.ContainerID == nil {
 		// A new container waits while the preparer of its target waits to
 		// start: the preparer comes first (preparerWaits).
-		waits, err := p.preparerWaits(ctx, l.TargetID)
+		waits, err := p.preparerWaits(ctx, l.TargetID, l.WorkKey)
 		if err != nil {
 			return target.Container{}, err
 		}
@@ -551,11 +553,11 @@ var errWaitPreparer = errors.New("the preparer of the target waits to start; the
 // for it (qits-4250): the preparer's ask waits on its target (survey), so
 // every idle container gives back all but what runs in it, down to the
 // floor, and the preparer gets that memory.
-func (p *pipeline) preparerWaits(ctx context.Context, targetID string) (bool, error) {
+func (p *pipeline) preparerWaits(ctx context.Context, targetID, workKey string) (bool, error) {
 	if targetID == "" {
 		return false, nil
 	}
-	c, err := p.t.Preparer(ctx, targetID)
+	c, err := p.preparerOf(ctx, targetID, workKey)
 	if err != nil {
 		return false, err
 	}
@@ -618,13 +620,22 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 			out.Detail = err.Error()
 			return out, nil
 		}
-		c, err = p.t.Preparer(ctx, l.TargetID)
+		c, err = p.preparerOf(ctx, l.TargetID, l.WorkKey)
 	} else {
 		c, err = p.container(ctx, l)
 	}
 	if errors.Is(err, errWaitContainer) || errors.Is(err, errWaitPreparer) || errors.Is(err, errWaitMove) || errors.Is(err, errWaitPlace) {
 		out.Detail = err.Error()
 		return out, nil
+	}
+	var waits *target.WaitsError
+	if errors.As(err, &waits) {
+		out.Detail = clip(waits.Detail)
+		return out, nil
+	}
+	var refused *target.RefusedError
+	if errors.As(err, &refused) {
+		return p.never(out, refused.Detail), nil
 	}
 	if err != nil {
 		return out, err
@@ -708,6 +719,8 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 				// An older qits-system's preparer: its fixed limit holds
 				// every command it runs.
 				fixed = true
+			case errors.As(err, &never) && never.Nowhere && runs == 0:
+				return p.never(out, never.Detail), nil
 			case errors.As(err, &never):
 				out.Detail = clip(fmt.Sprintf("it needs %d MB of release memory, which never fits: %s", want, never.Detail))
 				if l.Place != apigen.ReleaseStepPlacePreparer.String() {
@@ -845,6 +858,21 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	p.need[c.ID][l.OwnerRef] = commandMB(l.MemoryMB)
 	p.mu.Unlock()
 	return leaseOf(l.OwnerRef, c.TargetID, state), nil
+}
+
+// never answers a command that no node can run (qits-5342): its step fails, and an image's
+// build is told when it asks (Step).
+func (p *pipeline) never(out system.Lease, why string) system.Lease {
+	out.State, out.Detail, out.Never = system.Failed, clip(why), true
+	if _, step := stepRunID(out.OwnerRef); !step {
+		p.mu.Lock()
+		delete(p.pending, out.OwnerRef)
+		delete(p.builds, out.OwnerRef)
+		delete(p.asked, out.OwnerRef)
+		p.failed[out.OwnerRef] = out.Detail
+		p.mu.Unlock()
+	}
+	return out
 }
 
 // errReplaced: the step, or the image build, was asked for anew, with another
@@ -1338,10 +1366,21 @@ func (p *pipeline) resize(ctx context.Context, c target.Container, mb int) (targ
 	return p.t.Resize(ctx, c.ID, mb)
 }
 
-// preparerID is the preparer that runs on targetID. While it is exchanged
+// preparerOf is the preparer on targetID that the request of workKey uses: during the move
+// to nodes-control a node may have two (qits-5342).
+func (p *pipeline) preparerOf(ctx context.Context, targetID, workKey string) (target.Container, error) {
+	if t, ok := p.t.(interface {
+		PreparerOf(ctx context.Context, targetID, workKey string) (target.Container, error)
+	}); ok {
+		return t.PreparerOf(ctx, targetID, workKey)
+	}
+	return p.t.Preparer(ctx, targetID)
+}
+
+// preparerID is the preparer that runs on targetID, for the request of workKey. While it is exchanged
 // Preparer names none, and what ran in it is still read there.
-func (p *pipeline) preparerID(ctx context.Context, targetID string) (string, error) {
-	c, err := p.t.Preparer(ctx, targetID)
+func (p *pipeline) preparerID(ctx context.Context, targetID, workKey string) (string, error) {
+	c, err := p.preparerOf(ctx, targetID, workKey)
 	if err != nil || c.ID != "" {
 		return c.ID, err
 	}
@@ -1392,19 +1431,19 @@ func (p *pipeline) where(ctx context.Context, ref string) (string, error) {
 	}
 	if at.of(run) == apigen.ReleaseStepPlacePreparer.String() {
 		on := text(run.TargetID)
+		v, err := q.GetVolume(ctx, run.RequestID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", err
+		}
 		if on == "" && run.LeaseID == nil {
 			// Its ask was cut off before the answer was stored: the command
 			// can only run where the request's volume is (qits-4732).
-			v, err := q.GetVolume(ctx, run.RequestID)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return "", err
-			}
 			on = text(v.TargetID)
 		}
 		if on == "" {
 			return "", nil
 		}
-		return p.preparerID(ctx, on)
+		return p.preparerID(ctx, on, v.WorkKey)
 	}
 	row, err := q.LiveContainer(ctx, run.RequestID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && row.ContainerID == nil {

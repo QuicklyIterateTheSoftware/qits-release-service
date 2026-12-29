@@ -77,6 +77,13 @@ func (r *Reader) ReadNodes(ctx context.Context) (apigen.ReleaseNodesDto, error) 
 	return out, nil
 }
 
+// TypicalMB is the memory that a typical release request needs.
+func (r *Reader) TypicalMB(ctx context.Context) (int, error) {
+	r.nodesMu.Lock()
+	defer r.nodesMu.Unlock()
+	return r.typical(ctx, store.Open(r.DB))
+}
+
 // typical is the memory a typical request needs, kept for typicalFor. The caller
 // holds nodesMu.
 func (r *Reader) typical(ctx context.Context, q *store.Queries) (int, error) {

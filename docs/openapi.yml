@@ -613,6 +613,31 @@ components:
       type: object
       properties:
         memoryMb: {type: [integer, "null"], format: int32, minimum: 1024, maximum: 1048576, description: "The builder's memory in MiB. Left out: as it is, and 6144 for a node that is switched on for the first time."}
+    PlacementNodesDto:
+      type: object
+      required: [nodes]
+      properties:
+        nodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlacementNodeDto"
+    PlacementNodeDto:
+      description: "A node whose new release requests get their containers from nodes-control (qits-5342)."
+      type: object
+      required: [position, name, addedAt, addedBy]
+      properties:
+        position: {type: integer, format: int32, description: "Its place in the list, from 1."}
+        name: {type: string, description: "The node's name."}
+        addedAt: {type: string, format: date-time}
+        addedBy: {type: string}
+    PlacementNodesRequest:
+      type: object
+      properties:
+        nodes:
+          type: array
+          maxItems: 64
+          description: "The nodes, by their names at nodes-control. Empty or left out: every new release request gets leases of qits-system."
+          items: {type: string, maxLength: 200}
     ReleasePreparersDto:
       type: object
       required: [preparers]
@@ -3308,6 +3333,120 @@ paths:
                 $ref: "#/components/schemas/ApiError"
       tags:
         - Image Builders
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+  /release/api/placement-nodes:
+    get:
+      summary: "The nodes whose new release requests get their containers from nodes-control"
+      description: "By name of the node (qits-5342). Empty: every new release request gets leases of qits-system. A request keeps for as long as it has a place on its node what it began with, whatever the list says meanwhile."
+      operationId: listPlacementNodes
+      x-qits-action:
+        version: 1
+        command: release-request placement-nodes show
+        summary: "Show the nodes where new release requests get their containers from nodes-control. Every other node gives them leases of qits-system."
+        notes:
+          - "Requests that already have a place on a node end where they began, whatever the list says now."
+          - "`qits release-request nodes` shows of every node which of the two it has, and how many requests fit."
+        examples:
+          - "qits release-request placement-nodes show"
+        output:
+          rows: nodes
+          columns: [position, name, addedAt, addedBy]
+      responses:
+        "200":
+          description: "The list as it is now."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlacementNodesDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Placement Nodes
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:desk
+            - qits:agent
+    put:
+      summary: "Replace the list of nodes whose new release requests get their containers from nodes-control"
+      description: "The whole list (qits-5342). Every new placement reads it. A node that is taken off gives its new requests leases of qits-system again; those that have a place there stay until they leave it."
+      operationId: putPlacementNodes
+      x-qits-action:
+        - version: 1
+          command: release-request placement-nodes set
+          summary: "Set the nodes where new release requests get their containers from nodes-control."
+          notes:
+            - "The whole list, by the names of `qits nodes list`. A name that nodes-control does not have is refused (HTTP 400), and nothing changes."
+            - "`qits release-request placement-nodes clear` is the way back to leases."
+            - "It needs qits:admin, qits:admin-agent or qits:desk-admin (the platform's delivery desk)."
+          examples:
+            - "qits release-request placement-nodes set ws-proof"
+            - "qits release-request placement-nodes set ws-proof,workstation"
+          args:
+            body.nodes: {position: 1, label: nodes, required: true, completes: "nodes list"}
+          output:
+            rows: nodes
+            columns: [position, name, addedAt, addedBy]
+        - version: 1
+          command: release-request placement-nodes clear
+          summary: "Empty the list: every new release request gets leases of qits-system again. Those at nodes-control end where they are."
+          notes:
+            - "It needs qits:admin, qits:admin-agent or qits:desk-admin (the platform's delivery desk)."
+          examples:
+            - "qits release-request placement-nodes clear"
+          output:
+            rows: nodes
+            columns: [position, name, addedAt, addedBy]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlacementNodesRequest"
+        required: true
+      responses:
+        "200":
+          description: "The list as it is now."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlacementNodesDto"
+        "400":
+          description: "INVALID_PLACEMENT_NODES: a node that is named twice, that nodes-control does not have, or that has not joined; or this version cannot use nodes-control yet. Nothing changed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: "Not Allowed; also for the delivery desk of another project than the platform's"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "NODES_UNAVAILABLE: nodes-control could not be read. Nothing changed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Placement Nodes
       security:
         - SecurityScheme:
             - qits:admin
@@ -8245,6 +8384,8 @@ x-qits-action-groups:
     summary: "A release request's review threads and their comments."
   release-request image-builders:
     summary: "The shared image builder of a node: one BuildKit in which the image builds of all release requests there run."
+  release-request placement-nodes:
+    summary: "The nodes whose new release requests get their containers from nodes-control."
   parity:
     summary: "CLI/landing feature parity: the operations one of the two mirrored apps (qits-platform-access-monorepo and qits-landing-app) makes and the other does not."
     notes:

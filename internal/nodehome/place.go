@@ -1,0 +1,308 @@
+package nodehome
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/room"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-system-golib/leases"
+)
+
+// Where a request goes: the places on the nodes of both homes, as one system.System.
+
+type bothSystems struct {
+	system.System
+	s *Service
+}
+
+// System is qits-system with the places of the listed nodes. The rest of it is
+// qits-system's as it is.
+func (s *Service) System() system.System { return bothSystems{s.QitsSystem, s} }
+
+func (b bothSystems) HoldVolume(ctx context.Context, workKey string, requires []string) (system.Volume, error) {
+	return b.HoldVolumeOn(ctx, workKey, "", false, requires)
+}
+
+func (b bothSystems) HoldVolumeOn(ctx context.Context, workKey, targetID string, force bool, requires []string) (system.Volume, error) {
+	return b.s.hold(ctx, workKey, targetID, force, requires)
+}
+
+func (b bothSystems) Room(ctx context.Context, imageBuild bool) ([]system.Room, error) {
+	rooms, _, err := b.s.rooms(ctx, imageBuild)
+	return rooms, err
+}
+
+// ReleaseVolume gives the place back in both homes: one that is not held is no error.
+func (b bothSystems) ReleaseVolume(ctx context.Context, workKey string) error {
+	left, err := b.s.q().LeaveNodeVolume(ctx, store.LeaveNodeVolumeParams{Now: b.s.now(), WorkKey: workKey})
+	if err != nil {
+		return err
+	}
+	if len(left) > 0 {
+		b.s.poke()
+	}
+	return b.System.ReleaseVolume(ctx, workKey)
+}
+
+func lost(op string) error { return system.Refusal(op, 409, system.CodeVolumeLost) }
+
+func (s *Service) hold(ctx context.Context, workKey, targetID string, force bool, requires []string) (system.Volume, error) {
+	const op = "holdWorkVolume"
+	q := s.q()
+	v, err := q.GetNodeVolume(ctx, workKey)
+	switch {
+	case err == nil && v.Lost:
+		return system.Volume{}, lost(op)
+	case err == nil:
+		return system.Volume{WorkKey: workKey, TargetID: v.NodeID, VolumeName: Directory(workKey)}, nil
+	case !none(err):
+		return system.Volume{}, err
+	}
+	was, err := q.HasReleaseVolumeAt(ctx, workKey)
+	switch {
+	case err == nil && len(text(was.VolumeName)) > 0 && text(was.VolumeName)[0] == '/':
+		// It had a place on a node of nodes-control, and has none.
+		return system.Volume{}, lost(op)
+	case err == nil:
+		// It keeps the home it began with.
+		return s.QitsSystem.HoldVolumeOn(ctx, workKey, targetID, force, requires)
+	case !none(err):
+		return system.Volume{}, err
+	}
+	list, err := q.ListReleaseNodes(ctx)
+	if err != nil {
+		return system.Volume{}, err
+	}
+	listed := func(id string) bool {
+		return slices.ContainsFunc(list, func(n store.ReleaseNode) bool { return n.NodeID == id })
+	}
+	if len(list) == 0 || targetID != "" && !listed(targetID) {
+		return s.QitsSystem.HoldVolumeOn(ctx, workKey, targetID, force, requires)
+	}
+	if targetID != "" {
+		return s.place(ctx, workKey, targetID, force, requires)
+	}
+
+	// qits-system does not know of the other home, so it is always told a node.
+	rooms, _, err := s.rooms(ctx, false)
+	if err != nil {
+		return system.Volume{}, err
+	}
+	if !slices.ContainsFunc(rooms, func(r system.Room) bool { return (r.Away == "" || r.Held) && r.Reports(requires) }) && len(requires) > 0 {
+		return system.Volume{}, &system.CapabilityError{Requires: requires}
+	}
+	rooms = slices.DeleteFunc(rooms, func(r system.Room) bool { return r.Away != "" || r.RequestsFree <= 0 || !r.Reports(requires) })
+	slices.SortStableFunc(rooms, func(a, b system.Room) int { return cmp.Compare(b.FreeMB, a.FreeMB) })
+	var busy error = system.ErrTargetsBusy
+	for _, r := range rooms {
+		var got system.Volume
+		if listed(r.TargetID) {
+			got, err = s.place(ctx, workKey, r.TargetID, false, requires)
+		} else {
+			got, err = s.QitsSystem.HoldVolumeOn(ctx, workKey, r.TargetID, false, requires)
+		}
+		switch {
+		case err == nil:
+			return got, nil
+		case system.InUse(err):
+			// What it had there before is still being deleted.
+			busy = err
+		case system.Unavailable(err), system.NoTarget(err), errors.Is(err, system.ErrTargetsBusy), errors.Is(err, system.ErrCapabilityUnavailable):
+		default:
+			return got, err
+		}
+	}
+	return system.Volume{}, busy
+}
+
+// errFaster: another request took a place on the node since its room was read.
+var errFaster = errors.New("another request was faster")
+
+// place gives the request a place on a listed node. By name (force) it gets one also when
+// the node is full or overloaded, but never when it cannot run a request at all.
+func (s *Service) place(ctx context.Context, workKey, nodeID string, force bool, requires []string) (system.Volume, error) {
+	const op = "holdWorkVolume"
+	for range 3 {
+		rooms, f, err := s.rooms(ctx, false)
+		if err != nil {
+			return system.Volume{}, err
+		}
+		at := slices.IndexFunc(rooms, func(r system.Room) bool { return r.TargetID == nodeID })
+		if at < 0 {
+			return system.Volume{}, system.Refusal(op, 409, system.CodeTargetUnavailable)
+		}
+		r := rooms[at]
+		switch {
+		case !r.Reports(requires):
+			return system.Volume{}, &system.CapabilityError{Requires: requires, Target: r.Name}
+		case r.Away != "" || r.RequestsFree <= 0 && !force:
+			return system.Volume{}, &leases.Refused{Op: op, Status: 409, Code: system.CodeTargetUnavailable, Message: r.Detail}
+		}
+		err = s.tx(ctx, func(q *store.Queries) error {
+			if err := q.LockNode(ctx, nodeID); err != nil {
+				return err
+			}
+			n, err := q.CountNodeVolumes(ctx, store.CountNodeVolumesParams{WorkKey: workKey, NodeID: nodeID})
+			switch {
+			case err != nil:
+				return err
+			case n.Left > 0:
+				return system.Refusal(op, 409, leases.CodeWorkVolumePurging)
+			case int(n.Held) != f.taken[nodeID]:
+				return errFaster
+			}
+			return q.AddNodeVolume(ctx, store.AddNodeVolumeParams{WorkKey: workKey, NodeID: nodeID, NodeName: r.Name, Requires: slices.Clip(append([]string{}, requires...)), HeldAt: s.now()})
+		})
+		var pg *pgconn.PgError
+		switch {
+		case errors.As(err, &pg) && pg.Code == "23505":
+			// Another process placed this same request.
+			v, err := s.q().GetNodeVolume(ctx, workKey)
+			if err != nil {
+				return system.Volume{}, err
+			}
+			return system.Volume{WorkKey: workKey, TargetID: v.NodeID, VolumeName: Directory(workKey)}, nil
+		case errors.Is(err, errFaster):
+			continue
+		case err != nil:
+			return system.Volume{}, err
+		}
+		s.log().Info("a release request got a place at nodes-control", "work key", workKey, "node", r.Name)
+		s.poke()
+		return system.Volume{WorkKey: workKey, TargetID: nodeID, VolumeName: Directory(workKey)}, nil
+	}
+	return system.Volume{}, system.Refusal(op, 409, system.CodeTargetUnavailable)
+}
+
+// facts is what the rooms were answered from: how many places were taken on each node.
+type facts struct{ taken map[string]int }
+
+// rooms is the room of every node: qits-system's answer, and for the listed nodes what
+// internal/room says of them.
+func (s *Service) rooms(ctx context.Context, imageBuild bool) ([]system.Room, facts, error) {
+	placed, taken, err := s.placed(ctx)
+	if err != nil {
+		return nil, facts{}, err
+	}
+	rooms, err := s.QitsSystem.Room(ctx, imageBuild)
+	if err != nil || len(placed.Listed) == 0 && len(placed.HeldMB) == 0 {
+		return rooms, facts{}, err
+	}
+	out := facts{taken: taken}
+	f := room.Facts{Placed: placed}
+	if len(placed.Listed) > 0 {
+		if f.Targets, err = s.QitsSystem.ReleaseTargets(ctx); err != nil {
+			return nil, facts{}, err
+		}
+		read := room.Containers{API: s.API, Service: s.Subject, Placed: func(context.Context) (room.Placed, error) { return placed, nil }}
+		if _, f.NodesControl, err = read.Read(ctx); err != nil {
+			return nil, facts{}, err
+		}
+		if s.TypicalMB != nil {
+			if f.TypicalMB, err = s.TypicalMB(ctx); err != nil {
+				return nil, facts{}, err
+			}
+		}
+	}
+	owed, err := s.owed(ctx)
+	if err != nil {
+		return nil, facts{}, err
+	}
+	for i, r := range rooms {
+		if !placed.Listed[r.TargetID] {
+			rooms[i].RequestsFree = max(0, r.RequestsFree-len(placed.HeldMB[r.TargetID]))
+		}
+	}
+	list, err := s.List(ctx)
+	if err != nil {
+		return nil, facts{}, err
+	}
+	for _, n := range list {
+		if !placed.Listed[n.NodeID] {
+			continue
+		}
+		t := system.ReleaseTarget{ID: n.NodeID, Name: n.NodeName}
+		if at := slices.IndexFunc(f.Targets, func(t system.ReleaseTarget) bool { return t.ID == n.NodeID }); at >= 0 {
+			t = f.Targets[at]
+		}
+		at := slices.IndexFunc(rooms, func(r system.Room) bool { return r.TargetID == n.NodeID })
+		if at < 0 {
+			rooms = append(rooms, system.Room{})
+			at = len(rooms) - 1
+		}
+		rooms[at] = listedRoom(f, t, rooms[at].Capabilities, owed[n.NodeID])
+	}
+	return rooms, out, nil
+}
+
+// listedRoom is a listed node as internal/checkout reads a node. It has no fixed number of
+// requests (RequestsAtOnce 0), so none is moved off for being one too many.
+func listedRoom(f room.Facts, t system.ReleaseTarget, capabilities []string, owed int) system.Room {
+	n := f.At(t)
+	r := system.Room{TargetID: t.ID, Name: t.Name, Detail: text(n.Detail), RequestsFree: int(n.Fits), Provisioned: int(n.Running), Capabilities: slices.Clone(capabilities)}
+	if f.NodesControl.KVM[t.ID] && !slices.Contains(r.Capabilities, "kvm") {
+		r.Capabilities = append(r.Capabilities, "kvm")
+	}
+	if n.Reason != nil {
+		switch *n.Reason {
+		case apigen.ReleaseNodeDtoReasonBusy, apigen.ReleaseNodeDtoReasonFull:
+		case apigen.ReleaseNodeDtoReasonMaintenance, apigen.ReleaseNodeDtoReasonQuarantined:
+			r.Away, r.Held = r.Detail, true
+			if t.Maintenance != nil {
+				r.MaintenanceUntil = t.Maintenance.Until
+			} else if m, ok := f.NodesControl.Maintenance[t.ID]; ok {
+				r.MaintenanceUntil = m.Until
+			}
+		default:
+			r.Away = r.Detail
+		}
+	}
+	for _, res := range f.NodesControl.Resources {
+		if res.NodeID == t.ID && res.ContainerMemory != nil {
+			r.TotalMB = int(res.ContainerMemory.UsableBytes >> 20)
+			if r.Away == "" {
+				r.FreeMB = max(0, int(res.ContainerMemory.FreeBytes>>20)-owed)
+			}
+		}
+	}
+	return r
+}
+
+// largestMB is the most that one step can have on any node when nothing else runs there,
+// and known whether every node said it.
+func (s *Service) largestMB(ctx context.Context, requires []string) (mb int, known bool) {
+	rooms, _, err := s.rooms(ctx, false)
+	if err != nil {
+		return 0, false
+	}
+	known = true
+	listed, err := s.Listed(ctx)
+	if err != nil {
+		return 0, false
+	}
+	for _, r := range rooms {
+		if !r.Reports(requires) {
+			continue
+		}
+		total := r.TotalMB
+		if slices.ContainsFunc(listed, func(n Node) bool { return n.ID == r.TargetID }) {
+			if total == 0 {
+				known = false
+			}
+			total -= standingMB
+		}
+		mb = max(mb, total)
+	}
+	return mb, known
+}
+
+func neverFits(want, most int, node string) string {
+	return fmt.Sprintf("%s has at most %d MB for one step, and it needs %d MB", node, most, want)
+}

@@ -293,6 +293,57 @@ type ReleaseJoblessMove struct {
 	CreatedAt  time.Time
 }
 
+type ReleaseNode struct {
+	NodeID   string
+	NodeName string
+	Position int32
+	AddedAt  time.Time
+	AddedBy  string
+}
+
+type ReleaseNodeContainer struct {
+	ContainerID string
+	VolumeID    int64
+	OwnerRef    string
+	Request     []byte
+	CreatedAt   time.Time
+	RequestedAt *time.Time
+	Generation  *int64
+	EndingAt    *time.Time
+	EndingWhy   string
+}
+
+type ReleaseNodeMemory struct {
+	ContainerID string
+	NodeID      string
+	Preparer    bool
+	AskedMb     int32
+	AskedAt     time.Time
+	TriedAt     *time.Time
+	NeededMb    *int64
+	Refused     string
+	SetMb       int32
+	Change      int64
+}
+
+type ReleaseNodeVolume struct {
+	ID        int64
+	WorkKey   string
+	NodeID    string
+	NodeName  string
+	Requires  []string
+	HeldAt    time.Time
+	Priority  int32
+	PeakMb    int32
+	Failures  int32
+	FailedAt  *time.Time
+	FailedWhy string
+	AwaySince *time.Time
+	AwaySeen  *time.Time
+	Lost      bool
+	LeftAt    *time.Time
+}
+
 type ReleaseParityAction struct {
 	ProjectID          string
 	Provider           string
