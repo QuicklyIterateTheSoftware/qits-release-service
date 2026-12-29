@@ -29,6 +29,8 @@ const (
 	goUnused = 3 * time.Hour
 	// sweepEvery is how often the caches of a node are cleaned.
 	sweepEvery = time.Hour
+	// forgottenAfter is the age at which a directory goes whose request is not on the node.
+	forgottenAfter = 10 * time.Minute
 )
 
 var requestKey = regexp.MustCompile(`^rel-([a-z0-9]+)-rr-[0-9]+$`)
@@ -132,7 +134,7 @@ func (s *Service) make(ctx context.Context, keeper string, d store.ReleaseNodeDi
 	}
 	for _, e := range old {
 		if e.MovedAt == nil {
-			if err := s.move(ctx, keeper, e, answerWithin); err != nil {
+			if _, err := s.move(ctx, keeper, e, answerWithin); err != nil {
 				return err
 			}
 		}
@@ -152,6 +154,12 @@ func (s *Service) make(ctx context.Context, keeper string, d store.ReleaseNodeDi
 		if strings.HasSuffix(line, "was not linked") {
 			s.log().Warn("a release downloads its npm packages", "work_key", d.WorkKey, "why", clip(out))
 		}
+	}
+	if _, err := q.GetNodeDirectoryByID(ctx, d.ID); errors.Is(err, pgx.ErrNoRows) {
+		// It was deleted before it was made. No directory is without a row: this one is
+		// deleted after forgottenAfter, unless the request is back.
+		return errors.Join(errors.New("the request left the node meanwhile"),
+			q.AddNodeDirectory(ctx, store.AddNodeDirectoryParams{ID: uuid.NewString(), NodeID: d.NodeID, WorkKey: d.WorkKey, CreatedAt: s.now()}))
 	}
 	if d.MadeAt != nil {
 		return nil
@@ -179,11 +187,30 @@ func (s *Service) Delete(ctx context.Context, nodeID, workKey string) error {
 	return err
 }
 
-func (s *Service) move(ctx context.Context, keeper string, d store.ReleaseNodeDirectory, within time.Duration) error {
-	if _, err := s.command(ctx, keeper, "files-move-"+d.ID, moveScript, directoryEnv(d), within); err != nil {
-		return fmt.Errorf("the directory of an ended request could not be moved away: %w", err)
+// move takes an ended directory away; there is false when it is deleted already. Clean and
+// Prepare both do it, in any replica, and d may be old: once it was moved, what has its
+// name is the directory of the request that came back. So one at a time looks at the row
+// again and moves it.
+func (s *Service) move(ctx context.Context, keeper string, d store.ReleaseNodeDirectory, within time.Duration) (there bool, err error) {
+	release, ok, err := pglock.For(s.DB).Try(ctx, "release-files-move:"+d.ID)
+	if err != nil {
+		return true, err
 	}
-	return s.q().MovedNodeDirectory(ctx, store.MovedNodeDirectoryParams{ID: d.ID, MovedAt: s.now()})
+	if !ok {
+		return true, &NotReady{Why: "the directory of an ended request is being moved away"}
+	}
+	defer release()
+	now, err := s.q().GetNodeDirectoryByID(ctx, d.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil || now.MovedAt != nil || now.EndedAt == nil {
+		return true, err
+	}
+	if _, err := s.command(ctx, keeper, "files-move-"+d.ID, moveScript, directoryEnv(d), within); err != nil {
+		return true, fmt.Errorf("the directory of an ended request could not be moved away: %w", err)
+	}
+	return true, s.q().MovedNodeDirectory(ctx, store.MovedNodeDirectoryParams{ID: d.ID, MovedAt: s.now()})
 }
 
 // startCleaning cleans every node that has a keeper, each by itself.
@@ -233,13 +260,24 @@ func (s *Service) Clean(ctx context.Context, nodeID string) error {
 		return err
 	}
 	q := s.q()
+	n, err := q.EndForgottenNodeDirectories(ctx, store.EndForgottenNodeDirectoriesParams{NodeID: nodeID, Now: s.now(), Before: s.now().Add(-forgottenAfter)})
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		s.log().Info("directories on a node whose requests are not there any more are deleted", "node", nodeID, "directories", n)
+	}
 	ended, err := q.ListEndedNodeDirectories(ctx, store.ListEndedNodeDirectoriesParams{NodeID: nodeID})
 	if err != nil {
 		return err
 	}
 	var failed []error
 	for _, d := range ended {
-		if err := s.delete(ctx, keeper.ContainerID, d); err != nil {
+		if s.pauses(d.ID) {
+			continue
+		}
+		err := s.delete(ctx, keeper.ContainerID, d)
+		if s.tried(d.ID, err); err != nil {
 			// The next one may go: a single directory holds up no other.
 			failed = append(failed, fmt.Errorf("%s: %w", d.WorkKey, err))
 			if err := q.FailNodeDirectory(ctx, store.FailNodeDirectoryParams{ID: d.ID, Problem: clip(err.Error())}); err != nil {
@@ -250,8 +288,9 @@ func (s *Service) Clean(ctx context.Context, nodeID string) error {
 			}
 		}
 	}
-	if keeper.SweptAt == nil || s.now().Sub(*keeper.SweptAt) >= sweepEvery {
-		if err := s.sweep(ctx, keeper.ContainerID); err != nil {
+	if (keeper.SweptAt == nil || s.now().Sub(*keeper.SweptAt) >= sweepEvery) && !s.pauses("sweep:"+nodeID) {
+		err := s.sweep(ctx, keeper.ContainerID)
+		if s.tried("sweep:"+nodeID, err); err != nil {
 			failed = append(failed, fmt.Errorf("the caches: %w", err))
 		}
 	}
@@ -260,7 +299,7 @@ func (s *Service) Clean(ctx context.Context, nodeID string) error {
 
 func (s *Service) delete(ctx context.Context, keeper string, d store.ReleaseNodeDirectory) error {
 	if d.MovedAt == nil {
-		if err := s.move(ctx, keeper, d, time.Minute); err != nil {
+		if there, err := s.move(ctx, keeper, d, time.Minute); err != nil || !there {
 			return err
 		}
 	}

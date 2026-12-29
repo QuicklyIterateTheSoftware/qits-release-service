@@ -13,8 +13,14 @@ type Mirror struct {
 	Reported *ReportedMirror `json:"reported"`
 }
 
+// ManagerAgent runs a mirror that waits for the steps of nodes-control's containers
+// before it is replaced.
+const ManagerAgent = "agent"
+
 // ReportedMirror is what the node's agent last said of it.
 type ReportedMirror struct {
+	// Manager is who runs it: ManagerAgent, "runner" (qits-system's), "foreign" or "none".
+	Manager   string `json:"manager"`
 	Addresses *struct {
 		Git      string `json:"git"`
 		Packages string `json:"packages"`

@@ -50,6 +50,7 @@ type world struct {
 	refuse  map[string]error
 	lose    bool // the answer of the next Put
 	mirrors []nodescontrol.Mirror
+	silent  bool // nodes-control does not answer for the mirrors
 	image   string
 	bad     map[string]bool // images that cannot be pulled
 	states  map[string]target.ExecState
@@ -75,7 +76,7 @@ func newWorld(t *testing.T) *world {
 
 func mirror() nodescontrol.Mirror {
 	var m nodescontrol.Mirror
-	if err := json.Unmarshal([]byte(`{"node":{"id":"`+nodeID+`","target":"laptop"},"serves":true,"reported":{"addresses":{"git":"http://172.20.0.1:47380/git/",
+	if err := json.Unmarshal([]byte(`{"node":{"id":"`+nodeID+`","target":"laptop"},"serves":true,"reported":{"manager":"agent","addresses":{"git":"http://172.20.0.1:47380/git/",
 "packages":"http://172.20.0.1:47380/artifacts/registry/","images":"http://172.21.0.1:47381"},"statusVolume":"qits-system-runner-node-git-0a1b2c3d","directory":"/srv/qits/mirror/githost"}}`), &m); err != nil {
 		panic(err)
 	}
@@ -120,7 +121,12 @@ func (w *world) count(name string) (n int) {
 	return n
 }
 
-func (w *world) Mirrors(context.Context) ([]nodescontrol.Mirror, error) {
+func (w *world) Mirrors(ctx context.Context) ([]nodescontrol.Mirror, error) {
+	if w.silent {
+		w.call("mirrors")
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	return w.mirrors, w.call("mirrors")
 }
 
@@ -342,6 +348,9 @@ func TestStandingContainersComeUp(t *testing.T) {
 	}
 	keeper, preparer := w.row(Keeper), w.row(PreparerKind)
 	k, p := w.requests[keeper.ContainerID], w.requests[preparer.ContainerID]
+	if want := []nodescontrol.Mount{{Name: "qits-system-runner-go-0a1b2c3d", Path: "/caches/go"}, {Name: "qits-system-runner-node-git-0a1b2c3d", Path: "/run/qits-node-mirror", ReadOnly: true}}; !slices.Equal(k.SharedVolumes, want) {
+		t.Errorf("the keeper's volumes are %v, want %v: it starts no deletion while steps wait for the mirror", k.SharedVolumes, want)
+	}
 	if k.User != "0" || k.DropCapabilities || k.Job || !slices.Equal(k.Directories, []nodescontrol.Directory{{Source: Root, Path: "/work", Create: true}}) {
 		t.Errorf("the keeper is %s", k)
 	}
@@ -604,16 +613,24 @@ func TestPrepareDoesNotBlock(t *testing.T) {
 	w := newWorld(t)
 	w.up()
 	w.slow = make(chan struct{})
+	ended := make(chan struct{}, 10)
+	w.s.Changed = func() { ended <- struct{}{} }
 	begun := time.Now()
 	waits(t, w.s.Prepare(t.Context(), ask()), "being made")
 	if took := time.Since(begun); took > 3*time.Second {
 		t.Errorf("it took %v", took)
 	}
 	close(w.slow)
-	for end := time.Now().Add(20 * time.Second); w.s.Prepare(t.Context(), ask()) != nil; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatal("it is never made")
-		}
+	select {
+	case <-ended:
+	case <-time.After(20 * time.Second):
+		t.Fatal("nobody hears that it was made")
+	}
+	if err := w.s.Prepare(t.Context(), ask()); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(ended); n != 0 {
+		t.Errorf("it is said %d times more", n)
 	}
 	if n := len(slices.DeleteFunc(slices.Clone(w.ran), func(k string) bool { return !strings.HasPrefix(k, "files-make") })); n != 1 {
 		t.Errorf("it was made %d times", n)
@@ -749,4 +766,218 @@ func TestSocketOfAContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	is("after its end", true, true)
+}
+
+func (w *world) clean() {
+	w.t.Helper()
+	if err := w.s.Clean(w.t.Context(), nodeID); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func (w *world) prepare() {
+	w.t.Helper()
+	if err := w.s.Prepare(w.t.Context(), ask()); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func (w *world) times(key string) (n int) {
+	for _, k := range w.ran {
+		if strings.HasPrefix(k, key) {
+			n++
+		}
+	}
+	return n
+}
+
+// The runner of qits-system replaces its mirror under the steps of containers it does not
+// know: a node takes releases only with a mirror that its agent runs.
+func TestMirrorThatTheAgentDoesNotRun(t *testing.T) {
+	for by, says := range map[string]string{"runner": "the runner of qits-system", "foreign": "foreign", "none": "nobody", "": "nobody"} {
+		w := newWorld(t)
+		w.up()
+		w.mirrors[0].Reported.Manager = by
+		w.pass(mirrorsFresh)
+		waits(t, w.s.Ready(t.Context(), nodeID), "is run by "+says+",")
+		waits(t, w.s.Prepare(t.Context(), ask()), "hand it to the node's agent first")
+	}
+}
+
+// A nodes-control that takes the call and does not answer costs one short wait, not one
+// for each node and look.
+func TestSilentNodesControl(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	w.silent = true
+	w.pass(mirrorsFresh)
+	asked, at := w.count("mirrors"), time.Now()
+	for range 5 {
+		if err := w.s.Ready(t.Context(), nodeID); err != nil {
+			t.Fatalf("with an answer of %s ago: %v", mirrorsFresh, err)
+		}
+	}
+	if took, n := time.Since(at), w.count("mirrors")-asked; took > 3*time.Second || n != 1 {
+		t.Errorf("five looks took %s and asked %d times", took, n)
+	}
+	w.pass(mirrorsOld)
+	waits(t, w.s.Ready(t.Context(), nodeID), "it has not answered yet")
+}
+
+func TestAQuestionThatFailedIsNotAskedAgainAtOnce(t *testing.T) {
+	w := newWorld(t)
+	w.refuse["mirrors"] = errors.New("no way there")
+	for range 5 {
+		waits(t, w.s.Ready(t.Context(), nodeID), "no way there")
+	}
+	if n := w.count("mirrors"); n != 1 {
+		t.Errorf("asked %d times", n)
+	}
+	delete(w.refuse, "mirrors")
+	w.pass(mirrorsFresh)
+	if _, err := w.s.mirrorOf(t.Context(), nodeID); err != nil {
+		t.Errorf("later: %v", err)
+	}
+}
+
+// A Prepare that began before its request left the node, and ends after Delete.
+func TestALatePrepareLeavesNothing(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	w.prepare()
+	if err := w.s.Delete(t.Context(), nodeID, "rel-a-rr-1"); err != nil {
+		t.Fatal(err)
+	}
+	w.prepare()
+	w.clean()
+	w.disk.wants(true, w.disk.root+"/rel-a-rr-1") // it may still get its container
+	w.listed = nil
+	w.pass(forgottenAfter + time.Second)
+	w.converge()
+	w.clean()
+	w.disk.wants(false, w.disk.root+"/rel-a-rr-1")
+	w.converge()
+	if rows, _ := w.s.q().ListNodeStandings(t.Context()); len(rows) != 0 {
+		t.Errorf("a node that nobody uses keeps %v", rows)
+	}
+}
+
+func TestADirectoryInUseIsNotForgotten(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	w.prepare()
+	w.exec(`insert into release_node_volume (work_key, node_id, node_name, requires, held_at) values ('rel-a-rr-1', $1, 'laptop', '{}', now())`, nodeID)
+	w.pass(30 * 24 * time.Hour)
+	w.clean()
+	w.disk.wants(true, w.disk.root+"/rel-a-rr-1")
+	// After its end the row stays until the request's containers are gone.
+	w.exec(`update release_node_volume set left_at = now()`)
+	w.clean()
+	w.disk.wants(true, w.disk.root+"/rel-a-rr-1")
+}
+
+// Its command reaches the node after everything was deleted.
+func TestADirectoryMadeAfterItWasDeleted(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	w.prepare()
+	late, err := w.s.q().GetNodeDirectory(t.Context(), store.GetNodeDirectoryParams{NodeID: nodeID, WorkKey: "rel-a-rr-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s.Delete(t.Context(), nodeID, "rel-a-rr-1"); err != nil {
+		t.Fatal(err)
+	}
+	w.clean()
+	if err := w.s.make(t.Context(), w.row(Keeper).ContainerID, late); err == nil {
+		t.Error("the directory of a request that left counts as made")
+	}
+	w.disk.wants(true, w.disk.root+"/rel-a-rr-1")
+	w.pass(forgottenAfter + time.Second)
+	w.clean()
+	w.disk.wants(false, w.disk.root+"/rel-a-rr-1")
+}
+
+// A clean-up that looked before another one ended, and before the request came back.
+func TestAnOldLookDeletesNoLiveDirectory(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	w.prepare()
+	if err := w.s.Delete(t.Context(), nodeID, "rel-a-rr-1"); err != nil {
+		t.Fatal(err)
+	}
+	old, err := w.s.q().ListEndedNodeDirectories(t.Context(), store.ListEndedNodeDirectoriesParams{NodeID: nodeID})
+	if err != nil || len(old) != 1 {
+		t.Fatal(old, err)
+	}
+	w.clean()
+	w.prepare()
+	w.disk.write(w.disk.root+"/rel-a-rr-1/work", "")
+	if err := w.s.delete(t.Context(), w.row(Keeper).ContainerID, old[0]); err != nil {
+		t.Fatal(err)
+	}
+	w.disk.wants(true, w.disk.root+"/rel-a-rr-1/work")
+}
+
+// What fails is tried again after a minute, then two, four and so on, up to an hour.
+func TestAFailedCleanUpWaitsLongerEachTime(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	w.prepare()
+	if err := w.s.Delete(t.Context(), nodeID, "rel-a-rr-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.RemoveAll(w.disk.go_), os.RemoveAll(w.disk.root+"/.purged")); err != nil {
+		t.Fatal(err)
+	}
+	w.disk.write(w.disk.root+"/.purged", "no directory") // each move fails
+	run := func(d time.Duration) {
+		for range int(d / Interval) {
+			w.pass(Interval)
+			_ = w.s.Clean(t.Context(), nodeID)
+		}
+	}
+	run(10 * time.Minute)
+	if s, m := w.times("files-sweep"), w.times("files-move"); s != 4 || m != 4 { // at 0, 1, 3 and 7 minutes
+		t.Errorf("in 10 minutes the caches were tried %d times, the directory %d times", s, m)
+	}
+	if err := errors.Join(os.Remove(w.disk.root+"/.purged"), os.MkdirAll(w.disk.go_, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	run(8 * time.Minute)
+	w.disk.wants(false, w.disk.root+"/rel-a-rr-1")
+	if w.row(Keeper).SweptAt == nil {
+		t.Error("the caches are not cleaned later")
+	}
+	// A keeper that is away has failed nothing.
+	w.s.tried("x", &NotReady{Why: "away"})
+	if w.s.pauses("x") {
+		t.Error("a node that was away waits longer")
+	}
+}
+
+// A lease has as much swap as memory.
+func TestSwapOfARequest(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	w.prepare()
+	w.exec(`insert into release_request (id, repo_id, project_id, short_slug, number, qualified_id, fold_branch, main_branch, state, version, created_at, updated_at)
+		select 'r' || n, case n when 3 then 'other' else 'repo' end, 'project', 'r' || n, n, 'a-rr-' || n, 'fold', 'main', 'PENDING', '2026.1229.' || n, now(), now() from generate_series(1, 3) n`)
+	w.exec(`insert into release_volume (request_id, work_key, state, target_id, due_at, created_at, updated_at) values ('r1', 'rel-a-rr-1', 'HELD', $1, now(), now(), now())`, nodeID)
+	swap := func() int {
+		r, err := w.s.Request(t.Context(), ask())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.SwapMB
+	}
+	if got := swap(); got != 4096 {
+		t.Errorf("without a step: %d", got)
+	}
+	w.exec(`insert into release_worktree (request_id, kind, name, path, branch, state, updated_at) values ('r2', 'FOLD', 'n', 'p', 'b', 'READY', now()), ('r3', 'FOLD', 'n', 'p', 'b', 'READY', now())`)
+	w.exec(`insert into release_step_run (request_id, worktree_id, memory_mb, generation, position, phase, step, owner, sha, digest, state, created_at, updated_at)
+		select request_id, id, case request_id when 'r2' then 9000 else 20000 end, 1, 1, 'BUILD', 's', 'REPO', 'x', 'x', 'SUCCEEDED', now(), now() from release_worktree`)
+	if got := swap(); got != 9000 {
+		t.Errorf("with a step of 9000 MB in another request of the repository: %d", got)
+	}
 }

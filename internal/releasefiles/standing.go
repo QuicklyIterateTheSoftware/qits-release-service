@@ -349,7 +349,11 @@ func (s *Service) keep(ctx context.Context, r store.ReleaseNodeStanding, image s
 func (s *Service) request(ctx context.Context, r store.ReleaseNodeStanding, image string) (nodescontrol.Request, error) {
 	var req nodescontrol.Request
 	if r.Kind == Keeper {
-		req = KeeperOf(r.NodeID, image)
+		status, err := s.statusVolume(ctx, r.NodeID)
+		if err != nil {
+			return req, err // one that is there keeps what it has
+		}
+		req = KeeperOf(r.NodeID, image, status)
 	} else {
 		m, err := s.mirrorOf(ctx, r.NodeID)
 		if err != nil {

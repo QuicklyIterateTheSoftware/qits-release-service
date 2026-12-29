@@ -26,6 +26,25 @@ update release_node_directory set git_objects = @git_objects, socket = @socket w
 -- name: EndNodeDirectory :execrows
 update release_node_directory set ended_at = @ended_at::timestamptz where node_id = @node_id and work_key = @work_key and ended_at is null;
 
+-- name: EndForgottenNodeDirectories :execrows
+-- A Prepare that ended after its request left the node made a directory that nobody ends:
+-- the row of the request on the node is there before the directory is, until after its end.
+update release_node_directory d set ended_at = @now::timestamptz
+where d.node_id = @node_id and d.ended_at is null and d.created_at < @before::timestamptz
+  and not exists (select 1 from release_node_volume v where v.node_id = d.node_id and v.work_key = d.work_key);
+
+-- name: GetNodeDirectoryByID :one
+select * from release_node_directory where id = $1;
+
+-- name: LargestStepMemory :one
+-- The most memory, in MB, that a step of the repository's latest requests asked for.
+select coalesce(max(s.memory_mb), 0)::int
+from release_step_run s
+where s.request_id in (
+    select r.id from release_request r
+    where r.repo_id = (select o.repo_id from release_volume v join release_request o on o.id = v.request_id where v.work_key = @work_key::text limit 1)
+    order by r.created_at desc limit 20);
+
 -- name: MovedNodeDirectory :exec
 update release_node_directory set moved_at = coalesce(moved_at, @moved_at::timestamptz), problem = '' where id = @id;
 

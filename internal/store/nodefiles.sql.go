@@ -138,6 +138,28 @@ func (q *Queries) DeleteNodeStanding(ctx context.Context, containerID string) er
 	return err
 }
 
+const endForgottenNodeDirectories = `-- name: EndForgottenNodeDirectories :execrows
+update release_node_directory d set ended_at = $1::timestamptz
+where d.node_id = $2 and d.ended_at is null and d.created_at < $3::timestamptz
+  and not exists (select 1 from release_node_volume v where v.node_id = d.node_id and v.work_key = d.work_key)
+`
+
+type EndForgottenNodeDirectoriesParams struct {
+	Now    time.Time
+	NodeID string
+	Before time.Time
+}
+
+// A Prepare that ended after its request left the node made a directory that nobody ends:
+// the row of the request on the node is there before the directory is, until after its end.
+func (q *Queries) EndForgottenNodeDirectories(ctx context.Context, arg EndForgottenNodeDirectoriesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, endForgottenNodeDirectories, arg.Now, arg.NodeID, arg.Before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const endNodeDirectory = `-- name: EndNodeDirectory :execrows
 update release_node_directory set ended_at = $1::timestamptz where node_id = $2 and work_key = $3 and ended_at is null
 `
@@ -241,6 +263,28 @@ func (q *Queries) GetNodeDirectory(ctx context.Context, arg GetNodeDirectoryPara
 	return i, err
 }
 
+const getNodeDirectoryByID = `-- name: GetNodeDirectoryByID :one
+select id, node_id, work_key, created_at, made_at, ended_at, moved_at, git_objects, socket, problem from release_node_directory where id = $1
+`
+
+func (q *Queries) GetNodeDirectoryByID(ctx context.Context, id string) (ReleaseNodeDirectory, error) {
+	row := q.db.QueryRow(ctx, getNodeDirectoryByID, id)
+	var i ReleaseNodeDirectory
+	err := row.Scan(
+		&i.ID,
+		&i.NodeID,
+		&i.WorkKey,
+		&i.CreatedAt,
+		&i.MadeAt,
+		&i.EndedAt,
+		&i.MovedAt,
+		&i.GitObjects,
+		&i.Socket,
+		&i.Problem,
+	)
+	return i, err
+}
+
 const getNodeStanding = `-- name: GetNodeStanding :one
 select node_id, kind, node_name, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, image, proven_image, failed_image, failed_at, state, problem, retry_at, swept_at from release_node_standing where node_id = $1 and kind = $2
 `
@@ -273,6 +317,23 @@ func (q *Queries) GetNodeStanding(ctx context.Context, arg GetNodeStandingParams
 		&i.SweptAt,
 	)
 	return i, err
+}
+
+const largestStepMemory = `-- name: LargestStepMemory :one
+select coalesce(max(s.memory_mb), 0)::int
+from release_step_run s
+where s.request_id in (
+    select r.id from release_request r
+    where r.repo_id = (select o.repo_id from release_volume v join release_request o on o.id = v.request_id where v.work_key = $1::text limit 1)
+    order by r.created_at desc limit 20)
+`
+
+// The most memory, in MB, that a step of the repository's latest requests asked for.
+func (q *Queries) LargestStepMemory(ctx context.Context, workKey string) (int32, error) {
+	row := q.db.QueryRow(ctx, largestStepMemory, workKey)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const listDirectoryNodes = `-- name: ListDirectoryNodes :many

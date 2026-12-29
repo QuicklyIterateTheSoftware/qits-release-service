@@ -49,7 +49,7 @@ func (d *nodesDaemons) Mirrors(context.Context) (out []nodescontrol.Mirror, err 
 }
 
 func mirrorOf(node string) string {
-	return `{"node": {"id": "` + node + `", "target": "` + node + `"}, "serves": true, "reported": {"statusVolume": "status", "directory": "/srv/qits/mirror/githost",
+	return `{"node": {"id": "` + node + `", "target": "` + node + `"}, "serves": true, "reported": {"manager": "agent", "statusVolume": "status", "directory": "/srv/qits/mirror/githost",
 		"addresses": {"git": "http://mirror/git/", "packages": "http://mirror/artifacts/registry/", "images": "http://mirror:81"}}}`
 }
 

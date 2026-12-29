@@ -41,8 +41,10 @@ const (
 	statusPath = "/run/qits-node-mirror"
 	// shmMB is for the browsers of tests, which stand still with Docker's 64 MB (qits-5317).
 	shmMB = 1024
-	// swapMB is a fixed number here. A lease has as much swap as memory, which changes
-	// with each step.
+	// swapMB is the least swap of a container. A lease has as much swap as memory, which
+	// changes with each step; at nodes-control the swap stays as it was asked for. So a
+	// request's container has as much as the largest step of its repository, if that is
+	// more: no step that fits a lease is ended here.
 	swapMB = 4096
 	// preparerMB is what a preparer begins with; its commands have more (internal/nodehome).
 	preparerMB = 512
@@ -80,6 +82,11 @@ func (s *Service) mirrorOf(ctx context.Context, nodeID string) (nodescontrol.Rep
 			continue
 		}
 		r := m.Reported
+		if r != nil && r.Manager != nodescontrol.ManagerAgent {
+			// It would replace the mirror under running steps: it waits for its leases alone.
+			return nodescontrol.ReportedMirror{}, &NotReady{Why: "the mirror of the node is run by " + managed(r.Manager) +
+				", which does not wait for containers of nodes-control; hand it to the node's agent first (qits nodes mirrors switch)"}
+		}
 		if !m.Serves || r == nil || r.Addresses == nil || r.Addresses.Git == "" || r.Addresses.Packages == "" || r.StatusVolume == "" || r.Directory == "" {
 			break
 		}
@@ -88,24 +95,99 @@ func (s *Service) mirrorOf(ctx context.Context, nodeID string) (nodescontrol.Rep
 	return nodescontrol.ReportedMirror{}, &NotReady{Why: "the mirror of the node does not serve now"}
 }
 
-// mirrors is asked for at every pass and for every node, so an answer counts for a while.
+// The ages of an answer about the mirrors: until mirrorsFresh nobody is asked again, nor
+// after a question that failed, and until mirrorsOld it counts when there is no newer one.
+const (
+	mirrorsFresh = 10 * time.Second
+	mirrorsOld   = time.Minute
+	mirrorsAsk   = 5 * time.Second
+)
+
+// answers is what nodes-control last said of the mirrors.
+type answers struct {
+	all      []nodescontrol.Mirror
+	at       time.Time // of all
+	err      error     // of the last question
+	failedAt time.Time
+	asking   chan struct{} // closed when the question that is out has ended
+	waits    time.Time     // until then its callers wait for it
+}
+
+// mirrors is asked for at every pass and for every node. One question is out at a time,
+// and all who need it wait for it together, no longer than answerWithin after its start:
+// a nodes-control that does not answer holds up nobody for each node.
 func (s *Service) mirrors(ctx context.Context) ([]nodescontrol.Mirror, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.mirrorsAt.IsZero() && s.now().Sub(s.mirrorsAt) < 10*time.Second {
-		return s.mirrorsNow, nil
+	m, now := &s.mirror, s.now()
+	if !m.at.IsZero() && now.Sub(m.at) < mirrorsFresh {
+		defer s.mu.Unlock()
+		return m.all, nil
 	}
-	c, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	all, err := s.Containers.Mirrors(c)
-	if err != nil {
-		if !s.mirrorsAt.IsZero() && s.now().Sub(s.mirrorsAt) < time.Minute {
-			return s.mirrorsNow, nil
+	if m.asking == nil && (m.failedAt.IsZero() || now.Sub(m.failedAt) >= mirrorsFresh) {
+		done := make(chan struct{})
+		m.asking, m.waits = done, time.Now().Add(answerWithin)
+		go s.askMirrors(context.WithoutCancel(ctx), done)
+	}
+	asking, left := m.asking, time.Until(m.waits)
+	s.mu.Unlock()
+	if asking != nil && left > 0 {
+		select {
+		case <-asking:
+		case <-time.After(left):
+		case <-ctx.Done():
 		}
-		return nil, err
 	}
-	s.mirrorsNow, s.mirrorsAt = all, s.now()
-	return all, nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case !m.at.IsZero() && s.now().Sub(m.at) < mirrorsOld:
+		return m.all, nil
+	case m.asking != nil:
+		return nil, errors.New("it has not answered yet")
+	case m.err != nil:
+		return nil, m.err
+	}
+	return m.all, nil
+}
+
+func (s *Service) askMirrors(ctx context.Context, done chan struct{}) {
+	ctx, cancel := context.WithTimeout(ctx, mirrorsAsk)
+	defer cancel()
+	all, err := s.Containers.Mirrors(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.mirror.err = err; err != nil {
+		s.mirror.failedAt = s.now()
+	} else {
+		s.mirror.all, s.mirror.at, s.mirror.failedAt = all, s.now(), time.Time{}
+	}
+	s.mirror.asking = nil
+	close(done)
+}
+
+func managed(by string) string {
+	switch by {
+	case "runner":
+		return "the runner of qits-system"
+	case "", "none":
+		return "nobody"
+	}
+	return by
+}
+
+// statusVolume is where the node's steps are told to wait for the mirror; "" when it has
+// no mirror. Unlike mirrorOf it asks for none that serves: directories are deleted without.
+func (s *Service) statusVolume(ctx context.Context, nodeID string) (string, error) {
+	all, err := s.mirrors(ctx)
+	if err != nil {
+		return "", &NotReady{Why: "nodes-control does not say which mirror the node has: " + err.Error()}
+	}
+	for _, m := range all {
+		if m.Node.ID == nodeID && m.Reported != nil {
+			return m.Reported.StatusVolume, nil
+		}
+	}
+	return "", nil
 }
 
 // packages are the artifact variables with the node's mirror as their registry.
@@ -194,12 +276,17 @@ func (s *Service) Request(ctx context.Context, a Ask) (nodescontrol.Request, err
 	if err != nil {
 		return nodescontrol.Request{}, err
 	}
-	return RequestOf(a, m, s.Registry, d.GitObjects, d.Socket)
+	largest, err := s.q().LargestStepMemory(ctx, a.WorkKey)
+	if err != nil {
+		return nodescontrol.Request{}, err
+	}
+	return RequestOf(a, m, s.Registry, d.GitObjects, d.Socket, int(largest))
 }
 
 // RequestOf is Request from what is known of the node: its mirror, and whether that has
-// the objects of the repository and the node's image builder a socket.
-func RequestOf(a Ask, m nodescontrol.ReportedMirror, registry string, gitObjects, socket bool) (nodescontrol.Request, error) {
+// the objects of the repository and the node's image builder a socket. largestMB is the
+// most memory that a step of the repository asked for lately.
+func RequestOf(a Ask, m nodescontrol.ReportedMirror, registry string, gitObjects, socket bool, largestMB int) (nodescontrol.Request, error) {
 	for _, c := range a.Spec.Requires {
 		if c != kvm {
 			return nodescontrol.Request{}, fmt.Errorf("the capability %s is not known", c)
@@ -224,7 +311,7 @@ func RequestOf(a Ask, m nodescontrol.ReportedMirror, registry string, gitObjects
 		Consumer: Consumer, Reference: a.OwnerRef, Image: a.Spec.Image, User: user,
 		Entrypoint: []string{"/bin/sh"}, Command: []string{"-c", requestCommand}, Environment: env,
 		Init: true, DropCapabilities: true, ImageBuilds: ownBuilder, NoNewPrivileges: !ownBuilder,
-		Job: true, SwapMB: swapMB, SharedMemoryMB: shmMB,
+		Job: true, SwapMB: max(swapMB, largestMB), SharedMemoryMB: shmMB,
 		Tmpfs:         []nodescontrol.Tmpfs{{Path: goTmpPath, SizeMB: goTmpMB}},
 		SharedVolumes: shared(a.NodeID, m),
 		Directories:   []nodescontrol.Directory{{Source: Directory(a.WorkKey), Path: dsl.VolumeRoot}, {Source: Directory(a.WorkKey), Path: work}},
@@ -267,13 +354,18 @@ func PreparerOf(nodeID, containerID, image string, registries map[string]string,
 
 // KeeperOf is the container that makes and deletes the directories. It is root, as
 // Docker makes Root for root and a request's own BuildKit leaves files of other users. It
-// stays: on ws-proof the end of a short container can take a minute (qits-5028).
-func KeeperOf(nodeID, image string) nodescontrol.Request {
-	return nodescontrol.Request{
+// stays: on ws-proof the end of a short container can take a minute (qits-5028). With the
+// status volume it starts no deletion while steps wait for the node's mirror.
+func KeeperOf(nodeID, image, statusVolume string) nodescontrol.Request {
+	r := nodescontrol.Request{
 		Consumer: Consumer, Reference: "keeper of the release directories", Node: nodeID, MemoryMB: keeperMB, Image: image, User: "0",
 		Entrypoint: []string{"/bin/sh"}, Command: []string{"-c", workCommand}, Environment: map[string]string{},
 		Restart: &nodescontrol.Restart{Policy: "unless-stopped"}, Init: true, NoNewPrivileges: true,
 		SharedVolumes: []nodescontrol.Mount{{Name: goCacheVolume(nodeID), Path: goCachePath}},
 		Directories:   []nodescontrol.Directory{{Source: Root, Path: WorkRoot, Create: true}},
 	}
+	if statusVolume != "" {
+		r.SharedVolumes = append(r.SharedVolumes, nodescontrol.Mount{Name: statusVolume, Path: statusPath, ReadOnly: true})
+	}
+	return r
 }

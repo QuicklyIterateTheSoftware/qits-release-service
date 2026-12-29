@@ -87,16 +87,20 @@ type Service struct {
 	Environment map[string]string
 	// Registry is the platform's registry host.
 	Registry string
-	Logger   *slog.Logger
-	Now      func() time.Time
+	// Changed, if set, is called when a command ended that a Prepare did not wait for: the
+	// request asks again then, not only at its next look.
+	Changed func()
+	Logger  *slog.Logger
+	Now     func() time.Time
 
 	once sync.Once
 	kick chan struct{}
 
-	mu         sync.Mutex
-	mirrorsAt  time.Time
-	mirrorsNow []nodescontrol.Mirror
-	cleaning   map[string]bool
+	mu       sync.Mutex
+	mirror   answers
+	cleaning map[string]bool
+	watched  map[string]bool
+	failures map[string]failure
 }
 
 func (s *Service) log() *slog.Logger {
@@ -151,6 +155,73 @@ func (s *Service) Run(ctx context.Context) {
 // errRuns: a command has not ended in the time it was given.
 var errRuns = errors.New("it still runs")
 
+// errCommand: a command ran and failed. Other errors say that it did not run.
+var errCommand = errors.New("the command")
+
+// failure is what failed n times in a row and is not tried before until.
+type failure struct {
+	n     int
+	until time.Time
+}
+
+// maxPause is the longest wait after a failure; the first one is a minute.
+const maxPause = time.Hour
+
+func (s *Service) pauses(what string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.now().Before(s.failures[what].until)
+}
+
+// tried has what failed tried again later each time. Only a command that ran counts: a
+// node that is away, or whose steps wait for its mirror, goes on at the next look.
+func (s *Service) tried(what string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err == nil {
+		delete(s.failures, what)
+		return
+	}
+	if !errors.Is(err, errCommand) && !errors.Is(err, errRuns) {
+		return
+	}
+	if s.failures == nil {
+		s.failures = map[string]failure{}
+	}
+	n := s.failures[what].n
+	s.failures[what] = failure{n + 1, s.now().Add(min(time.Minute<<min(n, 10), maxPause))}
+}
+
+// watch calls Changed when a command has ended.
+func (s *Service) watch(ctx context.Context, containerID, key string) {
+	if s.Changed == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.watched[key] {
+		return
+	}
+	if s.watched == nil {
+		s.watched = map[string]bool{}
+	}
+	s.watched[key] = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deleteWithin)
+		defer cancel()
+		for wait := 50 * time.Millisecond; ; wait = min(2*wait, 500*time.Millisecond) {
+			time.Sleep(wait)
+			if st, err := s.Daemon.State(ctx, containerID, key); err != nil || st.State != target.ExecRunning {
+				break
+			}
+		}
+		s.mu.Lock()
+		delete(s.watched, key)
+		s.mu.Unlock()
+		s.Changed()
+	}()
+}
+
 // command runs script in a standing container and answers its output. The same key again
 // joins the one that runs. Its end is read once: then it is forgotten, and the key starts
 // a new one.
@@ -163,6 +234,9 @@ func (s *Service) command(ctx context.Context, containerID, key, script string, 
 	for wait := 10 * time.Millisecond; st.State == target.ExecRunning; wait = min(2*wait, time.Second) {
 		left := time.Until(deadline)
 		if left <= 0 {
+			if within <= answerWithin {
+				s.watch(ctx, containerID, key)
+			}
 			return "", errRuns
 		}
 		select {
@@ -195,7 +269,7 @@ func (s *Service) command(ctx context.Context, containerID, key, script string, 
 			code = fmt.Sprint(*st.ExitCode)
 		}
 		text := strings.TrimSpace(out.String())
-		return "", fmt.Errorf("the command %s ended %s with exit code %s: %s", key, st.State, code, clip(text[max(0, len(text)-500):]))
+		return "", fmt.Errorf("%w %s ended %s with exit code %s: %s", errCommand, key, st.State, code, clip(text[max(0, len(text)-500):]))
 	}
 	return out.String(), nil
 }
