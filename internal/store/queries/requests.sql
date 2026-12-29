@@ -14,9 +14,8 @@ select clock_timestamp()::timestamptz as now;
 -- name: InsertRequest :exec
 insert into release_request (id, repo_id, project_id, project_slug, repo_name, short_slug, number,
                              qualified_id, fold_branch, main_branch, state, queued_behind,
-                             fold_owed_at, created_at, updated_at, attempt_started_at,
-                             deploy_hold, deploy_hold_by, deploy_hold_by_agent_id, deploy_hold_at, deploy_hold_reason)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $14, $15, $16, $17, $18, $19);
+                             fold_owed_at, created_at, updated_at, attempt_started_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $14);
 
 -- name: GetRequest :one
 select * from release_request where id = $1;

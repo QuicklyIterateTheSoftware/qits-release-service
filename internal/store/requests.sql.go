@@ -528,31 +528,25 @@ func (q *Queries) InsertMove(ctx context.Context, arg InsertMoveParams) error {
 const insertRequest = `-- name: InsertRequest :exec
 insert into release_request (id, repo_id, project_id, project_slug, repo_name, short_slug, number,
                              qualified_id, fold_branch, main_branch, state, queued_behind,
-                             fold_owed_at, created_at, updated_at, attempt_started_at,
-                             deploy_hold, deploy_hold_by, deploy_hold_by_agent_id, deploy_hold_at, deploy_hold_reason)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $14, $15, $16, $17, $18, $19)
+                             fold_owed_at, created_at, updated_at, attempt_started_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $14)
 `
 
 type InsertRequestParams struct {
-	ID                  string
-	RepoID              string
-	ProjectID           string
-	ProjectSlug         *string
-	RepoName            *string
-	ShortSlug           string
-	Number              int64
-	QualifiedID         string
-	FoldBranch          string
-	MainBranch          string
-	State               string
-	QueuedBehind        *string
-	FoldOwedAt          *time.Time
-	CreatedAt           time.Time
-	DeployHold          bool
-	DeployHoldBy        *string
-	DeployHoldByAgentID *string
-	DeployHoldAt        *time.Time
-	DeployHoldReason    *string
+	ID           string
+	RepoID       string
+	ProjectID    string
+	ProjectSlug  *string
+	RepoName     *string
+	ShortSlug    string
+	Number       int64
+	QualifiedID  string
+	FoldBranch   string
+	MainBranch   string
+	State        string
+	QueuedBehind *string
+	FoldOwedAt   *time.Time
+	CreatedAt    time.Time
 }
 
 func (q *Queries) InsertRequest(ctx context.Context, arg InsertRequestParams) error {
@@ -571,11 +565,6 @@ func (q *Queries) InsertRequest(ctx context.Context, arg InsertRequestParams) er
 		arg.QueuedBehind,
 		arg.FoldOwedAt,
 		arg.CreatedAt,
-		arg.DeployHold,
-		arg.DeployHoldBy,
-		arg.DeployHoldByAgentID,
-		arg.DeployHoldAt,
-		arg.DeployHoldReason,
 	)
 	return err
 }
