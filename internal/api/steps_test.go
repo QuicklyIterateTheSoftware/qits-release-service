@@ -181,6 +181,40 @@ func TestPreparersAPI(t *testing.T) {
 	}
 }
 
+type nodesFunc func() ([]system.ReleaseTarget, error)
+
+func (f nodesFunc) ReleaseTargets(context.Context) ([]system.ReleaseTarget, error) { return f() }
+
+// The nodes for releases (qits-5764): a service reads them with qits:system, and 503
+// says that qits-system cannot be read, never an empty list.
+func TestReleaseNodesAPI(t *testing.T) {
+	env := testkit.Start(t)
+	const path = "/release/api/nodes"
+	service := client{t, env, env.Idp.MintWith(t, map[string]any{"preferred_username": "dev-qits-maintenance"}, "qits:system")}
+	read := func(got []system.ReleaseTarget, err error) (int, map[string]any) {
+		env.Deps.Requests.Queue = &queue.Reader{DB: env.Deps.DB, Nodes: nodesFunc(func() ([]system.ReleaseTarget, error) { return got, err })}
+		return service.do("GET", path, "")
+	}
+	if code, body := read(nil, errors.New("qits-system: 503")); code != http.StatusServiceUnavailable || body["code"] != "NODES_UNAVAILABLE" {
+		t.Errorf("qits-system is down: %d %v", code, body)
+	}
+	code, body := read(nil, nil)
+	if list, ok := body["nodes"].([]any); code != http.StatusOK || !ok || len(list) != 0 {
+		t.Errorf("no node: %d %v", code, body)
+	}
+	code, body = read([]system.ReleaseTarget{{ID: "t1", Name: "laptop", Connected: true, AtOnce: 3, Provisioned: 1, Free: 2}}, nil)
+	list, _ := body["nodes"].([]any)
+	if code != http.StatusOK || len(list) != 1 {
+		t.Fatalf("one node: %d %v", code, body)
+	}
+	if n := list[0].(map[string]any); n["node"] != "laptop" || n["takesRequests"] != true || n["fits"] != 2.0 || n["running"] != 1.0 || n["atMost"] != 3.0 || n["reason"] != nil {
+		t.Errorf("the node %v", n)
+	}
+	if code, body := (client{t, env, env.Idp.MintWith(t, nil, "qits:desk")}).do("GET", path, ""); code != http.StatusForbidden {
+		t.Errorf("the desk: %d %v", code, body)
+	}
+}
+
 // A 404 that says the release request or the step run is not there has a code beside its message
 // (qits-4385); a 404 of anything else does not have those codes.
 func TestAMissingRequestOrStepRunIsNamedByItsCode(t *testing.T) {

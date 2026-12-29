@@ -169,6 +169,9 @@ var Routes = []Route{
 	op(apigen.OpGetBranchFamily, callers...),
 	// The release preparers (qits-4253), of every project: the step reads' roles.
 	op(apigen.OpGetReleasePreparers, callers...),
+	// Which nodes take release requests (qits-5764): the reads' roles. qits-maintenance
+	// comes as every service does, with qits:system.
+	op(apigen.OpListReleaseNodes, callers...),
 	// The signing key (qits-4180).
 	op(apigen.OpGetSigningKey, callers...),
 	op(apigen.OpCreateSigningKey, admins...),
@@ -200,6 +203,7 @@ func Register(mux app.Mux, guard app.Guard, a API) {
 	apigen.RegisterLive(mux, a, gate, failed, wire)
 	apigen.RegisterBranchDeliveriesController(mux, a, gate, failed, wire)
 	apigen.RegisterReleasePreparers(mux, a, gate, failed, wire)
+	apigen.RegisterReleaseNodes(mux, a, gate, failed, wire)
 	apigen.RegisterSigningKeys(mux, a, gate, failed, wire)
 	// It has no roles and is not in Routes: its caller has no token.
 	apigen.RegisterStepReports(mux, a, apicall.Open, failed, wire)

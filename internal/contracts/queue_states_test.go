@@ -46,6 +46,12 @@ const (
 	stateIdlePreparers = "an idle release preparer and one whose target is gone"
 )
 
+// The provider state of the nodes for releases (qits-5764), as qits-maintenance
+// reads them before it opens a bump: one that takes more, one that is full with a
+// request that waits there, one that is not connected, and a request that waits for
+// any of them.
+const stateNodes = "nodes that take release requests, one of them full and one away"
+
 // The preparers' leases, and the target that is gone.
 const (
 	preparerLease     = "00000000-0000-4000-8000-000000000041"
@@ -112,6 +118,11 @@ type recordedPreparers []system.Preparer
 
 func (p recordedPreparers) Preparers(context.Context) ([]system.Preparer, error) { return p, nil }
 
+// recordedNodes are the nodes of stateNodes at qits-system.
+type recordedNodes []system.ReleaseTarget
+
+func (n recordedNodes) ReleaseTargets(context.Context) ([]system.ReleaseTarget, error) { return n, nil }
+
 // useQueueClock makes the places and predictions of every read fixed, by a
 // reader that has read nothing yet, with the given release preparers.
 func (s *states) useQueueClock(preparers ...system.Preparer) {
@@ -137,6 +148,19 @@ func (s *states) queueStates() map[string]func() params {
 				Detail: "waits for 2000 MB: target " + targetName + " has 500 of 10000 MB free",
 				HeldMB: 1000, AskedMB: 2000, LimitMB: ptr(1000), StartedAt: ptr(instant(-86400))})
 			return params{"projectId": projectID, "targetId": targetID, "leaseId": preparerLease}
+		},
+		stateNodes: func() params {
+			s.queue()
+			// csa-rr-2 runs on the target and csa-rr-3 waits there; csa-rr-4 has no node yet.
+			s.exec(`insert into release_volume (request_id, work_key, state, attempts, due_at, created_at, updated_at)
+				values ($1, $2, $3, 0, $4, $4, $4)`, queueQueued, "rel-"+shortSlug+"-rr-4", apigen.ReleaseVolumeStateCommissioning.String(), at)
+			s.useQueueClock()
+			s.env.Deps.Requests.Queue.Nodes = recordedNodes{
+				{ID: targetID, Name: targetName, Connected: true, AtOnce: 2, Provisioned: 2},
+				{ID: otherTargetID, Name: "laptop", Connected: true, AtOnce: 3, Provisioned: 1, Free: 2},
+				{ID: goneTargetID, Name: "spare", AtOnce: 3, Free: 3},
+			}
+			return params{"projectId": projectID}
 		},
 		stateIdlePreparers: func() params {
 			s.queue()

@@ -50,6 +50,42 @@ func (c *Client) targetID(ctx context.Context, name, what string) (string, error
 	return "", fmt.Errorf("%s: qits-system lists no target %s: %w", what, name, ErrUnnamed)
 }
 
+// ReleaseTarget is what qits-system says of one target and its release requests
+// (qits-5764).
+type ReleaseTarget struct {
+	ID, Name string
+	// Connected, Quarantined and Maintenance say whether it takes anything at
+	// all; the last is nil outside a window.
+	Connected   bool
+	Quarantined bool
+	Maintenance *leases.TargetMaintenance
+	// AtOnce is how many release requests it is given at once, 0 when it offers
+	// no release memory; Provisioned how many it has, and Free how many more
+	// placement gives it now, by its memory and its CPUs too.
+	AtOnce, Provisioned, Free int
+}
+
+// ReleaseTargets reads every target with its release requests (GET /targets):
+// one call, whatever the number of targets and requests.
+func (c *Client) ReleaseTargets(ctx context.Context) ([]ReleaseTarget, error) {
+	list, err := c.Leases.ListTargets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ReleaseTarget, 0, len(list))
+	for _, t := range list {
+		r := ReleaseTarget{ID: t.ID, Name: t.Name, Connected: t.Connected, Quarantined: t.Quarantined}
+		if t.Maintenance != nil && t.Maintenance.Active {
+			r.Maintenance = t.Maintenance
+		}
+		if m := t.ReleaseMemory; m != nil {
+			r.AtOnce, r.Provisioned, r.Free = m.RequestsAtOnce, m.Provisioned, m.RequestsFree
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
 // Use is one live lease of this service as the request reads place it
 // (qits-3961): where it runs, its state and its release memory.
 type Use struct {

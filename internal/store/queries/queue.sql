@@ -130,3 +130,37 @@ join release_request r on r.id = s.request_id
 where j.place = 'PREPARER' and s.target_id is not null and s.started_at is not null and s.finished_at is not null
   and s.state not in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING')
 order by s.target_id, s.finished_at desc, s.id desc;
+
+-- name: CountWaitingRequests :many
+-- The release requests that only wait for a node (qits-5764), by the node: those
+-- that have a place there, or are on their way to one, and none of whose steps
+-- runs while one asks for memory or its turn. Those of no node wait for any.
+select coalesce(v.target_id, v.move_to, '')::text as target_id, count(*)::int as waiting
+from release_volume v
+where v.state = 'COMMISSIONING'
+   or (v.state = 'HELD'
+       and exists (select 1 from release_step_run s where s.request_id = v.request_id
+                   and s.state in ('STARTING', 'LEASED') and s.granted_at is null and s.started_at is null)
+       and not exists (select 1 from release_step_run s where s.request_id = v.request_id
+                       and (s.state in ('RUNNING', 'ENDING')
+                            or s.state in ('STARTING', 'LEASED') and (s.granted_at is not null or s.started_at is not null))))
+group by 1;
+
+-- name: ListNewestRequestMemory :many
+-- The most memory that each of the newest @count ended release requests asked for
+-- at once in its container (qits-5764), among the newest @newest step runs, as no
+-- index serves the platform's newest requests. An image built in the container is
+-- no step run: a request with one counts with at least @image_mb. One that never
+-- asked for more than @idle_mb says nothing.
+select greatest(max(coalesce(s.memory_mb, 0)),
+                case when exists (select 1 from release_image_build b where b.request_id = s.request_id) then @image_mb::int else 0 end)::int as mb
+from (select n.id, n.request_id, n.job_id, n.memory_mb
+      from release_step_run n
+      order by n.id desc
+      limit @newest::int) s
+join release_request r on r.id = s.request_id and r.state = any(@ended::text[])
+join release_job j on j.id = s.job_id and j.place = 'CONTAINER'
+group by s.request_id
+having max(coalesce(s.memory_mb, 0)) > @idle_mb::int
+order by max(s.id) desc
+limit @count::int;

@@ -957,6 +957,24 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   command lines are left out. A release image's push runs there too, but is no step and is not
   listed. The reading of qits-system is kept 5 seconds; when it fails, the answer is 503
   `PREPARERS_UNAVAILABLE`, never an older reading or an empty list.
+- **`GET /release/api/nodes`** (qits-5764, the step reads' roles; a service comes with `qits:system`)
+  answers which nodes take one more release request now, else why not, how many run and wait there,
+  and about how many more fit (`internal/room`). qits-maintenance opens its dependency bumps by it.
+  - A node's `home` says who gives a new request its containers there. The requests of both homes
+    count on it, since those that began in one end there.
+  - `QITS_SYSTEM`, every node today: the figures of qits-system's placement (`requestsAtOnce`,
+    `requestsFree`), and none fits while the node is away, quarantined or in maintenance.
+  - `NODES_CONTROL`, once releases have their containers there (qits-5342 lists the nodes and sets
+    `queue.Reader.Containers`; until then nodes-control is not asked): no fixed number. The free
+    memory is the smaller of what the service's allotment (`newJobMb`) and the node (`freeBytes`)
+    leave, less what the requests there are still expected to take (one that waits holds 128 MB, one
+    in a lease counts whole); a typical request's memory fits into it `fits` times. None fits at 90 %
+    busy CPUs or a load average as high as the number of CPUs. The memory of a typical request is
+    the 75th percentile of the newest 20 ended ones, as at qits-system.
+  - A figure that is not known is no room, with the reason `UNKNOWN`: a report older than 60 s, no
+    load, one averaged over less than 10 s, nodes-control away. The other nodes are still answered.
+  - One read of qits-system and one count of the waiting requests, kept a second, so a burst costs
+    one. When qits-system cannot be read the answer is 503 `NODES_UNAVAILABLE`, never an older one.
 - **Cancel** (`POST …/steps/{stepRunId}/cancel`, the rerun's roles) runs under the checkout pass's
   lock (it waits up to 15 s, then 503): the step's command or lease ends, and it fails as
   `CANCELLED` with the caller and reason in its detail, as any failed step does: the rest of its
@@ -1428,6 +1446,7 @@ operation's own words.
 | `GET …/{requestId}/usage` (new: CPU, disk and memory over time, beside the node's) | 1 | qits-5539, served |
 | `GET …/projects/{projectId}/steps`, `…/projects/{projectId}/steps/{stepRunId}`, `POST …/{requestId}/steps/{stepRunId}/cancel`, `…/rerun` (new: the project's steps in execution order, a step's cancel and rerun) | 4 | qits-3953, served |
 | `GET /release/api/preparers` (new: each target's release preparer and what it runs) | 1 | qits-4253, served |
+| `GET /release/api/nodes` (new: which nodes take release requests, and about how many more fit) | 1 | qits-5764, served |
 | `GET /release/api/live` (new: every change of a request, or which of a project's changed; see "The live API") | 1 | qits-5566, served |
 | `GET …/projects/{projectId}/release-requests/places` (new: the queue and placement of some requests alone) | 1 | qits-5566, served |
 | `GET …/projects/{projectId}/last-releases` (new: each repository's newest open request, else its newest released one) | 1 | qits-4011, served |
@@ -1689,6 +1708,9 @@ it takes).
   this one, run the two statements in the comment of `migrations/V0052__lent_worktree.sql` on
   `qits_release`, then start the older one; without them no lent release publishes. A version
   before `V0051` does not run on this schema.
+- **Rolling back past qits-5764**: an older version has no `GET /release/api/nodes`. A
+  qits-maintenance that reads it counts the 404 as busy and opens no dependency bump until this
+  service is forward again or qits-maintenance is rolled back too. Nothing is lost: the bumps stay owed.
 - **Rolling back past qits-4717**: an older version plans the step `fetch the qits CLI` again. It
   needs the setting `QITS_ARTIFACTS_CLI_PACKAGE` and the column `release_pipeline.cli_version`, which
   this one only reads, for `GET pipelines`. A `build and test` of an app, a `publish package` or a
@@ -1708,6 +1730,8 @@ from `internal/contracts`:
   `oldPath`, which the review threads' anchors send for a rename), and this service always sends
   one. The work API calls of `internal/projects` (an unattended review thread's ticket and comments)
   are built from qits-projects-goservice's Go golden masters (`qits.<QITS_DOMAIN>/qits-projects-goservice-golden-masters`).
+  The two reads of nodes-control (`internal/nodescontrol`) are built from a committed copy of its
+  golden masters, `internal/contracts/foreign/nodescontrol`: it is of the project nodes (qits-5177).
 - **The OpenAPI document**, `docs/openapi.yml`: the release part of the Java qits-projects
   document, moved to `/release/api`, and the reads that are new here. Served at
   `/release/q/openapi`. `TestOpenAPI` holds it to the routes, and qits-ci's golden-master coverage

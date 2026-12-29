@@ -64,6 +64,21 @@ func (a API) getReleasePreparers(ctx context.Context, _ apigen.GetReleasePrepare
 	return apigen.GetReleasePreparers200(v), nil
 }
 
+// listReleaseNodes answers which nodes take release requests now. When qits-system
+// cannot be read it is 503, never an empty list or an older answer: whoever asks
+// opens requests by it (qits-5764).
+func (a API) listReleaseNodes(ctx context.Context, _ apigen.ListReleaseNodesCall) (none apigen.ListReleaseNodesAnswer, _ error) {
+	v, err := a.Requests.QueueReader().ReadNodes(ctx)
+	if errors.Is(err, queue.ErrNoNodes) {
+		a.Log.Info("the nodes for releases could not be read", "error", err)
+		return none, &requests.Problem{Status: http.StatusServiceUnavailable, Code: "NODES_UNAVAILABLE", Message: "The nodes for releases could not be read; ask again shortly."}
+	}
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListReleaseNodes200(v), nil
+}
+
 // cancelReleaseRequestStep stops a live step; the caller's name and reason are kept in
 // its detail.
 func (a API) cancelReleaseRequestStep(ctx context.Context, call apigen.CancelReleaseRequestStepCall) (none apigen.CancelReleaseRequestStepAnswer, _ error) {
