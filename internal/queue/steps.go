@@ -227,7 +227,7 @@ func (r *Reader) Steps(ctx context.Context, projects []string, f Filter) (Answer
 		count(&out, p.Group)
 	}
 	if states := f.endedStates(); len(states) > 0 {
-		ended, err := q.ListQueueEndedSteps(ctx, store.ListQueueEndedStepsParams{Projects: append([]string{}, projects...), EveryProject: len(projects) == 0, States: states,
+		ended, err := endedSteps(ctx, q, store.ListQueueEndedStepsParams{Projects: append([]string{}, projects...), EveryProject: len(projects) == 0, States: states,
 			Repository: text0(f.Repository), Request: text0(f.Request), MaxRows: int32(f.Limit)})
 		if err != nil {
 			return Answer{}, err
@@ -247,6 +247,27 @@ func (r *Reader) Steps(ctx context.Context, projects []string, f Filter) (Answer
 		}
 	}
 	return out, nil
+}
+
+// endedSteps are the newest ended steps that p asks for. They are nearly always
+// among the newest of all projects, which are read without the older ones
+// (qits-5892); when those hold too few, all ended steps are read. A single
+// request seldom fills an answer, so its steps are read at once.
+func endedSteps(ctx context.Context, q *store.Queries, p store.ListQueueEndedStepsParams) ([]store.ListQueueEndedStepsRow, error) {
+	if p.Request == nil {
+		newest, err := q.ListQueueNewestEndedSteps(ctx, store.ListQueueNewestEndedStepsParams(p))
+		if err != nil {
+			return nil, err
+		}
+		if len(newest) >= int(p.MaxRows) {
+			rows := make([]store.ListQueueEndedStepsRow, 0, len(newest))
+			for _, n := range newest {
+				rows = append(rows, store.ListQueueEndedStepsRow(n))
+			}
+			return rows, nil
+		}
+	}
+	return q.ListQueueEndedSteps(ctx, p)
 }
 
 func count(a *Answer, g Group) {

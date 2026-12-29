@@ -1051,7 +1051,8 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   from qits-system's targets, kept a minute), the memory its lease asks and holds, its times, exit
   code, failure and the path of its log; and its job (`jobId`, `place`, qits-4253): `PREPARER` or
   `CONTAINER` as stored when the job was planned, so a changed rule of places rewrites no history,
-  both null for a step older than jobs.
+  both null for a step older than jobs. The ended ones are sought among the newest 2,000 of all projects,
+  by an index, and among all only when those do not fill the answer (qits-5892).
 - **Several projects in one list** (qits-5892): `GET /release/api/release-requests`, `…/steps`,
   `…/flaky-tests` and `…/release-requests/places` take `project`, repeatable, and none for every project;
   an unknown one is a 404, a blank one a 400. The rows are those of the projects' own lists, each with
