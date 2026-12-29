@@ -734,7 +734,7 @@ with newest as materialized (
   order by n.ended_at desc, n.id desc
   limit $6::int
 )
-select s.id, s.request_id, s.worktree_id, s.generation, s.position, s.phase, s.step, s.owner, s.sha, s.digest, s.state, s.owner_ref, s.lease_id, s.attempt, s.exit_code, s.oom_killed, s.detail, s.created_at, s.started_at, s.finished_at, s.updated_at, s.credential_id, s.failure, s.log_tail, s.memory_mb, s.target_id, s.nonce, s.granted_at, s.start_timeouts, s.timeout_seconds, s.token_expires_at, s.token_renewals, s.exited_at, s.source_digest, s.job_id, s.memory_declared_mb, s.memory_retries, s.failures, s.borrow_retries, s.memory_probe, s.wait_on, s.volume_refused_at, s.test_retries, s.deployed_pacts, s.tests, s.memory_broken_at, s.usage, s.heap_retries, r.qualified_id, r.state as request_state, r.project_id, r.project_slug, r.repo_id,
+select s.id, s.request_id, s.worktree_id, s.generation, s.position, s.phase, s.step, s.owner, s.sha, s.digest, s.state, s.owner_ref, s.lease_id, s.attempt, s.exit_code, s.oom_killed, s.detail, s.created_at, s.started_at, s.finished_at, s.updated_at, s.credential_id, s.failure, s.log_tail, s.memory_mb, s.target_id, s.nonce, s.granted_at, s.start_timeouts, s.timeout_seconds, s.token_expires_at, s.token_renewals, s.exited_at, s.source_digest, s.job_id, s.memory_declared_mb, s.memory_retries, s.failures, s.borrow_retries, s.memory_probe, s.wait_on, s.volume_refused_at, s.test_retries, s.deployed_pacts, s.tests, s.memory_broken_at, s.usage, s.heap_retries, s.wait_room_mb, r.qualified_id, r.state as request_state, r.project_id, r.project_slug, r.repo_id,
        coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name,
        coalesce((select j.place from release_job j where j.id = s.job_id), '')::text as job_place
 from page
@@ -839,6 +839,7 @@ func (q *Queries) ListQueueNewestEndedSteps(ctx context.Context, arg ListQueueNe
 			&i.ReleaseStepRun.MemoryBrokenAt,
 			&i.ReleaseStepRun.Usage,
 			&i.ReleaseStepRun.HeapRetries,
+			&i.ReleaseStepRun.WaitRoomMb,
 			&i.QualifiedID,
 			&i.RequestState,
 			&i.ProjectID,
