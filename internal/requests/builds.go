@@ -51,9 +51,13 @@ func (s *Service) Builds(ctx context.Context, repoID, ref string, pipelines func
 	if err != nil {
 		return apigen.ReleaseRequestBuildsDto{}, err
 	}
-	runs, err := q.ListStepRuns(ctx, r.ID)
+	stored, err := q.ListStepRuns(ctx, r.ID)
 	if err != nil {
 		return apigen.ReleaseRequestBuildsDto{}, err
+	}
+	runs := make([]phaseRun, 0, len(stored))
+	for _, run := range stored {
+		runs = append(runs, phaseRunOf(run))
 	}
 
 	type fold struct {
@@ -157,7 +161,7 @@ func verdictViewOf(v store.ReleaseBuildVerdict) *VerdictView {
 // earlierPhases are the phases of an earlier fold as they ended: the
 // request's phases computed at that fold, with what never ran SKIPPED and
 // what was cut short CANCELLED.
-func earlierPhases(r store.ReleaseRequest, sha string, verdict *VerdictView, rel *store.ReleaseRelease, runs []store.ReleaseStepRun) []PhaseView {
+func earlierPhases(r store.ReleaseRequest, sha string, verdict *VerdictView, rel *store.ReleaseRelease, runs []phaseRun) []PhaseView {
 	at := r
 	at.MergedSha = &sha
 	qa := qaPhase(at, &View{BuildVerdict: verdict, QualityGates: []QualityGateView{}}, runs)

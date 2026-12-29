@@ -193,13 +193,20 @@ func (s *Service) carryPolicy() ApprovalCarryPolicy {
 
 // decisionsAt are the decisions that count on r's fold sha, oldest first:
 // every decision recorded at sha, of either kind, and every REQUEST decision
-// recorded at another fold of r that the carry policy keeps. It is the only
-// reader of a request's decisions for a gate, a view or a new decision.
+// recorded at another fold of r that the carry policy keeps. It and countingAt,
+// which it asks, are the only readers of a request's decisions for a gate, a
+// view or a new decision.
 func (s *Service) decisionsAt(ctx context.Context, q *store.Queries, r store.ReleaseRequest, sha string) ([]decided, error) {
 	rows, err := q.ListApprovalsStanding(ctx, store.ListApprovalsStandingParams{RequestID: r.ID, MergedSha: sha})
 	if err != nil {
 		return nil, err
 	}
+	return s.countingAt(ctx, r, sha, rows)
+}
+
+// countingAt are those of r's stored decisions, oldest first, that count on
+// its fold sha.
+func (s *Service) countingAt(ctx context.Context, r store.ReleaseRequest, sha string, rows []store.ReleaseApproval) ([]decided, error) {
 	policy := s.carryPolicy()
 	past := r.State == Released || slices.Contains(EndedStates, r.State)
 	out := make([]decided, 0, len(rows))

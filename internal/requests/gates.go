@@ -551,13 +551,18 @@ func authorsOf(ctx context.Context, q *store.Queries, r store.ReleaseRequest) ([
 	if err != nil {
 		return nil, err
 	}
+	return authorsIn(r, sources), nil
+}
+
+// authorsIn are r's authors among its sources, in the order they were added.
+func authorsIn(r store.ReleaseRequest, sources []store.ReleaseRequestSource) []string {
 	authors := []string{}
 	for _, src := range sources {
 		if src.Branch != r.MainBranch && src.AddedBy != nil && !slices.Contains(authors, *src.AddedBy) {
 			authors = append(authors, *src.AddedBy)
 		}
 	}
-	return authors, nil
+	return authors
 }
 
 // announceRequirements announces each requirement's state on the fold,

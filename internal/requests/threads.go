@@ -803,26 +803,32 @@ func unresolvedOf(ctx context.Context, q *store.Queries, requestID string) ([]st
 	}
 	out := make([]string, 0, len(open))
 	for _, t := range open {
-		line := "thread " + t.ID
-		if a := anchorOf(t); a != nil {
-			line += fmt.Sprintf(" at %s:%d", a.Path, a.LineStart)
-			if a.LineEnd != a.LineStart {
-				line += fmt.Sprintf("-%d", a.LineEnd)
-			}
-			if a.Outdated {
-				line += " (outdated)"
-			}
-		}
-		if cs := byThread[t.ID]; len(cs) > 0 {
-			first, _, _ := strings.Cut(cs[0].Body, "\n")
-			if utf8.RuneCountInString(first) > 80 {
-				first = string([]rune(first)[:80]) + "…"
-			}
-			line += ": " + first
-		}
-		out = append(out, line)
+		out = append(out, unresolvedLine(t, byThread[t.ID]))
 	}
 	return out, nil
+}
+
+// unresolvedLine is one unresolved thread with the first line of the first of
+// its comments.
+func unresolvedLine(t store.ReleaseThread, comments []store.ReleaseThreadComment) string {
+	line := "thread " + t.ID
+	if a := anchorOf(t); a != nil {
+		line += fmt.Sprintf(" at %s:%d", a.Path, a.LineStart)
+		if a.LineEnd != a.LineStart {
+			line += fmt.Sprintf("-%d", a.LineEnd)
+		}
+		if a.Outdated {
+			line += " (outdated)"
+		}
+	}
+	if len(comments) > 0 {
+		first, _, _ := strings.Cut(comments[0].Body, "\n")
+		if utf8.RuneCountInString(first) > 80 {
+			first = string([]rune(first)[:80]) + "…"
+		}
+		line += ": " + first
+	}
+	return line
 }
 
 // unresolvedReason is the requirement's sentence for n unresolved threads.
@@ -836,15 +842,11 @@ func unresolvedReason(n int) string {
 // threadsView adds the live requirement threads-resolved to v while the
 // request has review threads: open while one is unresolved, which also
 // makes the request need approval and its approval WAITING.
-func threadsView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, v *View) error {
-	all, err := q.ListThreads(ctx, r.ID)
-	if err != nil || len(all) == 0 {
-		return err
+func threadsView(r store.ReleaseRequest, f threadFacts, v *View) {
+	if f.count[r.ID] == 0 {
+		return
 	}
-	open, err := unresolvedOf(ctx, q, r.ID)
-	if err != nil {
-		return err
-	}
+	open := f.open[r.ID]
 	rv := RequirementView{ID: ReqThreadsResolved, Reason: "every review thread is resolved", Admits: []string{rolePerson, roleDeskA},
 		Detail: nonNil(open), Satisfied: len(open) == 0,
 		ExcludesAuthors: false, SatisfiedBy: nil}
@@ -856,7 +858,6 @@ func threadsView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, 
 		}
 	}
 	v.ApprovalRequirements = append(v.ApprovalRequirements, rv)
-	return nil
 }
 
 // threadsEligibility fills e's unresolved threads, and threads-resolved

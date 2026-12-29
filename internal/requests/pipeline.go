@@ -52,18 +52,10 @@ type PipelineGateView = apigen.ReleasePipelineGateDto
 // (publish, and deployment when the release deploys) to v.QualityGates.
 // askDeploy allows querying qits-deployments for the live deployment
 // request id and status (single-request reads only; list reads use the
-// stored deploy verdict).
-func (s *Service) pipelineView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, rel *store.ReleaseRelease, v *View, askDeploy bool) error {
+// stored deploy verdict). runs are the request's step runs, newest first.
+func (s *Service) pipelineView(ctx context.Context, r store.ReleaseRequest, rel *store.ReleaseRelease, runs []phaseRun, v *View, askDeploy bool) {
 	if r.MergedSha == nil && rel == nil {
-		return nil
-	}
-	var runs []store.ReleaseStepRun
-	if r.MergedSha != nil || (rel != nil && rel.ReleaseSha != nil) {
-		var err error
-		runs, err = q.ListStepRuns(ctx, r.ID)
-		if err != nil {
-			return err
-		}
+		return
 	}
 
 	phases := make([]PhaseView, 0, 3)
@@ -90,10 +82,9 @@ func (s *Service) pipelineView(ctx context.Context, q *store.Queries, r store.Re
 		}
 	}
 	v.Pipeline = &PipelineView{Phases: phases, Gates: pipeGates}
-	return nil
 }
 
-func qaPhase(r store.ReleaseRequest, v *View, runs []store.ReleaseStepRun) PhaseView {
+func qaPhase(r store.ReleaseRequest, v *View, runs []phaseRun) PhaseView {
 	sha := *r.MergedSha
 	hasFoldSteps, hasBuildSteps := false, false
 	var started, finished *time.Time
@@ -197,7 +188,7 @@ type moveKey struct {
 // attempt of the fold's build, whose steps alone time the QA phase. An
 // earlier attempt of the same fold (a rerun) or of an earlier fold is
 // history (qits-3929). runs are newest first.
-func buildAttempt(runs []store.ReleaseStepRun, sha string) moveKey {
+func buildAttempt(runs []phaseRun, sha string) moveKey {
 	var key moveKey
 	var newest int64
 	for _, run := range runs {
@@ -208,7 +199,7 @@ func buildAttempt(runs []store.ReleaseStepRun, sha string) moveKey {
 	return key
 }
 
-func publishPhaseAndGate(rel *store.ReleaseRelease, runs []store.ReleaseStepRun) (PhaseView, *QualityGateView) {
+func publishPhaseAndGate(rel *store.ReleaseRelease, runs []phaseRun) (PhaseView, *QualityGateView) {
 	if rel == nil {
 		return PhaseView{Phase: PhasePublish, State: PipelinePending, RunID: nil, StartedAt: nil, FinishedAt: nil, Detail: nil}, nil
 	}

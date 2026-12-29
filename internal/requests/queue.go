@@ -61,19 +61,23 @@ func (s *Service) facts(ctx context.Context, q *store.Queries, rows []store.Rele
 	if err != nil {
 		return nil, err
 	}
+	ids = nil
 	for _, r := range rows {
-		if r.State != Released {
-			continue
+		if r.State == Released {
+			ids = append(ids, r.ID)
 		}
-		builds, err := q.ListBuildingImageBuilds(ctx, r.ID)
-		if err != nil {
-			return nil, err
-		}
-		if len(builds) > 0 {
-			f := out[r.ID]
-			b := builds[0]
-			f.ImageBuild = &b
-			out[r.ID] = f
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	builds, err := q.ListBuildingImageBuildsOf(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i, b := range builds {
+		if f := out[b.RequestID]; f.ImageBuild == nil { // the request's first
+			f.ImageBuild = &builds[i]
+			out[b.RequestID] = f
 		}
 	}
 	return out, nil

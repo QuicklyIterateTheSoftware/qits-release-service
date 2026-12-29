@@ -58,10 +58,28 @@ func (s *Service) Places(ctx context.Context, project string, qualifiedIDs []str
 			behind[n.ID] = n.QualifiedID
 		}
 	}
+	var gated, releasing []store.ReleaseRequest
+	for _, r := range rows {
+		_, live := places[r.ID]
+		switch {
+		case r.State == Failed || r.State == Released:
+			releasing = append(releasing, r)
+		case r.State == Rejected || r.State == Folded && !live: // a live one's steps say what it waits for
+			gated = append(gated, r)
+		}
+	}
+	releases, err := readReleases(ctx, q, releasing)
+	if err != nil {
+		return nil, err
+	}
+	gates, err := gateFactsOf(ctx, q, gated)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]apigen.ReleaseRequestPlaceDto, 0, len(rows))
 	for _, r := range rows {
 		sum, live := places[r.ID]
-		v, err := s.waiting(ctx, q, r, live, behind)
+		v, err := s.waiting(ctx, r, live, behind, gates, releases)
 		if err != nil {
 			return nil, err
 		}
@@ -72,7 +90,7 @@ func (s *Service) Places(ctx context.Context, project string, qualifiedIDs []str
 }
 
 // waiting is the part of r's view that placeOf and placementOf read.
-func (s *Service) waiting(ctx context.Context, q *store.Queries, r store.ReleaseRequest, live bool, behind map[string]string) (View, error) {
+func (s *Service) waiting(ctx context.Context, r store.ReleaseRequest, live bool, behind map[string]string, gates gateFacts, releases map[string]*store.ReleaseRelease) (View, error) {
 	v := View{State: r.State, ProjectID: r.ProjectID}
 	v.Detail = r.Detail
 	if r.QueuedBehind != nil {
@@ -82,15 +100,14 @@ func (s *Service) waiting(ctx context.Context, q *store.Queries, r store.Release
 	}
 	switch r.State {
 	case Failed, Released:
-		_, err := releaseView(ctx, q, r, &v)
-		return v, err
+		releaseView(r, releases[r.ID], &v)
 	case Folded:
 		if live {
 			return v, nil // its steps say what it waits for
 		}
-		return v, s.gatesView(ctx, q, r, &v)
+		return v, s.gatesView(ctx, r, gates, &v)
 	case Rejected:
-		return v, s.gatesView(ctx, q, r, &v)
+		return v, s.gatesView(ctx, r, gates, &v)
 	}
 	return v, nil
 }
