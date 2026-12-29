@@ -24,6 +24,8 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/target"
+	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
+	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
 
 // Both parts of the second home together (qits-5342), as main.go wires them:
@@ -124,6 +126,8 @@ func (d *nodesDaemons) ForgetBuilder(context.Context, string) error { return nil
 func (f *fixture) bothParts() (*atNodesControl, *nodesDaemons) {
 	f.t.Helper()
 	n := f.useNodes(20000)
+	n.own = &targettest.Fake{Volume: n.boxes.Volume, Env: n.boxes.Env, Tmp: f.t.TempDir()}
+	f.t.Cleanup(n.own.Stop)
 	n.list()
 	for _, id := range []string{"target-1", "target-2"} {
 		if _, err := n.api.GiveUp(f.ctx, "preparer-"+id); err != nil {
@@ -298,7 +302,10 @@ func TestAReleaseThroughBothParts(t *testing.T) {
 	if len(f.sys.holds) != 0 {
 		t.Errorf("qits-system held %q", f.sys.holds)
 	}
-	noExecTwice(t, n.boxes)
+	noExecTwice(t, n.own)
+	if ran := n.boxes.Ran(); len(ran) != 0 {
+		t.Errorf("%d commands ran in leases", len(ran))
+	}
 
 	// Its end leaves the standing containers of the node, and off the list not even them.
 	f.setState(r.ID, requests.Withdrawn, nil)
@@ -362,4 +369,84 @@ func TestAClearedListThroughBothParts(t *testing.T) {
 		n.api.Sweep()
 		return len(n.api.Live()) == 0 && len(d.here(t, "target-1")) == 0
 	})
+}
+
+// prepared are the commands of a home's preparer, and how many of them name the work key.
+func prepared(home *targettest.Fake, key string) (all, of int) {
+	for _, r := range home.Ran() {
+		if r.Preparer {
+			all++
+			if strings.Contains(fmt.Sprint(r.Script, r.Workdir, r.Env), key) {
+				of++
+			}
+		}
+	}
+	return all, of
+}
+
+// A node has two preparers while its requests move over: one of the leases, one at
+// nodes-control. Each request keeps to that of its home, also for what comes after the list
+// was cleared, and also in a new process.
+func TestTwoPreparersOnANode(t *testing.T) {
+	f := newFixture(t)
+	_, gate := f.publishing()
+	touch(t, gate)
+	n, d := f.bothParts()
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	f.repo.Commit("main", ".config/qits/release.yml", goRelease)
+	f.repo.Commit("main", "golib/go.mod", "module qits.example.org/qits-x\n\ngo 1.27\n")
+	inLease, leaseSha := f.folded()
+	n.until("the one in a lease is ready", f.all(inLease.ID, checkout.Ready))
+	n.use("target-1")
+	f.repo.Commit("main", "golib/y.go", "package x\n")
+	atNodes, nodeSha := f.folded()
+	n.until("the one at nodes-control is ready", f.all(atNodes.ID, checkout.Ready))
+	if a, b := n.nodeOf(inLease.ID), n.nodeOf(atNodes.ID); a != "target-1" || b != "target-1" {
+		t.Fatalf("they are on %q and %q", a, b)
+	}
+	lease, node := "rel-"+strings.ToLower(inLease.QualifiedID), "rel-"+strings.ToLower(atNodes.QualifiedID)
+	check := func(when string) (inLeases, atNodesControl int) {
+		t.Helper()
+		all, of := prepared(n.boxes, lease)
+		if all == 0 || of != all {
+			t.Errorf("%s: the leases' preparer ran %d commands, %d of its request", when, all, of)
+		}
+		own, ownOf := prepared(n.own, node)
+		if own == 0 || ownOf != own {
+			t.Errorf("%s: nodes-control's preparer ran %d commands, %d of its request", when, own, ownOf)
+		}
+		return all, own
+	}
+	leases, nodes := check("both on the node")
+
+	publish := func(r store.ReleaseRequest, sha string) {
+		f.setState(r.ID, requests.Released, nil)
+		r = f.request(r.ID)
+		gitserver.Git(t, f.repo.Bare(), "tag", "-f", relVersion, sha) // both have the version of the test
+		rel := f.released(r, sha, false)
+		var out requests.PublishOutcome
+		n.until(r.QualifiedID+" is published", func() bool {
+			var err error
+			if out, err = f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
+				t.Fatal(err)
+			}
+			return out.State != requests.PhasePending
+		})
+		if out.State != requests.PhasePassed {
+			t.Errorf("%s: %+v", r.QualifiedID, out)
+		}
+	}
+	n.list()
+	n.crash(d)
+	publish(atNodes, nodeSha)
+	if l, m := check("after the list was cleared"); l != leases || m == nodes {
+		t.Errorf("the publish of the one at nodes-control: %d more commands in the leases' preparer, %d in its own", l-leases, m-nodes)
+	}
+	// The other way round: the node is on the list, and the request in a lease goes on there.
+	n.use("target-1")
+	_, nodes = check("before the second publish")
+	publish(inLease, leaseSha)
+	if l, m := check("after the second publish"); l == leases || m != nodes {
+		t.Errorf("the publish of the one in a lease: %d more commands in its preparer, %d in that of nodes-control", l-leases, m-nodes)
+	}
 }

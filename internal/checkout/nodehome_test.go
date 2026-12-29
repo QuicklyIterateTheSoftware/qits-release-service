@@ -48,6 +48,8 @@ type atNodesControl struct {
 	api   *nodehometest.NodesControl
 	files *nodehometest.Files
 	boxes *targettest.Fake
+	// own runs what is at nodes-control; the leases' commands run in boxes.
+	own   *targettest.Fake
 	clock *clock
 	mu    sync.Mutex
 	box   map[string]string
@@ -59,7 +61,7 @@ type atNodesControl struct {
 func (f *fixture) useNodes(usableMB int) *atNodesControl {
 	f.t.Helper()
 	boxes := f.usePipeline(2)
-	n := &atNodesControl{f: f, api: nodehometest.New(), boxes: boxes, clock: f.clock(), box: map[string]string{},
+	n := &atNodesControl{f: f, api: nodehometest.New(), boxes: boxes, own: boxes, clock: f.clock(), box: map[string]string{},
 		files: &nodehometest.Files{PreparerID: map[string]string{}}}
 	n.api.Now = n.clock.now
 	for i, id := range []string{"target-1", "target-2"} {
@@ -88,60 +90,60 @@ func (n *atNodesControl) list(names ...string) {
 
 // at is the box of a container. What nodes-control does not have any more is gone with
 // all that ran in it; on a node that is away it goes on.
-func (n *atNodesControl) at(ctx context.Context, id string) (string, error) {
+func (n *atNodesControl) at(ctx context.Context, id string) (*targettest.Fake, string, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	box := n.box[id]
 	if !n.api.Known(id) {
 		if box != "" {
-			n.boxes.Lose(box)
+			n.own.Lose(box)
 		}
-		return id, nil
+		return n.boxes, id, nil
 	}
 	if box != "" {
-		return box, nil
+		return n.own, box, nil
 	}
 	var c target.Container
 	var err error
 	if r := n.api.Request(id); len(r.Directories) == 0 || r.Directories[0].Source == nodehome.Root {
-		c, err = n.boxes.Preparer(ctx, r.Node)
+		c, err = n.own.Preparer(ctx, r.Node)
 	} else {
-		c, err = n.boxes.Start(ctx, target.Spec{OwnerRef: id, WorkKey: filepath.Base(r.Directories[0].Source), Env: r.Environment})
+		c, err = n.own.Start(ctx, target.Spec{OwnerRef: id, WorkKey: filepath.Base(r.Directories[0].Source), Env: r.Environment})
 	}
 	n.box[id] = c.ID
-	return c.ID, err
+	return n.own, c.ID, err
 }
 
 func (n *atNodesControl) Run(ctx context.Context, id string, e target.Exec) (target.ExecState, error) {
-	box, err := n.at(ctx, id)
+	on, box, err := n.at(ctx, id)
 	if err != nil {
 		return target.ExecState{}, err
 	}
-	return n.boxes.Run(ctx, box, e)
+	return on.Run(ctx, box, e)
 }
 
 func (n *atNodesControl) State(ctx context.Context, id, exec string) (target.ExecState, error) {
-	box, err := n.at(ctx, id)
+	on, box, err := n.at(ctx, id)
 	if err != nil {
 		return target.ExecState{}, err
 	}
-	return n.boxes.State(ctx, box, exec)
+	return on.State(ctx, box, exec)
 }
 
 func (n *atNodesControl) Log(ctx context.Context, id, exec, after string) (target.LogPage, error) {
-	box, err := n.at(ctx, id)
+	on, box, err := n.at(ctx, id)
 	if err != nil {
 		return target.LogPage{}, err
 	}
-	return n.boxes.Log(ctx, box, exec, after)
+	return on.Log(ctx, box, exec, after)
 }
 
 func (n *atNodesControl) Cancel(ctx context.Context, id, exec string) error {
-	box, err := n.at(ctx, id)
+	on, box, err := n.at(ctx, id)
 	if err != nil {
 		return err
 	}
-	return n.boxes.Cancel(ctx, box, exec)
+	return on.Cancel(ctx, box, exec)
 }
 
 // look is a look of the second home.
