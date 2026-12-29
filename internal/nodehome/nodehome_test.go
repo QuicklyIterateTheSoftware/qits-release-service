@@ -419,7 +419,10 @@ func each(t *testing.T, crash bool) {
 	total := 0
 	for _, after := range []bool{false, true} {
 		for at, hit := 0, "-"; hit != ""; at++ {
-			t.Run(fmt.Sprintf("call %d, after it %v", at, after), func(t *testing.T) { hit = fault(t, at, after, crash) })
+			// A run that failed may not say that there is no such call: without a database this never ended.
+			if !t.Run(fmt.Sprintf("call %d, after it %v", at, after), func(t *testing.T) { hit = fault(t, at, after, crash) }) {
+				return
+			}
 			total++
 		}
 	}
