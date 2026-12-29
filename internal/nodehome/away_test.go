@@ -108,7 +108,6 @@ func TestWhatIsNoAbsence(t *testing.T) {
 			e.api.Before = nil
 			e.look()
 		}},
-		// Its container ended at a gate, say.
 		{"only the daemon of its preparer is connected", func(e *env, _ string) {
 			e.files.PreparerID = map[string]string{n1: "prep"}
 			e.conn["prep"] = true
@@ -296,6 +295,86 @@ func TestAnAbsenceAfterALongWait(t *testing.T) {
 	e.looks(6 * time.Minute)
 	if _, err := e.Containers().Start(t.Context(), spec("rel-b", 1)); !system.Lost(err) {
 		t.Errorf("after a long absence: %v", err)
+	}
+}
+
+// A half-dead node: nodes-control does not hear its agent, and its preparer still talks to this
+// service. No request waits there for ever. One without a container goes after five minutes,
+// one with a container after thirty, and one whose command the preparer has once that ended.
+func TestAHalfDeadNode(t *testing.T) {
+	e := setup(t)
+	e.list("ws-proof", "workstation")
+	a := e.request("rel-a")
+	for i, key := range []string{"rel-b", "rel-step", "rel-push"} {
+		e.force(key)
+		e.exec(`insert into release_request (id, repo_id, project_id, short_slug, number, qualified_id, fold_branch, main_branch, state, created_at, updated_at)
+			values ($1, 'repo', 'p', 'r', $2, $1, 'f', 'main', 'PENDING', now(), now())`, key, i)
+		e.exec(`insert into release_volume (request_id, work_key, state, due_at, created_at, updated_at) values ($1, $1, 'HELD', now(), now(), now())`, key)
+	}
+	e.exec(`insert into release_worktree (id, request_id, kind, name, path, branch, state, updated_at) values (1, 'rel-step', 'FOLD', 'fold', 'fold', 'f', 'BUILDING', now())`)
+	e.exec(`insert into release_step_run (request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, owner_ref, attempt, created_at, updated_at)
+		values ('rel-step', 1, 1, 1, 'publish', 'publish artifacts', 'PLATFORM', 's', 'd', 'RUNNING', 'step-1-1', 1, now(), now())`)
+	e.exec(`insert into release_image_build (owner_ref, request_id, version, generation, name, lease_id, state, created_at, updated_at)
+		values ('img-1', 'rel-push', '1', 1, 'n', 'imgp-1', 'BUILDING', now(), now()), ('img-2', 'rel-b', '1', 1, 'n', 'imgp-2', 'BUILDING', now(), now())`)
+	// That of rel-b is in a preparer that does not talk.
+	e.exec(`insert into release_daemon_step (lease_id, key, state) values ('prep', 'step-1-1', 'RUNNING'), ('prep', 'imgp-1', 'OFFERED'), ('silent', 'imgp-2', 'RUNNING')`)
+	e.files.PreparerID = map[string]string{n1: "prep"}
+	e.conn["prep"] = true
+	e.api.Away(n1, true)
+	at := func(key string) string {
+		v, err := e.System().HoldVolume(t.Context(), key, nil)
+		if system.Lost(err) {
+			return "lost"
+		}
+		e.ok(err)
+		return v.TargetID
+	}
+	want := func(when string, keys map[string]string) {
+		t.Helper()
+		for key, on := range keys {
+			if got := at(key); got != on {
+				t.Errorf("%s: %s is %s, want %s", when, key, got, on)
+			}
+		}
+	}
+	e.looks(4 * time.Minute)
+	if _, err := e.Containers().Start(t.Context(), spec("rel-b", 1)); system.Lost(err) {
+		t.Errorf("after four minutes: %v", err)
+	}
+	want("after four minutes", map[string]string{"rel-a": n1, "rel-b": n1, "rel-step": n1, "rel-push": n1})
+	e.looks(2 * time.Minute)
+	want("after six", map[string]string{"rel-a": n1, "rel-b": "lost", "rel-step": n1, "rel-push": n1})
+	// It goes to a node that is there, and stays there.
+	e.ok(e.System().ReleaseVolume(t.Context(), "rel-b"))
+	want("then", map[string]string{"rel-b": n2})
+	if c := e.start("rel-b", 2); c.State != target.Running || c.TargetID != n2 {
+		t.Errorf("elsewhere: %+v", c)
+	}
+	e.looks(23 * time.Minute)
+	want("after 29", map[string]string{"rel-a": n1, "rel-b": n2, "rel-step": n1, "rel-push": n1})
+	e.looks(2 * time.Minute)
+	want("after 31", map[string]string{"rel-a": "lost", "rel-b": n2, "rel-step": n1, "rel-push": n1})
+	if c := e.get(a); c.State != target.Ended {
+		t.Errorf("its container: %+v", c)
+	}
+	// Their five minutes begin when their commands ended.
+	e.exec(`update release_daemon_step set state = 'EXITED', ended_at = now() where lease_id = 'prep'`)
+	e.looks(4 * time.Minute)
+	want("after the commands", map[string]string{"rel-step": n1, "rel-push": n1})
+	e.looks(2 * time.Minute)
+	want("and six minutes", map[string]string{"rel-step": "lost", "rel-push": "lost"})
+}
+
+// What waits for memory on a half-dead node may go to one with room before that.
+func TestAStepOnAHalfDeadNodeWaitsForRoom(t *testing.T) {
+	e := setup(t)
+	e.list("ws-proof")
+	a := e.request("rel-a")
+	e.conn[a] = true
+	e.api.Away(n1, true)
+	e.look()
+	if c := e.resize(a, 6000); has(c) || c.RoomMB != 6000 {
+		t.Errorf("%+v", c)
 	}
 }
 

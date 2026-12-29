@@ -758,6 +758,38 @@ func (q *Queries) ListReleaseNodes(ctx context.Context) ([]ReleaseNode, error) {
 	return items, nil
 }
 
+const listVolumesWithACommand = `-- name: ListVolumesWithACommand :many
+select v.id from release_node_volume v
+join release_volume w on w.work_key = v.work_key
+where v.left_at is null and exists (
+    select 1 from release_daemon_step d
+    where d.lease_id = any($1::text[]) and d.ended_at is null and not (d.state = 'OFFERED' and d.unheld_at is not null)
+      and (exists (select 1 from release_step_run s where s.request_id = w.request_id and s.owner_ref = d.key)
+        or exists (select 1 from release_image_build b where b.request_id = w.request_id and b.lease_id = d.key)))
+`
+
+// The places whose request has a command with no stored end in one of these preparers: a
+// step's, or the push of an image. What such a command is called is stored before it starts.
+func (q *Queries) ListVolumesWithACommand(ctx context.Context, preparers []string) ([]int64, error) {
+	rows, err := q.db.Query(ctx, listVolumesWithACommand, preparers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockNode = `-- name: LockNode :exec
 select pg_advisory_xact_lock(hashtextextended(current_schema() || ':release-node-place:' || $1::text, 0))
 `
@@ -927,21 +959,6 @@ update release_node_volume set away_since = null, away_seen = null where id = $1
 
 func (q *Queries) SeeNodeBack(ctx context.Context, id int64) error {
 	_, err := q.db.Exec(ctx, seeNodeBack, id)
-	return err
-}
-
-const seeNodeContainerWait = `-- name: SeeNodeContainerWait :exec
-update release_node_container set room_at = $1::timestamptz where container_id = $2 and generation is null and room_mb is not null
-`
-
-type SeeNodeContainerWaitParams struct {
-	Now         time.Time
-	ContainerID string
-}
-
-// Its step still waits for room.
-func (q *Queries) SeeNodeContainerWait(ctx context.Context, arg SeeNodeContainerWaitParams) error {
-	_, err := q.db.Exec(ctx, seeNodeContainerWait, arg.Now, arg.ContainerID)
 	return err
 }
 

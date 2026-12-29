@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/nodehome"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 )
@@ -287,6 +288,56 @@ func TestAContainerIsNotOvertaken(t *testing.T) {
 	e.pass(4 * time.Minute)
 	if c := e.resize(z, 700); !has(c) {
 		t.Errorf("once it is not: %+v", c)
+	}
+}
+
+// unmade are files of which the directories of one request cannot be made.
+type unmade struct {
+	nodehome.Files
+	key string
+}
+
+func (u unmade) Prepare(ctx context.Context, a nodehome.Ask) error {
+	if a.WorkKey == u.key {
+		return &nodehome.NotReady{Why: "its directory cannot be made"}
+	}
+	return u.Files.Prepare(ctx, a)
+}
+
+// One that had the first turn and cannot be made any more loses it after three minutes; one
+// that only waits for room keeps it for as long as its step asks.
+func TestATurnOfOneThatCannotBeMadeEnds(t *testing.T) {
+	for _, made := range []bool{true, false} {
+		e := small(t, 10000)
+		a := e.request("rel-a")
+		e.force("rel-b")
+		e.pass(time.Minute)
+		e.force("rel-c")
+		e.api.Turn = "dev-qits-image-builder"
+		if c := e.start("rel-b", 1); c.RoomMB != 2048 {
+			t.Fatalf("%+v", c)
+		}
+		n := e.api.Count("put")
+		if !made {
+			e.api.Turn = ""
+			e.resize(a, 128)
+			e.Files = unmade{e.files, "rel-b"}
+		}
+		for i := range 20 {
+			e.pass(20 * time.Second)
+			e.look()
+			_, err := e.Containers().Start(t.Context(), spec("rel-b", 1))
+			if made {
+				e.ok(err)
+			}
+			c := e.start("rel-c", 1)
+			if ago := time.Duration(i+1) * 20 * time.Second; made && c.State != target.Queued || !made && ago > 5*time.Minute+20*time.Second && c.State != target.Running {
+				t.Errorf("made %v, after %s: %+v", made, ago, c)
+			}
+		}
+		if more := e.api.Count("put") - n; made && more > 4 {
+			t.Errorf("asked %d times", more)
+		}
 	}
 }
 

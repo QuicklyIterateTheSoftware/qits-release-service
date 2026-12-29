@@ -85,11 +85,6 @@ func (b *Containers) Start(ctx context.Context, spec target.Spec) (target.Contai
 		}
 	}
 	if r.Generation == nil && r.EndingAt == nil {
-		if r.RoomMb != nil && (r.RoomAt == nil || s.now().Sub(*r.RoomAt) >= roomSeen) {
-			if err := q.SeeNodeContainerWait(ctx, store.SeeNodeContainerWaitParams{Now: s.now(), ContainerID: r.ContainerID}); err != nil {
-				return target.Container{}, err
-			}
-		}
 		if r, err = s.request(ctx, r, spec, made); err != nil {
 			return target.Container{}, err
 		}
@@ -216,6 +211,8 @@ func (s *Service) request(ctx context.Context, r row, spec target.Spec, made *no
 		return r, err
 	}
 	if !s.mayAsk(m, req.MemoryMB, s.view.free(r.NodeID)) {
+		// It keeps its turn, as it is asked for again before roomFor is over. One that cannot
+		// be made is not, and does not hold up those behind it.
 		return r, nil
 	}
 	if why, err := s.closed(ctx, r.NodeID); err != nil {
