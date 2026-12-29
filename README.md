@@ -492,7 +492,8 @@ A step goes out as `ReleaseRequestStepChanged`, under the same prefix, in two ca
 that `FAILED`, a cancelled one too, and `build and test` when it `SUCCEEDED`. The success of another step is
 told by the end of its phase (`ReleaseRequestPhaseEnded`, for `build` and `publish`). `QUEUED`, `LEASED`,
 `STARTING`, `RUNNING`, `ENDING`, `SKIPPED`, `SUPERSEDED` and `OWED` are no events: "The live API" tells
-every change, and `GET …/steps` reads them. An automation that ended (qits-3378: `FRESH`, `COMMITTED` or
+every change, and `GET …/steps` reads them. The publish step of an automation whose fold moved before it
+started ends `SUPERSEDED`, not `FAILED` (qits-5603). An automation that ended (qits-3378: `FRESH`, `COMMITTED` or
 `FAILED`) goes out as `ReleaseRequestAutomationChanged`: the request, the automation's id, its kind, its
 fold, its state, its redacted detail and its commit. No event tells a kind that does not apply, is owed a
 run, runs, waits, is superseded, or carries over from the fold before; the live API and the request's

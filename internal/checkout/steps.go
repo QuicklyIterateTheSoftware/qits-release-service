@@ -1273,6 +1273,9 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 	if *l.ExitCode == storeChanged && dsl.IsCheckout(run.Phase, run.Step, run.Owner) {
 		return s.lost(ctx, w, run, "a step that ran repository code had changed the object store on the volume; the checkout put it back and stopped before git used it")
 	}
+	if overtaken(run, *l.ExitCode) {
+		return false, s.endOvertaken(ctx, w, run, read.Kept)
+	}
 	if notPrepared(run) {
 		// The fold's directory lacked a submodule the release kept: the move
 		// removed what was there, and the release is planned with nothing
@@ -1511,6 +1514,37 @@ func (s *Service) fail(ctx context.Context, w *store.ReleaseWorktree, run store.
 	}
 	s.phasesEnded(*w, run.Generation)
 	return nil
+}
+
+// overtaken says whether run is the publish step of an automation that ended
+// because the request's fold moved before it started. The exit code alone does
+// not say so: the release commit step uses the same one, and a repository's
+// own script may exit with it.
+func overtaken(run store.ReleaseStepRun, exit int) bool {
+	_, publishes := automations.KindOfStep(run.Step)
+	return exit == automations.ExitSuperseded && publishes &&
+		run.Phase == string(dsl.Automation) && run.Owner == string(dsl.OwnerPlatform)
+}
+
+// endOvertaken ends an overtaken publish step as SUPERSEDED, which is no event
+// (stepIsTold, qits-5603): nothing failed, and the new fold runs its own
+// automations. Its worktree, of which it is the last step, ends as after a
+// failure. kept is what is kept of its log.
+func (s *Service) endOvertaken(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, kept string) error {
+	const why = "superseded: the request's fold moved before it started"
+	if kept != "" {
+		if err := s.queries().SetStepLogTail(ctx, store.SetStepLogTailParams{ID: run.ID, LogTail: ptr(kept)}); err != nil {
+			return err
+		}
+	}
+	if err := s.finish(ctx, run, apigen.ReleaseStepStateSuperseded.String(), why); err != nil {
+		return err
+	}
+	if run.Generation != w.Generation || w.State == Left {
+		return nil
+	}
+	w.State, w.Detail = Failed, ptr(clip(run.Phase+"/"+run.Step+" "+why))
+	return s.setWorktree(ctx, *w)
 }
 
 // BootstrapSkipNote starts the detail of a bootstrap release's stage or

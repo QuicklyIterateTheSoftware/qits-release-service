@@ -155,6 +155,54 @@ func TestAnAutomationThatFails(t *testing.T) {
 	}
 }
 
+// A publish step whose fold moved before it started did not fail (qits-5603):
+// it ends SUPERSEDED and is no event, and the automation's outcome is a
+// failure as before.
+func TestAnOvertakenPublishStepIsSuperseded(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	f.s.Automations = rules{}
+	r := f.open(requests.Pending)
+	f.fold(r, requests.Folded, nil)
+	// The fold branch gets a commit while the run step works.
+	move := fmt.Sprintf("cd '%s'\nc=$(git -c user.name=t -c user.email=t@example.com commit-tree '%s^{tree}' -p '%s' -m moved)\ngit update-ref 'refs/heads/%s' \"$c\"\n",
+		f.repo.Bare(), r.FoldBranch, r.FoldBranch, r.FoldBranch)
+	o := f.automation(r, "entity-exposure", "mkdir -p docs\necho '{}' > docs/entities.json\n"+move)
+	publish := f.step(r.ID, apigen.ReleaseWorktreeKindAutomation.String(), automations.PublishStep("entity-exposure"))
+	if publish.State.String() != apigen.ReleaseStepStateSuperseded.String() || publish.ExitCode == nil || *publish.ExitCode != automations.ExitSuperseded ||
+		!strings.Contains(detail(publish.Detail), "fold moved before it started") {
+		t.Fatalf("%+v", publish)
+	}
+	if told := f.told(publish.ID); len(told) != 0 {
+		t.Fatalf("told as %v", told)
+	}
+	if o.Failure == nil || o.Failure.Step != "automation/publish entity-exposure" || o.Failure.ExitCode == nil ||
+		*o.Failure.ExitCode != automations.ExitSuperseded || !strings.Contains(o.Failure.Excerpt, "superseded before start") {
+		t.Fatalf("%+v", o.Failure)
+	}
+	if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindAutomation.String()); w.State.String() != checkout.Failed || !strings.Contains(detail(w.Detail), "superseded") {
+		t.Fatalf("%+v", w)
+	}
+}
+
+// The same exit code of a run step, the repository's own script, is a failure
+// and is sent.
+func TestARunStepThatExitsWithFiveFails(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	f.s.Automations = rules{}
+	r := f.open(requests.Pending)
+	f.fold(r, requests.Folded, nil)
+	o := f.automation(r, "entity-exposure", fmt.Sprintf("exit %d\n", automations.ExitSuperseded))
+	run := f.step(r.ID, apigen.ReleaseWorktreeKindAutomation.String(), automations.RunStep("entity-exposure"))
+	if run.State.String() != apigen.ReleaseStepStateFailed.String() || o.Failure == nil {
+		t.Fatalf("%+v %+v", run, o.Failure)
+	}
+	if told := f.told(run.ID); !slices.Equal(told, []string{"FAILED"}) {
+		t.Fatalf("told as %v", told)
+	}
+}
+
 // cli-tapes exports tapes-kit through a platform-owned IMAGE_BUILD lease
 // (`build cli-tapes`) and then runs `run cli-tapes` without BuildKit (qits-3750).
 func TestCliTapesBuildsTapesKitThenRuns(t *testing.T) {
