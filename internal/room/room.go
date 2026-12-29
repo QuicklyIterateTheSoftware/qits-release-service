@@ -187,7 +187,10 @@ func (f Facts) atNodesControl(id, name string, leased int) apigen.ReleaseNodeDto
 		return unknown("The memory of a typical release request is not known.")
 	}
 
-	free := int(min(*mine.NewJobMB, res.ContainerMemory.FreeBytes>>20))
+	// A job may go past the allotment while memory is free, unless it is another
+	// service's turn: newJobMb says what comes of that (contract, section 14.11).
+	node := res.ContainerMemory.FreeBytes >> 20
+	free := int(min(*mine.NewJobMB, node))
 	owed := leased * f.TypicalMB
 	for _, mb := range held {
 		owed += max(0, f.TypicalMB-mb)
@@ -202,8 +205,9 @@ func (f Facts) atNodesControl(id, name string, leased int) apigen.ReleaseNodeDto
 	if fits == 0 {
 		detail := fmt.Sprintf("%d MB are free for releases, the %d requests there are expected to take %d MB more, and a typical one needs %d MB.",
 			free, running, owed, f.TypicalMB)
-		if mine.Applies && mine.AllottedMB != nil && mine.UsedMB >= *mine.AllottedMB {
-			detail += fmt.Sprintf(" The allotment of %d MB is used up.", *mine.AllottedMB)
+		if mine.Applies && mine.AllottedMB != nil && *mine.NewJobMB < node {
+			detail += fmt.Sprintf(" The node has %d MB free, but the allotment of this service (%d of %d MB used) gives it no more now.",
+				node, mine.UsedMB, *mine.AllottedMB)
 		}
 		return no(atMost, apigen.ReleaseNodeDtoReasonFull, detail)
 	}

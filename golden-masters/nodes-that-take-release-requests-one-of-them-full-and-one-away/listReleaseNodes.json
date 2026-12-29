@@ -1,0 +1,38 @@
+{
+  "waiting": 1,
+  "nodes": [
+    {
+      "node": "lab",
+      "home": "QITS_SYSTEM",
+      "takesRequests": false,
+      "reason": "FULL",
+      "detail": "It has 2 release requests and is given 2 at once.",
+      "running": 2,
+      "waiting": 1,
+      "atMost": 2,
+      "fits": 0
+    },
+    {
+      "node": "laptop",
+      "home": "QITS_SYSTEM",
+      "takesRequests": true,
+      "reason": null,
+      "detail": null,
+      "running": 1,
+      "waiting": 0,
+      "atMost": 3,
+      "fits": 2
+    },
+    {
+      "node": "spare",
+      "home": "QITS_SYSTEM",
+      "takesRequests": false,
+      "reason": "AWAY",
+      "detail": "It is not connected to qits-system.",
+      "running": 0,
+      "waiting": 0,
+      "atMost": 0,
+      "fits": 0
+    }
+  ]
+}

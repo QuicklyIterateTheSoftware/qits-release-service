@@ -105,7 +105,7 @@ func TestANodeAtNodesControl(t *testing.T) {
 		{"the allotment used up", func(f *room.Facts) {
 			m := &f.NodesControl.Memory[0]
 			m.Applies, m.AllottedMB, m.UsedMB, m.NewJobMB = true, ptr(int64(8000)), 9000, ptr(int64(0))
-		}, 0, 0, 0, "FULL", "allotment of 8000 MB is used up"},
+		}, 0, 0, 0, "FULL", "The node has 20000 MB free, but the allotment of this service (9000 of 8000 MB used)"},
 
 		{"CPUs at 90 %", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Busy.Percent = 90 }, 0, 5, 0, "BUSY", "CPUs are 90 % busy"},
 		// ws-proof once: the CPUs idle, the disk behind.
