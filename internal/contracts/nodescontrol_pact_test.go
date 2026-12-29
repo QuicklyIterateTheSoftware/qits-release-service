@@ -88,7 +88,7 @@ func releaseFileRows(t *testing.T, client string, auth map[string]string, on fun
 	)
 	pinned := image + "@sha256:" + strings.Repeat("a", 64)
 	var m nodescontrol.ReportedMirror
-	if err := json.Unmarshal([]byte(`{"addresses":{"git":"http://172.20.0.1:47380/git/","packages":"http://172.20.0.1:47380/artifacts/registry/","images":"http://172.21.0.1:47381"},
+	if err := json.Unmarshal([]byte(`{"manager":"agent","addresses":{"git":"http://172.20.0.1:47380/git/","packages":"http://172.20.0.1:47380/artifacts/registry/","images":"http://172.21.0.1:47381"},
 		"statusVolume":"qits-system-runner-node-git-0198c0de","directory":"/srv/qits/mirror/githost"}`), &m); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func releaseFileRows(t *testing.T, client string, auth map[string]string, on fun
 	}
 	release, err := releasefiles.RequestOf(releasefiles.Ask{NodeID: node, ContainerID: node, WorkKey: "rel-qrels-rr-12", OwnerRef: "rel-qrels-rr-12-c1",
 		Spec: target.Spec{Image: pinned, User: "1001", Env: map[string]string{"QITS_RELEASE_IMAGE_BUILDER": "rootless-buildkit"}, ProjectID: node, Repository: "repo", GitReadOnly: true}},
-		m, "registry.qits.example.test", true, true)
+		m, "registry.qits.example.test", true, true, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,14 +120,14 @@ func releaseFileRows(t *testing.T, client string, auth map[string]string, on fun
 	return []contracts.GoldenRow{
 		put("a request", release),
 		put("preparer", releasefiles.PreparerOf(node, node, pinned, nil, m)),
-		put("keeper", releasefiles.KeeperOf(node, pinned)),
+		put("keeper", releasefiles.KeeperOf(node, pinned, m.StatusVolume)),
 		{Trigger: pass, State: mine, OperationID: "listMirrors", Client: client, RequestHeaders: auth,
 			Consumes: []string{"$[*].node.id", "$[*].serves", "$[*].reported.addresses.git", "$[*].reported.addresses.packages", "$[*].reported.addresses.images",
-				"$[*].reported.statusVolume", "$[*].reported.directory"},
+				"$[*].reported.statusVolume", "$[*].reported.directory", "$[*].reported.manager"},
 			KeepsElements: []string{"$"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				got, err := on(base, op).Mirrors(ctx)
-				if err == nil && (len(got) == 0 || !got[0].Serves || got[0].Node.ID == "" || got[0].Reported == nil || got[0].Reported.Addresses == nil ||
+				if err == nil && (len(got) == 0 || !got[0].Serves || got[0].Reported == nil || got[0].Reported.Manager != nodescontrol.ManagerAgent || got[0].Node.ID == "" || got[0].Reported.Addresses == nil ||
 					got[0].Reported.Addresses.Git == "" || got[0].Reported.StatusVolume == "" || got[0].Reported.Directory == "") {
 					err = fmt.Errorf("the mirrors read %+v", got)
 				}

@@ -20,8 +20,8 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/target"
 )
 
-// Who may use a builder over its network. The RUN steps of every build are on that
-// network too, and whoever reaches buildkitd controls it: all stores, all caches, all
+// Who may use a builder over its network or its socket. The RUN steps of every build are on
+// that network, and all steps of all projects see the socket, and whoever reaches buildkitd controls it: all stores, all caches, all
 // builds. So buildkitd takes only a client with a certificate of the builder's own
 // authority, which is made with the container and ends with it. The step that starts a
 // build gets a certificate for that build in its environment; BuildKit gives a RUN step
@@ -133,13 +133,6 @@ func (s *Service) BuildEnv(ctx context.Context, lease, build string) (map[string
 	}
 	if err != nil {
 		return nil, err
-	}
-	in, err := s.placeOf(ctx, lease)
-	if err != nil {
-		return nil, err
-	}
-	if in.ofNodes { // the socket has no TLS
-		return map[string]string{target.EnvSharedBuildCaches: k.ProjectID}, nil
 	}
 	c, err := certificate("image build", []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, s.now(), clientKeyLife)
 	if err != nil {

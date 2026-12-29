@@ -932,9 +932,10 @@ func TestABuildThroughTheSocket(t *testing.T) {
 	if got := e.begin("box-1", "b1", "x"); got != "unix:///builder/buildkitd.sock" {
 		t.Errorf("the build gets %q", got)
 	}
-	env, err := e.s.BuildEnv(t.Context(), "box-1", "b1")
-	if err != nil || !maps.Equal(env, map[string]string{target.EnvSharedBuildCaches: "project"}) {
-		t.Errorf("%d variables beside it, %v: the socket has no TLS", len(env), err)
+	// All steps of all projects see the socket: only the build's certificate lets one in.
+	env := e.buildEnv("box-1", "b1")
+	if err := e.letsIn(e.nodes.last, e.client(env)); err != nil || env[target.EnvSharedBuildCaches] != "project" {
+		t.Errorf("the build is not let in: %v", err)
 	}
 	e.end("box-1", "b1")
 	if len(e.runner.begun) != 0 || len(e.runner.ended) != 0 {

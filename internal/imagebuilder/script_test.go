@@ -22,7 +22,7 @@ func TestTheScriptRuns(t *testing.T) {
 	for name, body := range map[string]string{
 		"rootlesskit": `while [ "${1#--}" != "$1" ]; do shift; done; exec "$@"`,
 		"buildkitd":   `echo "$*" > "$OUT/args"; env > "$OUT/env"; exec sleep 300`,
-		"steps":       `env > "$OUT/stepsenv"; echo "$1 $QITS_RELEASE_DAEMON_TOKEN" >> "$OUT/steps"; [ "$(wc -l < "$OUT/steps")" -lt 2 ] || exec sleep 300`,
+		"steps":       `if [ "$1" = builder-socket ]; then env > "$OUT/socketenv"; echo x >> "$OUT/socket"; [ "$(wc -l < "$OUT/socket")" -lt 2 ] || exec sleep 300; exit; fi; env > "$OUT/stepsenv"; echo "$1 $QITS_RELEASE_DAEMON_TOKEN" >> "$OUT/steps"; [ "$(wc -l < "$OUT/steps")" -lt 2 ] || exec sleep 300`,
 	} {
 		if err := os.MkdirAll(bin, 0o755); err != nil {
 			t.Fatal(err)
@@ -31,10 +31,10 @@ func TestTheScriptRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r := imagebuilder.Spec{Registry: "registry.x", Network: "net", Env: map[string]string{"QITS_RELEASE_DAEMON_URL": "wss://door"},
+	r := imagebuilder.Spec{Registry: "registry.x", Network: "net", Socket: true, Env: map[string]string{"QITS_RELEASE_DAEMON_URL": "wss://door"},
 		Secrets: map[string]string{"QITS_RELEASE_DAEMON_TOKEN": "s3cret-token", "QITS_BUILDER_TLS_CA": base64.StdEncoding.EncodeToString([]byte("the ca")),
 			"QITS_BUILDER_TLS_CERT": base64.StdEncoding.EncodeToString([]byte("the cert")), "QITS_BUILDER_TLS_PRIVATE_KEY": base64.StdEncoding.EncodeToString([]byte("the key"))}}.Request()
-	script := strings.NewReplacer("/tmp/", dir+"/", "/usr/local/bin/qits-release-service", filepath.Join(bin, "steps"), "/builder", dir+"/none").Replace(r.Command[0])
+	script := strings.NewReplacer("/tmp/", dir+"/", "/usr/local/bin/qits-release-service", filepath.Join(bin, "steps")).Replace(r.Command[0])
 	cmd := exec.Command(r.Entrypoint[0], r.Entrypoint[1], script)
 	cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "OUT=" + dir}
 	for _, set := range []map[string]string{r.Environment, r.Secrets} {
@@ -76,7 +76,14 @@ func TestTheScriptRuns(t *testing.T) {
 			t.Errorf("%s: %v %q %v", file, fi, read(file), err)
 		}
 	}
+	until("a second socket after the first one ended", func() bool { return strings.Count(read("socket"), "\n") == 2 && read("socketenv") != "" })
+	if env := read("socketenv"); strings.Contains(env, "s3cret") || strings.Contains(env, "QITS_BUILDER_TLS") || !strings.Contains(env, "QITS_BUILDER_LISTEN=tcp://0.0.0.0:1234") {
+		t.Error("the socket has the token or the keys, or does not know the port")
+	}
 	args := read("args")
+	if strings.Contains(args, "/builder/") {
+		t.Errorf("buildkitd was started with %q: its own socket is open to all who see the volume", args)
+	}
 	for _, want := range []string{"--root " + dir + "/store ", "--addr unix://" + dir + "/qits-buildkit/buildkitd.sock", "--addr tcp://0.0.0.0:1234 --tlscacert " + dir + "/qits-buildkit/tls/ca.pem --tlscert " +
 		dir + "/qits-buildkit/tls/cert.pem --tlskey " + dir + "/qits-buildkit/tls/key.pem"} {
 		if !strings.Contains(args, want) {
@@ -95,6 +102,37 @@ func TestTheScriptRuns(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Minute):
 		t.Fatal("it does not end with buildkitd")
+	}
+}
+
+// The tools image may have a binary from before SocketCommand, which would start the whole
+// service for a command it does not know.
+func TestTheScriptWithAnOlderBinary(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{"rootlesskit": "sleep 1", "service": `echo "$1" >> ` + dir + `/ran; sleep 1`} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/bash\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := imagebuilder.Spec{Registry: "registry.x", Socket: true}.Request()
+	cmd := exec.Command(r.Entrypoint[0], r.Entrypoint[1], strings.NewReplacer("/tmp/", dir+"/", "/usr/local/bin/qits-release-service", dir+"/service").Replace(r.Command[0]))
+	cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "QITS_BUILDER_STORE=" + dir + "/store", "BUILDKIT_HOST=unix://" + dir + "/sock", "QITS_BUILDER_REGISTRIES=",
+		"QITS_BUILDER_SOCKET=1"}
+	out, _ := cmd.CombinedOutput()
+	ran, _ := os.ReadFile(filepath.Join(dir, "ran"))
+	if !strings.Contains(string(out), "makes no socket") || strings.Trim(string(ran), "step-daemon\n") != "" || len(ran) == 0 {
+		t.Errorf("it ran %q and said:\n%s", ran, out)
+	}
+}
+
+// Without a network of its own the port is there for the socket alone, with TLS as well.
+func TestABuilderWithASocketListensWithKeys(t *testing.T) {
+	r := imagebuilder.Spec{Registry: "registry.x", Socket: true}.Request()
+	if got := r.Environment["QITS_BUILDER_LISTEN"]; got != "tcp://127.0.0.1:1234" {
+		t.Errorf("it listens at %q", got)
+	}
+	if without := (imagebuilder.Spec{Registry: "registry.x"}).Request().Environment; without["QITS_BUILDER_LISTEN"] != "" || without["QITS_BUILDER_SOCKET"] != "" {
+		t.Errorf("without a socket: %v", without)
 	}
 }
 

@@ -28,7 +28,7 @@ const (
 	SocketVolume, SocketPath = "qits-release-builder", "/builder"
 	// Local is the builder's address in its own container.
 	Local = "unix:///tmp/qits-buildkit/buildkitd.sock"
-	// Shared is its address in a container that mounts SocketVolume.
+	// Shared is its address in a container that mounts SocketVolume (socket.go).
 	Shared = "unix://" + SocketPath + "/buildkitd.sock"
 )
 
@@ -37,6 +37,7 @@ const (
 	envTables = "QITS_BUILDER_REGISTRIES"
 	envListen = "QITS_BUILDER_LISTEN"
 	envStore  = "QITS_BUILDER_STORE"
+	envSocket = "QITS_BUILDER_SOCKET"
 )
 
 // Script is what the container runs, as User: buildkitd in its user namespace, and
@@ -49,8 +50,9 @@ const (
 // processes get neither the token nor the door of the step daemon.
 //
 // buildkitd listens on the network with TLS alone, for clients with a certificate of its
-// own authority (keys.go): the RUN steps of all builds are on that network. Its sockets
-// have no TLS (BuildKit's cmd/buildkitd, getListener); no RUN step sees their files.
+// own authority (keys.go): the RUN steps of all builds are on that network. Its own socket
+// has no TLS (BuildKit's cmd/buildkitd, getListener), and is inside the container, where no
+// RUN step sees its file. The one in SocketVolume leads to the port with TLS (socket.go).
 //
 // A Dockerfile may name another frontend image only from docker/dockerfile: any other
 // could use the cache mounts of other projects, as the name space of a build's cache
@@ -82,15 +84,22 @@ if [ -n "${QITS_BUILDER_LISTEN:-}" ]; then
   listen+=(--addr "$QITS_BUILDER_LISTEN" --tlscacert "$tls/ca.pem" --tlscert "$tls/cert.pem" --tlskey "$tls/key.pem")
 fi
 unset QITS_BUILDER_TLS_CA QITS_BUILDER_TLS_CERT QITS_BUILDER_TLS_PRIVATE_KEY
-if [ -d /builder ] && [ -w /builder ]; then rm -f /builder/buildkitd.sock; listen+=(--addr unix:///builder/buildkitd.sock); fi
 env -u ` + daemonproto.EnvToken + ` -u ` + daemonproto.EnvURL + ` rootlesskit --state-dir="$XDG_RUNTIME_DIR/rk" --net=host --copy-up=/etc --copy-up=/run \
   buildkitd --config "$XDG_RUNTIME_DIR/buildkitd.toml" --root "$QITS_BUILDER_STORE" "${listen[@]}" &
 buildkit=$!
 trap 'kill "$buildkit" 2>/dev/null' TERM INT
 ( trap 'kill "$steps" 2>/dev/null; exit' TERM; while :; do /usr/local/bin/qits-release-service ` + daemonproto.Command + ` & steps=$!; wait "$steps"; sleep 2; done ) &
 daemon=$!
+socket=''
+if [ -n "${QITS_BUILDER_SOCKET:-}" ] && ! grep -qa ` + SocketCommand + ` /usr/local/bin/qits-release-service; then
+  # A command that it does not know would start the service itself.
+  echo 'qits-release: the binary of this tools image makes no socket; containers of nodes-control build in their own builder'
+elif [ -n "${QITS_BUILDER_SOCKET:-}" ]; then
+  ( trap 'kill "$relay" 2>/dev/null; exit' TERM; while :; do env -u ` + daemonproto.EnvToken + ` -u ` + daemonproto.EnvURL + ` /usr/local/bin/qits-release-service ` + SocketCommand + ` & relay=$!; wait "$relay"; sleep 2; done ) &
+  socket=$!
+fi
 while kill -0 "$buildkit" 2>/dev/null; do wait "$buildkit"; done
-kill "$daemon" 2>/dev/null
+kill "$daemon" $socket 2>/dev/null
 echo 'qits-release: buildkitd ended'
 exit 1
 `
@@ -110,7 +119,8 @@ type Spec struct {
 	Network string
 	// Socket has the builder make a socket in SocketVolume too. Only with an image that
 	// has SocketPath and gives it to User: Docker gives a new volume the owner of that
-	// directory, and without it root's (qits-5342).
+	// directory, and without it root's (qits-5342). Its binary has to know SocketCommand:
+	// without that there is no socket, and builds of such containers use their own builder.
 	Socket bool
 	// Env and Secrets are the step daemon's, and Secrets the builder's keys (keyEnv) too.
 	Env, Secrets map[string]string
@@ -136,6 +146,10 @@ func (s Spec) Request() nodescontrol.Request {
 	}
 	if s.Socket {
 		r.SharedVolumes = []nodescontrol.Mount{{Name: SocketVolume, Path: SocketPath}}
+		env[envSocket] = "1"
+		if s.Network == "" {
+			env[envListen] = "tcp://127.0.0.1:" + Port
+		}
 	}
 	return r
 }

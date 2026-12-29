@@ -196,11 +196,15 @@ qits-system's runner has. While no node is on the list it asks nobody for anythi
 
 - **The container** (`request.go`): the request's directory at `/workspace` and at `/work/<work key>`, its git store
   read-only, the objects of its repository in the node's git mirror, the node's Go cache, a directory in memory for Go,
-  shared memory for browsers, swap (4 GiB, whatever the memory is), KVM, and the addresses of the node's mirror in place
+  shared memory for browsers, swap (4 GiB, or as much as the largest step of the repository has memory), KVM, and the addresses of the node's mirror in place
   of the platform's registries. `TestRequestHasWhatALeaseHas` names every item: most are missed only by slowness.
 - **The directories** are `/srv/qits/releases/<work key>` on the node, each with a row in `release_node_directory` from
   before it is made until it is deleted. So one whose node was away when its request ended is deleted when the node is back.
   It is first moved to `.purged`, so a request that comes back gets a new one at once.
+  One whose request is not on the node any more, as `Prepare` can end after the request left, goes after 10 minutes.
+  What fails is tried again after a minute, then after two and so on, up to an hour.
+- **The node's mirror has to be run by its agent** (`qits nodes mirrors switch`). The runner of qits-system replaces the
+  mirror without a look at containers of nodes-control, so with that one the node takes no release here.
 - **The keeper** is a small standing container of each node (128 MB, root). It makes, moves and deletes the directories
   through its step daemon: Docker makes `/srv/qits/releases` for root, and a request's own BuildKit leaves files of other
   users. Its scripts (`scripts.go`) go through no link and can be cut off at any place.
@@ -212,8 +216,11 @@ qits-system's runner has. While no node is on the list it asks nobody for anythi
   uses, and the next request of the repository begins with links to it (qits-5495); a store that nobody handed on for a day
   goes. Of the Go cache, a day goes 3 hours after it ended, and compiled results that nobody used for 3 hours (qits-5474).
 - **The node's image builder** is reached through a socket in the volume `qits-release-builder`, which such a container
-  mounts at `/builder`: it is on no network with the builder. That needs a tools image that has `/builder`. The socket has
-  no TLS, so every step of a request on that node can use the builder.
+  mounts read-only at `/builder`: it is on no network with the builder. All steps of all projects there see it, so it only
+  leads to the builder's port with TLS (`internal/imagebuilder/socket.go`): who comes through it needs the certificate that
+  each build gets, as on the network. It needs a tools image that has `/builder` and a binary with the command
+  `builder-socket`. Without that command there is no socket, and a build in such a container says that the shared builder does not answer, after
+  10 seconds, and uses its request's own.
 
 ## Release requests
 
