@@ -1,0 +1,27 @@
+{
+  "waiting": 0,
+  "nodes": [
+    {
+      "node": "lab",
+      "home": "QITS_SYSTEM",
+      "takesRequests": true,
+      "reason": null,
+      "detail": null,
+      "running": 1,
+      "waiting": 1,
+      "atMost": 2,
+      "fits": 1
+    },
+    {
+      "node": "laptop",
+      "home": "NODES_CONTROL",
+      "takesRequests": true,
+      "reason": null,
+      "detail": null,
+      "running": 0,
+      "waiting": 0,
+      "atMost": 5,
+      "fits": 2
+    }
+  ]
+}

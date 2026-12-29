@@ -30,7 +30,7 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 	on := func(base string, op contracts.Operation) *nodescontrol.Client {
 		return nodescontrol.New(base, stateBearer(op.Params["authorization"]))
 	}
-	rows := imageBuilderRows(t, client, auth, on)
+	rows := append(imageBuilderRows(t, client, auth, on), nodeHomeRows(client, auth, on)...)
 	return contracts.MustReadGoldenMasters(t, nodescontrolgm.FS, "nodes-control-goservice").Pact(t, "qits-release-service", nil, append(rows,
 		contracts.GoldenRow{
 			Trigger: trigger, State: "the resources of nodes, asked by an agent of the platform", OperationID: "listNodeResources", Client: client,

@@ -815,6 +815,19 @@
         }
       ]
     },
+    "release-request placement-nodes clear": {},
+    "release-request placement-nodes set": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "array",
+          "required": true
+        }
+      ]
+    },
+    "release-request placement-nodes show": {},
     "release-request preparers": {},
     "release-request regenerate": {
       "args": [

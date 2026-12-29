@@ -24,11 +24,21 @@
       "stale": false
     },
     {
+      "kind": "library",
+      "name": "live.Listen",
+      "reason": "a live stream has no golden master, and nothing depends on it: what it does not say is read",
+      "where": [
+        "internal/nodescontrol/live.go:40"
+      ],
+      "count": 1,
+      "stale": false
+    },
+    {
       "kind": "library-exempt",
       "name": "telemetry.Setup",
       "reason": "the OTLP export to qits-observability is an exporter's protocol, not a REST API; the Java services exclude it too",
       "where": [
-        "main.go:158"
+        "main.go:163"
       ],
       "count": 1,
       "stale": false

@@ -4986,6 +4986,109 @@
           }
         }
       ]
+    },
+    {
+      "name": "a node listed for release containers at nodes-control",
+      "slug": "a-node-listed-for-release-containers-at-nodes-control",
+      "params": {},
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listPlacementNodes",
+          "method": "GET",
+          "path": "/release/api/placement-nodes",
+          "status": 200,
+          "file": "a-node-listed-for-release-containers-at-nodes-control/listPlacementNodes.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.nodes[*].addedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putPlacementNodes",
+          "method": "PUT",
+          "path": "/release/api/placement-nodes",
+          "body": {
+            "nodes": []
+          },
+          "status": 200,
+          "file": "a-node-listed-for-release-containers-at-nodes-control/putPlacementNodes.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "no node listed for release containers at nodes-control",
+      "slug": "no-node-listed-for-release-containers-at-nodes-control",
+      "params": {},
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listPlacementNodes",
+          "method": "GET",
+          "path": "/release/api/placement-nodes",
+          "status": 200,
+          "file": "no-node-listed-for-release-containers-at-nodes-control/listPlacementNodes.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putPlacementNodes",
+          "method": "PUT",
+          "path": "/release/api/placement-nodes",
+          "body": {
+            "nodes": [
+              "workstation"
+            ]
+          },
+          "status": 200,
+          "file": "no-node-listed-for-release-containers-at-nodes-control/putPlacementNodes.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.nodes[*].addedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "nodes that take release requests, one of them at nodes-control",
+      "slug": "nodes-that-take-release-requests-one-of-them-at-nodes-control",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listReleaseNodes",
+          "method": "GET",
+          "path": "/release/api/nodes",
+          "status": 200,
+          "file": "nodes-that-take-release-requests-one-of-them-at-nodes-control/listReleaseNodes.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
     }
   ],
   "scenarios": [
