@@ -465,3 +465,28 @@ func TestPreparers(t *testing.T) {
 		t.Errorf("qits-system is down, and the preparers read %+v", got)
 	}
 }
+
+// The nodes and their release requests are one read of qits-system, whatever the
+// number of nodes (qits-5764).
+func TestReleaseTargets(t *testing.T) {
+	f := &fake{answer: map[string]func(http.ResponseWriter){
+		"GET /system/api/targets": reply(200, `[{"id":"t1","name":"one","connected":true,"maintenance":{"active":false},`+
+			`"releaseMemory":{"total":8000,"requestsAtOnce":3,"provisioned":2,"requestsFree":1}},`+
+			`{"id":"t2","name":"two","quarantined":true,"maintenance":{"active":true,"reason":"new disk"},"releaseMemory":null}]`),
+	}}
+	c := f.serve(t)
+	got, err := c.ReleaseTargets(ctx)
+	if err != nil || len(got) != 2 || len(f.asked) != 1 {
+		t.Fatalf("%+v, %v, asked %v", got, err, f.asked)
+	}
+	if want := (system.ReleaseTarget{ID: "t1", Name: "one", Connected: true, AtOnce: 3, Provisioned: 2, Free: 1}); got[0] != want {
+		t.Errorf("%+v, want %+v", got[0], want)
+	}
+	if two := got[1]; two.Connected || !two.Quarantined || two.Maintenance == nil || two.Maintenance.Reason != "new disk" || two.AtOnce != 0 {
+		t.Errorf("%+v", two)
+	}
+	f.answer["GET /system/api/targets"] = reply(503, `{}`)
+	if _, err := c.ReleaseTargets(ctx); err == nil {
+		t.Error("qits-system refused, and there was no error")
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"qits.wohlben.eu/qits-release-service/internal/failures"
+	"qits.wohlben.eu/qits-release-service/internal/room"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/testcount"
@@ -69,6 +70,19 @@ type Reader struct {
 	preparersMu   sync.Mutex
 	preparersRead []system.Preparer
 	preparersAt   time.Time
+
+	// Nodes reads the nodes and their release requests at qits-system
+	// (qits-5764); nil reads none.
+	Nodes ReleaseTargets
+	// Containers is the second home of release requests, nodes-control; nil
+	// while no request has its containers there (qits-5342).
+	Containers *room.Containers
+
+	nodesMu   sync.Mutex
+	nodesRead *apigen.ReleaseNodesDto
+	nodesAt   time.Time
+	typicalMB int
+	typicalAt time.Time
 }
 
 // namesFor is how long the target names are kept: targets are seldom renamed.

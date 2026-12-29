@@ -295,6 +295,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		artifactsPact(t),
 		deploymentsPact(t),
 		maintenancePact(t),
+		nodesControlPact(t),
 		// The durable listeners' messages (qits-5245).
 		githostEventsPact(t, listeners),
 		deploymentEventsPact(t, listeners),
@@ -617,6 +618,10 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 			Reads: []string{"targets[].name", "targets[].grantable", "targets[].detail"}},
 		leasepact.Row{Trigger: pass, State: "a target with a release lease", Call: leasepact.ListTargets,
 			Variant: "places", Reads: []string{"$[*].id", "$[*].name", "$[*].connected", "$[*].connectedSince", "$[*].quarantined", "$[*].maintenance.active", "$[*].releaseMemory.requestsFree"}},
+		// Which nodes take release requests, and how many (qits-5764).
+		leasepact.Row{Trigger: contracts.OnOperation("listReleaseNodes"), State: "a target with a release lease", Call: leasepact.ListTargets,
+			Variant: "nodes", Reads: []string{"$[*].id", "$[*].name", "$[*].connected", "$[*].quarantined", "$[*].maintenance.active",
+				"$[*].releaseMemory.requestsAtOnce", "$[*].releaseMemory.provisioned", "$[*].releaseMemory.requestsFree"}},
 		// The request reads say where each request runs (qits-3961): its
 		// node by name, and its container's lease, state and memory, from
 		// one list of this service's leases.

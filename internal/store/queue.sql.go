@@ -10,6 +10,47 @@ import (
 	"time"
 )
 
+const countWaitingRequests = `-- name: CountWaitingRequests :many
+select coalesce(v.target_id, v.move_to, '')::text as target_id, count(*)::int as waiting
+from release_volume v
+where v.state = 'COMMISSIONING'
+   or (v.state = 'HELD'
+       and exists (select 1 from release_step_run s where s.request_id = v.request_id
+                   and s.state in ('STARTING', 'LEASED') and s.granted_at is null and s.started_at is null)
+       and not exists (select 1 from release_step_run s where s.request_id = v.request_id
+                       and (s.state in ('RUNNING', 'ENDING')
+                            or s.state in ('STARTING', 'LEASED') and (s.granted_at is not null or s.started_at is not null))))
+group by 1
+`
+
+type CountWaitingRequestsRow struct {
+	TargetID string
+	Waiting  int32
+}
+
+// The release requests that only wait for a node (qits-5764), by the node: those
+// that have a place there, or are on their way to one, and none of whose steps
+// runs while one asks for memory or its turn. Those of no node wait for any.
+func (q *Queries) CountWaitingRequests(ctx context.Context) ([]CountWaitingRequestsRow, error) {
+	rows, err := q.db.Query(ctx, countWaitingRequests)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountWaitingRequestsRow
+	for rows.Next() {
+		var i CountWaitingRequestsRow
+		if err := rows.Scan(&i.TargetID, &i.Waiting); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getQueueStep = `-- name: GetQueueStep :one
 select s.id, s.request_id, s.worktree_id, s.generation, s.position, s.phase, s.step, s.owner, s.sha, s.digest, s.state, s.owner_ref, s.lease_id, s.attempt, s.exit_code, s.oom_killed, s.detail, s.created_at, s.started_at, s.finished_at, s.updated_at, s.credential_id, s.failure, s.log_tail, s.memory_mb, s.target_id, s.nonce, s.granted_at, s.start_timeouts, s.timeout_seconds, s.token_expires_at, s.token_renewals, s.exited_at, s.source_digest, s.job_id, s.memory_declared_mb, s.memory_retries, s.failures, s.borrow_retries, s.memory_probe, s.wait_on, s.volume_refused_at, s.test_retries, s.deployed_pacts, s.tests, s.memory_broken_at, s.usage, s.heap_retries, r.qualified_id, r.state as request_state, r.project_id, r.project_slug, r.repo_id,
        coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name, j.place as job_place
@@ -102,6 +143,60 @@ func (q *Queries) GetQueueStep(ctx context.Context, arg GetQueueStepParams) (Get
 		&i.JobPlace,
 	)
 	return i, err
+}
+
+const listNewestRequestMemory = `-- name: ListNewestRequestMemory :many
+select greatest(max(coalesce(s.memory_mb, 0)),
+                case when exists (select 1 from release_image_build b where b.request_id = s.request_id) then $1::int else 0 end)::int as mb
+from (select n.id, n.request_id, n.job_id, n.memory_mb
+      from release_step_run n
+      order by n.id desc
+      limit $2::int) s
+join release_request r on r.id = s.request_id and r.state = any($3::text[])
+join release_job j on j.id = s.job_id and j.place = 'CONTAINER'
+group by s.request_id
+having max(coalesce(s.memory_mb, 0)) > $4::int
+order by max(s.id) desc
+limit $5::int
+`
+
+type ListNewestRequestMemoryParams struct {
+	ImageMb int32
+	Newest  int32
+	Ended   []string
+	IdleMb  int32
+	Count   int32
+}
+
+// The most memory that each of the newest @count ended release requests asked for
+// at once in its container (qits-5764), among the newest @newest step runs, as no
+// index serves the platform's newest requests. An image built in the container is
+// no step run: a request with one counts with at least @image_mb. One that never
+// asked for more than @idle_mb says nothing.
+func (q *Queries) ListNewestRequestMemory(ctx context.Context, arg ListNewestRequestMemoryParams) ([]int32, error) {
+	rows, err := q.db.Query(ctx, listNewestRequestMemory,
+		arg.ImageMb,
+		arg.Newest,
+		arg.Ended,
+		arg.IdleMb,
+		arg.Count,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int32
+	for rows.Next() {
+		var mb int32
+		if err := rows.Scan(&mb); err != nil {
+			return nil, err
+		}
+		items = append(items, mb)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listPreparerLastCommands = `-- name: ListPreparerLastCommands :many

@@ -19,6 +19,11 @@ func (a API) GetBranchFamily(ctx context.Context, call apigen.GetBranchFamilyCal
 	return calls.Refusals[apigen.GetBranchFamilyAnswer]{400: apigen.GetBranchFamily400}.In(ctx, a.Log)(a.getBranchFamily(ctx, call))
 }
 
+// ListReleaseNodes answers GET /release/api/nodes.
+func (a API) ListReleaseNodes(ctx context.Context, call apigen.ListReleaseNodesCall) (apigen.ListReleaseNodesAnswer, error) {
+	return calls.Refusals[apigen.ListReleaseNodesAnswer]{503: apigen.ListReleaseNodes503}.In(ctx, a.Log)(a.listReleaseNodes(ctx, call))
+}
+
 // GetReleasePreparers answers GET /release/api/preparers.
 func (a API) GetReleasePreparers(ctx context.Context, call apigen.GetReleasePreparersCall) (apigen.GetReleasePreparersAnswer, error) {
 	return calls.Refusals[apigen.GetReleasePreparersAnswer]{503: apigen.GetReleasePreparers503}.In(ctx, a.Log)(a.getReleasePreparers(ctx, call))

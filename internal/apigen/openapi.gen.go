@@ -816,6 +816,149 @@ type ReleaseProjectStepRunDto struct {
 	LogPath string `json:"logPath"`
 }
 
+// ReleaseNodesDto is the document's schema.
+type ReleaseNodesDto struct {
+	// The release requests that wait for a node and have none yet. They wait for any of them, so
+	// no node counts them.
+	Waiting int32 `json:"waiting"`
+	// Every node that is known, by name, also one that takes no release request.
+	Nodes []ReleaseNodeDto `json:"nodes"`
+}
+
+// ReleaseNodeDtoHome: Who gives a new release request its containers there: qits-system as
+// leases, or nodes-control.
+type ReleaseNodeDtoHome struct{ isReleaseNodeDtoHome string }
+
+// The values of ReleaseNodeDtoHome. There are no others: the zero ReleaseNodeDtoHome is no value, and is not written.
+var (
+	ReleaseNodeDtoHomeQitsSystem   = ReleaseNodeDtoHome{"QITS_SYSTEM"}
+	ReleaseNodeDtoHomeNodesControl = ReleaseNodeDtoHome{"NODES_CONTROL"}
+)
+
+// ParseReleaseNodeDtoHome is the ReleaseNodeDtoHome that s names, or an *apicall.EnumError.
+func ParseReleaseNodeDtoHome(s string) (ReleaseNodeDtoHome, error) {
+	switch s {
+	case "QITS_SYSTEM":
+		return ReleaseNodeDtoHomeQitsSystem, nil
+	case "NODES_CONTROL":
+		return ReleaseNodeDtoHomeNodesControl, nil
+	}
+	return ReleaseNodeDtoHome{}, &apicall.EnumError{Enum: "ReleaseNodeDtoHome", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ReleaseNodeDtoHome.
+func (e ReleaseNodeDtoHome) String() string { return e.isReleaseNodeDtoHome }
+
+// IsZero reports whether e is no value.
+func (e ReleaseNodeDtoHome) IsZero() bool { return e == ReleaseNodeDtoHome{} }
+
+// MarshalText refuses the zero ReleaseNodeDtoHome.
+func (e ReleaseNodeDtoHome) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ReleaseNodeDtoHome"}
+	}
+	return []byte(e.isReleaseNodeDtoHome), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ReleaseNodeDtoHome) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseReleaseNodeDtoHome(string(text))
+	return err
+}
+
+// ReleaseNodeDtoReason: Why it takes none; null while it takes one. AWAY: it is not there, or
+// takes no container now. NOT_OFFERED: it has no memory for releases. FULL: its requests, or
+// its memory, leave no room. BUSY: its CPUs or its disk are overloaded, or, at qits-system,
+// its memory or its CPUs take no more. UNKNOWN: a figure that decides it is not known or too
+// old, which never counts as room.
+type ReleaseNodeDtoReason struct{ isReleaseNodeDtoReason string }
+
+// The values of ReleaseNodeDtoReason. There are no others: the zero ReleaseNodeDtoReason is no value, and is not written.
+var (
+	ReleaseNodeDtoReasonAway        = ReleaseNodeDtoReason{"AWAY"}
+	ReleaseNodeDtoReasonQuarantined = ReleaseNodeDtoReason{"QUARANTINED"}
+	ReleaseNodeDtoReasonMaintenance = ReleaseNodeDtoReason{"MAINTENANCE"}
+	ReleaseNodeDtoReasonNotOffered  = ReleaseNodeDtoReason{"NOT_OFFERED"}
+	ReleaseNodeDtoReasonFull        = ReleaseNodeDtoReason{"FULL"}
+	ReleaseNodeDtoReasonBusy        = ReleaseNodeDtoReason{"BUSY"}
+	ReleaseNodeDtoReasonUnknown     = ReleaseNodeDtoReason{"UNKNOWN"}
+)
+
+// ParseReleaseNodeDtoReason is the ReleaseNodeDtoReason that s names, or an *apicall.EnumError.
+func ParseReleaseNodeDtoReason(s string) (ReleaseNodeDtoReason, error) {
+	switch s {
+	case "AWAY":
+		return ReleaseNodeDtoReasonAway, nil
+	case "QUARANTINED":
+		return ReleaseNodeDtoReasonQuarantined, nil
+	case "MAINTENANCE":
+		return ReleaseNodeDtoReasonMaintenance, nil
+	case "NOT_OFFERED":
+		return ReleaseNodeDtoReasonNotOffered, nil
+	case "FULL":
+		return ReleaseNodeDtoReasonFull, nil
+	case "BUSY":
+		return ReleaseNodeDtoReasonBusy, nil
+	case "UNKNOWN":
+		return ReleaseNodeDtoReasonUnknown, nil
+	}
+	return ReleaseNodeDtoReason{}, &apicall.EnumError{Enum: "ReleaseNodeDtoReason", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ReleaseNodeDtoReason.
+func (e ReleaseNodeDtoReason) String() string { return e.isReleaseNodeDtoReason }
+
+// IsZero reports whether e is no value.
+func (e ReleaseNodeDtoReason) IsZero() bool { return e == ReleaseNodeDtoReason{} }
+
+// MarshalText refuses the zero ReleaseNodeDtoReason.
+func (e ReleaseNodeDtoReason) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ReleaseNodeDtoReason"}
+	}
+	return []byte(e.isReleaseNodeDtoReason), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ReleaseNodeDtoReason) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseReleaseNodeDtoReason(string(text))
+	return err
+}
+
+// ReleaseNodeDto: Whether one node takes one more release request now, and about how many
+// more fit (qits-5764). A request counts in whichever home its containers are.
+type ReleaseNodeDto struct {
+	// The node's name.
+	Node string `json:"node"`
+	// Who gives a new release request its containers there: qits-system as leases, or
+	// nodes-control.
+	Home ReleaseNodeDtoHome `json:"home"`
+	// One more release request fits now: fits is not 0.
+	TakesRequests bool `json:"takesRequests"`
+	// Why it takes none; null while it takes one. AWAY: it is not there, or takes no container
+	// now. NOT_OFFERED: it has no memory for releases. FULL: its requests, or its memory, leave
+	// no room. BUSY: its CPUs or its disk are overloaded, or, at qits-system, its memory or its
+	// CPUs take no more. UNKNOWN: a figure that decides it is not known or too old, which never
+	// counts as room.
+	Reason *ReleaseNodeDtoReason `json:"reason"`
+	// The reason in words.
+	Detail *string `json:"detail"`
+	// The release requests that have a place there now, of both homes, those that wait there for
+	// memory included.
+	Running int32 `json:"running"`
+	// The release requests of the node that do nothing but wait for it now: for its memory, or
+	// for their turn there.
+	Waiting int32 `json:"waiting"`
+	// About how many it has room for at once, those that run included; 0 while it takes none
+	// however few run (AWAY, QUARANTINED, MAINTENANCE, NOT_OFFERED, UNKNOWN). At qits-system a
+	// fixed number; at nodes-control those that run and those that its free memory still fits.
+	AtMost int32 `json:"atMost"`
+	// About how many more it takes now. At qits-system what its placement would admit; at
+	// nodes-control the free memory that this service may use there, less what the requests there
+	// are still expected to take, by the memory of a typical request.
+	Fits int32 `json:"fits"`
+}
+
 // ReleasePreparersDto is the document's schema.
 type ReleasePreparersDto struct {
 	Preparers []ReleasePreparerDto `json:"preparers"`
@@ -2755,16 +2898,27 @@ type ReleaseRequestDto struct {
 	ReleasedSha          *string                  `json:"releasedSha"`
 	MergedToMainAt       Instant                  `json:"mergedToMainAt"`
 	Retryable            bool                     `json:"retryable"`
-	DeployHold           bool                     `json:"deployHold"`
-	DeployHoldBy         *string                  `json:"deployHoldBy"`
-	// The id of the agent deployHoldBy names; null when that is no agent, or its id is not known.
-	DeployHoldByAgentID *string             `json:"deployHoldByAgentId"`
-	DeployHoldAt        Instant             `json:"deployHoldAt"`
-	DeployHoldReason    *string             `json:"deployHoldReason"`
-	Release             *ReleaseDto         `json:"release"`
-	Pipeline            *ReleasePipelineDto `json:"pipeline"`
-	Queue               ReleaseQueueDto     `json:"queue"`
-	Placement           ReleasePlacementDto `json:"placement"`
+	// True when the release deploys only once an agent, the desk or a person approves its
+	// deployment request. Switched via setReleaseRequestDeployHold, or set on creation from
+	// manual-deploy in .config/qits/release-requests.yml at main.
+	DeployHold bool `json:"deployHold"`
+	// Who last switched the deploy hold, or .config/qits/release-requests.yml when the request
+	// started held from the repository's manual-deploy setting; null when unheld.
+	DeployHoldBy *string `json:"deployHoldBy"`
+	// The id of the agent deployHoldBy names; null when that is no agent (including
+	// .config/qits/release-requests.yml), or its id is not known.
+	DeployHoldByAgentID *string `json:"deployHoldByAgentId"`
+	// When the deploy hold was switched on (the request's createdAt when set from
+	// .config/qits/release-requests.yml); null when unheld.
+	DeployHoldAt Instant `json:"deployHoldAt"`
+	// Why the deploy is held (at most 120 characters, single line), from
+	// setReleaseRequestDeployHold or .config/qits/release-requests.yml's manual-deploy (or a
+	// fallback reason when that file could not be read or parsed); null when none.
+	DeployHoldReason *string             `json:"deployHoldReason"`
+	Release          *ReleaseDto         `json:"release"`
+	Pipeline         *ReleasePipelineDto `json:"pipeline"`
+	Queue            ReleaseQueueDto     `json:"queue"`
+	Placement        ReleasePlacementDto `json:"placement"`
 	// What it does or waits for now, in one line: `build/build image`, or `MEMORY on ws-proof:
 	// ...`. Null once it ended.
 	Now *string `json:"now"`
@@ -3320,6 +3474,36 @@ func GetBranchFamily400(body APIError) GetBranchFamilyAnswer {
 
 // OpStreamReleaseRequests is the operation streamReleaseRequests.
 var OpStreamReleaseRequests = apicall.Operation{ID: "streamReleaseRequests", Pattern: "GET /release/api/live"}
+
+// OpListReleaseNodes is the operation listReleaseNodes.
+var OpListReleaseNodes = apicall.Operation{ID: "listReleaseNodes", Pattern: "GET /release/api/nodes"}
+
+// ListReleaseNodesCall is a call of listReleaseNodes.
+type ListReleaseNodesCall struct{ isListReleaseNodesCall apicall.Call }
+
+// ListReleaseNodesAnswer is an answer of listReleaseNodes. Only the functions below make one.
+type ListReleaseNodesAnswer struct{ isListReleaseNodesAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListReleaseNodesAnswer) With(name, value string) ListReleaseNodesAnswer {
+	return ListReleaseNodesAnswer{a.isListReleaseNodesAnswer.With(name, value)}
+}
+
+// ListReleaseNodes200 answers 200. OK
+func ListReleaseNodes200(body ReleaseNodesDto) ListReleaseNodesAnswer {
+	return ListReleaseNodesAnswer{apicall.JSON(200, body)}
+}
+
+// ListReleaseNodes401 answers 401. Not Authorized
+func ListReleaseNodes401() ListReleaseNodesAnswer { return ListReleaseNodesAnswer{apicall.Empty(401)} }
+
+// ListReleaseNodes403 answers 403. Not Allowed
+func ListReleaseNodes403() ListReleaseNodesAnswer { return ListReleaseNodesAnswer{apicall.Empty(403)} }
+
+// ListReleaseNodes503 answers 503. NODES_UNAVAILABLE: qits-system could not be read
+func ListReleaseNodes503(body APIError) ListReleaseNodesAnswer {
+	return ListReleaseNodesAnswer{apicall.JSON(503, body)}
+}
 
 // OpGetReleasePreparers is the operation getReleasePreparers.
 var OpGetReleasePreparers = apicall.Operation{ID: "getReleasePreparers", Pattern: "GET /release/api/preparers"}
@@ -8029,6 +8213,22 @@ type LiveEndpoints interface {
 // options, one at most, say how calls are read and answers written.
 func RegisterLive(mux apicall.Mux, h LiveEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
 	mux.Handle(OpStreamReleaseRequests.Pattern, gate(OpStreamReleaseRequests, http.HandlerFunc(h.StreamReleaseRequests)))
+}
+
+// ReleaseNodesEndpoints are the operations of the tag Release Nodes.
+type ReleaseNodesEndpoints interface {
+	// ListReleaseNodes answers GET /release/api/nodes.
+	// Which nodes take release requests now, and about how many more fit
+	ListReleaseNodes(ctx context.Context, call ListReleaseNodesCall) (ListReleaseNodesAnswer, error)
+}
+
+// RegisterReleaseNodes registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterReleaseNodes(mux apicall.Mux, h ReleaseNodesEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpListReleaseNodes.Pattern, gate(OpListReleaseNodes, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListReleaseNodes(ctx, ListReleaseNodesCall{c})
+		return a.isListReleaseNodesAnswer, err
+	}, options...)))
 }
 
 // ReleasePreparersEndpoints are the operations of the tag Release Preparers.

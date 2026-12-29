@@ -62,3 +62,6 @@ contracts:
     # The review threads' listeners read its ReleaseRequestThreadUnattended and
     # AgentRemoved (qits-5245).
     qits-workspaces-goservice: { packages: [maven] }
+    # The load of the nodes and the memory this service may use there (qits-5764). It is of
+    # the project nodes: the pact is written from a committed copy of its golden masters.
+    nodes-control-goservice: { packages: [maven] }

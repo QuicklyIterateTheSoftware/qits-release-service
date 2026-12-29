@@ -3343,6 +3343,29 @@
       ]
     },
     {
+      "name": "nodes that take release requests, one of them full and one away",
+      "slug": "nodes-that-take-release-requests-one-of-them-full-and-one-away",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listReleaseNodes",
+          "method": "GET",
+          "path": "/release/api/nodes",
+          "status": 200,
+          "file": "nodes-that-take-release-requests-one-of-them-full-and-one-away/listReleaseNodes.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a generated android signing key",
       "slug": "a-generated-android-signing-key",
       "params": {},

@@ -289,3 +289,119 @@ func TestThePublicDeclarations(t *testing.T) {
 		}
 	}
 }
+
+// qits-5815: .config/qits/release-requests.yml must be valid YAML and its
+// manual-deploy key must be absent, null, false, or a non-empty single-line
+// string of at most 120 runes.
+func TestTheReleaseRequestsRule(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want string // empty means pass; otherwise substring expected in refusal
+	}{
+		{"empty file passes", "", ""},
+		{"comment only passes", "# settings\n", ""},
+		{"absent manual-deploy passes", "manual-review: true\nfeature_freeze: 2\n", ""},
+		{"null manual-deploy passes", "manual-deploy: null\n", ""},
+		{"empty key passes", "manual-deploy:\n", ""},
+		{"false passes", "manual-deploy: false\n", ""},
+		{"valid single-line string passes", "manual-deploy: \"stops the deployer itself (stop-first); start alone\"\n", ""},
+		{"trimmed whitespace passes", "manual-deploy: \"  start alone  \"\n", ""},
+		{"exact 120 multibyte runes passes", "manual-deploy: \"" + strings.Repeat("ä", 120) + "\"\n", ""},
+		{"broken yaml refused", "manual-deploy: [\n", "does not parse as a YAML mapping"},
+		{"non-mapping list refused", "- a\n- b\n", "does not parse as a YAML mapping"},
+		{"non-mapping scalar refused", "hello\n", "does not parse as a YAML mapping"},
+		{"boolean true refused", "manual-deploy: true\n", "cannot be `true`"},
+		{"empty string refused", "manual-deploy: \"\"\n", "cannot be blank"},
+		{"blank string refused", "manual-deploy: \"   \"\n", "cannot be blank"},
+		{"multiline lf refused", "manual-deploy: \"line 1\\nline 2\"\n", "no line breaks"},
+		{"multiline cr refused", "manual-deploy: \"line 1\\rline 2\"\n", "no line breaks"},
+		{"block multiline refused", "manual-deploy: |\n  line 1\n  line 2\n", "no line breaks"},
+		{"121 ascii runes refused", "manual-deploy: \"" + strings.Repeat("a", 121) + "\"\n", "121 characters, past the limit of 120"},
+		{"121 multibyte runes refused", "manual-deploy: \"" + strings.Repeat("ä", 121) + "\"\n", "121 characters, past the limit of 120"},
+		{"integer refused", "manual-deploy: 42\n", "must be `false` or a single-line string"},
+		{"list refused", "manual-deploy: [a]\n", "must be `false` or a single-line string"},
+		{"map refused", "manual-deploy: {a: b}\n", "must be `false` or a single-line string"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := ReleaseRequestsRefusal([]byte(c.raw))
+			if c.want == "" {
+				if got != "" {
+					t.Fatalf("want pass, got %q", got)
+				}
+				return
+			}
+			if !strings.Contains(got, c.want) {
+				t.Fatalf("got %q, want substring %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestTheCommandReleaseRequests(t *testing.T) {
+	volume := t.TempDir()
+	fold := filepath.Join(volume, "fold")
+	write := func(path string, b []byte) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	vars := map[string]string{"QITS_WORKTREE": fold, "QITS_CI_REPO_NAME": repo}
+	run := func() (int, string, string) {
+		var out, errs bytes.Buffer
+		code := Main(func(k string) string { return vars[k] }, &out, &errs)
+		return code, out.String(), errs.String()
+	}
+
+	write(filepath.Join(fold, ReleasePath), release("qits/foo", ""))
+	rrPath := filepath.Join(fold, ReleaseRequestsPath)
+
+	// Valid manual-deploy passes even without deployments.yml.
+	write(rrPath, []byte("manual-deploy: \"stops the deployer; start alone\"\n"))
+	if code, out, errs := run(); code != 0 || !strings.Contains(out, ReleaseRequestsPath+" is valid") {
+		t.Fatalf("valid release-requests.yml: %d out=%q err=%q", code, out, errs)
+	}
+
+	// Invalid manual-deploy is refused.
+	write(rrPath, []byte("manual-deploy: true\n"))
+	if code, _, errs := run(); code != 1 || !strings.Contains(errs, "this fold is refused:") || !strings.Contains(errs, "cannot be `true`") {
+		t.Fatalf("manual-deploy true: %d %q", code, errs)
+	}
+
+	// Refusal combines with deployments.yml mismatch via "; ".
+	write(filepath.Join(fold, DeploymentsPath), deployments("bar"))
+	if code, _, errs := run(); code != 1 || !strings.Contains(errs, "they must move together (qits/bar); "+ReleaseRequestsPath) {
+		t.Fatalf("combined refusal: %d %q", code, errs)
+	}
+	if err := os.Remove(filepath.Join(fold, DeploymentsPath)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Symlink pointing outside the worktree is refused as unreadable.
+	if err := os.Remove(rrPath); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(volume, "outside.yml"), []byte("manual-deploy: false\n"))
+	if err := os.Symlink(filepath.Join(volume, "outside.yml"), rrPath); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := run(); code != 1 || !strings.Contains(errs, "cannot read the fold") {
+		t.Fatalf("symlinked release-requests.yml: %d %q", code, errs)
+	}
+
+	// Directory in place of release-requests.yml is refused.
+	if err := os.Remove(rrPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(rrPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := run(); code != 1 || !strings.Contains(errs, "is not a file") {
+		t.Fatalf("directory release-requests.yml: %d %q", code, errs)
+	}
+}
