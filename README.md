@@ -118,9 +118,10 @@ every call reaches qits-system as before and nodes-control is asked nothing abou
   says that it waits for room (`release_step_run.wait_room_mb`), not the words of nodes-control.
 - **A node that is away for 5 minutes** (`loop.go`) loses its requests: they begin again elsewhere, as with
   a volume that qits-system lost. Their containers are given up, so nodes-control ends them when the node
-  is back. While nodes-control does not answer, no node counts as away, nor does one whose preparer or
-  container still talks to this service. A node that is there and cannot run a container fails the step
-  after 5 minutes in a row.
+  is back. While nodes-control does not answer, no node counts as away, and a request
+  stays while its container still talks to this service, or a preparer that does has a command of it. A
+  preparer that talks and runs nothing of it only makes it 30 minutes, for a request with a container
+  there. A node that is there and cannot run a container fails the step after 5 minutes in a row.
 - The files, the preparer and the container's request are behind `nodehome.Files`. While `main.go` sets
   none, the list cannot be set.
 

@@ -47,6 +47,9 @@ const (
 	askAgain = 2 * time.Minute
 	// awayFor is how long a node may be away before its requests go elsewhere.
 	awayFor = 5 * time.Minute
+	// awayWhileTalking is the same for a request with a container there, while the preparer
+	// of the node still talks to this service: only the node's agent may be broken.
+	awayWhileTalking = 30 * time.Minute
 	// lookEvery is how often the loop looks, and lookGap the longest time between two
 	// looks that still count as one time.
 	lookEvery = 10 * time.Second
@@ -59,10 +62,9 @@ const (
 	underWay = time.Minute
 	// unfitFor is how long a node may be unfit for a container before the step fails.
 	unfitFor = 5 * time.Minute
-	// roomFor is how long a container that waits for room keeps its turn when its step does
-	// not ask any more, as at nodes-control, and roomSeen how often that is written down.
-	roomFor  = 3 * time.Minute
-	roomSeen = 30 * time.Second
+	// roomFor is how long a container that waits for room keeps its turn after it was asked
+	// for last, as at nodes-control: longer than askAgain.
+	roomFor = 3 * time.Minute
 	// resourcesFor is how long the size of the nodes, and whether they are there, is kept.
 	resourcesFor = 10 * time.Second
 )

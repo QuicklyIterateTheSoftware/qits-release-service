@@ -69,6 +69,17 @@ update release_node_volume
 set away_since = case when away_since is null or away_seen < @stale::timestamptz then @now::timestamptz else away_since end, away_seen = @now::timestamptz
 where id = @id and left_at is null;
 
+-- name: ListVolumesWithACommand :many
+-- The places whose request has a command with no stored end in one of these preparers: a
+-- step's, or the push of an image. What such a command is called is stored before it starts.
+select v.id from release_node_volume v
+join release_volume w on w.work_key = v.work_key
+where v.left_at is null and exists (
+    select 1 from release_daemon_step d
+    where d.lease_id = any(@preparers::text[]) and d.ended_at is null and not (d.state = 'OFFERED' and d.unheld_at is not null)
+      and (exists (select 1 from release_step_run s where s.request_id = w.request_id and s.owner_ref = d.key)
+        or exists (select 1 from release_image_build b where b.request_id = w.request_id and b.lease_id = d.key)));
+
 -- name: SeeNodeBack :exec
 update release_node_volume set away_since = null, away_seen = null where id = @id and away_since is not null and not lost;
 
@@ -126,10 +137,6 @@ update release_node_container set room_mb = sqlc.narg('room_mb')::int,
     unfit_since = case when @unfit::boolean then coalesce(unfit_since, @now::timestamptz) end
 where container_id = @container_id and generation is null
 returning unfit_since;
-
--- name: SeeNodeContainerWait :exec
--- Its step still waits for room.
-update release_node_container set room_at = @now::timestamptz where container_id = @container_id and generation is null and room_mb is not null;
 
 -- name: EndNodeContainer :execrows
 update release_node_container set ending_at = @now::timestamptz, ending_why = @why where container_id = @container_id and ending_at is null;

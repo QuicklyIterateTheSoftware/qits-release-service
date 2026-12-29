@@ -81,9 +81,12 @@ func (s *Service) Pass(ctx context.Context) error {
 // containers are ended, so that their steps' tokens go, and nodes-control ends them as soon
 // as the node is back.
 //
-// Only what nodes-control says counts: while it does not answer, no node is away. A node
-// where a step daemon still talks to this process, the request's or the preparer's, is not
-// away either.
+// Only what nodes-control says counts: while it does not answer, no node is away. A request
+// stays while something of it may run there and this service would hear of it: its container
+// talks to this process, or the node's preparer does and has a command of it, which would run
+// a second time elsewhere. A preparer that talks and runs nothing of it only makes the wait
+// longer, and only for a request with a container there: one without needs the node's agent
+// for its next container.
 func (s *Service) look(ctx context.Context) error {
 	q := s.q()
 	volumes, err := q.ListNodeVolumes(ctx)
@@ -123,26 +126,38 @@ func (s *Service) look(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	connected := map[int64]bool{}
+	connected, has := map[int64]bool{}, map[int64]bool{}
 	for _, c := range containers {
+		has[c.VolumeID] = has[c.VolumeID] || c.EndingAt == nil && c.Generation != nil
 		if c.EndingAt == nil && s.Connected != nil && s.Connected(c.ContainerID) {
 			connected[c.VolumeID] = true
 		}
 	}
-	talks := map[string]bool{}
+	talks, busy := map[string]bool{}, map[int64]bool{}
 	if s.Files != nil && s.Connected != nil {
 		preparers, err := s.Files.Preparers(ctx)
 		if err != nil {
 			return err
 		}
+		var ids []string
 		for _, p := range preparers {
 			if p.ContainerID != "" && s.Connected(p.ContainerID) {
 				talks[p.NodeID] = true
+				ids = append(ids, p.ContainerID)
+			}
+		}
+		if len(ids) > 0 {
+			with, err := q.ListVolumesWithACommand(ctx, ids)
+			if err != nil {
+				return err
+			}
+			for _, id := range with {
+				busy[id] = true
 			}
 		}
 	}
 	for _, v := range volumes {
-		if there[v.NodeID] || connected[v.ID] || talks[v.NodeID] {
+		if there[v.NodeID] || connected[v.ID] || busy[v.ID] {
 			if v.AwaySince != nil {
 				if err := q.SeeNodeBack(ctx, v.ID); err != nil {
 					return err
@@ -153,7 +168,11 @@ func (s *Service) look(ctx context.Context) error {
 		if err := q.SeeNodeAway(ctx, store.SeeNodeAwayParams{Stale: now.Add(-lookGap), Now: now, ID: v.ID}); err != nil {
 			return err
 		}
-		lost, err := q.LoseNodeVolume(ctx, store.LoseNodeVolumeParams{Now: now, ID: v.ID, Before: now.Add(-awayFor)})
+		patience := awayFor
+		if talks[v.NodeID] && has[v.ID] {
+			patience = awayWhileTalking
+		}
+		lost, err := q.LoseNodeVolume(ctx, store.LoseNodeVolumeParams{Now: now, ID: v.ID, Before: now.Add(-patience)})
 		if err != nil {
 			return err
 		}

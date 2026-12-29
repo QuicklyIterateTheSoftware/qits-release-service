@@ -196,6 +196,12 @@ func (e *env) ok(err error) {
 	}
 }
 
+func (e *env) exec(sql string, args ...any) {
+	e.t.Helper()
+	_, err := e.pool.Exec(e.t.Context(), sql, args...)
+	e.ok(err)
+}
+
 func (e *env) list(names ...string) {
 	e.t.Helper()
 	_, err := e.SetList(e.t.Context(), names, "somebody")
