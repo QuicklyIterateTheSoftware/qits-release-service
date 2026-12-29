@@ -2,17 +2,18 @@
 # qits-5760, step 1: measures image builders on one node. For the desk (qits:desk-admin). It needs bash, curl, jq, git and the qits CLI.
 #
 #   builder-trial.sh check            looks only: node, room, releases that build, what is left of an earlier trial, and whether the registry
-#                                     still has all that the chosen commits name     (seconds)
+#                                     still has all that the chosen commits name; with TRIAL_A=yes a small container asks A for an answer     (seconds)
 #   builder-trial.sh commits          chooses the commits anew; all parts build them from then on     (seconds, nothing on the node)
 #   builder-trial.sh setuid           setuid programs and file capabilities of the tools image, in a container like B; then asks the mirror
 #                                     of the node, from a container, for all that the commits name, and reads the base images once     (2-6 min)
+#   builder-trial.sh series           what the decision needs: round 2 B C D, a 1, a 2, round 2 D C B (A only with TRIAL_A=yes). It stops when a release
+#                                     builds on the node. Started again it goes on where it stopped: what has a result for these commits is not repeated
 #   builder-trial.sh round 1 [B C D]  round 1; fills the store of each builder first with earlier commits (the slow part)
-#   builder-trial.sh round 2 [D C B]  round 2, in the other order. A second result of a builder stands beside the first in the table
+#   builder-trial.sh round 2 [D C B]  round 2, with later commits. Each repetition is one more run in the table
 #   builder-trial.sh cislot [C D]     ci-slot alone, from an empty cache of its own steps, on C and D
-#   builder-trial.sh a 1 | a 2        builder A, only with TRIAL_A=yes (see below). Last and alone; then "round 2 C" once more
-#   builder-trial.sh table            the table for the ticket
+#   builder-trial.sh a 1 | a 2        builder A, only with TRIAL_A=yes (see below). Once for each choice of commits
+#   builder-trial.sh table            the table for the ticket. It is printed after each measured run too
 #   builder-trial.sh cleanup          removes every container and volume of the trial
-#   builder-trial.sh all              chooses the commits, then all of these in turn, at the end A with TRIAL_A=yes; cleans up, also after a break
 #
 # THE COMMITS: a clean-up of the registry removes versions that nothing current names, within hours. So "commits" walks back from the head of each
 # main and takes three commits that change the image, and of which all can still be fetched. Each part asks the registry again before it begins.
@@ -27,11 +28,16 @@
 # IT STOPS when a release lease with memory is on the node: releases would falsify the numbers and be slowed down. It never touches the maintenance of
 # the node: "check" prints the two commands for the desk.
 #
-# BUILDER A is the runner's own, with which releases build now. The builds of part "a" use it the way a release does: they write layers and build cache into
-# ITS store, the shared one of the node. It is made for that, and the runner deletes them by its own rules after the next builds. Nothing else of it is changed, and
-# its memory is read with `qits targets docker exec` (each call is in the audit of the target). Because it writes there, it runs only with TRIAL_A=yes.
+# BUILDER A is the runner's own, with which releases build now. Its container has no owner label, so `qits targets docker` neither lists it nor reads in it:
+# a client on its network connects to it, as a release does. So its memory and kills are not known ("?"). The builds of part "a" write layers and build cache
+# into ITS store, the shared one of the node, and the runner deletes them by its own rules. Because of that it runs only with TRIAL_A=yes.
 #
-# Results are files in $TRIAL_DIR (default: qits-5760-results beside this script). The token comes from QITS_TOKEN or QITS_TOKEN_FILE, as for the CLI.
+# WRITES are read the same way for all four: what the real disks of the whole node wrote (/proc/diskstats) from before the builds until all is flushed. All else
+# that runs there is in it, so the table shows beside it what the node wrote at rest, and for B, C and D what their own container counted.
+#
+# Results are files in $TRIAL_DIR (default: qits-5760-results beside this script). When it is lost: put the lines {"run":...} of the output into a file
+# results.json in a new one, the lines of the commits below the table into another file, and set TRIAL_IMAGES to that. Then "setuid", and go on.
+# The token comes from QITS_TOKEN or QITS_TOKEN_FILE, as for the CLI.
 set -uo pipefail
 
 NODE=${TRIAL_NODE:-workstation}
@@ -47,6 +53,7 @@ MEMORY_B=${TRIAL_MEMORY_B:-8192} MEMORY_C=${TRIAL_MEMORY_C:-8192} MEMORY_D=${TRI
 CLIENT_MB=${TRIAL_CLIENT_MB:-2048}
 FREE_DISK_GB=${TRIAL_FREE_DISK_GB:-120}
 LIMIT_FILL=${TRIAL_LIMIT_FILL:-900} LIMIT_ROUND=${TRIAL_LIMIT_ROUND:-600} LIMIT_CISLOT=${TRIAL_LIMIT_CISLOT:-1500} LIMIT_LIST=240 LIMIT_WARM=600
+NEED=${TRIAL_RUNS:-3} # runs of a builder that its median needs; one of A
 
 GITHOST=${TRIAL_GITHOST:-https://githost.qits.$DOMAIN/git}
 
@@ -86,9 +93,29 @@ got=$(newuidmap $at 0 0 1 2>&1 && echo MAPPED); echo "@try newuidmap-to-uid-0-of
 kill $at 2>/dev/null
 echo "@end"'
 
+# The real disks of the machine: no partition, and no device-mapper, md, loop or zram, whose writes are those of a real disk again. DISKS has them as major:minor.
+# settle flushes the file system of Docker and the one of this container. Never a plain sync: it waits for every mount of the machine, and hung on workstation.
+# shellcheck disable=SC2016
+COUNT='DISKS=" $(for d in /sys/block/*/device; do [ ! -e "$d" ] || cat "${d%/device}/dev"; done | tr "\n" " ")"
+settle() { sync -f /etc/hostname /tmp; }
+node() { awk -v disks="$DISKS" "index(disks, \" \" \$1 \":\" \$2 \" \") {s += \$10} END {printf \"%.0f\", s * 512}" /proc/diskstats; }
+written() { # by this container, with what is not on the disk yet
+  local d f sum=0
+  while read -r d f; do case $DISKS in *" $d "*) case $f in *wbytes=*) f=${f#*wbytes=}; sum=$((sum + ${f%% *})) ;; esac ;; esac; done < /sys/fs/cgroup/io.stat
+  while read -r d f; do case $d in file_dirty|file_writeback) sum=$((sum + f)) ;; esac; done < /sys/fs/cgroup/memory.stat
+  echo $sum
+}
+'
+
+# Whether the runner's builder answers.
+# shellcheck disable=SC2016
+DIAL='export HOME=/tmp
+for try in 1 2 3; do got=$(timeout 10 buildctl --addr "$ADDRESS" debug workers -v 2>&1) && { echo "@answers $(sed -n "s/.*worker.snapshotter:[[:space:]]*//p" <<< "$got" | head -1)"; exit; }; sleep 2; done
+echo "@silent $(tail -n 1 <<< "${got:-nothing within 10 s}" | cut -c1-300)"'
+
 # The builder. It serves until its client says that it is done.
 # shellcheck disable=SC2016
-BUILDER='set -u
+BUILDER=$COUNT'set -u
 export HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/run DOCKER_CONFIG=/tmp/home
 mkdir -p $HOME $XDG_RUNTIME_DIR /workspace/store; echo "{}" > $HOME/config.json
 at=/cache/git/$RUN; rm -rf "$at"; mkdir -p "$at" || { echo "@problem the shared volume cannot be written"; exit 3; }
@@ -101,10 +128,8 @@ bk=$!
 export BUILDKIT_HOST=unix://$at/buildkitd.sock
 for _ in $(seq 120); do buildctl debug workers > /dev/null 2>&1 && up=1 && break; kill -0 $bk 2>/dev/null || break; sleep 1; done
 [ -n "${up:-}" ] || { echo "@problem buildkitd does not start"; tail -n 30 /tmp/buildkitd.log; exit 4; }
-echo "@snapshotter $(buildctl debug workers -v | sed -n "s/.*worker.snapshotter:[[:space:]]*//p" | head -1)"
 echo "@sandbox $SANDBOX, $(buildkitd --version | cut -d" " -f3), kernel $(uname -r), $(nproc) processors"
 cg=/sys/fs/cgroup
-written() { local d f sum=0; while read -r d f; do case $f in *wbytes=*) f=${f#*wbytes=}; sum=$((sum + ${f%% *})) ;; esac; done < $cg/io.stat; while read -r d f; do case $d in file_dirty|file_writeback) sum=$((sum + f)) ;; esac; done < $cg/memory.stat; echo $sum; }
 ( pa=0 ph=0; while :; do
     a=0 s=0 k=0 r=0
     while read -r n v; do case $n in anon) a=$v ;; shmem) s=$v ;; kernel) k=$v ;; slab_reclaimable) r=$v ;; esac; done < $cg/memory.stat
@@ -124,7 +149,7 @@ echo "@end"'
 
 # The client. IMAGES has a line for each: name|repository|Dockerfile|target|rewrite|commit. All are built at once.
 # shellcheck disable=SC2016
-CLIENT='set -u
+CLIENT=$COUNT'set -u
 export HOME=/tmp/home DOCKER_CONFIG=/tmp/home; mkdir -p $HOME /tmp/src /tmp/out; echo "{}" > $HOME/config.json
 at=/cache/git/$RUN remote=${ADDRESS:-}
 over() { [ -n "$remote" ] || touch "$at/done" 2>/dev/null; }
@@ -137,7 +162,8 @@ if [ -z "$remote" ]; then
   for _ in $(seq 150); do [ -e "$at/ready" ] && break; sleep 1; done
   ADDRESS=unix://$at/buildkitd.sock
 fi
-buildctl --addr "$ADDRESS" debug workers > /dev/null || { echo "@problem the builder does not answer at $ADDRESS"; exit 6; }
+got=$(timeout 30 buildctl --addr "$ADDRESS" debug workers -v) || { echo "@problem the builder does not answer at $ADDRESS"; exit 6; }
+echo "@snapshotter $(sed -n "s/.*worker.snapshotter:[[:space:]]*//p" <<< "$got" | head -1)"
 build() {
   local out=type=oci,dest=/tmp/out/$1,tar=false args since rc=0
   [ "$5" != yes ] || out=$out,rewrite-timestamp=true
@@ -147,14 +173,16 @@ build() {
   buildctl --addr "$ADDRESS" build --progress plain --frontend dockerfile.v0 --local context=/tmp/src/$1 --local dockerfile=/tmp/src/$1 "${args[@]}" --output "$out" > /tmp/$1.log 2>&1 || rc=$?
   echo "@image $1 $rc $((($(date +%s%N) - since) / 100000000)) $(grep -c " CACHED" /tmp/$1.log) $(du -sm /tmp/out/$1 2>/dev/null | cut -f1)"
 }
+settle; rest=$(node); sleep 15; settle; before=$(node) own=$(written)
+echo "@rest $(((before - rest) / 15))"
 since=$(date +%s%N)
 while IFS="|" read -r name repo file target rewrite commit; do build "$name" "$repo" "$file" "$target" "$rewrite" "$commit" & done <<< "$IMAGES"
 wait
 echo "@all $((($(date +%s%N) - since) / 100000000))"
+settle
+[ -z "${DISKS// /}" ] && echo "@problem no disk of the machine can be seen, so its writes are not known" || echo "@nodewritten $(($(node) - before))"
+echo "@clientwritten $(($(written) - own))"
 over
-w=0; while read -r d f; do case $f in *wbytes=*) f=${f#*wbytes=}; w=$((w + ${f%% *})) ;; esac; done < /sys/fs/cgroup/io.stat
-while read -r d f; do case $d in file_dirty|file_writeback) w=$((w + f)) ;; esac; done < /sys/fs/cgroup/memory.stat
-echo "@clientwritten $w"
 for l in /tmp/*.log; do
   n=$(basename $l .log)
   awk -v n="$n" "/^#[0-9]+ \\[/ && !/^#[0-9]+ \\[internal\\]/ && !(\$1 in s) {k=\$1; \$1=\"\"; sub(/ [0-9]+\/[0-9]+\]/, \"]\"); s[k]=substr(\$0,2,90)} /^#[0-9]+ (CACHED|DONE)/ && (\$1 in s) && !d[\$1]++ {print \"@step \" n \" \" (\$2 == \"CACHED\" ? \"cached\" : \"built\") \" \" s[\$1]}" $l
@@ -418,12 +446,12 @@ verify() {
   done < "$DIR/needs"
   if [ -n "$gone" ]; then
     sort -u <<< "$gone" | sed '/^$/d'
-    if [ "${SOFT:-}" = yes ]; then # in the middle of "all": the other images go on
+    if [ "${SOFT:-}" = yes ]; then # in the middle of the series: the other images go on
       awk 'NF {print $1}' <<< "$gone" | sort -u >> "$DIR/left-out"
       say "the registry has no longer what these commits name. These images are left out from now on"
       return 0
     fi
-    die "the registry has no longer what these commits name. Choose others with \"commits\". Results of the old ones stay, and the table compares only equal commits: so A needs a \"round 1 C\" and a \"round 2 C\" beside it then"
+    die "the registry has no longer what these commits name. Choose others with \"commits\". Results of the old ones stay, but only runs with equal commits are compared"
   fi
   case $TOOLS in "$REGISTRY"/*) there "$(sed "s#^[^/]*/\(.*\)@\(.*\)#v2/\1/manifests/\2#" <<< "$TOOLS")" || say "WARNING: the registry has the tools image no more. It works as long as $NODE still has it" ;; esac
   say "everything that the commits name can be fetched ($(cut -d'|' -f4 "$DIR/needs" | sort -u | wc -l) modules and images)"
@@ -501,13 +529,11 @@ broken() { # the trap: whatever ends this script, nothing of the present run goe
   local rc=$?
   trap - EXIT INT TERM HUP
   [ -z "${WORK:-}" ] || rm -rf "$WORK"
-  [ -z "${SAMPLER:-}" ] || kill "$SAMPLER" 2>/dev/null
   if [ -n "$ACTIVE" ]; then
     say "the present run is broken off, and its containers go"
     for id in $ACTIVE; do discard "$id"; done
     rm -f "$DIR/$RUNS.id" "$DIR/$RUNS.store"
   fi
-  [ "${ALL:-}" != yes ] || cleanup
   rm -f "$DIR/answer" "$DIR/curl.err" "$DIR/request"
   exit $rc
 }
@@ -541,7 +567,9 @@ results() { # <run>-<builder>: the path for a new result, never one that exists
   echo "$at"
 }
 
-memory_of() { case $1 in B) echo "$MEMORY_B" ;; C) echo "$MEMORY_C" ;; D) echo "$MEMORY_D" ;; esac; }
+memory_of() { # MiB. That of A is what the runner reports, and empty when it cannot be read
+  case $1 in A) qits targets show --target "$NODE" -o json 2> /dev/null | jq -r '.memory.builderMemoryBytes // empty | . / 1048576 | floor' ;; B) echo "$MEMORY_B" ;; C) echo "$MEMORY_C" ;; D) echo "$MEMORY_D" ;; esac
+}
 
 known() { # C and D only after the list of setuid programs of this very image
   case $1 in C|D) [ "$(cat "$DIR/setuid.ok" 2>/dev/null)" = "$TOOLS" ] || die "$1 has processSandbox: run \"setuid\" first, and it has to end well for this image" ;; esac
@@ -549,53 +577,68 @@ known() { # C and D only after the list of setuid programs of this very image
 
 # measure <builder> <name of the run> <images> <limit> <debug or "">
 measure() {
-  local x=$1 run=$2 images=$3 limit=$4 debug=${5:-} builder client s b look=0 end sandbox=yes
+  local x=$1 run=$2 images=$3 limit=$4 debug=${5:-} builder= client s b look=0 end sandbox=yes network= address=
   local log; log=$(results "$run-$x")
   [ "$x" != B ] || sandbox=no
+  LIMIT=$(memory_of "$x") OUT=
   quiet
-  room $(($(memory_of "$x") + CLIENT_MB))
-  [ -s "$DIR/$x.id" ] || uuid > "$DIR/$x.id" # stored before the request
-  builder=$(cat "$DIR/$x.id") client=$(uuid)
-  RUNS=$x ACTIVE="$client $builder"
-  container "builder $x, $run" "$(memory_of "$x")" "$limit" "$BUILDER" "$sandbox" yes "" "RUN=$run-$x-$client" "SANDBOX=$sandbox" "DEBUG=$debug" "TABLES=$(tables)"
-  request "$builder" "$DIR/request" || exit 1
-  container "client of $x, $run" "$CLIENT_MB" "$limit" "$CLIENT" none no "" "RUN=$run-$x-$client" "IMAGES=$images" "GITS=$GITS" "GOPROXY=$GOPROXY" "DOMAIN=$DOMAIN"
+  client=$(uuid)
+  if [ "$x" = A ]; then
+    room "$CLIENT_MB"
+    network=qits-system-runner-shared-$ID8 address=ADDRESS=$ADDRESS
+    RUNS=A ACTIVE=$client
+    : > "$log.builder.log" # nothing can be read in it
+  else
+    room $((LIMIT + CLIENT_MB))
+    [ -s "$DIR/$x.id" ] || uuid > "$DIR/$x.id" # stored before the request
+    builder=$(cat "$DIR/$x.id")
+    RUNS=$x ACTIVE="$client $builder"
+    container "builder $x, $run" "$LIMIT" "$limit" "$BUILDER" "$sandbox" yes "" "RUN=$run-$x-$client" "SANDBOX=$sandbox" "DEBUG=$debug" "TABLES=$(tables)"
+    request "$builder" "$DIR/request" || exit 1
+  fi
+  container "client of $x, $run" "$CLIENT_MB" "$limit" "$CLIENT" none no "$network" "RUN=$run-$x-$client" "IMAGES=$images" "GITS=$GITS" "GOPROXY=$GOPROXY" "DOMAIN=$DOMAIN" ${address:+"$address"}
   request "$client" "$DIR/request" || exit 1
-  say "$run on $x runs, for $limit s at most: builder $builder"
+  say "$run on $x runs, for $limit s at most${builder:+: builder $builder}"
   end=$((SECONDS + limit + 120))
   while sleep 4; s=$(state "$client"); ! over "$s"; do
     look=$((look + 1))
     if [ $((look % 3)) = 0 ]; then
-      b=$(building); [ -z "$b" ] || die "releases build on $NODE now: $b. The numbers of this run do not count"
-      s=$(state "$builder")
-      ! over "$s" || { logs "$builder" "$log.builder.log"; api GET "/containers/$builder"; die "the builder is $s: $(field '.problem // ""') $(grep '^@problem' "$log.builder.log"), see $log.builder.log"; }
+      b=$(building); [ -z "$b" ] || die "releases build on $NODE now: $b. The numbers of this run do not count. Start the part again later"
+      if [ -n "$builder" ]; then
+        s=$(state "$builder")
+        ! over "$s" || { logs "$builder" "$log.builder.log"; api GET "/containers/$builder"; die "the builder is $s: $(field '.problem // ""') $(grep '^@problem' "$log.builder.log"), see $log.builder.log"; }
+      fi
     fi
     [ $SECONDS -lt $end ] || die "the client does not end"
   done
   logs "$client" "$log.client.log"
   [ "$s" != failed ] || { api GET "/containers/$client"; die "the client failed: $(field .problem)"; }
-  patiently 60 "$builder" || true
-  api GET "/containers/$builder"
-  OUT=$(field .outOfMemory)
-  logs "$builder" "$log.builder.log"
+  if [ -n "$builder" ]; then
+    patiently 60 "$builder" || true
+    api GET "/containers/$builder"
+    OUT=$(field .outOfMemory)
+    logs "$builder" "$log.builder.log"
+  fi
   discard "$client"
   ACTIVE=
-  finish "$x" "$run" "$log" "$images"
+  b=0; finish "$x" "$run" "$log" "$images" || b=1
+  cat "$log.json"; table
+  return $b
 }
 
 finish() { # <builder> <run> <log> <images>: the result, a line of JSON
   local x=$1 run=$2 log=$3 bad name what other=
-  jq -n -c --arg run "$run" --arg builder "$x" --arg out "${OUT:-}" --arg cpu "${CPU:-}" --arg at "$(date -u +%FT%TZ)" --arg images "$4" --rawfile b "$log.builder.log" --rawfile c "$log.client.log" '
+  jq -n -c --arg run "$run" --arg builder "$x" --arg out "${OUT:-}" --arg cpu "${CPU:-}" --arg at "$(date -u +%FT%TZ)" --arg images "$4" --arg limit "${LIMIT:-}" --rawfile b "$log.builder.log" --rawfile c "$log.client.log" '
     def one($t; $n): [$t | split("\n")[] | select(startswith("@" + $n + " ")) | .[($n | length) + 2:]] | first // null;
     def num($t; $n): one($t; $n) | if . == null or . == "" then null else (tonumber? // null) end;
     ([$images | split("\n")[] | split("|") | select(length > 5) | {key: .[0], value: .[5]}] | from_entries) as $commits
     | ([$c | split("\n")[] | select(startswith("@step ")) | split(" ") | {name: .[1], how: .[2], step: (.[3:] | join(" "))}]) as $steps
-    | {run: $run, builder: $builder, at: $at, cpuBefore: $cpu, seconds: (num($c; "all") | if . then . / 10 else null end),
+    | {run: $run, builder: $builder, at: $at, limitMb: ($limit | tonumber? // null), cpuBefore: $cpu, seconds: (num($c; "all") | if . then . / 10 else null end),
      images: [$c | split("\n")[] | select(startswith("@image ")) | split(" ") | .[1] as $n | {name: $n, commit: $commits[$n],
        cachedSteps: [$steps[] | select(.name == $n and .how == "cached") | .step], builtSteps: [$steps[] | select(.name == $n and .how == "built") | .step], ok: (.[2] == "0"), seconds: ((.[3] | tonumber) / 10), cached: .[4], sizeMb: .[5]}],
-     written: num($b; "written"), clientWritten: num($c; "clientwritten"), processes: num($b; "processes"), held: num($b; "held"), container: num($b; "container"),
-     kills: num($b; "kills"), outOfMemory: ($out == "true"), snapshotter: one($b; "snapshotter"), store: one($b; "store")}' > "$log.json"
-  jq -r '"           \(.builder) \(.run): \(.seconds) s, \([.images[] | "\(.name) \(.seconds)\(if .ok then "" else " FAILED" end)"] | join(", ")), snapshotter \(.snapshotter), kills \(.kills)"' "$log.json"
+     nodeWritten: num($c; "nodewritten"), rest: num($c; "rest"), written: num($b; "written"), clientWritten: num($c; "clientwritten"), processes: num($b; "processes"), held: num($b; "held"), container: num($b; "container"),
+     kills: num($b; "kills"), outOfMemory: ($out == "true"), snapshotter: one($c; "snapshotter"), store: one($b; "store")}' > "$log.json"
+  jq -r '"           \(.builder) \(.run): \(.seconds) s, \([.images[] | "\(.name) \(.seconds)\(if .ok then "" else " FAILED" end)"] | join(", ")), snapshotter \(.snapshotter), kills \(.kills // "?")"' "$log.json"
   bad=$(grep -h '^@problem' "$log.client.log" "$log.builder.log")
   [ -z "$bad" ] || say "$bad"
   [ "$(jq '.images | length' "$log.json")" != 0 ] || { say "nothing was built: see $log.client.log"; return 1; }
@@ -723,102 +766,125 @@ mirror() { # a container on the node asks its mirror for all that the builds wil
   ! grep '^@cold' "$log" || say "not all layers could be read before; the first builder may wait for them"
 }
 
-a_there() { # whether the runner has its builder on the node now; its name is in $NAME
-  local all
-  api GET "/nodes/$NODE/mirror"; ID8=$(field .node.id | cut -c1-8); NAME=qits-system-runner-buildkitd-$ID8
-  all=$(qits targets docker ps --target "$NODE" -o json 2>&1) || { WHY="the containers of the runner cannot be listed: $(head -c 300 <<< "$all")"; return 1; }
-  grep -qF "$NAME" <<< "$all" || { WHY="the runner has no builder on $NODE now ($NAME). It seems to make one when a release builds an image there; run \"a\" after that"; return 1; }
+a_there() { # whether the runner's builder answers; else the reason is in $WHY
+  local id log=$DIR/dial.log
+  ID8=$(qits targets show --target "$NODE" -o json 2> /dev/null | jq -r '.id // ""' | cut -c1-8)
+  [ ${#ID8} = 8 ] || { WHY="qits targets show does not say the id of $NODE"; return 1; }
+  ADDRESS=tcp://qits-system-runner-buildkitd-$ID8:1234
+  id=$(uuid) RUNS=none ACTIVE=$id
+  container "looks for A" 256 60 "$DIAL" none no "qits-system-runner-shared-$ID8" "ADDRESS=$ADDRESS"
+  request "$id" "$DIR/request" || exit 1
+  patiently 90 "$id"; logs "$id" "$log"
+  api GET "/containers/$id"; WHY="$(value "$log" silent) $(field '.problem // ""')"
+  discard "$id"; ACTIVE=
+  if grep -q '^@answers' "$log"; then say "A answers at $ADDRESS, snapshotter $(value "$log" answers)"; return 0; fi
+  WHY="the runner's builder does not answer at $ADDRESS: $WHY. The runner starts it with the first image build of a release on $NODE and leaves it there, so try again after one. Nothing was built on A"
+  return 1
 }
 
+a_begun() { grep -qxF "$(stamp $(($1 + 1)))" "$DIR/A.begun" 2> /dev/null; } # <round>: whether A has these commits, all or in part. Then it cannot be measured with them
+
 part_a() { # <1 or 2>
-  local r=$1 id8 name client before after log i s b have todo
+  local r=$1 i s todo
   [ "${TRIAL_A:-}" = yes ] || die "A writes layers into the shared store of the runner's builder, as each release does. Set TRIAL_A=yes if that is wanted"
-  a_there || die "$WHY"
-  id8=$ID8 name=$NAME have=$(cat "$DIR/A.store" 2>/dev/null)
-  if [ "$have" = "$(stamp $((r + 1)))" ] || { [ "$r" = 1 ] && [ "$have" = "$(stamp 3)" ]; }; then die "A has built the commits of round $r already, so it would only find them again. For another try choose newer commits with \"commits\", when main has some"; fi
-  todo="$r $((r + 1))"; [ "$have" != "$(stamp "$r")" ] || todo=$((r + 1)) # the commits of the round before first, where they are not there
+  if a_begun "$r" || a_begun 2 || [ "$(runs "$r" A)" != 0 ]; then die "A has begun with the commits of round $r or later ones before, so it would find its own steps again. For another try choose newer commits with \"commits\""; fi
   verify "$r" "$((r + 1))"
-  a_reads() { qits targets docker exec --target "$NODE" --timeout "$1" "$name" -- sh -c "$2"; }
-  a_reads 20 'cat /sys/fs/cgroup/io.stat' > "$DIR/a.io" || die "the runner's builder $name is listed and does not answer: $(head -c 300 "$DIR/a.io")"
-  a_written() { a_reads 20 'cat /sys/fs/cgroup/io.stat; grep -E "^file_(dirty|writeback) " /sys/fs/cgroup/memory.stat' | awk '{for (i = 2; i <= NF; i++) if (sub(/^wbytes=/, "", $i)) s += $i} /^file_/ {s += $2} END {printf "%.0f\n", s}'; }
+  quiet
+  a_there || die "$WHY"
+  todo="$r $((r + 1))"; [ "$(cat "$DIR/A.store" 2>/dev/null)" != "$(stamp "$r")" ] || todo=$((r + 1)) # the commits of the round before first, where they are not there
   for i in $todo; do
     s=round$r; [ "$i" -gt "$r" ] || s=fill$r
-    log=$(results "$s-A")
-    quiet; room "$CLIENT_MB"
-    client=$(uuid) RUNS=A ACTIVE=$client
-    container "client of A, $s" "$CLIENT_MB" "$LIMIT_FILL" "$CLIENT" none no "qits-system-runner-shared-$id8" "RUN=$s" "ADDRESS=tcp://$name:1234" "IMAGES=$(commits "$i")" "GITS=$GITS" "GOPROXY=$GOPROXY" "DOMAIN=$DOMAIN"
-    before=$(a_written)
-    ( while :; do a_reads 115 'i=0; while [ $i -lt 100 ]; do i=$((i+1)); echo "s $(cat /sys/fs/cgroup/memory.current) $(sed -n "s/^anon //p;s/^shmem //p;s/^kernel //p;s/^slab_reclaimable //p" /sys/fs/cgroup/memory.stat | tr "\n" " ")"; sleep 1; done'; done > "$log.samples" 2>&1 ) &
-    SAMPLER=$!
-    local kills; kills=$(a_reads 20 'sed -n "s/^oom_kill //p" /sys/fs/cgroup/memory.events')
+    [ "$s" = "fill$r" ] || stamp "$i" >> "$DIR/A.begun"
+    measure A "$s" "$(commits "$i")" "$LIMIT_FILL" || { grep -q '^@all' "$(ls -t "$DIR/$s-A"*client.log | head -1)" || sed -i '$d' "$DIR/A.begun"; exit 1; }
     stamp "$i" > "$DIR/A.store"
-    request "$client" "$DIR/request" || exit 1
-    say "$s on A runs"
-    local look=0
-    while sleep 4; b=$(state "$client"); ! over "$b"; do
-      look=$((look + 1)); [ $((look % 3)) != 0 ] || { b=$(building); [ -z "$b" ] || die "releases build on $NODE now: $b"; }
-    done
-    kill "$SAMPLER" 2>/dev/null; wait "$SAMPLER" 2>/dev/null; SAMPLER=
-    after=$(a_written)
-    logs "$client" "$log.client.log"; discard "$client"; ACTIVE=
-    { echo "@written $((after - before))"
-      echo "@snapshotter $(a_reads 20 'buildctl --addr unix:///run/buildkit/buildkitd.sock debug workers -v' | sed -n 's/.*worker.snapshotter:[[:space:]]*//p' | head -1)"
-      awk '$1 == "s" {if ($2 > c) c = $2; if ($3 > a) a = $3} END {printf "@container %.0f\n@processes %.0f\n", c, a}' "$log.samples"
-      echo "@kills $(($(a_reads 20 'sed -n "s/^oom_kill //p" /sys/fs/cgroup/memory.events') - kills))"; } > "$log.builder.log"
-    OUT=false finish A "$s" "$log" "$(commits "$i")" || exit 1
   done
 }
 
-table() {
-  local files=()
+runs() { # <round> <builder>: how many results there are with the commits of now
+  local files=() f
   for f in "$DIR"/*.json; do [ -s "$f" ] && files+=("$f"); done
-  [ ${#files[@]} -gt 0 ] || die "there are no results in $DIR"
-  jq -r -s '
-    def gb: if . == null then "?" else (. / 1e9 * 10 | round / 10 | tostring) + " GB" end;
-    def mib: if . == null then "?" else (. / 1048576 | round | tostring) + " MiB" end;
-    def order: {"fill1": 0, "round1": 1, "fill2": 2, "round2": 3, "cislot": 4}[.run] * 10 + ({"A": 0, "B": 1, "C": 2, "D": 3}[.builder]);
-    def moment: .at | fromdateiso8601;
-    def good: [.images[] | select(.ok) | {name, commit}];
-    def common($x; $y): ($x | good) as $a | [$y | good[] | select(. as $i | $a | index($i))];
-    def same($x; $y): common($x; $y) as $c | ($c | length) == ($x.images | length) and ($c | length) == ($y.images | length);
-    def seconds_of($n): [.images[] | select(.name as $i | $n | index($i)) | .seconds] | max;
-    def part($a; $b): if $a and $b and $b > 0 then ($a / $b * 100 | round) else null end;
+  [ ${#files[@]} -gt 0 ] || { echo 0; return; }
+  jq -s --arg run "round$1" --arg x "$2" --arg now "$(awk -F'|' -v c=$((6 + $1)) '{print $1 "|" $c}' <<< "$IMAGES")" '($now | split("\n")) as $now
+    | [.[] | select(.run == $run and .builder == $x) | [.images[] | select(.ok) | "\(.name)|\(.commit)"] | select(length > 0 and length == (. - (. - $now) | length))] | length' "${files[@]}"
+}
+
+series() { # what is done is read from the results
+  local step x n
+  for x in C D; do known "$x"; done
+  [ "${TRIAL_A:-}" != yes ] || [ "$(runs 2 A)" != 0 ] || a_there || die "$WHY. Without TRIAL_A=yes the series leaves A out, and a later start with it adds A"
+  for step in "B 1" "C 1" "D 1" "A 1" "A 2" "D 2" "C 2" "B 2"; do # <builder> <its how manieth run, or the round of A>
+    x=${step% *} n=${step#* }
+    if [ "$x" != A ]; then
+      if [ "$(runs 2 "$x")" -ge "$n" ]; then say "series: run $n of $x is there"; continue; fi
+      say "series: run $n of $x"
+      round 2 "$x"
+    elif [ "${TRIAL_A:-}" != yes ]; then say "series: A is left out, as TRIAL_A is not yes"
+    elif [ "$(runs "$n" A)" != 0 ]; then say "series: round $n of A is there"
+    elif a_begun "$n" || a_begun 2; then say "series: round $n of A was broken off or comes too late. A keeps what it has built, so it cannot be measured with these commits any more"
+    else say "series: round $n of A"; part_a "$n"; fi
+    SOFT=yes # from now on a commit that can no longer be built takes out its image, not the series
+  done
+  table
+}
+
+table() {
+  local files=() f
+  for f in "$DIR"/*.json; do [ -s "$f" ] && files+=("$f"); done
+  [ ${#files[@]} -gt 0 ] || { say "there are no results in $DIR"; return 1; }
+  # shellcheck disable=SC2016
+  jq -r -s --argjson need "$NEED" --arg d "$MEMORY_D" --arg commits "$IMAGES" '
+    def tenth: . * 10 | round / 10;
+    def gb: if . == null then "?" else "\(. / 1e9 * 100 | round / 100) GB" end;
+    def mib: if . == null then "?" else "\(. / 1048576 | round) MiB" end;
+    def median: sort | if length == 0 then null elif length % 2 == 1 then .[(length - 1) / 2] else (.[length / 2 - 1] + .[length / 2]) / 2 end;
+    def order: ({"fill1": 0, "round1": 1, "fill2": 2, "round2": 3, "cislot": 4}[.run]) * 10 + ({"A": 0, "B": 1, "C": 2, "D": 3}[.builder]);
+    def services: if .run == "cislot" then .images else [.images[] | select(.name != "editor")] end;
+    def built: [.[] | select(.ok) | {name, commit}] | sort;
+    def list: map("\(.name) \(.seconds)\(if .ok then "" else " **failed**" end)") | join(", ");
+    def own: if .nodeWritten and .clientWritten then .nodeWritten - .clientWritten else null end;
     sort_by(order, .at) as $all
-    # each result of a builder beside the nearest in time of the other with the same commits
-    | def pair($r; $x; $y): ([$all[] | select(.run == $r and .builder == $x)] | last) as $a
-        | if $a == null then null else
-            ([$all[] | select(.run == $r and .builder == $y) | select(common(.; $a) | length > 0)] | sort_by((moment - ($a | moment)) | fabs) | first) as $b
-            | if $b == null then null else (common($a; $b) | map(.name)) as $n
-              | {a: $a, b: $b, same: same($a; $b), time: (if same($a; $b) then part($a.seconds; $b.seconds) else part($a | seconds_of($n); $b | seconds_of($n)) end),
-                 back: (if same($a; $b) then part($b.seconds; $a.seconds) else part($b | seconds_of($n); $a | seconds_of($n)) end),
-                 written: (if same($a; $b) then part($a.written; $b.written) else null end), backWritten: (if same($a; $b) then part($b.written; $a.written) else null end)} end end;
-      def lucky($p): [$p.a.images[] as $i | $p.b.images[] | select(.name == $i.name and .commit == $i.commit) | (.builtSteps // []) as $built | ($i.cachedSteps // [])[] | select(. as $s | $built | index($s)) | "\($i.name) \(.)"];
-      def clock: .at[11:16];
-    "| Run | Builder | At | All at once | Each image | Written by the builder | by the client | Peak of processes | Peak of the container | Kills | Snapshotter | CPU before |",
-    "|---|---|---|---|---|---|---|---|---|---|---|---|",
-    ($all[] | "| \(.run) | \(.builder) | \(clock) | \(.seconds) s | \([.images[] | "\(.name) \(.seconds)\(if .ok then "" else " **failed**" end)"] | join(", ")) | \(.written | gb) | \(.clientWritten | gb) | \(.processes | mib) | \(.container | mib) | \(.kills // "?")\(if .outOfMemory then " (container killed)" else "" end) | \(.snapshotter) | \(.cpuBefore) % |"),
+    # The runs that can be compared: those with the commits of the newest run of that round. Of each the slowest Go service, and the writes when all images are the same
+    | def numbers($r; $x): ([$all[] | select(.run == $r and (services | built | length) > 0)] | max_by(.at)) as $new
+        | if $new == null then {n: 0, w: 0} else ($new | services | built) as $want | ($new.images | built) as $whole
+          | [$all[] | select(.run == $r and .builder == $x)] as $mine | [$mine[] | select($want - (services | built) == [])] as $runs
+          | [$runs[] | [.images[] | select({name, commit} as $i | $want | index($i)) | .seconds] | max] as $t
+          | [$runs[] | select((.images | built) == $whole) | own | select(. != null)] as $w
+          | {n: ($runs | length), other: (($mine | length) - ($runs | length)), of: ($want | length), t: $t, time: ($t | median), w: ($w | length), ws: $w, written: ($w | median), runs: $runs} end;
+      def ratio($a; $b): if $a and $b and $b > 0 then $a / $b * 100 | round else null end;
+      def beside($r; $x; $y): numbers($r; $x) as $a | numbers($r; $y) as $b | {a: $a, b: $b, time: ratio($a.time; $b.time), written: ratio($a.written; $b.written)};
+      def lucky($r): [numbers($r; "A").runs[]?.images[] as $i | numbers($r; "C").runs[]?.images[] | select(.name == $i.name and .commit == $i.commit) | (.builtSteps // []) as $built
+        | ($i.cachedSteps // [])[] | select(. as $s | $built | index($s)) | "\($i.name) \(.)"] | unique;
+    "| Run | Builder | Memory limit | At | Slowest Go service | Go services | Editor (decides nothing) | Written by the whole node | of it by the client | Node at rest before | Own count of the builder | Peak of processes | Peak of the container | Kills | Snapshotter | CPU before |",
+    "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ($all[] | "| \(.run) | \(.builder) | \(.limitMb // "?") MiB | \(.at[5:16] | sub("T"; " ")) | \([services[] | select(.ok) | .seconds] | max // "?") s | \(services | list) | \([.images[] | select(.name == "editor")] | list) | \(.nodeWritten | gb) | \(.clientWritten | gb) | \(if .rest then "\(.rest / 1e6 | tenth) MB/s" else "?" end) | \(.written | gb) | \(.processes | mib) | \(.container | mib) | \(.kills // "?")\(if .outOfMemory then " (container killed)" else "" end) | \(.snapshotter) | \(.cpuBefore) % |"),
     "",
-    (("round1", "round2") as $r | pair($r; "A"; "C") | select(.) | "- \($r): C (\(.b | clock)) needs \(.back) % of the time of A (\(.a | clock)), and writes \(.backWritten // "?") %\(if .same then "" else " (only the images that both built)" end)"),
-    (("round1", "round2") as $r | pair($r; "B"; "C") | select(.) | "- \($r): C (\(.b | clock)) needs \(.back) % of the time of B (\(.a | clock)), and writes \(.backWritten // "?") %\(if .same then "" else " (only the images that both built)" end)"),
-    (("round1", "round2", "cislot") as $r | pair($r; "D"; "C") | select(.) | "- \($r): D (\(.a | clock)) needs \(.time) % of the time of C (\(.b | clock)), and writes \(.written // "?") %\(if .same then "" else " (only the images that both built)" end)"),
-    (("round1", "round2") as $r | pair($r; "A"; "C") | select(.) | . as $p | lucky(.) | select(length > 0)
-      | "", "**CACHED with A in \($p.a.run), and built with C** (the shared store of A knew them, so A looks faster than it is):", (.[] | "- `\(.)`")),
+    "Written by the whole node: all real disks of the machine, each once, until all is flushed. **Everything else that runs there is in it.** The own count is that of the container of the builder; A gives none, and neither its memory nor its kills (?).",
     "",
-    (if ([$all[] | select(.builder == "C" and .snapshotter == "native")] | length) > 0 then "**Stop and ask the owner:** the snapshotter of C is native." else empty end),
+    "| Run | Builder | Runs | Slowest Go service, median (all) | of how many | Runs with writes | Whole node without the client, median (all) |",
+    "|---|---|---|---|---|---|---|",
+    ($all | map({run, builder}) | unique_by(order) | sort_by(order)[] | . as $k | numbers(.run; .builder)
+      | "| \($k.run) | \($k.builder) | \(.n)\(if .other > 0 then ", and \(.other) with other commits or images" else "" end) | \(.time // "?" | if type == "number" then tenth else . end) s (\(.t | map(tostring) | join(", "))) | \(.of) | \(.w) | \(.written | gb) (\(.ws | map(. / 1e9 * 100 | round / 100 | tostring) | join(", "))) |"),
+    "",
+    (("fill1", "round1", "fill2", "round2", "cislot") as $r | (["C", "A"], ["C", "B"], ["D", "C"]) as [$x, $y] | beside($r; $x; $y) | select(.time)
+      | "- \($r): \($x) needs \(.time) % of the time of \($y) and writes \(.written // "?") % (\(.a.n) and \(.b.n) runs)"),
+    (("round1", "round2") as $r | lucky($r) | select(length > 0) | "", "**CACHED with A in \($r), and built with C** (the shared store of A knew them, so A looks faster than it is):", (.[] | "- `\(.)`")),
+    "",
+    (if any($all[]; .builder == "C" and .snapshotter == "native") then "**Stop and ask the owner:** the snapshotter of C is native." else empty end),
     ([$all[] | .images[] | select(.ok | not) | .name] | unique | select(length > 0) | "**Not built at least once:** \(join(", ")). When it is not a missing module (see the logs), stop and ask the owner."),
-    ([pair("round1"; "A"; "C"), pair("round2"; "A"; "C")] as $p
-      | ([$all[] | select(.run == "round2" and .builder == "C")] | if length > 1 and same(first; last) then part(last.seconds; first.seconds) else null end) as $drift
-      | ($drift != null and ($drift > 110 or $drift < 90)) as $moved
-      | (if $drift == null then empty else "The last C of round 2 needed \($drift) % of the time of the first\(if $moved then ": the node was not the same, so A counts only against the C beside it, that is in round 2" else "" end)." end),
-        (if $moved then [$p[1]] else $p end) as $q
-      | if ($q | any(. == null or .back == null or .backWritten == null)) then "The rule \"C at most 15 % slower than A, and 1.3 times the writes\" cannot be decided: it needs A and C with the same images in \(if $moved then "round 2" else "both rounds" end)."
-        elif ($q | map(.back) | max) > 115 or ($q | map(.backWritten) | max) > 130 then "**\(if ($q | any(lucky(.) | length > 0)) then "Not decided" else "Stop and ask the owner" end):** C is more than 15 % slower than A, or writes more than 1.3 times as much\(if ($q | any(lucky(.) | length > 0)) then ", but A found steps in its store that C had to build" else "" end)."
-        else "**Go on:** C is at most 15 % slower than A, and writes at most 1.3 times as much." end),
-    ([("round1", "round2", "cislot") as $r | pair($r; "D"; "C") | select(.) | .time] as $t | [$all[] | select(.builder == "D") | .kills // 0] as $k
-      | if ($t | length) == 0 then "D cannot be judged yet: that needs a round with both C and D."
-        elif ($t | max) > 110 or ($k | add) > 0 then "**Memory:** 4096 MiB are not enough (D more than 10 % slower than C, or something killed): take 6144 on workstation and ws-proof."
-        else "**Memory:** 4096 MiB are enough: D is at most 10 % slower than C, and nothing was killed." end)
-  ' "${files[@]}" > "$DIR/table.md" || die "the table cannot be made from the results in $DIR"
+    (beside("round2"; "C"; "A") | "\(.a.n) runs of C and \(.b.n) of A in round 2" as $n
+      | if .b.n < 1 or .a.n < $need or .b.w < 1 or .a.w < $need then "**C against A cannot be decided:** \($n), with writes \(.a.w) and \(.b.w). It needs \($need) of C and 1 of A, with the same commits."
+        elif .time <= 115 and .written <= 130 then "**C against A: go on.** C needs \(.time) % of the time (at most 115) and writes \(.written) % (at most 130). \($n)."
+        elif lucky("round2") | length > 0 then "**C against A cannot be decided:** C needs \(.time) % of the time (at most 115) and writes \(.written) % (at most 130), but A found steps in its store that C had to build. \($n)."
+        else "**C against A: stop and ask the owner.** C needs \(.time) % of the time (at most 115) and writes \(.written) % (at most 130). \($n)." end),
+    ([$all[] | select(.builder == "D")] as $ds | beside("round2"; "D"; "C") as $two | beside("fill2"; "D"; "C") as $fill
+      | "round 2: \($two.a.n) runs of D and \($two.b.n) of C; refilled store: \($fill.a.n) and \($fill.b.n)" as $n
+      | if any($ds[]; (.kills // 0) > 0 or .outOfMemory) then "**D against C: \($d) MiB are not enough,** something was killed. Take 6144."
+        elif ([$two, $fill] | map(.a.n, .b.n) | min) < $need then "**D against C cannot be decided:** \($n). It needs \($need) of each, with the same commits."
+        elif any($ds[]; .kills == null) then "**D against C cannot be decided:** the kills of a run of D are not known."
+        elif $two.time > 110 or $fill.time > 110 then "**D against C: \($d) MiB are not enough.** D needs \($two.time) % of the time in round 2 and \($fill.time) % with the refilled store (at most 110). \($n). Take 6144."
+        else "**D against C: \($d) MiB are enough.** D needs \($two.time) % of the time in round 2 and \($fill.time) % with the refilled store (at most 110), and nothing was killed. \($n)." end),
+    "", "The commits chosen now:", "```", $commits, "```"
+  ' "${files[@]}" > "$DIR/table.md" || { say "the table cannot be made from the results in $DIR"; return 1; }
   cat "$DIR/table.md"
   say "for the ticket: $DIR/table.md"
 }
@@ -832,6 +898,7 @@ check() {
   left=$(orphans); [ -z "$left" ] || say "and orphans: $left"
   b=$(building)
   [ -z "$b" ] && say "no release builds on $NODE now" || say "RELEASES BUILD THERE: $b. No other part would run now"
+  [ "${TRIAL_A:-}" != yes ] || a_there || say "A CANNOT BE MEASURED NOW: $WHY"
   echo
   echo "For a quiet hour the desk can keep new release leases from $NODE. This script never does it. Running leases end first:"
   echo "  before:  qits targets maintenance start --target $NODE --until 90m --reason 'qits-5760: measuring image builders'"
@@ -840,15 +907,15 @@ check() {
 
 mkdir -p "$DIR" || exit 2
 part=${1:-}; shift
-case $part in check|commits|setuid|round|cislot|a|table|cleanup|all) ;; *) sed -n '2,19p' "$0" | cut -c3-; trap - EXIT; exit 2 ;; esac
+case $part in check|commits|setuid|series|round|cislot|a|table|cleanup) ;; *) sed -n '2,17p' "$0" | cut -c3-; trap - EXIT; exit 2 ;; esac
 for c in curl jq awk sha256sum; do command -v $c > /dev/null || die "$c is missing"; done
-if [ "$part" = table ]; then table; exit; fi
+if [ "$part" = table ]; then read_commits; table; exit; fi
 exec 8> "$DIR/lock"; flock -n 8 || { trap - EXIT; echo "another part runs already"; exit 2; }
 if [ "$part" = cleanup ]; then cleanup; exit; fi
 command -v qits > /dev/null || die "the qits CLI is missing"
 read_commits
 [ "$part" != commits ] || { began=$SECONDS; choose; say "\"commits\" is over after $((SECONDS - began)) s"; exit; }
-case $part in check|setuid|all) prepare yes ;; *) prepare no ;; esac
+case $part in check|setuid) prepare yes ;; *) prepare no ;; esac
 began=$SECONDS
 case $part in
   check) check; verify all ;;
@@ -856,17 +923,7 @@ case $part in
   round) r=${1:-}; shift; case $r in 1) [ $# -gt 0 ] || set -- B C D ;; 2) [ $# -gt 0 ] || set -- D C B ;; *) die "round 1 or round 2" ;; esac
     for x in "$@"; do case $x in B|C|D) ;; *) die "there is no builder $x here" ;; esac; done; round "$r" "$@" ;;
   cislot) [ $# -gt 0 ] || set -- C D; cislot "$@" ;;
+  series) series ;;
   a) case ${1:-} in 1|2) part_a "$1" ;; *) die "a 1 or a 2" ;; esac ;;
-  all) ALL=yes
-    check; quiet
-    [ "${TRIAL_A:-}" != yes ] || a_there || say "A will be left out unless this changes: $WHY"
-    [ "${TRIAL_COMMITS:-}" = script ] || [ -n "${TRIAL_IMAGES:-}" ] || choose
-    setuid; verify all; mirror; SOFT=yes
-    round 1 B C D; round 2 D C B
-    cislot C D
-    if [ "${TRIAL_A:-}" = yes ]; then # last and alone, with C once more beside it
-      if a_there; then part_a 1; part_a 2; round 2 C; else say "A is left out: $WHY"; fi
-    fi
-    table ;;
 esac
 say "\"$part\" is over after $(((SECONDS - began) / 60)) min $(((SECONDS - began) % 60)) s"
