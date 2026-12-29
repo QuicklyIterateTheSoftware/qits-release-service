@@ -103,7 +103,13 @@ func (s *Service) serve(ctx context.Context, node string) error {
 		}
 	}
 
-	free := s.view.free(node)
+	var free *int64
+	if slices.ContainsFunc(asks, func(a ask) bool { return a.needs() > 0 }) {
+		if free, err = s.free(ctx, node); err != nil {
+			s.log().Warn("nodes-control did not say what a node has free; nobody gets more memory there until it does", "node", node, "error", err)
+			return nil
+		}
+	}
 	kept := 0
 	refused := false
 	for i := range asks {
@@ -153,6 +159,24 @@ func (s *Service) serve(ctx context.Context, node string) error {
 		kept += need + a.keeps()
 	}
 	return nil
+}
+
+// free is what node has free. Without the live stream it is asked for: what is kept for the
+// requests before an ask depends on it, and two that each wait for the other would never end.
+func (s *Service) free(ctx context.Context, node string) (*int64, error) {
+	if free := s.view.free(node); free != nil {
+		return free, nil
+	}
+	all, err := s.API.Resources(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range all {
+		if r.NodeID == node && r.ContainerMemory != nil {
+			return new(r.ContainerMemory.FreeBytes >> 20), nil
+		}
+	}
+	return nil, nil
 }
 
 // mayAsk says whether nodes-control may be asked now for an ask that it refused before.
