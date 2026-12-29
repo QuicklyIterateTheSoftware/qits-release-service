@@ -720,7 +720,7 @@ qits_tell() {
 qits_k0=$(qits_kills)
 qits_told=$qits_k0
 qits_self=$$
-( while kill -0 "$qits_self" 2>/dev/null; do qits_peak 3>&-; qits_tell; sleep 1 3>&-; done ) </dev/null 3>&2 >/dev/null 2>&1 &
+( qits_sl=; trap '[ -n "$qits_sl" ] && kill "$qits_sl" 2>/dev/null; wait 2>/dev/null; exit 0' TERM INT; while kill -0 "$qits_self" 2>/dev/null; do qits_peak 3>&-; qits_tell; sleep 1 3>&- & qits_sl=$!; wait "$qits_sl" 2>/dev/null; qits_sl=; done ) </dev/null 3>&2 >/dev/null 2>&1 &
 qits_s=$!
 if command -v bash >/dev/null 2>&1; then ` + MemoryTagEnv + `=$qits_tag bash "$qits_m/step"; else ` + MemoryTagEnv + `=$qits_tag sh "$qits_m/step"; fi
 qits_rc=$?
