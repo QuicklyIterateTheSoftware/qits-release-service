@@ -1,8 +1,11 @@
 package requests_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
+	"strings"
 	"testing"
 
 	"qits.wohlben.eu/qits-eventstream-golib"
@@ -132,6 +135,8 @@ func TestAReleasedBranchIsNotGivenUp(t *testing.T) {
 // refuses the question does not hold the listener up.
 func TestAnUnansweredQuestionAboutAGivenUpBranch(t *testing.T) {
 	_, s, gh := setup(t)
+	var logs bytes.Buffer
+	s.Log = slog.New(slog.NewTextHandler(&logs, nil))
 	const b = "ticket/qits-1"
 	gh.Push(repo, b)
 	hear(t, s, requests.NamePublishCommit, repo, b)
@@ -145,4 +150,8 @@ func TestAnUnansweredQuestionAboutAGivenUpBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantDelivery(t, s, b, requests.DeliveryPushed, "")
+	// Kept WARN per qits-5517: a refused githost lookup must remain WARN.
+	if got := logs.String(); !strings.Contains(got, "level=WARN") || !strings.Contains(got, "a deleted branch is not looked up at the githost") {
+		t.Fatalf("refused lookup should still log WARN: %s", got)
+	}
 }

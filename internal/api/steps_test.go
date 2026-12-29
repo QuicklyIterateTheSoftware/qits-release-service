@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -141,6 +143,13 @@ func (f preparersFunc) Preparers(context.Context) ([]system.Preparer, error) { r
 // qits-system cannot be read, and an empty list only when there is none.
 func TestPreparersAPI(t *testing.T) {
 	env := testkit.Start(t)
+	var logs syncBuffer
+	env.Deps.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	mux := http.NewServeMux()
+	env.Register(mux)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	env.URL = srv.URL
 	const path = "/release/api/preparers"
 	agent := client{t, env, env.Idp.MintWith(t, map[string]any{"project": "p1"}, "qits:agent")}
 	read := func(got []system.Preparer, err error) (int, map[string]any) {
@@ -149,6 +158,9 @@ func TestPreparersAPI(t *testing.T) {
 	}
 	if code, body := read(nil, errors.New("qits-system: 503")); code != http.StatusServiceUnavailable || body["code"] != "PREPARERS_UNAVAILABLE" {
 		t.Errorf("qits-system is down: %d %v", code, body)
+	}
+	if got := logs.take(); !strings.Contains(got, "level=INFO") || !strings.Contains(got, "the release preparers could not be read") || strings.Contains(got, "level=WARN") {
+		t.Errorf("qits-system down log: %s", got)
 	}
 	code, body := read(nil, nil)
 	if list, ok := body["preparers"].([]any); code != http.StatusOK || !ok || len(list) != 0 {

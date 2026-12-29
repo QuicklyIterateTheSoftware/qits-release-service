@@ -84,7 +84,7 @@ func (s *Service) Cancel(ctx context.Context, requestID string, stepRunID int64,
 		// that fails keeps what it read and never holds the cancel.
 		read, err := s.readLog(ctx, *ref)
 		if err != nil && !errors.Is(err, system.ErrNoLog) {
-			s.log().Warn("a cancelled step's log could not be read whole", "step run", run.ID, "error", err)
+			s.log().Info("a cancelled step's log could not be read whole", "step run", run.ID, "error", err)
 		}
 		keep = func() error {
 			s.keepTests(ctx, run, read)

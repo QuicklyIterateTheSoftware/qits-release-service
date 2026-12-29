@@ -820,10 +820,14 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		// error it was only logged, and the step kept saying what it waited
 		// for before (qits-4386: release memory it had been given). One the
 		// target never answered may run; the next ask finds it (Target.Run).
-		p.s.log().Warn("a command did not start; it is asked again", "command", l.OwnerRef, "container", c.ID, "error", err)
+		p.s.logTransient(transientCommandStart+l.OwnerRef,
+			"a command did not start; it is asked again",
+			"a command has not started after retries; check the target step daemon and qits-system",
+			"command", l.OwnerRef, "container", c.ID, "error", err)
 		out.Detail, out.OnNode = clip(startFailedWait+err.Error()), true
 		return out, nil
 	}
+	p.s.transient.ok(transientCommandStart + l.OwnerRef)
 	if !asksMore(c) {
 		p.markAsk(c.TargetID, c.ID, false)
 	}
@@ -887,12 +891,17 @@ func (p *pipeline) holdsToken(ctx context.Context, l system.StepLease) error {
 	p.s.log().Info("a command this process held was asked for anew with another token; it is not started", "command", l.OwnerRef)
 	p.mu.Lock()
 	// A newer ask of this process may wait under the same ref.
+	dropped := false
 	if p.pending[l.OwnerRef].CredentialID == l.CredentialID {
 		delete(p.pending, l.OwnerRef)
 		delete(p.asked, l.OwnerRef)
 		delete(p.refused, l.OwnerRef)
+		dropped = true
 	}
 	p.mu.Unlock()
+	if dropped {
+		p.s.transient.ok(transientCommandStart + l.OwnerRef)
+	}
 	return errReplaced
 }
 
@@ -1110,11 +1119,13 @@ func (p *pipeline) prune(ctx context.Context) error {
 			gone = append(gone, command{container, ref})
 		}
 	}
+	var droppedPending []string
 	p.mu.Lock()
 	for ref := range p.pending {
 		if !held[ref] && execRef(ref) {
 			delete(p.pending, ref)
 			delete(p.builds, ref)
+			droppedPending = append(droppedPending, ref)
 		}
 	}
 	for ref := range p.exited {
@@ -1144,6 +1155,9 @@ func (p *pipeline) prune(ctx context.Context) error {
 		}
 	}
 	p.mu.Unlock()
+	for _, ref := range droppedPending {
+		p.s.transient.ok(transientCommandStart + ref)
+	}
 	for _, c := range gone {
 		p.s.log().Info("a command this process held is no longer its step's; its turn and memory are given back", "command", c.ref)
 		p.done(ctx, c.container, c.ref)
@@ -1533,6 +1547,7 @@ func (p *pipeline) EndStep(ctx context.Context, ref, reason string) error {
 	delete(p.failed, ref)
 	p.mu.Unlock()
 	if held {
+		p.s.transient.ok(transientCommandStart + ref)
 		if err := p.withdraw(ctx, ref); err != nil {
 			return err
 		}
@@ -1887,8 +1902,13 @@ func (p *pipeline) barriers(ctx context.Context) error {
 	}
 	preps, err := p.t.Preparers(ctx)
 	if err != nil {
-		p.s.log().Warn("the preparers could not be read; their memory is given back on a later pass", "error", err)
+		p.s.logTransient(transientPreparers,
+			"the preparers could not be read; their memory is given back on a later pass",
+			"the preparers have not been readable from qits-system; check qits-system health",
+			"error", err)
 		unread = true
+	} else {
+		p.s.transient.ok(transientPreparers)
 	}
 	p.preps = preps
 	p.survey(ctx, append(all, preps...), unread)
@@ -1896,15 +1916,21 @@ func (p *pipeline) barriers(ctx context.Context) error {
 	for _, rd := range reads {
 		row, c, err := rd.row, rd.c, rd.err
 		if errors.Is(err, target.ErrNotFound) || err == nil && c.State == target.Ended {
+			p.s.transient.ok(transientContainer + *row.ContainerID)
+			p.s.transient.ok(transientContainerMem + *row.ContainerID)
 			if err := q.EndContainer(ctx, store.EndContainerParams{ID: row.ID, Detail: ptr("the target ended it"), UpdatedAt: p.s.now()}); err != nil {
 				return err
 			}
 			continue
 		}
 		if err != nil {
-			p.s.log().Warn("a request's container could not be read", "container", *row.ContainerID, "error", err)
+			p.s.logTransient(transientContainer+*row.ContainerID,
+				"a request's container could not be read",
+				"a request's container has not been readable from qits-system; check qits-system and the target runner",
+				"container", *row.ContainerID, "error", err)
 			continue
 		}
+		p.s.transient.ok(transientContainer + *row.ContainerID)
 		live, err := q.ListLiveStepsOfRequest(ctx, row.RequestID)
 		if err != nil {
 			return err
@@ -1922,9 +1948,13 @@ func (p *pipeline) barriers(ctx context.Context) error {
 		// back to its 1 GiB under golden-recordings-maven, 6000 MB, and the
 		// kernel killed it at a peak of 1.6 GB). Unread, nothing is given back.
 		if err := p.recover(ctx, c.ID, v.WorkKey, true); err != nil {
-			p.s.log().Warn("the memory of a request's container could not be read back; none is given back", "container", c.ID, "error", err)
+			p.s.logTransient(transientContainerMem+c.ID,
+				"the memory of a request's container could not be read back; none is given back",
+				"the memory of a request's container has not been readable back from qits-system; check qits-system and the target runner",
+				"container", c.ID, "error", err)
 			continue
 		}
+		p.s.transient.ok(transientContainerMem + c.ID)
 		p.mu.Lock()
 		runs := 0
 		for _, mb := range p.need[c.ID] {

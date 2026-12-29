@@ -742,7 +742,7 @@ func imageBuildArgs(p Platform, extra map[string]string) map[string]string {
 
 func (sb *SystemImageBuilds) cleanup(ctx context.Context, leaseID, reason, credID string) {
 	if err := sb.System.EndStep(ctx, leaseID, reason); err != nil && sb.Log != nil {
-		sb.Log.Warn("an image build lease could not be ended", "lease", leaseID, "error", err)
+		sb.Log.Info("an image build lease could not be ended", "lease", leaseID, "error", err)
 	}
 	if credID != "" {
 		sb.Credentials.Delete(ctx, credID)
@@ -828,7 +828,7 @@ func (sb *SystemImageBuilds) Forget(ctx context.Context, requestID string) error
 		if row.LeaseID != nil && sb.System != nil {
 			sb.keepCutLog(ctx, row, ReasonRebuild)
 			if err := sb.System.EndStep(ctx, *row.LeaseID, ReasonRebuild); err != nil && sb.Log != nil {
-				sb.Log.Warn("a dropped image build's lease could not be ended", "lease", *row.LeaseID, "error", err)
+				sb.Log.Info("a dropped image build's lease could not be ended", "lease", *row.LeaseID, "error", err)
 			}
 		}
 		if row.CredentialID != nil && sb.Credentials != nil {

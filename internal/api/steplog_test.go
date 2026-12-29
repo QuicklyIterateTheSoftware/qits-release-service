@@ -177,8 +177,8 @@ func TestAWithheldStepLog(t *testing.T) {
 }
 
 // qits-5602: the container of an ended step cannot be asked. Its kept
-// log is a 200 and no WARN; with none kept it is the 503 that says to ask
-// again, and the WARN.
+// log is a 200 and no INFO/WARN; with none kept it is the 503 that says to ask
+// again, and an INFO (qits-5517).
 func TestAnEndedStepsLogWhileItsContainerIsAway(t *testing.T) {
 	env := testkit.Start(t)
 	var logs syncBuffer
@@ -206,7 +206,7 @@ func TestAnEndedStepsLogWhileItsContainerIsAway(t *testing.T) {
 		!strings.Contains(body["message"].(string), "ask again shortly") {
 		t.Fatalf("none kept: %d %v", code, body)
 	}
-	if got := logs.take(); !strings.Contains(got, "level=WARN") || !strings.Contains(got, warning) {
+	if got := logs.take(); !strings.Contains(got, "level=INFO") || !strings.Contains(got, warning) || strings.Contains(got, "level=WARN") {
 		t.Fatalf("none kept, logged: %s", got)
 	}
 

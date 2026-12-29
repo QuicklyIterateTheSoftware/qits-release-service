@@ -159,7 +159,7 @@ func (t *Target) ownBuilder(lease, key, why string) {
 	}
 	t.mu.Unlock()
 	if !known {
-		t.log().Warn("an image build gets no shared builder; it uses its request's own", "lease", lease, "step", key, "why", why)
+		t.log().Info("an image build gets no shared builder; it uses its request's own", "lease", lease, "step", key, "why", why)
 	}
 }
 

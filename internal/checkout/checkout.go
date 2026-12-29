@@ -212,6 +212,10 @@ type Service struct {
 	// floor before it ends (QITS_RELEASE_CONTAINER_IDLE_CAP, qits-4250):
 	// DefaultIdleCap when 0.
 	IdleCap time.Duration
+	// TransientGrace is how long periodic read/retry failures log at INFO
+	// before escalating once to an actionable WARN (qits-5517):
+	// defaultTransientGrace (90s) when 0.
+	TransientGrace time.Duration
 	// GitUnconfined has the checkout steps run git without the kernel's
 	// confinement (QITS_RELEASE_CONFINE_GIT=false, qits-4252).
 	GitUnconfined bool
@@ -260,6 +264,9 @@ type Service struct {
 	// moves to refuses it (hold). Both qits-4373.
 	offers  map[string]placeOffer
 	refused map[string]time.Time
+	// transient gates periodic read/retry failures from INFO to WARN after
+	// transientGrace (qits-5517).
+	transient transientTracker
 }
 
 func (s *Service) queries() *store.Queries { return store.Open(s.DB) }
@@ -815,9 +822,11 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume, waits [][]str
 // that a node is offline, quarantined or in maintenance; only its room tells
 // (Room.Away). A room not read is no reason to give up the node.
 func (s *Service) moveWaits(ctx context.Context, v store.ReleaseVolume) bool {
-	if rooms, err := s.System.Room(ctx, false); err == nil &&
-		!slices.ContainsFunc(rooms, func(r system.Room) bool { return r.TargetID == *v.MoveTo && r.Away == "" }) {
-		return false
+	if rooms, err := s.System.Room(ctx, false); err == nil {
+		s.transient.ok(transientNodesRoom)
+		if !slices.ContainsFunc(rooms, func(r system.Room) bool { return r.TargetID == *v.MoveTo && r.Away == "" }) {
+			return false
+		}
 	}
 	return s.now().Sub(s.refusedSince(v.RequestID, true)) < movePatience
 }

@@ -502,6 +502,7 @@ func (p *pipeline) failDaemonless(ctx context.Context, ref, why string) error {
 		p.failed[ref] = why
 	}
 	p.mu.Unlock()
+	p.s.transient.ok(transientCommandStart + ref)
 	if !step {
 		return nil
 	}

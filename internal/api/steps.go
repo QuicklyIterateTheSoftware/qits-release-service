@@ -55,7 +55,7 @@ func noStep(ctx context.Context) error {
 func (a API) getReleasePreparers(ctx context.Context, _ apigen.GetReleasePreparersCall) (none apigen.GetReleasePreparersAnswer, _ error) {
 	v, err := a.Requests.QueueReader().ReadPreparers(ctx)
 	if errors.Is(err, queue.ErrNoPreparers) {
-		a.Log.Warn("the release preparers could not be read", "error", err)
+		a.Log.Info("the release preparers could not be read", "error", err)
 		return none, &requests.Problem{Status: http.StatusServiceUnavailable, Code: "PREPARERS_UNAVAILABLE", Message: "The release preparers could not be read from qits-system; ask again shortly."}
 	}
 	if err != nil {

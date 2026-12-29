@@ -148,7 +148,7 @@ func (s *Service) overran(ctx context.Context, w *store.ReleaseWorktree, run sto
 // depends on it, and the sweep ends the lease on a later pass.
 func (s *Service) end(ctx context.Context, id, reason string) {
 	if err := s.System.EndStep(ctx, id, reason); err != nil {
-		s.log().Warn("a step's lease could not be ended; a later pass ends it", "lease", id, "error", err)
+		s.log().Info("a step's lease could not be ended; a later pass ends it", "lease", id, "error", err)
 	}
 }
 
@@ -169,9 +169,13 @@ var stepOwnerRef = regexp.MustCompile(`^step-([0-9]{1,18})-([0-9]{1,9})$`)
 func (s *Service) sweep(ctx context.Context) error {
 	list, err := s.System.OwnLeases(ctx)
 	if err != nil {
-		s.log().Warn("this service's leases could not be listed; the next pass sweeps them", "error", err)
+		s.logTransient(transientOwnLeases,
+			"this service's leases could not be listed; the next pass sweeps them",
+			"this service's leases have not been listable from qits-system; check qits-system health",
+			"error", err)
 		return nil
 	}
+	s.transient.ok(transientOwnLeases)
 	q := s.queries()
 	live, err := q.ListLiveSteps(ctx)
 	if err != nil {
@@ -187,6 +191,7 @@ func (s *Service) sweep(ctx context.Context) error {
 		}
 	}
 	ended := 0
+	stillFailing := map[string]bool{}
 	for _, l := range list {
 		if ended >= maxSweepEnds {
 			break
@@ -202,11 +207,20 @@ func (s *Service) sweep(ctx context.Context) error {
 			continue
 		}
 		if err := s.System.EndStep(ctx, l.ID, ReasonOrphan); err != nil {
-			s.log().Warn("a leftover lease could not be ended; the next pass tries again", "lease", l.ID, "error", err)
+			key := transientLeftover + l.ID
+			stillFailing[key] = true
+			s.logTransient(key,
+				"a leftover lease could not be ended; the next pass tries again",
+				"a leftover lease could not be ended at qits-system; check qits-system and the target runner",
+				"lease", l.ID, "error", err)
 			continue
 		}
+		s.transient.ok(transientLeftover + l.ID)
 		s.log().Info("a leftover lease was ended", "lease", l.ID, "ownerRef", l.OwnerRef, "state", l.State)
 		ended++
+	}
+	if ended < maxSweepEnds {
+		s.transient.prunePrefix(transientLeftover, stillFailing)
 	}
 	return nil
 }

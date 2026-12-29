@@ -533,6 +533,7 @@ func (p *pipeline) toShared(ctx context.Context, ref string, l system.StepLease)
 	delete(p.builds, ref)
 	delete(p.pending, ref)
 	p.mu.Unlock()
+	p.s.transient.ok(transientCommandStart + ref)
 	got.ID = ref
 	return got, nil
 }

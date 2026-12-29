@@ -835,9 +835,13 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 	}
 	l, found, err := s.System.Step(ctx, *run.LeaseID)
 	if err != nil {
-		s.log().Warn("a step's lease could not be read; it is read again", "lease", *run.LeaseID, "error", err)
+		s.logTransient(transientStepLease+*run.LeaseID,
+			"a step's lease could not be read; it is read again",
+			"a step's lease has not been readable from qits-system; check qits-system and the target runner",
+			"lease", *run.LeaseID, "error", err)
 		return true, nil
 	}
+	s.transient.ok(transientStepLease + *run.LeaseID)
 	if brokenByKill(run) && mayEndBroken(run) && !(found && (l.State == system.Running || l.State == system.Exited && l.ExitCode != nil)) {
 		// Its command is gone without a verdict: ended for the kill, or lost.
 		return true, s.rerunBroken(ctx, r, run)
@@ -972,6 +976,7 @@ func (s *Service) ending(ctx context.Context, run store.ReleaseStepRun) (bool, e
 	}
 	switch {
 	case !found || l.State == system.Ended || l.State == system.Exited || l.State == system.Failed:
+		s.transient.ok(transientSuperseded + *run.LeaseID)
 		if found && l.State != system.Ended {
 			s.end(ctx, l.ID, ReasonSuperseded)
 		}
@@ -979,8 +984,15 @@ func (s *Service) ending(ctx context.Context, run store.ReleaseStepRun) (bool, e
 		return false, s.finish(ctx, run, apigen.ReleaseStepStateSuperseded.String(), ReasonSuperseded)
 	case l.State != system.Ending:
 		if err := s.System.EndStep(ctx, l.ID, ReasonSuperseded); err != nil {
-			s.log().Warn("a superseded step's lease could not be ended yet", "lease", l.ID, "error", err)
+			s.logTransient(transientSuperseded+l.ID,
+				"a superseded step's lease could not be ended yet",
+				"a superseded step's lease could not be ended at qits-system; check qits-system and the target runner",
+				"lease", l.ID, "error", err)
+		} else {
+			s.transient.ok(transientSuperseded + l.ID)
 		}
+	default:
+		s.transient.ok(transientSuperseded + l.ID)
 	}
 	return true, nil
 }
@@ -1042,7 +1054,7 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 	}
 	unreadExtra := extraErr != nil && !errors.Is(extraErr, system.ErrNoLog) && !errors.Is(extraErr, target.ErrLogWithheld)
 	if extraErr != nil && !errors.Is(extraErr, system.ErrNoLog) {
-		s.log().Warn("a step's log could not be read whole before its lease ends", "step run", run.ID, "error", extraErr)
+		s.log().Info("a step's log could not be read whole before its lease ends", "step run", run.ID, "error", extraErr)
 	}
 	if run.Phase == string(dsl.Build) && run.Step == dsl.PactParityStep && run.Owner == string(dsl.OwnerPlatform) {
 		// The parity report (qits-3721), whatever the verdict; it never

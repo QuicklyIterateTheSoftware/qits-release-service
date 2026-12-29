@@ -341,6 +341,7 @@ func (s *Service) roomsAndPlaces(ctx context.Context, except string) ([]system.R
 	if err != nil {
 		return nil, nil, err
 	}
+	s.transient.ok(transientNodesRoom)
 	free, err := s.placesFree(ctx, rooms, except)
 	return rooms, free, err
 }
@@ -452,7 +453,10 @@ func (s *Service) placeLeft(ctx context.Context, v store.ReleaseVolume, requires
 	if err != nil {
 		// qits-system does not answer; it will not answer the hold either.
 		// While one ahead waits, no hold is made on a guess.
-		s.log().Warn("the nodes' room could not be read before a hold", "workKey", v.WorkKey, "error", err)
+		s.logTransient(transientNodesRoom,
+			"the nodes' room could not be read before a hold",
+			"the nodes' room has not been readable from qits-system; check qits-system health",
+			"workKey", v.WorkKey, "error", err)
 		return "", len(waits) > 0, nil
 	}
 	for _, r := range rooms {
@@ -729,6 +733,7 @@ func (s *Service) volumesMove(ctx context.Context) error {
 		if err != nil {
 			return nil, err
 		}
+		s.transient.ok(transientNodesRoom)
 		rooms[imageBuild] = r
 		return r, nil
 	}
@@ -799,7 +804,10 @@ func (s *Service) volumesMove(ctx context.Context) error {
 		r, err := room(wait.imageBuild)
 		if err != nil {
 			// qits-system does not answer: no move is made on a guess.
-			s.log().Warn("the nodes' room could not be read; no request moves now", "error", err)
+			s.logTransient(transientNodesRoom,
+				"the nodes' room could not be read; no request moves now",
+				"the nodes' room has not been readable from qits-system; check qits-system health",
+				"error", err)
 			break
 		}
 		own := roomOn(r, *v.TargetID)
@@ -822,7 +830,10 @@ func (s *Service) volumesMove(ctx context.Context) error {
 			need = max(need, cost.needMB)
 		} else if cost.needMB > 0 {
 			if checkout, err = room(false); err != nil {
-				s.log().Warn("the nodes' room could not be read; no request moves now", "error", err)
+				s.logTransient(transientNodesRoom,
+					"the nodes' room could not be read; no request moves now",
+					"the nodes' room has not been readable from qits-system; check qits-system health",
+					"error", err)
 				break
 			}
 		}
@@ -966,9 +977,13 @@ func (s *Service) overBound(ctx context.Context, held []store.ReleaseVolume, byR
 	rooms, err := s.System.Room(ctx, false)
 	if err != nil {
 		// qits-system does not answer: no move is made on a guess.
-		s.log().Warn("the nodes' room could not be read; no request moves off a node over its bound now", "error", err)
+		s.logTransient(transientNodesRoom,
+			"the nodes' room could not be read; no request moves off a node over its bound now",
+			"the nodes' room has not been readable from qits-system; check qits-system health",
+			"error", err)
 		return nil
 	}
+	s.transient.ok(transientNodesRoom)
 	over := map[string]int{}
 	for _, r := range rooms {
 		if r.RequestsAtOnce > 0 && r.Provisioned > r.RequestsAtOnce {

@@ -145,7 +145,12 @@ func (s *Service) supersede(ctx context.Context, w store.ReleaseWorktree, all bo
 			run.State, run.Detail = apigen.ReleaseStepStateEnding.String(), ptr(ReasonSuperseded)
 			if run.LeaseID != nil {
 				if err := s.System.EndStep(ctx, *run.LeaseID, ReasonSuperseded); err != nil {
-					s.log().Warn("a superseded step's lease could not be ended yet", "lease", *run.LeaseID, "error", err)
+					s.logTransient(transientSuperseded+*run.LeaseID,
+						"a superseded step's lease could not be ended yet",
+						"a superseded step's lease could not be ended at qits-system; check qits-system and the target runner",
+						"lease", *run.LeaseID, "error", err)
+				} else {
+					s.transient.ok(transientSuperseded + *run.LeaseID)
 				}
 			}
 			err = s.saveStep(ctx, run)

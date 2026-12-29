@@ -490,7 +490,7 @@ func (a API) getReleaseRequestStepLog(ctx context.Context, call apigen.GetReleas
 	case errors.Is(err, checkout.ErrLogLost):
 		return none, &requests.Problem{Status: http.StatusGone, Code: "LOG_GONE", Message: logLost}
 	case err != nil:
-		a.Log.Warn("a step's log could not be read", "step", id, "error", err)
+		a.Log.Info("a step's log could not be read", "step", id, "error", err)
 		return none, &requests.Problem{Status: http.StatusServiceUnavailable, Code: "LOG_UNAVAILABLE", Message: "The step's log cannot be read from qits-system now; ask again shortly."}
 	}
 	return apigen.GetReleaseRequestStepLog200(p), nil

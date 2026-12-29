@@ -223,6 +223,9 @@ func TestABuildWithoutAnAddressUsesItsOwnBuilder(t *testing.T) {
 	if n := strings.Count(e.log.String(), "it did not start"); n != 1 {
 		t.Fatalf("logged %d times: %s", n, e.log.String())
 	}
+	if got := e.log.String(); !strings.Contains(got, "level=INFO") || !strings.Contains(got, "an image build gets no shared builder; it uses its request's own") || strings.Contains(got, "level=WARN") {
+		t.Fatalf("own builder fallback should log INFO, not WARN: %s", got)
+	}
 }
 
 // A refusal waits, and a failed ask is the caller's error; the build it may have begun is on record, asked for again under

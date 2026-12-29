@@ -256,7 +256,7 @@ func (s *Service) unstick(ctx context.Context, fold store.ReleaseWorktree, live 
 		}
 		if ref != nil {
 			if err := s.System.EndStep(ctx, *ref, ReasonRerun); err != nil {
-				s.log().Warn("a stuck step's lease could not be ended; the sweep ends it", "step", run.ID, "lease", *ref, "error", err)
+				s.log().Info("a stuck step's lease could not be ended; the sweep ends it", "step", run.ID, "lease", *ref, "error", err)
 			}
 		}
 		if ours {
