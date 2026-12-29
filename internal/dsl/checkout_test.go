@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
+	"qits.wohlben.eu/qits-release-service/internal/testkit/steptmp"
 )
 
 // volume is a request's volume in a temporary directory: the rendered steps
@@ -53,7 +54,7 @@ func (v *volume) run(step PlanStep, env map[string]string) (string, int) {
 		v.t.Fatal(err)
 	}
 	text := strings.ReplaceAll(Render(step), "/workspace", v.root)
-	text = strings.ReplaceAll(text, "/tmp/qits-", tmp+"/qits-")
+	text = steptmp.Replace(text, "/tmp/qits-", tmp+"/qits-")
 	for from, to := range v.edits {
 		if !strings.Contains(text, from) {
 			v.t.Fatalf("the step has no %q to edit", from)
