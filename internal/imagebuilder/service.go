@@ -58,6 +58,8 @@ type Nodes interface {
 	Container(ctx context.Context, id string) (c nodescontrol.Container, found bool, err error)
 	Start(ctx context.Context, id string) (nodescontrol.Container, error)
 	SetMemory(ctx context.Context, id string, mb int) (nodescontrol.Container, error)
+	Stop(ctx context.Context, id string) error
+	RemoveVolume(ctx context.Context, id, name string) error
 	GiveUp(ctx context.Context, id string) (found bool, err error)
 	ImageCache(ctx context.Context, node string) (string, error)
 	Resources(ctx context.Context) ([]nodescontrol.Resources, error)
@@ -468,6 +470,20 @@ func (s *Service) mayEnd(ctx context.Context, r store.ReleaseImageBuilder) (bool
 	return may && err == nil, err
 }
 
+// dropStore has the store of a builder that is given up next go with it. Nobody can use it
+// again, and nodes-control would keep it for a week. It is only a cache and only a week:
+// where this fails, the builder is given up all the same.
+func (s *Service) dropStore(ctx context.Context, r store.ReleaseImageBuilder) {
+	err := s.Nodes.Stop(ctx, r.ContainerID)
+	if err == nil {
+		err = s.Nodes.RemoveVolume(ctx, r.ContainerID, StoreName)
+	}
+	if err != nil && !nodescontrol.Is(err, nodescontrol.CodeUnknownContainer) && !nodescontrol.Is(err, nodescontrol.CodeEnded) {
+		s.log().Warn("the store of a builder that is given up was not removed; nodes-control does it in a week", "node", r.NodeName,
+			"container", r.ContainerID, "error", err)
+	}
+}
+
 // off gives the builder of a node that was switched off up, once no build runs in it.
 // New builds go to the runner's builder since the setting changed. Once it has begun it
 // is done to the end: a node that was switched on again meanwhile gets a new builder.
@@ -477,6 +493,7 @@ func (s *Service) off(ctx context.Context, r store.ReleaseImageBuilder) error {
 		return err
 	}
 	if r.RequestedAt != nil {
+		s.dropStore(ctx, r)
 		found, err := s.Nodes.GiveUp(ctx, r.ContainerID)
 		if err != nil && !nodescontrol.Is(err, nodescontrol.CodeEnded) {
 			return s.refused(ctx, r, "the builder could not be given up", err)

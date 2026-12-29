@@ -112,19 +112,20 @@ func TestABuildIsRepeatedOnlyWhenItsFailedStepWasKilled(t *testing.T) {
 		lines string
 		again bool
 	}{
-		"go's compiler":                     {"#9 41.23 crypto/tls: /usr/local/go/pkg/tool/linux_amd64/compile: signal: killed\n" + failed + "\n" + failedError, true},
-		"make":                              {"#9 7.120 make: *** [Makefile:2: all] Killed\n" + strings.ReplaceAll(failed, "code: 1", "code: 2") + "\n" + strings.ReplaceAll(failedError, "code: 1", "code: 2"), true},
-		"a shell":                           {"#9 120.4 /bin/bash: line 1:    12 Killed                  ./build\n" + failed + "\n" + failedError, true},
-		"a C++ compiler":                    {"#9 9.001 c++: fatal error: Killed signal terminated program cc1plus\n" + failed + "\n" + failedError, true},
-		"node":                              {"#9 9.001 npm error signal SIGKILL\n" + failed + "\n" + failedError, true},
-		"the step itself":                   {strings.ReplaceAll(failed, "code: 1", "code: 137") + "\n" + strings.ReplaceAll(failedError, "code: 1", "code: 137"), true},
-		"far above the end":                 {"#9 1.100 compile: signal: killed\n" + strings.Repeat("#9 2.200 more\n", 50) + failed + "\n" + failedError, true},
-		"a real failure":                    {"#9 41.23 ./x.go:3: undefined: y\n" + failed + "\n" + failedError, false},
-		"a step that went on":               {"#7 3.100 the test server ended: signal: killed\n#7 DONE 3.2s\n#9 41.23 ./x.go:3: undefined: y\n" + failed + "\n" + failedError, false},
-		"a step that was cancelled":         {"#19 3.100 compile: signal: killed\n#19 CANCELED\n#9 41.23 ./x.go:3: undefined: y\n" + failed + "\n" + failedError, false},
-		"words like it":                     {"#9 1.100 --- FAIL: TestKilled (0.1s)\n#9 1.200 Killed 3 of 4 mutants\n" + failed + "\n" + failedError, false},
-		"the command says so":               {"#9 [build 5/5] RUN echo 'signal: killed'; go build\n#9 41.23 ./x.go:3: undefined: y\n" + failed + "\n" + failedError, false},
-		"a frontend image it does not take": {"#3 ERROR: 'some/frontend:1' is not an allowed gateway source\nerror: failed to solve: 'some/frontend:1' is not an allowed gateway source", true},
+		"go's compiler":                 {"#9 41.23 crypto/tls: /usr/local/go/pkg/tool/linux_amd64/compile: signal: killed\n" + failed + "\n" + failedError, true},
+		"make":                          {"#9 7.120 make: *** [Makefile:2: all] Killed\n" + strings.ReplaceAll(failed, "code: 1", "code: 2") + "\n" + strings.ReplaceAll(failedError, "code: 1", "code: 2"), true},
+		"a shell":                       {"#9 120.4 /bin/bash: line 1:    12 Killed                  ./build\n" + failed + "\n" + failedError, true},
+		"a C++ compiler":                {"#9 9.001 c++: fatal error: Killed signal terminated program cc1plus\n" + failed + "\n" + failedError, true},
+		"node":                          {"#9 9.001 npm error signal SIGKILL\n" + failed + "\n" + failedError, true},
+		"the step itself":               {strings.ReplaceAll(failed, "code: 1", "code: 137") + "\n" + strings.ReplaceAll(failedError, "code: 1", "code: 137"), true},
+		"far above the end":             {"#9 1.100 compile: signal: killed\n" + strings.Repeat("#9 2.200 more\n", 50) + failed + "\n" + failedError, true},
+		"a real failure":                {"#9 41.23 ./x.go:3: undefined: y\n" + failed + "\n" + failedError, false},
+		"a step that went on":           {"#7 3.100 the test server ended: signal: killed\n#7 DONE 3.2s\n#9 41.23 ./x.go:3: undefined: y\n" + failed + "\n" + failedError, false},
+		"a step that was cancelled":     {"#19 3.100 compile: signal: killed\n#19 CANCELED\n#9 41.23 ./x.go:3: undefined: y\n" + failed + "\n" + failedError, false},
+		"words like it":                 {"#9 1.100 --- FAIL: TestKilled (0.1s)\n#9 1.200 Killed 3 of 4 mutants\n" + failed + "\n" + failedError, false},
+		"the command says so":           {"#9 [build 5/5] RUN echo 'signal: killed'; go build\n#9 41.23 ./x.go:3: undefined: y\n" + failed + "\n" + failedError, false},
+		"no memory left for the client": {"#14 [stage-1 4/4] COPY /out/x /x\n#14 ERROR: no active session for ufs033ymjw8yckxz6t11no3gd: context deadline exceeded\nerror: failed to solve: DeadlineExceeded: no active session for ufs033ymjw8yckxz6t11no3gd: context deadline exceeded", true},
+		"a step that prints it":         {"#9 1.100 error: no active session for x: context deadline exceeded\n" + failed + "\n" + failedError, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

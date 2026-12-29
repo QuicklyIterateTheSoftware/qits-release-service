@@ -24,6 +24,7 @@ const (
 // The codes of refusals that this service tells apart (section 14.1).
 const (
 	CodeUnknownContainer = "unknown-container"
+	CodeUnknownVolume    = "unknown-volume"
 	CodeNoSpace          = "no-space"
 	CodeNodeUnfit        = "node-unfit"
 	CodeEnded            = "ended"
@@ -163,6 +164,21 @@ func (c *Client) Start(ctx context.Context, id string) (Container, error) {
 func (c *Client) SetMemory(ctx context.Context, id string, mb int) (Container, error) {
 	var out Container
 	return out, c.do(ctx, http.MethodPut, containerPath(id)+"/memory", map[string]int{"memoryMb": mb}, &out)
+}
+
+// Stop stops one; it stays, with its request and its volumes.
+func (c *Client) Stop(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodPost, containerPath(id)+"/stop", nil, nil)
+}
+
+// RemoveVolume removes a volume of one that was stopped, with everything in it, as soon as
+// nothing uses it any more. No error when it has none of that name (any more).
+func (c *Client) RemoveVolume(ctx context.Context, id, name string) error {
+	err := c.do(ctx, http.MethodDelete, containerPath(id)+"/volumes/"+url.PathEscape(name), nil, nil)
+	if Is(err, CodeUnknownVolume) {
+		return nil
+	}
+	return err
 }
 
 // GiveUp ends one for good; found is false when nodes-control has none with that id.

@@ -188,7 +188,23 @@ func imageBuilderRows(t *testing.T, client string, auth map[string]string, on fu
 		}
 		return r
 	}
+	// Before the give-up: the store goes with the builder.
+	stop := func(state, refusal string) contracts.GoldenRow {
+		return row(state, "stopContainer", refusal, nil, func(ctx context.Context, c *nodescontrol.Client, id string) error { return c.Stop(ctx, id) })
+	}
+	remove := func(state, refusal string) contracts.GoldenRow {
+		return row(state, "removeContainerVolume", refusal, nil, func(ctx context.Context, c *nodescontrol.Client, id string) error {
+			err := c.RemoveVolume(ctx, id, "work")
+			if refusal == nodescontrol.CodeUnknownVolume && err == nil {
+				err = &nodescontrol.Problem{Status: 404, Code: refusal}
+			}
+			return err
+		})
+	}
+	const halted, bare = "a stopped container, asked by an admin", "a container without volumes, asked by an admin"
 	return []contracts.GoldenRow{
+		stop(running, ""), stop(none, nodescontrol.CodeUnknownContainer), stop(givenUp, nodescontrol.CodeEnded),
+		remove(halted, ""), remove(bare, nodescontrol.CodeUnknownVolume),
 		put(sandbox, ""), put(givenUp, nodescontrol.CodeEnded), put(full, nodescontrol.CodeNoSpace),
 		named, get(ended, nodescontrol.StateExited), get(away, nodescontrol.StateNodeAway), unknown,
 		memory(running, ""), memory(full, nodescontrol.CodeNoSpace),

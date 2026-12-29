@@ -60,8 +60,8 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
   An image is BUILT, and a publish step with an unread log passes, only on what qits-artifacts
   answers it holds (`internal/checkout/holdings.go`, qits-5285), never on an exit code alone.
   The `CREDENTIAL_IN_CONTAINER` guard has no exception for image builds. The node's shared builder
-  takes a build only when the command exits 75 (the container has no builder of its own) or a
-  value cannot be passed safely; keep it that way.
+  takes a build only when the command exits 75 (the container has no builder of its own) or 74 (the
+  Dockerfile needs a network of its own, qits-5760), or a value cannot be passed safely; keep it that way.
 - **Nothing runs as root in a node's image builder** (`internal/imagebuilder`, qits-5760): README, "The
   shared image builder of a node", says why. A build is stored before it gets the address, and a
   clean-up deletes nothing while a list of pins was never read. It listens on the network with TLS and

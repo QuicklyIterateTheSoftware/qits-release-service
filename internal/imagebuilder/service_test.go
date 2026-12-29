@@ -42,6 +42,7 @@ type nodes struct {
 	requests   map[string]string
 	last       nodescontrol.Request
 	givenUp    map[string]bool
+	removed    []string // the containers whose store was removed
 	calls      []string
 	// refuse answers a call, by its name, instead of doing it; lose does it and loses the answer.
 	refuse map[string]error
@@ -156,6 +157,36 @@ func (n *nodes) SetMemory(_ context.Context, id string, mb int) (nodescontrol.Co
 	defer done()
 	n.containers[id].MemoryMB = mb
 	return answer(n.containers[id]), nil
+}
+
+func (n *nodes) Stop(_ context.Context, id string) error {
+	done, err := n.call("stop")
+	if err != nil {
+		return err
+	}
+	defer done()
+	switch c := n.containers[id]; {
+	case c == nil:
+		return problem(404, nodescontrol.CodeUnknownContainer)
+	case n.givenUp[id]:
+		return problem(409, nodescontrol.CodeEnded)
+	default:
+		c.State, c.Wanted = "stopped", "stopped"
+	}
+	return nil
+}
+
+func (n *nodes) RemoveVolume(_ context.Context, id, name string) error {
+	done, err := n.call("volume")
+	if err != nil {
+		return err
+	}
+	defer done()
+	if c := n.containers[id]; c == nil || n.givenUp[id] || c.Wanted == "running" || name != imagebuilder.StoreName {
+		return problem(409, "volume-in-use")
+	}
+	n.removed = append(n.removed, id)
+	return nil
 }
 
 func (n *nodes) GiveUp(_ context.Context, id string) (bool, error) {
@@ -755,9 +786,28 @@ func TestSwitchingOffWaitsForTheBuildsAndFreesTheMemory(t *testing.T) {
 	if rows, err := e.s.List(t.Context()); err != nil || len(rows) != 0 || !e.nodes.givenUp[id] || !slices.Contains(e.daemon.forgotten, id) {
 		t.Errorf("after switching off: %+v %v", rows, err)
 	}
+	// Once for each try to give it up.
+	if !slices.Equal(slices.Compact(slices.Clone(e.nodes.removed)), []string{id}) {
+		t.Errorf("the stores of %q were removed, want that of %s", e.nodes.removed, id)
+	}
 	// On again: a new one.
 	if e.up(); e.row().ContainerID == id {
 		t.Error("the old id came back")
+	}
+}
+
+// A store that cannot be removed holds up nothing: nodes-control removes it in a week.
+func TestABuilderIsGivenUpThoughItsStoreStays(t *testing.T) {
+	for _, call := range []string{"stop", "volume"} {
+		e := setup(t)
+		e.up()
+		id := e.row().ContainerID
+		e.nodes.refuse[call] = errLost
+		e.disable()
+		e.converge()
+		if rows, err := e.s.List(t.Context()); err != nil || len(rows) != 0 || !e.nodes.givenUp[id] || len(e.nodes.removed) != 0 {
+			t.Errorf("without %s: %+v %v", call, rows, err)
+		}
 	}
 }
 

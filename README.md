@@ -113,8 +113,9 @@ Steps for switching a node on:
 - **On:** the builder is requested within 15 seconds, and builds go to it once it runs. Until then, and
   whenever it is not usable (it is exchanged, stopped, or its node is away), a build goes where it went
   before: to the runner's builder on a node of `QITS_RELEASE_SHARED_BUILDERS`, else to its request's own.
-- **Off:** new builds go back at once, those in the builder end there, then it is given up. Its store
-  stays on the node for a week as an orphan volume. Once it is being given up that is done to the end: a
+- **Off:** new builds go back at once, those in the builder end there, then it is given up and
+  its store is removed. Where nodes-control does not take the removal, the store stays on the node for a
+  week as an orphan volume. Once it is being given up that is done to the end: a
   node that is switched on again meanwhile gets a new builder with an empty store.
 - **Only the step that starts a build gets in.** The RUN steps of all builds are on the builder's network,
   and whoever reaches `buildkitd` controls it. So it takes only clients with a certificate of an authority
@@ -122,18 +123,32 @@ Steps for switching a node on:
   its own, good for a day, with the address; the step daemon takes its key for a secret, and BuildKit gives
   a RUN step nothing of the environment of its client. A handshake takes about 1 ms, and a GB to or from
   the builder about 0.2 s of one processor more.
+- **What the keys open.** Whoever has the certificate of a build controls the builder for a day. It is in the
+  environment of that build's step in the release container, where a process of the same user can read it. So
+  it holds off RUN steps, not a repository whose own release steps look for it beside the build. The runner's
+  builder asks for none. A process of 1001 in the builder's container can read what the container was
+  started with, and no RUN step is one: the builder's own certificate, which is for a server and signs
+  nothing, and the token of its step daemon, which does not expire, but opens only the connection of the
+  step daemon of this one builder.
 - **Cache mounts are apart for each project** (`BUILDKIT_CACHE_MOUNT_NS`, the project's id). A project keeps
   its warm caches. The first build of each project fills its own, and a RUN step with a cache mount without
   an `id` is taken from the layers of its own project only. The builder takes frontend images
-  (`# syntax=`) of `docker/dockerfile` only, as another one could ignore that; a Dockerfile with another
-  one builds in its request's own builder.
+  (`# syntax=`) of `docker/dockerfile` only, as another one could ignore that.
+- **No step gets a network of its own.** Neither this builder nor a request's own may make one, so
+  `RUN --network=none` and every frontend image (`# syntax=`) fail there. The build's script reads the
+  Dockerfile first, sends such a build to the runner's builder, whichever stage has the line, and names the
+  line in the log. In a container of nodes-control, which has no runner beside it
+  (`QITS_RELEASE_NO_RUNNER_BUILDER`), the build fails with that line and what to do: a check can keep itself
+  offline without `--network=none`, as those of qits-workspace-oci do.
 - **The runner has to know it:** qits-system-runner-godaemon joins a release container to the network of
   the builder for a build, as long as releases run in leases (qits-5342). It has to be a version that
   makes that network at its start, and does not count this builder as a build in its own.
 - **Memory:** 6144 MiB unless the setting names another, changed while it runs. The container is
   permanent (no `job`), so all of it counts for this service on its node for as long as the node is on,
   whether something builds or not. When the step that fails says that it or a process of it was killed, the
-  build is made once more in the request's own, whose result counts. The first failure stays in the log.
+  build is made once more in the request's own, whose result counts. So is one that the builder lost
+  (`no active session for`): with almost no memory left it kills nothing, but gets too slow for its client.
+  The first failure stays in the log.
 - **One per node:** the container's id is stored before it is asked for, and each request repeats it, so
   a lost answer, a crash or a second process of this service never makes a second one. What to do about a
   node is decided under one lock (`internal/pglock`).
