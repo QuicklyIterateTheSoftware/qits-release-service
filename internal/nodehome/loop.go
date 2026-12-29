@@ -217,6 +217,7 @@ func (s *Service) clean(ctx context.Context) error {
 			}
 			if gone {
 				s.waited("end " + c.ContainerID)
+				s.forgetLimits(c.ContainerID)
 			} else {
 				s.waiting("end "+c.ContainerID, *c.EndingAt, "a given-up release container is still there; its node may be away, and its directory stays until it is gone",
 					"request", c.WorkKey, "node", c.NodeName, "container", c.ContainerID, "given up because", c.EndingWhy)

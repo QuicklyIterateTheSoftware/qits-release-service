@@ -236,6 +236,11 @@ func (s *Service) rooms(ctx context.Context, imageBuild bool) ([]system.Room, fa
 		if _, f.NodesControl, err = read.Read(ctx); err != nil {
 			return nil, facts{}, err
 		}
+		spare, err := s.spare(ctx)
+		if err != nil {
+			return nil, facts{}, err
+		}
+		withSpare(&f.NodesControl, spare)
 		if s.TypicalMB != nil {
 			if f.TypicalMB, err = s.TypicalMB(ctx); err != nil {
 				return nil, facts{}, err
@@ -275,6 +280,27 @@ func (s *Service) rooms(ctx context.Context, imageBuild bool) ([]system.Room, fa
 		rooms[at] = listedRoom(f, t, rooms[at].Capabilities, owed[n.NodeID], standing.of(n.NodeID))
 	}
 	return rooms, out, nil
+}
+
+// withSpare counts what the containers there give back at once (Service.spare) as free.
+func withSpare(n *room.NodesControl, spare map[string]int64) {
+	n.Resources, n.Memory = slices.Clone(n.Resources), slices.Clone(n.Memory)
+	for i, r := range n.Resources {
+		mb := spare[r.NodeID]
+		if mb == 0 || r.ContainerMemory == nil {
+			continue
+		}
+		m := *r.ContainerMemory
+		free := m.FreeBytes >> 20
+		m.FreeBytes += mb << 20
+		n.Resources[i].ContainerMemory = &m
+		for j, of := range n.Memory {
+			// Less than what is free is for the turn of another service, or for the allotment.
+			if of.Node.ID == r.NodeID && of.NewJobMB != nil && *of.NewJobMB >= free {
+				n.Memory[j].NewJobMB = new(*of.NewJobMB + mb)
+			}
+		}
+	}
 }
 
 // listedRoom is a listed node as internal/checkout reads a node. It has no fixed number of

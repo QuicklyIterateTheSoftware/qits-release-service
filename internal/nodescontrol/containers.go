@@ -224,6 +224,12 @@ func (c Container) LimitMB() int {
 	return 0
 }
 
+// Confirmed says that the node has set the newest limit.
+func (c Container) Confirmed() bool {
+	f := c.MemoryInForce
+	return f != nil && f.Change != nil && *f.Change >= c.MemoryChange
+}
+
 // DockerName is the container's name on its node, by which the other containers of
 // its network find it; "" while it is not known.
 func (c Container) DockerName() string {

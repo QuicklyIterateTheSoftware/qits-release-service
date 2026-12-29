@@ -127,7 +127,7 @@ func (s *Service) create(ctx context.Context, v store.ReleaseNodeVolume, spec ta
 	made := req
 	req.Node, req.MemoryMB, req.Secrets, req.RegistryLogin = v.NodeID, idleMB, nil, nil
 	for _, t := range req.Tmpfs {
-		// One that is larger than the memory is refused; the limit is lowered right after.
+		// One that is larger than the memory is refused; its first step may use it.
 		req.MemoryMB = max(req.MemoryMB, t.SizeMB)
 	}
 	stored, err := json.Marshal(req)
@@ -157,6 +157,9 @@ func (s *Service) prepared(ctx context.Context, a Ask) (nodescontrol.Request, er
 	}
 	if not, ok := errors.AsType[*NotReady](err); ok {
 		return req, &target.WaitsError{Detail: not.Why}
+	}
+	if failed, ok := errors.AsType[*Failed](err); ok {
+		return req, &target.RefusedError{Detail: failed.Why}
 	}
 	return req, err
 }
@@ -366,6 +369,8 @@ func (s *Service) refused(ctx context.Context, r row, mb int, p *nodescontrol.Pr
 		// The id is used up.
 		return r, &target.WaitsError{Detail: "its container was given up at nodes-control; a new one is asked for"}
 	}
+	// The others there give back what they do not ask for.
+	s.poke()
 	return s.again(ctx, r, nil)
 }
 
@@ -376,7 +381,7 @@ func (s *Service) there(ctx context.Context, node string) bool {
 }
 
 // took writes down that nodes-control has the container. From then on its memory is set by
-// itself: the limit that it was asked for with is given back. When another process wrote that
+// itself: the limit that it was asked for with is given back once somebody waits for it. When another process wrote that
 // down before, a step may have its memory already, and nothing is changed.
 func (s *Service) took(ctx context.Context, r row, c nodescontrol.Container) (row, error) {
 	err := s.tx(ctx, func(q *store.Queries) error {

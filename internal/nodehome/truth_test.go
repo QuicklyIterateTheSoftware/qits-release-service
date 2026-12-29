@@ -52,11 +52,120 @@ func TestAStepAfterALimitThatCannotGoDown(t *testing.T) {
 func TestALimitBetweenTwoChangesIsNotCertain(t *testing.T) {
 	e := small(t, 10000)
 	a := e.request("rel-a")
+	b := e.request("rel-b")
 	e.resize(a, 6000)
+	e.resize(b, 5000)
 	e.api.Use(a, 3500)
 	e.resize(a, 0)
+	e.api.Slow = true
 	if c := e.resize(a, 3000); has(c) {
+		t.Errorf("before its node confirmed anything: %+v", c)
+	}
+	e.api.Settle()
+	if c := e.get(a); !has(c) {
+		t.Errorf("confirmed: %+v", c)
+	}
+}
+
+// A step after one that left much in its container begins as soon as the node confirms the
+// limit that is there already, also while others wait for the memory (criterion 5).
+func TestTheNextStepDoesNotWaitForALimitThatStays(t *testing.T) {
+	e := small(t, 10000)
+	a, b := e.request("rel-a"), e.request("rel-b")
+	e.resize(a, 6000)
+	e.resize(b, 5000)
+	e.api.Use(a, 3500)
+	e.resize(a, 0)
+	if mb := e.api.MemoryMB(a); mb != 128 {
+		t.Fatalf("another one waits, and it keeps %d MB", mb)
+	}
+	n := e.api.Count("memory")
+	if c := e.resize(a, 3000); !has(c) {
 		t.Errorf("at once: %+v", c)
+	}
+	for range 5 {
+		e.look()
+		if c := e.get(a); !has(c) {
+			t.Errorf("later: %+v", c)
+		}
+	}
+	if more := e.api.Count("memory") - n; more > 2 {
+		t.Errorf("%d changes for one step", more)
+	}
+	// What was only kept for the next step goes to the one that waits once it can.
+	e.api.Use(a, 10)
+	e.resize(a, 0)
+	e.looks(3 * time.Minute)
+	if c := e.get(b); !has(c) || e.api.MemoryMB(a) != 128 {
+		t.Errorf("the other one: %+v beside %d MB", c, e.api.MemoryMB(a))
+	}
+}
+
+// Between steps nothing is changed while nobody waits, and a step that has enough begins at once.
+func TestStepsKeepTheirLimit(t *testing.T) {
+	e := small(t, 10000)
+	e.hold("rel-a")
+	a := e.start("rel-a", 1).ID
+	n := e.api.Count("memory")
+	step := func(mb, changes int) {
+		t.Helper()
+		if c := e.resize(a, mb); !has(c) || c.GrantedMB != mb && mb > 0 {
+			t.Errorf("%d MB: %+v", mb, c)
+		}
+		if got := e.api.Count("memory") - n; got != changes {
+			t.Errorf("%d MB: %d changes, want %d", mb, got, changes)
+		}
+	}
+	for _, mb := range []int{1500, 0, 2000, 900} {
+		step(mb, 0)
+	}
+	step(3000, 1)
+	step(0, 1)
+	e.pass(10 * time.Second)
+	e.look()
+	step(2900, 1)
+	step(0, 1)
+	// Others than releases do not wait for it longer than a minute.
+	e.looks(time.Minute)
+	if mb := e.api.MemoryMB(a); mb != 128 {
+		t.Errorf("after a minute it has %d MB", mb)
+	}
+	step(100, 2)
+}
+
+// What is only kept counts as free for a new request, and is given back for its container.
+func TestKeptMemoryHoldsUpNobody(t *testing.T) {
+	e := small(t, 10000)
+	a, b := e.request("rel-a"), e.request("rel-b")
+	e.resize(a, 8500)
+	e.resize(a, 0)
+	free := func() int {
+		rooms, err := e.System().Room(t.Context(), false)
+		e.ok(err)
+		return rooms[0].FreeMB
+	}
+	if got := free(); got < 9000 {
+		t.Errorf("%d MB are free for a new request", got)
+	}
+	if c := e.resize(b, 5000); e.api.MemoryMB(a) != 128 {
+		t.Errorf("a step waits, and the other one keeps its memory: %+v", c)
+	}
+	e.look()
+	if c := e.get(b); !has(c) {
+		t.Errorf("%+v", c)
+	}
+	e.resize(b, 0)
+	e.resize(a, 9000)
+	e.resize(a, 0)
+	e.force("rel-c")
+	e.start("rel-c", 1)
+	e.look()
+	if mb := e.api.MemoryMB(a); mb != 128 {
+		t.Errorf("a container waits, and the other one keeps %d MB", mb)
+	}
+	e.pass(2 * time.Minute) // without the stream it is asked for again only then
+	if c := e.start("rel-c", 1); c.State != target.Running {
+		t.Errorf("a container: %+v", c)
 	}
 }
 
@@ -79,6 +188,7 @@ func TestALimitThatWaitsCounts(t *testing.T) {
 		t.Errorf("with room for the rest: %+v", c)
 	}
 	e.resize(a, 0)
+	e.looks(time.Minute)
 	n := e.api.Count("memory")
 	e.looks(time.Minute)
 	if more := e.api.Count("memory") - n; more > 0 {

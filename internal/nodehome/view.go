@@ -49,7 +49,7 @@ func (w watcher) Seen(c nodescontrol.Container) {
 	v.containers[c.ID] = seen{c, w.s.now()}
 	ready := v.ready
 	v.mu.Unlock()
-	if ready && (!had || old.c.State != c.State || old.c.Generation != c.Generation || old.c.LimitMB() != c.LimitMB()) {
+	if ready && (!had || old.c.State != c.State || old.c.Generation != c.Generation || old.c.LimitMB() != c.LimitMB() || old.c.Confirmed() != c.Confirmed()) {
 		w.s.poke()
 		w.s.kick()
 	}

@@ -44,11 +44,14 @@ func TestMemoryIsRefusedRaisedAndLowered(t *testing.T) {
 		t.Errorf("it was asked %d more times: %+v", e.api.Count("memory")-n, c)
 	}
 	// The first one's next step is smaller. What it had is kept for the step after it.
-	if c := e.resize(a, 1000); !has(c) || e.api.MemoryMB(a) != 1000 {
-		t.Errorf("lowered: %+v", c)
+	if c := e.resize(a, 1000); !has(c) || e.api.MemoryMB(a) != 6000 {
+		t.Errorf("its next step: %+v with a limit of %d MB", c, e.api.MemoryMB(a))
 	}
 	e.pass(3 * time.Minute)
 	e.look()
+	if c := e.get(a); !has(c) || e.api.MemoryMB(a) != 1000 {
+		t.Errorf("lowered: %+v with a limit of %d MB", c, e.api.MemoryMB(a))
+	}
 	e.ok(e.Containers().End(t.Context(), a, "done"))
 	for range 3 {
 		e.pass(3 * time.Minute)
@@ -132,7 +135,7 @@ func TestALimitCountsOnceItIsInForce(t *testing.T) {
 	e := small(t, 10000)
 	a := e.request("rel-a")
 	e.api.Slow = true
-	if c := e.resize(a, 4000); has(c) || c.GrantedMB != 128 || c.HeldMB != 4000 {
+	if c := e.resize(a, 4000); has(c) || c.GrantedMB != 2048 || c.HeldMB != 4000 {
 		t.Errorf("not in force: %+v", c)
 	}
 	e.api.Settle()
@@ -365,6 +368,27 @@ func (u unmade) Prepare(ctx context.Context, a nodehome.Ask) error {
 		return &nodehome.NotReady{Why: "its directory cannot be made"}
 	}
 	return u.Files.Prepare(ctx, a)
+}
+
+// The step of a request whose directory fails again and again fails with the reason.
+func TestAStepFailsWithItsDirectory(t *testing.T) {
+	e := small(t, 10000)
+	e.hold("rel-a")
+	e.files.Before = func(call string) error {
+		if call == "prepare" {
+			return &nodehome.Failed{Why: "the disk is full"}
+		}
+		return nil
+	}
+	_, err := e.Containers().Start(t.Context(), spec("rel-a", 1))
+	if refused, _ := errors.AsType[*target.RefusedError](err); refused == nil || refused.Detail != "the disk is full" || e.api.Count("put") != 0 {
+		t.Errorf("%v", err)
+	}
+	// Run again, it gets its container once the directory can be made.
+	e.files.Before = nil
+	if c := e.start("rel-a", 1); c.State != target.Running {
+		t.Errorf("%+v", c)
+	}
 }
 
 // One that had the first turn and cannot be made any more loses it after three minutes; one

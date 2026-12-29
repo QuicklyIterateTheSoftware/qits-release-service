@@ -346,8 +346,8 @@ func TestAPlacementReadsTheRoomsOnce(t *testing.T) {
 	}
 }
 
-// What a container is asked for with: the largest tmpfs for a moment, then as little as an idle
-// one has, a job, the login for the pull; and what is secret is not in the database.
+// What a container is asked for with: as much memory as its largest
+// tmpfs, a job, the login for the pull; and what is secret is not in the database.
 func TestTheRequest(t *testing.T) {
 	e := setup(t)
 	e.list("ws-proof")
@@ -366,8 +366,8 @@ func TestTheRequest(t *testing.T) {
 		t.Errorf("its directory was made %d times", prepared)
 	}
 	r := e.api.Request(id)
-	if r.Node != n1 || r.MemoryMB != 2048 || !r.Job || r.Secrets["TOKEN"] != "s3cret of rel-a" || e.api.MemoryMB(id) != 128 {
-		t.Errorf("%+v with %d MB", r, e.api.MemoryMB(id))
+	if r.Node != n1 || r.MemoryMB != 2048 || !r.Job || r.Secrets["TOKEN"] != "s3cret of rel-a" {
+		t.Errorf("%+v", r)
 	}
 	var stored string
 	e.ok(e.pool.QueryRow(t.Context(), "select request::text from release_node_container").Scan(&stored))
@@ -556,6 +556,8 @@ func TestALoginThatIsNotTakenIsDeleted(t *testing.T) {
 		e.pass(3 * time.Minute)
 	}
 	e.resize(a, 0)
+	e.pass(time.Minute)
+	e.look()
 	if c := e.start("rel-b", 1); c.State != target.Running {
 		t.Fatalf("%+v", c)
 	}

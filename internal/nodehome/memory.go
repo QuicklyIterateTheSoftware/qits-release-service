@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/pglock"
@@ -50,6 +51,17 @@ func (s *Service) owed(ctx context.Context) (map[string]int, error) {
 	return out, err
 }
 
+// spare is what the containers on each node have and do not ask for (MiB): they give it back
+// as soon as another request there waits for it.
+func (s *Service) spare(ctx context.Context) (map[string]int64, error) {
+	rows, err := s.q().ListAllNodeMemory(ctx)
+	out := map[string]int64{}
+	for _, m := range rows {
+		out[m.NodeID] += int64(max(0, int(m.SetMb)-wantedMB(m)))
+	}
+	return out, err
+}
+
 // roomMB is what a container that nodes-control does not have yet waits for, 0 when it waits
 // for no room, or when its step does not ask any more.
 func (s *Service) roomMB(c store.ListNodeContainersRow) int {
@@ -81,6 +93,80 @@ func (a ask) needs() int {
 		return a.roomMB
 	}
 	return max(0, wantedMB(a.m)-a.hasMB())
+}
+
+// limits is since when a container has more than it asks for, and when its limit was changed.
+// Only this process knows it: another one that takes over begins anew, which costs a minute.
+type limits struct{ spare, set time.Time }
+
+// lowerTo is the limit that a is to have now, never more than it has. Each change is a round
+// trip to the node that a step waits for, so memory that nobody waits for is kept for its next
+// step (spareFor), and so is what those that wait may not have, as it is kept for a.
+func (s *Service) lowerTo(a ask, waits []ask) int {
+	has, wanted, now := a.c.MemoryMB, wantedMB(a.m), s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, known := s.limits[a.m.ContainerID]
+	if has <= wanted {
+		if known {
+			l.spare = time.Time{}
+			s.limits[a.m.ContainerID] = l
+		}
+		return has
+	}
+	if l.spare.IsZero() {
+		l.spare = now
+		s.putLimits(a.m.ContainerID, l)
+	}
+	mb := has
+	if now.Sub(l.spare) >= spareFor {
+		mb = wanted
+	}
+	for _, w := range waits {
+		if a.v != nil && a.m.AskedMb > 0 && w.roomMB == 0 && before(a, w) < 0 {
+			mb = min(mb, max(wanted, int(a.v.PeakMb)))
+		} else {
+			mb = wanted
+		}
+	}
+	// Until the node has confirmed the last change nobody knows which limit is there
+	// (nodescontrol.Container.LimitMB), and one more would make a step wait for that.
+	if a.c.State == nodescontrol.StateRunning && !a.c.Confirmed() && now.Sub(l.set) < heardOf {
+		return has
+	}
+	return mb
+}
+
+// putLimits is called with mu held.
+func (s *Service) putLimits(id string, l limits) {
+	if s.limits == nil {
+		s.limits = map[string]limits{}
+	}
+	s.limits[id] = l
+}
+
+func (s *Service) forgetLimits(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.limits, id)
+}
+
+// wanting are the asks that wait for memory which is not free, or which nodes-control refused.
+func wanting(asks []ask, free *int64) []ask {
+	total, refused := 0, false
+	var out []ask
+	for _, a := range asks {
+		if n := a.needs(); n > 0 {
+			out = append(out, a)
+			total += n
+			refused = refused || a.m.Refused != ""
+		}
+		total += a.keeps()
+	}
+	if refused || free == nil || int64(total) > *free {
+		return out
+	}
+	return nil
 }
 
 // hasMB is what it takes of its node: after a lower limit the larger one until that is in
@@ -115,8 +201,8 @@ func before(a, b ask) int {
 	return cmp.Or(cmp.Compare(b.v.Priority, a.v.Priority), a.v.HeldAt.Compare(b.v.HeldAt), cmp.Compare(a.v.VolumeID, b.v.VolumeID))
 }
 
-// serve sets the limits on a node: first the lower ones, which are never refused, then the
-// higher ones in their order. One process at a time does it for a node; another one that
+// serve sets the limits on a node: first the lower ones that somebody waits for, which are
+// never refused, then the higher ones in their order. One process at a time does it for a node; another one that
 // comes meanwhile leaves it to the loop.
 //
 // room says that a container which waits for its place would find it now.
@@ -135,35 +221,51 @@ func (s *Service) serve(ctx context.Context, node string) (room bool, err error)
 		return room, err
 	}
 	slices.SortStableFunc(asks, before)
+	needy := func(a ask) bool { return a.needs() > 0 }
+	var free *int64
+	unknown := error(nil)
+	if slices.ContainsFunc(asks, needy) {
+		free, unknown = s.free(ctx, node)
+	}
+	waits, lowered := wanting(asks, free), false
 	for i, a := range asks {
-		switch raise := a.c.MemoryMB < wantedMB(a.m); {
-		case a.roomMB > 0 || a.c.MemoryMB == wantedMB(a.m) || a.needs() > 0:
-		default:
-			err := s.set(ctx, &asks[i])
-			switch {
-			case err == nil && raise:
-				if err := s.say(ctx, a.m, "", nil, true); err != nil {
-					return room, err
-				}
-				// Said already, with the time.
-				asks[i].m.Refused = ""
-			case err != nil && raise:
+		if a.roomMB > 0 || a.needs() > 0 {
+			continue
+		}
+		if a.c.MemoryMB < wantedMB(a.m) {
+			// A lower limit waits, and the larger one that is there is enough. That one is
+			// asked for: it is there at once, while of a third one nobody knows for a while
+			// whether the second one comes before it. lowerTo gives back what is too much.
+			err := s.set(ctx, &asks[i], a.hasMB())
+			if err != nil {
 				// It has less by now: it is asked for below, as what is new.
 				asks[i].c.MemoryWaits = nil
-			case err != nil:
+				continue
+			}
+			if err := s.say(ctx, a.m, "", nil, true); err != nil {
+				return room, err
+			}
+			// Said already, with the time.
+			asks[i].m.Refused = ""
+			continue
+		}
+		if mb := s.lowerTo(a, waits); mb < a.c.MemoryMB {
+			lowered = true
+			if err := s.set(ctx, &asks[i], mb); err != nil {
 				s.log().Warn("the memory of a container could not be given back; it is tried again", "container", a.m.ContainerID, "error", err)
 			}
 		}
 	}
-
-	var free *int64
-	if slices.ContainsFunc(asks, func(a ask) bool { return a.needs() > 0 }) {
-		if free, err = s.free(ctx, node); err != nil {
-			s.log().Warn("nodes-control did not say what a node has free; nobody gets more memory there until it does", "node", node, "error", err)
+	if slices.ContainsFunc(asks, needy) {
+		if lowered || free == nil {
+			free, unknown = s.free(ctx, node)
+		}
+		if unknown != nil {
+			s.log().Warn("nodes-control did not say what a node has free; nobody gets more memory there until it does", "node", node, "error", unknown)
 			return room, nil
 		}
 	}
-	kept := 0
+	kept, spare := 0, int64(0)
 	refused := false
 	for i := range asks {
 		a := &asks[i]
@@ -183,11 +285,15 @@ func (s *Service) serve(ctx context.Context, node string) (room bool, err error)
 				return room, err
 			}
 			kept += a.keeps()
+			if a.m.AskedMb > 0 {
+				// It has this already, and keeps it for what it will ask for.
+				spare += int64(max(0, a.c.MemoryMB-wantedMB(a.m)))
+			}
 			continue
 		}
 		switch {
-		case free != nil && int64(need) > *free-int64(kept) && int64(need) <= *free:
-			if err := s.say(ctx, a.m, fmt.Sprintf("%s has %d MB free, and %d MB of them are kept for release requests before this one", a.name, *free, kept), a.m.NeededMb, false); err != nil {
+		case free != nil && int64(need) > *free-int64(kept) && int64(need) <= *free+spare:
+			if err := s.say(ctx, a.m, fmt.Sprintf("%s has %d MB free, and %d MB of them are kept for release requests before this one", a.name, *free+spare, int64(kept)+spare), a.m.NeededMb, false); err != nil {
 				return room, err
 			}
 		case free == nil && refused:
@@ -196,7 +302,7 @@ func (s *Service) serve(ctx context.Context, node string) (room bool, err error)
 			}
 		case !s.mayAsk(a.m, need, free):
 		default:
-			err := s.set(ctx, a)
+			err := s.set(ctx, a, wantedMB(a.m))
 			p, isRefusal := refusal(err)
 			switch {
 			case err == nil:
@@ -258,9 +364,11 @@ func (s *Service) mayAsk(m store.ReleaseNodeMemory, need int, free *int64) bool 
 	return free != nil && m.NeededMb != nil && *free >= max(*m.NeededMb, int64(need))
 }
 
-// set asks nodes-control for the limit that a is to have.
-func (s *Service) set(ctx context.Context, a *ask) error {
-	mb := wantedMB(a.m)
+// set asks nodes-control for the limit mb for a.
+func (s *Service) set(ctx context.Context, a *ask, mb int) error {
+	s.mu.Lock()
+	s.putLimits(a.m.ContainerID, limits{set: s.now()})
+	s.mu.Unlock()
 	c, err := s.API.SetMemory(ctx, a.m.ContainerID, mb)
 	if err != nil {
 		if !nodescontrol.Refused(err) {

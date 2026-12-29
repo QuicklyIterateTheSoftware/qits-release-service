@@ -1050,6 +1050,49 @@ func TestALogThatCannotBeRead(t *testing.T) {
 	}
 }
 
+// A directory that cannot be made fails its step after a few minutes, with the reason, and a
+// step that is run again begins to count anew (qits-5342). What is no failure does not count.
+func TestADirectoryThatCannotBeMadeFailsItsStep(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	if err := os.WriteFile(w.disk.root+"/rel-a-rr-1", []byte("no directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for round := range 2 {
+		var err error
+		tries := 0
+		for ; tries < 100; tries++ {
+			if err = w.s.Prepare(t.Context(), ask()); err == nil {
+				t.Fatal("it was made")
+			}
+			if _, waits := errors.AsType[*NotReady](err); !waits {
+				break
+			}
+			w.pass(30 * time.Second)
+		}
+		failed, _ := errors.AsType[*Failed](err)
+		if failed == nil || tries != 10 || !strings.Contains(failed.Why, "could not be made, 11 times since") || !strings.Contains(failed.Why, "exit code") {
+			t.Errorf("round %d, after %d tries: %v", round, tries, err)
+		}
+	}
+	// One failure long ago, and a node that was away since.
+	waits(t, w.s.Prepare(t.Context(), ask()), "exit code")
+	for range 40 {
+		w.pass(30 * time.Second)
+		mark := w.marks[w.row(Keeper).ContainerID]
+		delete(w.marks, w.row(Keeper).ContainerID)
+		err := w.s.Prepare(t.Context(), ask())
+		w.marks[w.row(Keeper).ContainerID] = mark
+		if _, ok := errors.AsType[*NotReady](err); !ok {
+			t.Fatalf("while its node is away: %v", err)
+		}
+	}
+	if err := os.Remove(w.disk.root + "/rel-a-rr-1"); err != nil {
+		t.Fatal(err)
+	}
+	w.prepare()
+}
+
 func TestARequestThatWaitsForMinutesIsInTheLog(t *testing.T) {
 	w := newWorld(t)
 	w.up()

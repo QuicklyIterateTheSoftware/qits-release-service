@@ -109,6 +109,9 @@ func (s *Service) prepare(ctx context.Context, a Ask) error {
 		wg.Go(func() { there, looked = s.hasObjects(ctx, a.NodeID, d.ID, from) })
 	}
 	wg.Wait()
+	if why := s.keepsFailing(a, errors.Join(made, looked)); why != nil {
+		return why
+	}
 	if made != nil {
 		return notYet("the directory of the request is being made", made)
 	}
@@ -156,7 +159,7 @@ func (s *Service) make(ctx context.Context, keeper string, d store.ReleaseNodeDi
 	}
 	said := strings.Split(strings.TrimSpace(out), "\n")
 	if !slices.Contains(said, "made") {
-		return fmt.Errorf("the directory was not made: %s", clip(out))
+		return fmt.Errorf("%w did not make the directory: %s", errCommand, clip(out))
 	}
 	for _, line := range said {
 		if strings.HasSuffix(line, "was not linked") {

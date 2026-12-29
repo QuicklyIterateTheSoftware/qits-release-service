@@ -118,6 +118,7 @@ type Service struct {
 	watched  map[string]bool
 	failures map[string]failure
 	waiting  map[string]waiter
+	broken   map[string]brokenRun
 }
 
 func (s *Service) log() *slog.Logger {
@@ -207,6 +208,59 @@ func (s *Service) tried(what string, err error) {
 	}
 	n := s.failures[what].n
 	s.failures[what] = failure{n + 1, s.now().Add(min(time.Minute<<min(n, 10), maxPause))}
+}
+
+// A directory that cannot be made failFor long, and failTries times, fails its step: a full
+// disk may be cleaned meanwhile, and nobody looks at a request that only waits.
+const (
+	failFor   = 5 * time.Minute
+	failTries = 5
+)
+
+// brokenRun is what failed for a request since, without a success between.
+type brokenRun struct {
+	since, last time.Time
+	n           int
+}
+
+// keepsFailing counts what failed for the directory of a request, and answers *Failed once
+// that is enough. Then it counts anew: a step that is run again gets as many tries. Only
+// commands that ran count, not a node that is away or slow.
+func (s *Service) keepsFailing(a Ask, err error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key, now := a.NodeID+"/"+a.WorkKey, s.now()
+	if err == nil {
+		delete(s.broken, key)
+		return nil
+	}
+	if b, known := s.broken[key]; known && now.Sub(b.last) <= waitOver {
+		// It is asked for all the time, also while a command runs or the node is away.
+		b.last = now
+		s.broken[key] = b
+	}
+	if !errors.Is(err, errCommand) && !errors.Is(err, errLogGone) {
+		return nil
+	}
+	for k, b := range s.broken {
+		if now.Sub(b.last) > waitOver { // nobody asks any more
+			delete(s.broken, k)
+		}
+	}
+	b, known := s.broken[key]
+	if !known {
+		b.since = now
+	}
+	b.n, b.last = b.n+1, now
+	if b.n >= failTries && now.Sub(b.since) >= failFor {
+		delete(s.broken, key)
+		return &Failed{Why: clip(fmt.Sprintf("the directory of the request on %s could not be made, %d times since %s: %s", a.NodeName, b.n, b.since.Format("15:04:05Z"), err))}
+	}
+	if s.broken == nil {
+		s.broken = map[string]brokenRun{}
+	}
+	s.broken[key] = b
+	return nil
 }
 
 // watch calls Changed when a command has ended.

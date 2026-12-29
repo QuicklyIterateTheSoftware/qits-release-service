@@ -12,6 +12,7 @@ type (
 	Preparer = nodehome.Preparer
 	Node     = nodehome.Node
 	NotReady = nodehome.NotReady
+	Failed   = nodehome.Failed
 )
 
 var _ nodehome.Files = (*Service)(nil)

@@ -463,7 +463,9 @@ func TestPreparers(t *testing.T) {
 	if c := e.resize("prep", 3000); !has(c) {
 		t.Errorf("%+v", c)
 	}
-	if e.resize("prep", 0); e.api.MemoryMB("prep") != 512 {
+	e.resize("prep", 0)
+	e.pass(time.Minute)
+	if e.look(); e.api.MemoryMB("prep") != 512 {
 		t.Errorf("%d MB", e.api.MemoryMB("prep"))
 	}
 	// Without nodes-control the ones in leases go on.

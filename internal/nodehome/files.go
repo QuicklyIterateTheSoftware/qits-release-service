@@ -39,6 +39,12 @@ type NotReady struct{ Why string }
 
 func (e *NotReady) Error() string { return e.Why }
 
+// Failed says that what a request needs on its node fails again and again, and why: its step
+// fails, so that somebody looks.
+type Failed struct{ Why string }
+
+func (e *Failed) Error() string { return e.Why }
+
 // Files is what is in a request's container and around it: its request, its directory,
 // the caches, and the preparers of the nodes.
 type Files interface {
@@ -46,7 +52,8 @@ type Files interface {
 	// reads. For the same Ask the Secrets are the same.
 	Request(ctx context.Context, a Ask) (nodescontrol.Request, error)
 	// Prepare makes the directory and what has to be in it before the container starts.
-	// Asked again, it keeps what is there. *NotReady while it is on its way.
+	// Asked again, it keeps what is there. *NotReady while it is on its way,
+	// *Failed when it goes on failing.
 	Prepare(ctx context.Context, a Ask) error
 	// Delete has the directory deleted. It is called once no container of the request is
 	// on the node any more. *NotReady: not yet.

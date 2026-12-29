@@ -67,6 +67,10 @@ const (
 	// heardOf is how long a node may take to hear of a changed limit: from then on what its
 	// agent says is about that one.
 	heardOf = 20 * time.Second
+	// spareFor is how long a container keeps memory that it does not ask for while no release
+	// request waits for it: its next step needs no change then. Others, as workspaces, wait
+	// for it no longer than that.
+	spareFor = time.Minute
 	// roomFor is how long a container that waits for room keeps its turn after it was asked
 	// for last, as at nodes-control: longer than askAgain.
 	roomFor = 3 * time.Minute
@@ -135,6 +139,8 @@ type Service struct {
 	resourcesAt time.Time
 	// waits are the waits that are not over (waits.go).
 	waits map[string]told
+	// limits is what this process knows of the limits that it sets (memory.go).
+	limits map[string]limits
 }
 
 // nodeResources is what nodes-control says of its nodes, at most maxAge old.
