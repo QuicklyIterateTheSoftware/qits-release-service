@@ -259,7 +259,7 @@ func TestAStalePushHoldsNoPreparerForLong(t *testing.T) {
 		// waits is how long it still counts, on the fixture's clock.
 		waits time.Duration
 	}{
-		"lost": {stale: func(p *pushing, ref string) { p.tgt.Forget(p.preparer(), ref) }},
+		"lost": {stale: func(p *pushing, ref string) { p.tgt.LoseCommand(p.preparer(), ref) }},
 		"ended and not read": {waits: 2 * time.Minute, stale: func(p *pushing, ref string) {
 			_ = os.Remove(p.hold)
 			for p.state(ref) == target.ExecRunning {

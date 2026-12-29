@@ -2,6 +2,7 @@ package checkout_test
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -610,4 +611,64 @@ func TestANodeOffTheListSendsNewRequestsToLeases(t *testing.T) {
 	if len(f.sys.holds) != 1 || f.sys.holds[0] != f.view(second.ID).Volume.WorkKey {
 		t.Errorf("qits-system held %q", f.sys.holds)
 	}
+}
+
+// A step that waits for long at nodes-control is in the log with its request, its name and the
+// reason: the first release there hung, and the log said nothing. In a lease it stays as it was.
+func TestALongWaitIsInTheLog(t *testing.T) {
+	for _, listed := range []bool{true, false} {
+		f := newFixture(t)
+		w := f.logs(slog.LevelWarn)
+		n := f.useNodes(20000)
+		n.files.PrepareWaits = "its directory is being made"
+		if !listed {
+			n.list()
+			n.boxes.Queue = true
+		}
+		f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+		r, _ := f.folded()
+		waits := func() bool {
+			for _, s := range []string{"checkout", "fetch"} {
+				if f.stepIs(r.ID, s, apigen.ReleaseStepStateLeased.String())() {
+					return true
+				}
+			}
+			return false
+		}
+		n.until("a step waits", func() bool {
+			return n.nodeOf(r.ID) != "" && f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateLeased.String())()
+		})
+		if s := w.String(); strings.Contains(s, "waits for long") {
+			t.Errorf("at once: %s", s)
+		}
+		for range 14 {
+			n.clock.add(30 * time.Second)
+			n.look()
+			f.pass()
+		}
+		if !waits() {
+			t.Fatalf("listed %v: nothing waits\n%s", listed, f.describe())
+		}
+		s := w.String()
+		if !listed {
+			if strings.Contains(s, "waits for long") {
+				t.Errorf("in a lease: %s", s)
+			}
+			continue
+		}
+		for _, want := range []string{"waits for long", "request=" + r.QualifiedID, "build/fetch", "its directory is being made", "node=target-1"} {
+			if !strings.Contains(s, want) {
+				t.Errorf("%q is not in %s", want, s)
+			}
+		}
+		if got := strings.Count(s, "waits for long"); got != 1 {
+			t.Errorf("it is there %d times", got)
+		}
+	}
+}
+
+func (w *warnings) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.String()
 }

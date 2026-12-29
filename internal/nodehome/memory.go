@@ -80,7 +80,17 @@ func (a ask) needs() int {
 	if a.roomMB > 0 {
 		return a.roomMB
 	}
-	return max(0, wantedMB(a.m)-a.c.MemoryMB)
+	return max(0, wantedMB(a.m)-a.hasMB())
+}
+
+// hasMB is what it takes of its node: after a lower limit the larger one until that is in
+// force, which may be never while the container runs. nodes-control never refuses it that.
+func (a ask) hasMB() int {
+	mb := a.c.MemoryMB
+	if w := a.c.MemoryWaits; w != nil {
+		mb = max(mb, w.CountedMB)
+	}
+	return mb
 }
 
 // keeps is how much room is kept for what it will ask for later.
@@ -88,7 +98,7 @@ func (a ask) keeps() int {
 	if a.v == nil || a.m.AskedMb == 0 {
 		return 0
 	}
-	return max(0, int(a.v.PeakMb)-max(wantedMB(a.m), a.c.MemoryMB))
+	return max(0, int(a.v.PeakMb)-max(wantedMB(a.m), a.hasMB()))
 }
 
 // before is the order in which memory is given.
@@ -126,8 +136,21 @@ func (s *Service) serve(ctx context.Context, node string) (room bool, err error)
 	}
 	slices.SortStableFunc(asks, before)
 	for i, a := range asks {
-		if a.c.MemoryMB > wantedMB(a.m) {
-			if err := s.set(ctx, &asks[i]); err != nil {
+		switch raise := a.c.MemoryMB < wantedMB(a.m); {
+		case a.roomMB > 0 || a.c.MemoryMB == wantedMB(a.m) || a.needs() > 0:
+		default:
+			err := s.set(ctx, &asks[i])
+			switch {
+			case err == nil && raise:
+				if err := s.say(ctx, a.m, "", nil, true); err != nil {
+					return room, err
+				}
+				// Said already, with the time.
+				asks[i].m.Refused = ""
+			case err != nil && raise:
+				// It has less by now: it is asked for below, as what is new.
+				asks[i].c.MemoryWaits = nil
+			case err != nil:
 				s.log().Warn("the memory of a container could not be given back; it is tried again", "container", a.m.ContainerID, "error", err)
 			}
 		}
@@ -174,7 +197,7 @@ func (s *Service) serve(ctx context.Context, node string) (room bool, err error)
 		case !s.mayAsk(a.m, need, free):
 		default:
 			err := s.set(ctx, a)
-			p, isRefusal := nodescontrol.AsProblem(err)
+			p, isRefusal := refusal(err)
 			switch {
 			case err == nil:
 				if free != nil {
@@ -217,6 +240,14 @@ func (s *Service) free(ctx context.Context, node string) (*int64, error) {
 		}
 	}
 	return nil, nil
+}
+
+// refusal is what nodes-control has against a call. A 503 is nothing against it, as while its
+// database is away or it is deployed: the call is made again at the next look, and not only
+// once askAgain is over.
+func refusal(err error) (*nodescontrol.Problem, bool) {
+	p, ok := nodescontrol.AsProblem(err)
+	return p, ok && p.Status < 500
 }
 
 // mayAsk says whether nodes-control may be asked now for an ask that it refused before.
@@ -398,11 +429,21 @@ func (s *Service) usable(ctx context.Context, node string) (mb, builderMB int, k
 }
 
 // memoryOf puts the memory of a container into what internal/checkout reads.
-func memoryOf(out *target.Container, m store.ReleaseNodeMemory, c nodescontrol.Container) {
+func (s *Service) memoryOf(out *target.Container, m store.ReleaseNodeMemory, c nodescontrol.Container) {
 	asked := int(m.AskedMb)
+	limit := c.LimitMB()
+	if f := c.MemoryInForce; limit == 0 && f != nil && c.MemoryWaits != nil && (m.TriedAt == nil || s.now().Sub(*m.TriedAt) >= heardOf) {
+		// The larger limit from before several changes is there (after a start of the node's agent
+		// nobody knows from which), and stays while what is in use
+		// does not fit in the newest one: nothing else comes, and there is no end to it.
+		limit = min(f.MemoryMB, c.MemoryMB)
+	}
 	out.RequestedMB = asked
-	out.GrantedMB = min(asked, c.LimitMB())
+	out.GrantedMB = min(asked, limit)
 	out.HeldMB = min(asked, c.MemoryMB)
+	if out.HeldMB == asked && out.GrantedMB < asked && out.State == target.Running {
+		out.Detail = "nodes-control gave it the memory, and its node has not set the limit yet"
+	}
 	if out.HeldMB < asked {
 		out.Detail = m.Refused
 		if !m.Preparer {

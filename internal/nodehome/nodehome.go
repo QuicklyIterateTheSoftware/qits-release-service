@@ -64,6 +64,9 @@ const (
 	underWay = time.Minute
 	// unfitFor is how long a node may be unfit for a container before the step fails.
 	unfitFor = 5 * time.Minute
+	// heardOf is how long a node may take to hear of a changed limit: from then on what its
+	// agent says is about that one.
+	heardOf = 20 * time.Second
 	// roomFor is how long a container that waits for room keeps its turn after it was asked
 	// for last, as at nodes-control: longer than askAgain.
 	roomFor = 3 * time.Minute
@@ -130,6 +133,8 @@ type Service struct {
 	// resources is what nodes-control said of the nodes last, at resourcesAt.
 	resources   []nodescontrol.Resources
 	resourcesAt time.Time
+	// waits are the waits that are not over (waits.go).
+	waits map[string]told
 }
 
 // nodeResources is what nodes-control says of its nodes, at most maxAge old.
