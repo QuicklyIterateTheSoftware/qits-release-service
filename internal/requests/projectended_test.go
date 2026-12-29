@@ -145,3 +145,60 @@ func TestProjectListBoundsEndedRequests(t *testing.T) {
 		t.Fatalf("repository limit 4: %v, want %v", ids(cut), ids(mine[:4]))
 	}
 }
+
+// The query picks the states and the last finalized requests (qits-5573): every
+// list is the whole one filtered, in its order, by the project's id and slug.
+func TestProjectListIsTheWholeListFiltered(t *testing.T) {
+	env, s, _ := setup(t)
+	endedRequests(t, env, repo, "qits-ci-service", "End-", 1000, 60) // two by two finalized at one time
+	endedRequests(t, env, "r2", "qits-cd-service", "end-", 1000, 31)
+	if _, err := env.Deps.DB.Exec(ctx, `
+		insert into release_request (id, project_id, project_slug, repo_id, repo_name, short_slug, number, qualified_id,
+			main_branch, fold_branch, state, created_at, updated_at)
+		select 'open-' || i, 'p1', 'qits', 'r' || i, 'repo-' || i, 'x', i, 'repo-' || i || '-rr-1', 'main', 'rel/' || i || '/fold',
+			($1::text[])[1 + i % array_length($1::text[], 1)], now() - i * interval '1 minute', now() - i / 3 * interval '1 minute'
+		from generate_series(10, 60) as i
+		union all
+		select 'other', 'p2', 'other', 'r9', 'repo-9', 'x', 1, 'repo-9-rr-1', 'main', 'rel/other/fold', 'FINALIZED', now(), now()`,
+		requests.AllStates); err != nil {
+		t.Fatal(err)
+	}
+	whole, err := s.ListProject(ctx, "p1", requests.ProjectList{State: "all", Limit: 1000})
+	if err != nil || len(whole) != 60+31+51 {
+		t.Fatalf("%d requests, %v", len(whole), err)
+	}
+	for _, state := range append([]string{"", "all"}, requests.AllStates...) {
+		var want []requests.View
+		finalized := 0
+		for _, v := range whole {
+			keep := state == "all" || v.State == state
+			if state == "" {
+				if keep = isOpen(v); v.State == requests.Finalized {
+					finalized++
+					keep = finalized <= requests.RecentFinalizedLimit
+				}
+			}
+			if keep {
+				want = append(want, v)
+			}
+		}
+		if len(want) == 0 {
+			t.Errorf("state %q answers nothing: the case proves nothing", state)
+		}
+		for _, project := range []string{"p1", "qits"} {
+			for _, limit := range []int{0, 1, 7, 45} {
+				got, err := s.ListProject(ctx, project, requests.ProjectList{State: state, Limit: limit})
+				if err != nil {
+					t.Fatal(err)
+				}
+				first := want
+				if limit > 0 && len(want) > limit {
+					first = want[:limit]
+				}
+				if !slices.Equal(ids(got), ids(first)) {
+					t.Errorf("state %q, limit %d of %s: %v, want %v", state, limit, project, ids(got), ids(first))
+				}
+			}
+		}
+	}
+}

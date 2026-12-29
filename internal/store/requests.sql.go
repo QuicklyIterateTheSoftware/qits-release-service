@@ -1075,14 +1075,25 @@ func (q *Queries) ListProjectLastReleases(ctx context.Context, arg ListProjectLa
 }
 
 const listProjectRequests = `-- name: ListProjectRequests :many
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by, legacy, deploy_hold_by_agent_id from release_request
-where project_id = $1::text or project_slug = $1::text
-order by updated_at desc, id
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by, legacy, deploy_hold_by_agent_id from release_request r
+where (r.project_id = $1::text or r.project_slug = $1::text)
+  and (r.state = any($2::text[]) or r.id in (
+    select f.id from release_request f
+    where (f.project_id = $1::text or f.project_slug = $1::text) and f.state = 'FINALIZED'
+    order by f.updated_at desc, f.id collate "C" limit $3::int))
+order by r.updated_at desc, r.id
 `
 
-// Most recently changed first.
-func (q *Queries) ListProjectRequests(ctx context.Context, project string) ([]ReleaseRequest, error) {
-	rows, err := q.db.Query(ctx, listProjectRequests, project)
+type ListProjectRequestsParams struct {
+	Project   string
+	States    []string
+	Finalized int32
+}
+
+// Those in one of the states, and the @finalized newest FINALIZED ones (qits-5573),
+// most recently changed first. The ids compare as Go compares them.
+func (q *Queries) ListProjectRequests(ctx context.Context, arg ListProjectRequestsParams) ([]ReleaseRequest, error) {
+	rows, err := q.db.Query(ctx, listProjectRequests, arg.Project, arg.States, arg.Finalized)
 	if err != nil {
 		return nil, err
 	}
