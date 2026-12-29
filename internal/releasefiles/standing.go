@@ -15,7 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
-	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/nodehome"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/pglock"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -40,9 +40,6 @@ const (
 	// requestedWait is how long a container that nodes-control does not know may still be
 	// asked for by a call under way.
 	requestedWait = time.Minute
-	// longestCommand is how long a command holds up an exchange at most: one that is past
-	// its limit is ended by nobody (qits-5444).
-	longestCommand = (dsl.MaxTimeoutSeconds + 5*60) * time.Second
 )
 
 func called(kind string) string {
@@ -382,7 +379,7 @@ func (s *Service) idle(ctx context.Context, r store.ReleaseNodeStanding, busy fu
 		}
 		s.log().Info("the preparer of a node is exchanged once nothing runs in it", "node", r.NodeName)
 	}
-	n, err := q.CountNodeCommands(ctx, store.CountNodeCommandsParams{ContainerID: r.ContainerID, LongestSeconds: int32(longestCommand / time.Second)})
+	n, err := q.CountNodeCommands(ctx, store.CountNodeCommandsParams{ContainerID: r.ContainerID, LongestSeconds: int32(nodehome.LongestCommand / time.Second)})
 	if err != nil || n > 0 {
 		return false, err
 	}

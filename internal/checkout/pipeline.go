@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strconv"
@@ -715,6 +716,20 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		if c.RequestedMB < want {
 			grown, err := p.resize(ctx, c, want)
 			var never *target.NeverFitsError
+			if errors.As(err, &never) && runs == 0 {
+				most, waits := p.besideBuilder(ctx, &l, c, never.MostMB)
+				if waits {
+					out.Detail = "it needs its node's image builder, which takes no builds now"
+					return out, nil
+				}
+				if most > 0 {
+					want, l.MemoryMB = most, most
+					grown, err = c, nil
+					if c.RequestedMB < want {
+						grown, err = p.resize(ctx, c, want)
+					}
+				}
+			}
 			switch {
 			case errors.Is(err, target.ErrFixed):
 				// An older qits-system's preparer: its fixed limit holds
@@ -724,6 +739,10 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 				return p.never(out, never.Detail), nil
 			case errors.As(err, &never):
 				out.Detail = clip(fmt.Sprintf("it needs %d MB of release memory, which never fits: %s", want, never.Detail))
+				if never.MostMB > 0 {
+					// The words name the node's image builder, which is not what it waits for.
+					out.RoomMB = commandMB(l.MemoryMB)
+				}
 				if l.Place != apigen.ReleaseStepPlacePreparer.String() {
 					// It never runs here: its request keeps nothing past what
 					// runs (keep, qits-4219).
@@ -862,6 +881,29 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 	p.need[c.ID][l.OwnerRef] = commandMB(l.MemoryMB)
 	p.mu.Unlock()
 	return leaseOf(l.OwnerRef, c.TargetID, state), nil
+}
+
+// besideBuilder is what an image build gets that has the image builder of its node: that one
+// has the memory of the build, so a command that is too large for the node beside it takes
+// what one can have there, mostMB. 0 is every other command. waits says that the builder is
+// not there just now, as while it is exchanged: a build without it would need all it asks.
+func (p *pipeline) besideBuilder(ctx context.Context, l *system.StepLease, c target.Container, mostMB int) (mb int, waits bool) {
+	p.mu.Lock()
+	build, is := p.builds[l.OwnerRef]
+	p.mu.Unlock()
+	if !is || mostMB < dsl.FixedLimitMB || p.s.ContainerBuilder == nil {
+		return 0, false
+	}
+	mounts, ready := p.s.ContainerBuilder(ctx, c.ID, c.TargetID)
+	if !mounts || !ready {
+		return 0, mounts
+	}
+	if l.Env[ownShared] == "" {
+		// It was not there when the build was asked for.
+		l.Env = maps.Clone(l.Env)
+		l.Env[ownShared] = sharedImage(build)
+	}
+	return mostMB, false
 }
 
 // never answers a command that no node can run (qits-5342): its step fails, and an image's

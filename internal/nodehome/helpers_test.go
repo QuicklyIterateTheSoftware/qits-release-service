@@ -13,6 +13,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-release-service/internal/nodehome"
 	"qits.wohlben.eu/qits-release-service/internal/nodehome/nodehometest"
+	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
@@ -200,6 +201,17 @@ func (e *env) exec(sql string, args ...any) {
 	e.t.Helper()
 	_, err := e.pool.Exec(e.t.Context(), sql, args...)
 	e.ok(err)
+}
+
+// builder switches the image builder of ws-proof on; accepted once nodes-control has it.
+func (e *env) builder(mb int, accepted bool) {
+	e.t.Helper()
+	if accepted {
+		_, err := e.api.Put(e.t.Context(), "builder", nodescontrol.Request{Node: n1, MemoryMB: mb})
+		e.ok(err)
+	}
+	e.exec(`insert into release_image_builder (node_id, node_name, enabled, memory_mb, changed_at, changed_by, container_id, request_hash)
+		values ($1, 'ws-proof', true, $2, now(), 'somebody', 'builder', case when $3 then 'h' end)`, n1, mb, accepted)
 }
 
 func (e *env) list(names ...string) {

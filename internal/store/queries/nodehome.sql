@@ -72,11 +72,13 @@ where id = @id and left_at is null;
 -- name: ListVolumesWithACommand :many
 -- The places whose request has a command with no stored end in one of these preparers: a
 -- step's, or the push of an image. What such a command is called is stored before it starts.
+-- One whose end nobody heard of counts as long as in CountNodeCommands.
 select v.id from release_node_volume v
 join release_volume w on w.work_key = v.work_key
 where v.left_at is null and exists (
     select 1 from release_daemon_step d
     where d.lease_id = any(@preparers::text[]) and d.ended_at is null and not (d.state = 'OFFERED' and d.unheld_at is not null)
+      and coalesce(d.started_at, d.offered_at, d.created_at) > clock_timestamp() - make_interval(secs => sqlc.arg('longest_seconds')::int)
       and (exists (select 1 from release_step_run s where s.request_id = w.request_id and s.owner_ref = d.key)
         or exists (select 1 from release_image_build b where b.request_id = w.request_id and b.lease_id = d.key)));
 

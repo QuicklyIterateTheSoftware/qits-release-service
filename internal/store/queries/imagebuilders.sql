@@ -4,6 +4,11 @@
 select b.*, (select count(*) from release_shared_build i where i.container_id = b.container_id and i.ended_at is null)::int as builds
 from release_image_builder b order by b.node_name, b.node_id;
 
+-- name: ListWantedImageBuilders :many
+-- The memory of the builders that stand on the nodes that are switched on. accepted is
+-- false while nodes-control has not taken the container yet.
+select node_id, container_id, memory_mb, (request_hash is not null)::boolean as accepted from release_image_builder where enabled;
+
 -- name: GetImageBuilder :one
 select * from release_image_builder where node_id = $1;
 

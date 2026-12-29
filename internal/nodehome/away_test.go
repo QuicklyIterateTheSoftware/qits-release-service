@@ -365,6 +365,28 @@ func TestAHalfDeadNode(t *testing.T) {
 	want("and six minutes", map[string]string{"rel-step": "lost", "rel-push": "lost"})
 }
 
+// A command whose end nobody heard of holds its request only as long as one may run at most.
+func TestACommandWithoutAnEndOnAHalfDeadNode(t *testing.T) {
+	for ago, lost := range map[string]bool{"3 days": true, "10 minutes": false} {
+		e := setup(t)
+		e.list("ws-proof", "workstation")
+		e.force("rel-a")
+		e.exec(`insert into release_request (id, repo_id, project_id, short_slug, number, qualified_id, fold_branch, main_branch, state, created_at, updated_at)
+			values ('rel-a', 'repo', 'p', 'r', 1, 'rel-a', 'f', 'main', 'PENDING', now(), now())`)
+		e.exec(`insert into release_volume (request_id, work_key, state, due_at, created_at, updated_at) values ('rel-a', 'rel-a', 'HELD', now(), now(), now())`)
+		e.exec(`insert into release_image_build (owner_ref, request_id, version, generation, name, lease_id, state, created_at, updated_at)
+			values ('img-1', 'rel-a', '1', 1, 'n', 'imgp-1', 'BUILDING', now(), now())`)
+		e.exec(`insert into release_daemon_step (lease_id, key, state, started_at, created_at) values ('prep', 'imgp-1', 'RUNNING', now() - $1::text::interval, now() - $1::text::interval)`, ago)
+		e.files.PreparerID = map[string]string{n1: "prep"}
+		e.conn["prep"] = true
+		e.api.Away(n1, true)
+		e.looks(6 * time.Minute)
+		if _, err := e.System().HoldVolume(t.Context(), "rel-a", nil); system.Lost(err) != lost {
+			t.Errorf("begun %s ago: %v", ago, err)
+		}
+	}
+}
+
 // What waits for memory on a half-dead node may go to one with room before that.
 func TestAStepOnAHalfDeadNodeWaitsForRoom(t *testing.T) {
 	e := setup(t)

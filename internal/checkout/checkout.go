@@ -149,8 +149,11 @@ type Service struct {
 	// HasImageBuilder says whether the target with the id has an image builder of this
 	// service that takes builds now (internal/imagebuilder, qits-5760); nil: none has.
 	HasImageBuilder func(ctx context.Context, targetID string) bool
-	known           knownNames
-	ends            toldEnds
+	// ContainerBuilder says whether the container mounts the socket of its node's image
+	// builder, and whether that one takes builds now (qits-5342); nil: none does.
+	ContainerBuilder func(ctx context.Context, containerID, targetID string) (mounts, ready bool)
+	known            knownNames
+	ends             toldEnds
 	// OnChange, when set, is called after each write of a step run, a worktree
 	// or a volume (internal/feed); it must not wait.
 	OnChange func()

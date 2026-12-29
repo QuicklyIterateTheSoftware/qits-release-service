@@ -71,6 +71,9 @@ type NeverFitsError struct {
 	// Nowhere: no node of either home is large enough, so waiting and moving are both in
 	// vain (qits-5342). Only the containers of nodes-control say it.
 	Nowhere bool
+	// MostMB, when known, is the most that one command can have there, beside what always
+	// runs on the node. Only the containers of nodes-control say it.
+	MostMB int
 }
 
 func (e *NeverFitsError) Error() string { return "target: " + e.Detail }

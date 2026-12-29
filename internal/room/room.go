@@ -44,6 +44,9 @@ type Placed struct {
 	HeldMB map[string][]int
 	// Began is when each request that has a place on a node got it.
 	Began map[string][]time.Time
+	// ComingMB is what this service's standing containers will take there yet: an image
+	// builder that is switched on and that nodes-control does not have.
+	ComingMB map[string]int
 	// Unready says why a listed node cannot take a request, whatever is free there:
 	// its mirror or its preparer does not serve.
 	Unready map[string]string
@@ -285,7 +288,7 @@ func (f Facts) atNodesControl(id, name string, leased int) apigen.ReleaseNodeDto
 	// service's turn: newJobMb says what comes of that (contract, section 14.11).
 	node := res.ContainerMemory.FreeBytes >> 20
 	free := int(min(*mine.NewJobMB, node))
-	owed := leased * f.TypicalMB
+	owed := leased*f.TypicalMB + f.Placed.ComingMB[id]
 	for _, mb := range held {
 		owed += max(0, f.TypicalMB-mb)
 	}

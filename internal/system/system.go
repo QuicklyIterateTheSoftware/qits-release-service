@@ -276,6 +276,9 @@ type Room struct {
 	// TotalMB is all the memory for releases there, when nothing uses it; 0 when it is
 	// not known (qits-5342).
 	TotalMB int
+	// MostMB is the most that one step can ever have there, beside what always runs on the
+	// node; 0 when it is not known, as for every node of qits-system (qits-5342).
+	MostMB int
 }
 
 // Reports says whether the target reports every capability of requires.

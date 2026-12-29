@@ -630,6 +630,44 @@ func (q *Queries) ListSharedBuilds(ctx context.Context, containerID string) ([]L
 	return items, nil
 }
 
+const listWantedImageBuilders = `-- name: ListWantedImageBuilders :many
+select node_id, container_id, memory_mb, (request_hash is not null)::boolean as accepted from release_image_builder where enabled
+`
+
+type ListWantedImageBuildersRow struct {
+	NodeID      string
+	ContainerID string
+	MemoryMb    int32
+	Accepted    bool
+}
+
+// The memory of the builders that stand on the nodes that are switched on. accepted is
+// false while nodes-control has not taken the container yet.
+func (q *Queries) ListWantedImageBuilders(ctx context.Context) ([]ListWantedImageBuildersRow, error) {
+	rows, err := q.db.Query(ctx, listWantedImageBuilders)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListWantedImageBuildersRow
+	for rows.Next() {
+		var i ListWantedImageBuildersRow
+		if err := rows.Scan(
+			&i.NodeID,
+			&i.ContainerID,
+			&i.MemoryMb,
+			&i.Accepted,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockImageBuilder = `-- name: LockImageBuilder :one
 select node_id, node_name, enabled, memory_mb, changed_at, changed_by, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, ending, image_cache, state, problem, address, retry_at, clean_asked_at, clean_retry_at, cleaned_at, clean_result, disk_bytes, oom_kills, socket from release_image_builder where node_id = $1 for update
 `

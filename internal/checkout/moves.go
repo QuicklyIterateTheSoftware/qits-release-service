@@ -794,7 +794,15 @@ func (s *Service) volumesMove(ctx context.Context) error {
 			}
 			continue
 		}
-		if cost.kept != "" && !wait.node {
+		never := false
+		if cost.kept != "" && !wait.node && wait.run.WaitRoomMb != nil {
+			// A step that never fits there never runs, whatever is kept (qits-5342).
+			if r, err := room(wait.imageBuild); err == nil {
+				most := roomOn(r, *v.TargetID).MostMB
+				never = most > 0 && wait.needMB > most
+			}
+		}
+		if cost.kept != "" && !wait.node && !never {
 			if s.keeps(v.RequestID) {
 				s.log().Info("a request that waits for room stays on its node: a move would throw away work that passed",
 					"workKey", v.WorkKey, "target", text(v.TargetID), "waits", wait.run.Phase+"/"+wait.run.Step, "passed", cost.kept)

@@ -147,7 +147,7 @@ func (s *Service) look(ctx context.Context) error {
 			}
 		}
 		if len(ids) > 0 {
-			with, err := q.ListVolumesWithACommand(ctx, ids)
+			with, err := q.ListVolumesWithACommand(ctx, store.ListVolumesWithACommandParams{Preparers: ids, LongestSeconds: int32(LongestCommand / time.Second)})
 			if err != nil {
 				return err
 			}

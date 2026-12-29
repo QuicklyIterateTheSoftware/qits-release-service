@@ -764,14 +764,21 @@ join release_volume w on w.work_key = v.work_key
 where v.left_at is null and exists (
     select 1 from release_daemon_step d
     where d.lease_id = any($1::text[]) and d.ended_at is null and not (d.state = 'OFFERED' and d.unheld_at is not null)
+      and coalesce(d.started_at, d.offered_at, d.created_at) > clock_timestamp() - make_interval(secs => $2::int)
       and (exists (select 1 from release_step_run s where s.request_id = w.request_id and s.owner_ref = d.key)
         or exists (select 1 from release_image_build b where b.request_id = w.request_id and b.lease_id = d.key)))
 `
 
+type ListVolumesWithACommandParams struct {
+	Preparers      []string
+	LongestSeconds int32
+}
+
 // The places whose request has a command with no stored end in one of these preparers: a
 // step's, or the push of an image. What such a command is called is stored before it starts.
-func (q *Queries) ListVolumesWithACommand(ctx context.Context, preparers []string) ([]int64, error) {
-	rows, err := q.db.Query(ctx, listVolumesWithACommand, preparers)
+// One whose end nobody heard of counts as long as in CountNodeCommands.
+func (q *Queries) ListVolumesWithACommand(ctx context.Context, arg ListVolumesWithACommandParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, listVolumesWithACommand, arg.Preparers, arg.LongestSeconds)
 	if err != nil {
 		return nil, err
 	}

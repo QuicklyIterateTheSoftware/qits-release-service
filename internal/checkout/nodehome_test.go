@@ -386,6 +386,98 @@ func TestAStepThatFitsOnNoNodeFailsAtOnce(t *testing.T) {
 	}
 }
 
+// builders switches the image builders of nodes on, which nodes-control does not have yet.
+func (n *atNodesControl) builders(mb int, nodes ...string) {
+	n.f.t.Helper()
+	for _, node := range nodes {
+		if _, err := n.f.s.DB.Exec(n.f.ctx, `insert into release_image_builder (node_id, node_name, enabled, memory_mb, changed_at, changed_by, container_id)
+			values ($1, $2, true, $3, now(), 'somebody', $4)`, node, node, mb, "builder-"+node); err != nil {
+			n.f.t.Fatal(err)
+		}
+	}
+}
+
+// A step that does not fit beside the image builder of its node goes to a node without one, and
+// when each has one it fails at once and says why.
+func TestAStepThatDoesNotFitBesideTheImageBuilder(t *testing.T) {
+	steps := strings.Replace(stepsWith("true"), "memory: 100", "memory: 10000", 1)
+	t.Run("another node", func(t *testing.T) {
+		f := newFixture(t)
+		n := f.useNodes(20000)
+		// Its first step ends only when target-1 has its builder.
+		gate := filepath.Join(t.TempDir(), "go")
+		f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(steps, "      true\n", "      while [ ! -f "+gate+" ]; do sleep 0.05; done\n", 1))
+		r, _ := f.folded()
+		n.until("fetch runs", f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateRunning.String()))
+		if on := n.nodeOf(r.ID); on != "target-1" {
+			t.Fatalf("it runs on %q", on)
+		}
+		n.builders(12000, "target-1")
+		if err := os.WriteFile(gate, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		n.until("build waits", func() bool {
+			return strings.Contains(detail(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build").Detail), "beside its image builder, which has 12000 MB")
+		})
+		n.until("it moves", func() bool {
+			if n.nodeOf(r.ID) == "target-2" {
+				return true
+			}
+			n.clock.add(10 * time.Second)
+			return false
+		})
+		n.until("the request is ready", f.all(r.ID, checkout.Ready))
+	})
+	t.Run("no node", func(t *testing.T) {
+		f := newFixture(t)
+		n := f.useNodes(20000)
+		n.builders(12000, "target-1", "target-2")
+		f.repo.Commit("main", ".config/qits/release-steps.yml", steps)
+		r, _ := f.folded()
+		n.until("build ends", f.stepIs(r.ID, "build", apigen.ReleaseStepStateFailed.String()))
+		if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build"); !strings.Contains(detail(s.Detail), "no node can give one step 10000 MB") || !strings.Contains(detail(s.Detail), "image builder, which has 12000 MB") {
+			t.Error(detail(s.Detail))
+		}
+	})
+}
+
+// An image build that has the builder of its node does not need the memory of one of its own: it
+// takes what is left beside it, and waits while the builder is exchanged.
+func TestAnImageBuildBesideTheImageBuilder(t *testing.T) {
+	for _, mounts := range []bool{true, false} {
+		f := newFixture(t)
+		n := f.useNodes(20000)
+		n.builders(14000, "target-1", "target-2")
+		ready := false
+		f.s.ContainerBuilder = func(_ context.Context, _, node string) (bool, bool) {
+			return mounts, mounts && ready && node == "target-1"
+		}
+		fakeBuilder(t, n.boxes, false, 1)
+		f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(buildImageSteps, "memory: 4000", "memory: 10000", 1))
+		f.repo.Commit("main", "Dockerfile", "FROM scratch\n")
+		r, _ := f.folded()
+		if !mounts {
+			n.until("it fails", f.stepIs(r.ID, "build image", apigen.ReleaseStepStateFailed.String()))
+			continue
+		}
+		n.until("it waits for the builder", func() bool {
+			return f.stepIs(r.ID, "build image", apigen.ReleaseStepStateLeased.String())() &&
+				strings.Contains(detail(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build image").Detail), "takes no builds now")
+		})
+		ready = true
+		n.until("the request is ready", f.all(r.ID, checkout.Ready))
+		asked := ""
+		for _, ran := range n.boxes.Ran() {
+			if ran.Env["QITS_IMAGE_BUILD_DOCKERFILE"] != "" {
+				asked = ran.Env["QITS_IMAGE_BUILD_SHARED"]
+			}
+		}
+		if asked == "" {
+			t.Error("the build did not ask for the builder")
+		}
+	}
+}
+
 // So does one whose container nodes-control will never take: somebody has to look.
 func TestAStepWhoseContainerIsRefusedFailsAtOnce(t *testing.T) {
 	f := newFixture(t)

@@ -114,7 +114,9 @@ every call reaches qits-system as before and nodes-control is asked nothing abou
   (`PUT .../memory`) and starts once that limit is in force. nodes-control keeps no place for who waits, so
   the order is made here: the preparer, then by priority and by which request came first. What an earlier
   one still needs, and what a running one had at most, is kept from those behind it. A step that no node
-  could run when it is empty fails at once. A container that nodes-control has no room for keeps its turn in
+  could run when it is empty but for the standing containers (preparer, keeper and the node's image builder,
+  also while that is only switched on) fails at once; one that another node can run moves there. An image
+  build with the socket of its node's builder takes what is left beside it instead. A container that nodes-control has no room for keeps its turn in
   the same order (`release_node_container.room_mb`), and its request may move to a node with room: a field
   says that it waits for room (`release_step_run.wait_room_mb`), not the words of nodes-control.
 - **A node that is away for 5 minutes** (`loop.go`) loses its requests: they begin again elsewhere, as with

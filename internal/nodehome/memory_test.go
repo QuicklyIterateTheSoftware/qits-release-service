@@ -9,6 +9,7 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/nodehome"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
+	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 )
 
@@ -214,6 +215,68 @@ func TestAStepThatNeverFits(t *testing.T) {
 	}
 	if _, err := e.Containers().Resize(t.Context(), a, 15000); err != nil {
 		t.Errorf("without an answer: %v", err)
+	}
+}
+
+// Beside the image builder of a small node there is less for one step, also while the builder is
+// only switched on (qits-laptop has 13396 MB, its builder 6144).
+func TestAStepBesideTheImageBuilder(t *testing.T) {
+	for _, accepted := range []bool{true, false} {
+		e := small(t, 13396)
+		a := e.request("rel-a")
+		e.resize(a, 0)
+		free := func() int {
+			rooms, err := e.System().Room(t.Context(), false)
+			e.ok(err)
+			if rooms[0].TargetID != n1 {
+				t.Fatalf("%+v", rooms)
+			}
+			return rooms[0].FreeMB
+		}
+		if got := free(); got != 13396-640 {
+			t.Errorf("without a builder: %d MB", got)
+		}
+		e.builder(6144, accepted)
+		e.pass(time.Minute)
+		if got := free(); got != 13396-640-6144 {
+			t.Errorf("accepted %v: %d MB are free", accepted, got)
+		}
+		_, err := e.Containers().Resize(t.Context(), a, 6700)
+		never, _ := errors.AsType[*target.NeverFitsError](err)
+		if never == nil || never.Nowhere || never.MostMB != 6612 || !strings.Contains(never.Detail, "at most 6612 MB for one step beside its image builder, which has 6144 MB, and it needs 6700 MB") {
+			t.Errorf("accepted %v: %+v, %v", accepted, never, err)
+		}
+		_, err = e.Containers().Resize(t.Context(), a, 13000)
+		if never, _ := errors.AsType[*target.NeverFitsError](err); never == nil || !never.Nowhere || !strings.Contains(never.Detail, "image builder") {
+			t.Errorf("accepted %v: on no node: %+v, %v", accepted, never, err)
+		}
+		if c := e.resize(a, 6612); !has(c) {
+			t.Errorf("accepted %v: the most that fits: %+v", accepted, c)
+		}
+		// Switched off, it is no reason any more.
+		e.resize(a, 0)
+		e.exec(`update release_image_builder set enabled = false`)
+		if accepted {
+			_, err = e.api.GiveUp(t.Context(), "builder")
+			e.ok(err)
+			e.api.Sweep()
+		}
+		if c := e.resize(a, 12000); !has(c) {
+			t.Errorf("accepted %v: without the builder: %+v", accepted, c)
+		}
+	}
+}
+
+// A request finds no place on a node whose memory the image builder is about to take.
+func TestARequestLeavesRoomForTheImageBuilder(t *testing.T) {
+	e := small(t, 9000)
+	e.builder(6144, false)
+	if _, err := e.System().HoldVolume(t.Context(), "rel-a", nil); !errors.Is(err, system.ErrTargetsBusy) {
+		t.Errorf("a typical one needs 4000 MB, and 2856 are left: %v", err)
+	}
+	e.exec(`update release_image_builder set enabled = false`)
+	if v := e.hold("rel-a"); v.TargetID != n1 {
+		t.Errorf("%+v", v)
 	}
 }
 

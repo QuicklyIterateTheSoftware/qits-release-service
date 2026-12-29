@@ -224,6 +224,10 @@ func (s *Service) rooms(ctx context.Context, imageBuild bool) ([]system.Room, fa
 			}
 		}
 	}
+	standing, err := s.standing(ctx)
+	if err != nil {
+		return nil, facts{}, err
+	}
 	owed, err := s.owed(ctx)
 	if err != nil {
 		return nil, facts{}, err
@@ -250,14 +254,14 @@ func (s *Service) rooms(ctx context.Context, imageBuild bool) ([]system.Room, fa
 			rooms = append(rooms, system.Room{})
 			at = len(rooms) - 1
 		}
-		rooms[at] = listedRoom(f, t, rooms[at].Capabilities, owed[n.NodeID])
+		rooms[at] = listedRoom(f, t, rooms[at].Capabilities, owed[n.NodeID], standing.of(n.NodeID))
 	}
 	return rooms, out, nil
 }
 
 // listedRoom is a listed node as internal/checkout reads a node. It has no fixed number of
 // requests (RequestsAtOnce 0), so none is moved off for being one too many.
-func listedRoom(f room.Facts, t system.ReleaseTarget, capabilities []string, owed int) system.Room {
+func listedRoom(f room.Facts, t system.ReleaseTarget, capabilities []string, owed int, standing standing) system.Room {
 	n := f.At(t)
 	r := system.Room{TargetID: t.ID, Name: t.Name, Detail: text(n.Detail), RequestsFree: int(n.Fits), Provisioned: int(n.Running), Capabilities: slices.Clone(capabilities)}
 	if f.NodesControl.KVM[t.ID] && !slices.Contains(r.Capabilities, "kvm") {
@@ -280,6 +284,7 @@ func listedRoom(f room.Facts, t system.ReleaseTarget, capabilities []string, owe
 	for _, res := range f.NodesControl.Resources {
 		if res.NodeID == t.ID && res.ContainerMemory != nil {
 			r.TotalMB = int(res.ContainerMemory.UsableBytes >> 20)
+			r.MostMB = max(1, r.TotalMB-standing.mb)
 			if r.Away == "" {
 				free := res.ContainerMemory.FreeBytes >> 20
 				for _, m := range f.NodesControl.Memory {
@@ -288,7 +293,9 @@ func listedRoom(f room.Facts, t system.ReleaseTarget, capabilities []string, owe
 						free = min(free, *m.NewJobMB)
 					}
 				}
-				r.FreeMB = max(0, int(free)-owed)
+				// Never more than one step can have there: a request that needs more goes
+				// elsewhere, also while the builder is only about to start.
+				r.FreeMB = max(0, min(int(free)-owed-standing.comingMB, r.MostMB))
 			}
 		}
 	}
@@ -299,6 +306,10 @@ func listedRoom(f room.Facts, t system.ReleaseTarget, capabilities []string, owe
 // and known whether every node said it.
 func (s *Service) largestMB(ctx context.Context, requires []string) (mb int, known bool) {
 	rooms, _, err := s.rooms(ctx, false)
+	if err != nil {
+		return 0, false
+	}
+	standing, err := s.standing(ctx)
 	if err != nil {
 		return 0, false
 	}
@@ -320,13 +331,17 @@ func (s *Service) largestMB(ctx context.Context, requires []string) (mb int, kno
 			if total == 0 {
 				known = false
 			}
-			total -= standingMB
+			total -= standing.of(r.TargetID).mb
 		}
 		mb = max(mb, total)
 	}
 	return mb, known
 }
 
-func neverFits(want, most int, node string) string {
-	return fmt.Sprintf("%s has at most %d MB for one step, and it needs %d MB", node, most, want)
+func neverFits(want, most, builderMB int, node string) string {
+	beside := ""
+	if builderMB > 0 {
+		beside = fmt.Sprintf(" beside its image builder, which has %d MB", builderMB)
+	}
+	return fmt.Sprintf("%s has at most %d MB for one step%s, and it needs %d MB", node, max(0, most), beside, want)
 }

@@ -27,6 +27,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/room"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -40,7 +41,8 @@ const (
 	idleMB     = 128
 	preparerMB = 512
 	// standingMB is what the standing containers of a node take of it at least, the
-	// preparer and the one that keeps the directories: no step ever has that.
+	// preparer and the one that keeps the directories: no step ever has that, nor what the
+	// node's image builder has (standing).
 	standingMB = preparerMB + 128
 	// askAgain is when a refused ask is repeated although nothing says that it helps:
 	// its turn at nodes-control is kept for 3 minutes.
@@ -68,6 +70,10 @@ const (
 	// resourcesFor is how long the size of the nodes, and whether they are there, is kept.
 	resourcesFor = 10 * time.Second
 )
+
+// LongestCommand is how long a command counts whose end nobody heard of: one that is past
+// its limit is ended by nobody (qits-5444).
+const LongestCommand = (dsl.MaxTimeoutSeconds + 5*60) * time.Second
 
 // API is nodes-control (nodescontrol.Client).
 type API interface {
@@ -303,7 +309,7 @@ func (s *Service) Placed(ctx context.Context) (room.Placed, error) {
 // placed also answers how many places are taken on each node, by which place knows that
 // nobody was faster.
 func (s *Service) placed(ctx context.Context) (room.Placed, map[string]int, error) {
-	p := room.Placed{Listed: map[string]bool{}, HeldMB: map[string][]int{}, Began: map[string][]time.Time{}, Unready: map[string]string{}}
+	p := room.Placed{Listed: map[string]bool{}, HeldMB: map[string][]int{}, Began: map[string][]time.Time{}, ComingMB: map[string]int{}, Unready: map[string]string{}}
 	taken := map[string]int{}
 	q := s.q()
 	// The places first: one that is taken after this is noticed by place.
@@ -314,6 +320,13 @@ func (s *Service) placed(ctx context.Context) (room.Placed, map[string]int, erro
 	list, err := q.ListReleaseNodes(ctx)
 	if err != nil {
 		return p, nil, err
+	}
+	standing, err := s.standing(ctx)
+	if err != nil {
+		return p, nil, err
+	}
+	for node, st := range standing {
+		p.ComingMB[node] = st.comingMB
 	}
 	containers := map[int64]string{}
 	asked := map[string]int{}

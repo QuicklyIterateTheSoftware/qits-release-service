@@ -311,11 +311,15 @@ func (s *Service) asks(ctx context.Context, node string) ([]ask, error) {
 // resize asks for mb of memory for a container of this home. preparer says what it is.
 func (s *Service) resize(ctx context.Context, id, node, name string, preparer bool, mb int, requires []string) error {
 	if mb > 0 {
-		if most, known := s.usable(ctx, node); known && mb > most {
-			never := &target.NeverFitsError{Detail: neverFits(mb, most, name)}
+		most, builderMB, known, err := s.usable(ctx, node)
+		if err != nil {
+			return err
+		}
+		if known && mb > most {
+			never := &target.NeverFitsError{Detail: neverFits(mb, most, builderMB, name), MostMB: max(0, most)}
 			if anywhere, all := s.largestMB(ctx, requires); all && mb > anywhere {
 				never.Nowhere = true
-				never.Detail = fmt.Sprintf("no node can give one step %d MB; the largest one has %d MB for it", mb, anywhere)
+				never.Detail = fmt.Sprintf("no node can give one step %d MB; the largest one has %d MB for it (%s)", mb, anywhere, never.Detail)
 			}
 			return never
 		}
@@ -333,18 +337,64 @@ func (s *Service) resize(ctx context.Context, id, node, name string, preparer bo
 	return err
 }
 
-// usable is the most that one step can have on a node when nothing else runs there.
-func (s *Service) usable(ctx context.Context, node string) (int, bool) {
-	all, err := s.nodeResources(ctx, resourcesFor)
+// standing is what one node's containers of this service that are never given up have.
+type standing struct {
+	// mb is all of it, and builderMB what of that is the image builder's.
+	mb, builderMB int
+	// comingMB is what nodes-control does not count yet, as the builder is only wanted.
+	comingMB int
+}
+
+// standing answers it for each node that has more than the preparer and the keeper; see of.
+func (s *Service) standing(ctx context.Context) (standings, error) {
+	rows, err := s.q().ListWantedImageBuilders(ctx)
 	if err != nil {
-		return 0, false
+		return nil, err
 	}
+	out := standings{}
+	s.view.mu.Lock()
+	defer s.view.mu.Unlock()
+	for _, r := range rows {
+		mb, has := int(r.MemoryMb), 0
+		if r.Accepted {
+			has = mb
+			if seen, ok := s.view.containers[r.ContainerID]; ok && s.view.ready {
+				// Its memory was changed since.
+				has = seen.c.MemoryMB
+			}
+		}
+		out[r.NodeID] = standing{mb: standingMB + mb, builderMB: mb, comingMB: max(0, mb-has)}
+	}
+	return out, nil
+}
+
+type standings map[string]standing
+
+func (s standings) of(node string) standing {
+	if st, ok := s[node]; ok {
+		return st
+	}
+	return standing{mb: standingMB}
+}
+
+// usable is the most that one step can have on a node when nothing runs there but what
+// always does; builderMB is what of that the node's image builder has.
+func (s *Service) usable(ctx context.Context, node string) (mb, builderMB int, known bool, err error) {
+	all, rerr := s.nodeResources(ctx, resourcesFor)
+	if rerr != nil {
+		return 0, 0, false, nil
+	}
+	standing, err := s.standing(ctx)
+	if err != nil {
+		return 0, 0, false, err
+	}
+	st := standing.of(node)
 	for _, r := range all {
 		if r.NodeID == node && r.ContainerMemory != nil && r.ContainerMemory.UsableBytes > 0 {
-			return int(r.ContainerMemory.UsableBytes>>20) - standingMB, true
+			return int(r.ContainerMemory.UsableBytes>>20) - st.mb, st.builderMB, true, nil
 		}
 	}
-	return 0, false
+	return 0, 0, false, nil
 }
 
 // memoryOf puts the memory of a container into what internal/checkout reads.
