@@ -3,6 +3,7 @@ package requests
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -33,6 +34,15 @@ func (s *Service) WithPlatformProject(ctx context.Context) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, platformKey{}, id)
+}
+
+// NodesAllowed refuses a caller that may not change what the nodes of the whole
+// platform do (qits-5760): the desk of another project than the platform's.
+func NodesAllowed(ctx context.Context) error {
+	if c := CallerFrom(ctx); c.wider() || c.platformDesk() {
+		return nil
+	}
+	return refuse(http.StatusForbidden, "Only a person, an admin agent or the platform's delivery desk changes the image builder of a node.")
 }
 
 // platformDesk: the platform's delivery desk, which serves every project. Its

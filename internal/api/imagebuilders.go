@@ -23,6 +23,9 @@ func (a API) listImageBuilders(ctx context.Context, _ apigen.ListImageBuildersCa
 }
 
 func (a API) putImageBuilder(ctx context.Context, call apigen.PutImageBuilderCall) (none apigen.PutImageBuilderAnswer, _ error) {
+	if err := requests.NodesAllowed(ctx); err != nil {
+		return none, err
+	}
 	b, err := calls.Body(call.Body)
 	if err != nil {
 		return none, err
@@ -47,6 +50,9 @@ func (a API) putImageBuilder(ctx context.Context, call apigen.PutImageBuilderCal
 }
 
 func (a API) deleteImageBuilder(ctx context.Context, call apigen.DeleteImageBuilderCall) (none apigen.DeleteImageBuilderAnswer, _ error) {
+	if err := requests.NodesAllowed(ctx); err != nil {
+		return none, err
+	}
 	if err := a.Builders.Disable(ctx, call.Node(), requests.CallerFrom(ctx).AdminName()); err != nil {
 		return none, err
 	}

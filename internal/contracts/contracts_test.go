@@ -236,6 +236,8 @@ var roleExceptions = map[string]string{
 	"editReleaseRequestThreadComment qits:agent":      "only the author edits a comment, here a person",
 	"editReleaseRequestThreadComment qits:desk-admin": "only the author edits a comment, here a person",
 	"setReleaseRequestThreadResolved qits:agent":      "an agent resolves only a thread it started, here a person's",
+	"putImageBuilder qits:desk-admin":                 "a desk changes a node only with qits:agent and qits:desk beside it",
+	"deleteImageBuilder qits:desk-admin":              "a desk changes a node only with qits:agent and qits:desk beside it",
 	"setReleaseRequestThreadResolved qits:desk-admin": "a desk resolves only with qits:agent and qits:desk beside it",
 }
 

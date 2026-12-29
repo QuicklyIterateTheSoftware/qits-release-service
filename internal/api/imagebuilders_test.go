@@ -33,6 +33,11 @@ func TestImageBuilderDoors(t *testing.T) {
 			}
 		}
 	}
+	desk := map[string]any{"context_kind": "desk-delivery", "sub": "desk"}
+	platforms := client{t, env, env.Idp.MintWith(t, desk, "qits:agent", "qits:desk", "qits:desk-admin")}
+	if code, body := platforms.do("DELETE", path+"/workstation", ""); code != http.StatusOK {
+		t.Errorf("as the platform's desk: %d %v", code, body)
+	}
 	for _, c := range []struct {
 		node, body string
 		code       int

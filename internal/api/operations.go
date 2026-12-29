@@ -36,12 +36,12 @@ func (a API) ListImageBuilders(ctx context.Context, call apigen.ListImageBuilder
 
 // PutImageBuilder answers PUT /release/api/image-builders/{node}.
 func (a API) PutImageBuilder(ctx context.Context, call apigen.PutImageBuilderCall) (apigen.PutImageBuilderAnswer, error) {
-	return calls.Refusals[apigen.PutImageBuilderAnswer]{400: apigen.PutImageBuilder400, 404: apigen.PutImageBuilder404, 413: apigen.PutImageBuilder413, 503: apigen.PutImageBuilder503}.In(ctx, a.Log)(a.putImageBuilder(ctx, call))
+	return calls.Refusals[apigen.PutImageBuilderAnswer]{400: apigen.PutImageBuilder400, 403: apigen.PutImageBuilder403, 404: apigen.PutImageBuilder404, 413: apigen.PutImageBuilder413, 503: apigen.PutImageBuilder503}.In(ctx, a.Log)(a.putImageBuilder(ctx, call))
 }
 
 // DeleteImageBuilder answers DELETE /release/api/image-builders/{node}.
 func (a API) DeleteImageBuilder(ctx context.Context, call apigen.DeleteImageBuilderCall) (apigen.DeleteImageBuilderAnswer, error) {
-	return calls.Refusals[apigen.DeleteImageBuilderAnswer]{}.In(ctx, a.Log)(a.deleteImageBuilder(ctx, call))
+	return calls.Refusals[apigen.DeleteImageBuilderAnswer]{403: apigen.DeleteImageBuilder403}.In(ctx, a.Log)(a.deleteImageBuilder(ctx, call))
 }
 
 // ListProjectReleaseSteps answers GET /release/api/projects/{projectId}/steps.

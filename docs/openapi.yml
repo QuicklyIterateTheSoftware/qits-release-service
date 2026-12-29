@@ -3241,7 +3241,11 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also for the delivery desk of another project than the platform's"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "404":
           description: "UNKNOWN_NODE: qits-system has no target with that name. Nothing changed."
           content:
@@ -3301,7 +3305,11 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed; also for the delivery desk of another project than the platform's"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
         - Image Builders
       security:

@@ -3650,8 +3650,11 @@ func PutImageBuilder400(body APIError) PutImageBuilderAnswer {
 // PutImageBuilder401 answers 401. Not Authorized
 func PutImageBuilder401() PutImageBuilderAnswer { return PutImageBuilderAnswer{apicall.Empty(401)} }
 
-// PutImageBuilder403 answers 403. Not Allowed
-func PutImageBuilder403() PutImageBuilderAnswer { return PutImageBuilderAnswer{apicall.Empty(403)} }
+// PutImageBuilder403 answers 403. Not Allowed; also for the delivery desk of another project
+// than the platform's
+func PutImageBuilder403(body APIError) PutImageBuilderAnswer {
+	return PutImageBuilderAnswer{apicall.JSON(403, body)}
+}
 
 // PutImageBuilder404 answers 404. UNKNOWN_NODE: qits-system has no target with that name.
 // Nothing changed.
@@ -3697,9 +3700,10 @@ func DeleteImageBuilder401() DeleteImageBuilderAnswer {
 	return DeleteImageBuilderAnswer{apicall.Empty(401)}
 }
 
-// DeleteImageBuilder403 answers 403. Not Allowed
-func DeleteImageBuilder403() DeleteImageBuilderAnswer {
-	return DeleteImageBuilderAnswer{apicall.Empty(403)}
+// DeleteImageBuilder403 answers 403. Not Allowed; also for the delivery desk of another
+// project than the platform's
+func DeleteImageBuilder403(body APIError) DeleteImageBuilderAnswer {
+	return DeleteImageBuilderAnswer{apicall.JSON(403, body)}
 }
 
 // OpListProjectReleaseSteps is the operation listProjectReleaseSteps.
