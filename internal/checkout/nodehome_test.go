@@ -1,0 +1,369 @@
+package checkout_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/nodehome"
+	"qits.wohlben.eu/qits-release-service/internal/nodehome/nodehometest"
+	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
+	"qits.wohlben.eu/qits-release-service/internal/release"
+	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/target"
+	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
+)
+
+// Releases whose containers are nodes-control's (qits-5342): the pipeline over
+// internal/nodehome, as main.go wires it.
+
+// firstHome is qits-system with the reads that the second home asks it for.
+type firstHome struct{ *fakeSystem }
+
+func (firstHome) ReleaseTargets(context.Context) ([]system.ReleaseTarget, error) {
+	var out []system.ReleaseTarget
+	for _, id := range []string{"target-1", "target-2", "target-3"} {
+		out = append(out, system.ReleaseTarget{ID: id, Name: id, Connected: true, AtOnce: 4, Free: 4})
+	}
+	return out, nil
+}
+func (firstHome) Uses(context.Context) ([]system.Use, error)           { return nil, nil }
+func (firstHome) Preparers(context.Context) ([]system.Preparer, error) { return nil, nil }
+
+// atNodesControl runs the commands of the containers at nodes-control in the fake target: one
+// box of it stands for each container.
+type atNodesControl struct {
+	*nodehome.Containers
+	f     *fixture
+	home  *nodehome.Service
+	api   *nodehometest.NodesControl
+	files *nodehometest.Files
+	boxes *targettest.Fake
+	clock *clock
+	mu    sync.Mutex
+	box   map[string]string
+}
+
+// useNodes runs the steps at nodes-control, on target-1 and target-2 with usableMB each.
+func (f *fixture) useNodes(usableMB int) *atNodesControl {
+	f.t.Helper()
+	boxes := f.usePipeline(2)
+	n := &atNodesControl{f: f, api: nodehometest.New(), boxes: boxes, clock: f.clock(), box: map[string]string{},
+		files: &nodehometest.Files{PreparerID: map[string]string{}}}
+	n.api.Now = n.clock.now
+	for i, id := range []string{"target-1", "target-2"} {
+		n.api.Node(id, id, usableMB-i)
+		n.files.PreparerID[id] = "preparer-" + id
+		if _, err := n.api.Put(f.ctx, "preparer-"+id, nodescontrol.Request{Node: id, MemoryMB: 512}); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	n.home = &nodehome.Service{DB: f.s.DB, QitsSystem: firstHome{f.sys}, Leases: boxes, API: n.api, Files: n.files, Logger: f.s.Log, Now: n.clock.now,
+		Subject:   func(context.Context) (string, error) { return nodehometest.Service, nil },
+		TypicalMB: func(context.Context) (int, error) { return 2000, nil }}
+	n.Containers = n.home.Containers()
+	n.list("target-1", "target-2")
+	f.s.System = n.home.System()
+	f.s.UsePipeline(n, 2)
+	return n
+}
+
+func (n *atNodesControl) list(names ...string) {
+	n.f.t.Helper()
+	if _, err := n.home.SetList(n.f.ctx, names, "somebody"); err != nil {
+		n.f.t.Fatal(err)
+	}
+}
+
+// at is the box of a container. What nodes-control does not have any more is gone with
+// all that ran in it; on a node that is away it goes on.
+func (n *atNodesControl) at(ctx context.Context, id string) (string, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	box := n.box[id]
+	if !n.api.Known(id) {
+		if box != "" {
+			n.boxes.Lose(box)
+		}
+		return id, nil
+	}
+	if box != "" {
+		return box, nil
+	}
+	var c target.Container
+	var err error
+	if node, ok := strings.CutPrefix(id, "preparer-"); ok {
+		c, err = n.boxes.Preparer(ctx, node)
+	} else {
+		r := n.api.Request(id)
+		c, err = n.boxes.Start(ctx, target.Spec{OwnerRef: id, WorkKey: strings.TrimPrefix(r.Directories[0].Path, "/work/"), Env: r.Environment})
+	}
+	n.box[id] = c.ID
+	return c.ID, err
+}
+
+func (n *atNodesControl) Run(ctx context.Context, id string, e target.Exec) (target.ExecState, error) {
+	box, err := n.at(ctx, id)
+	if err != nil {
+		return target.ExecState{}, err
+	}
+	return n.boxes.Run(ctx, box, e)
+}
+
+func (n *atNodesControl) State(ctx context.Context, id, exec string) (target.ExecState, error) {
+	box, err := n.at(ctx, id)
+	if err != nil {
+		return target.ExecState{}, err
+	}
+	return n.boxes.State(ctx, box, exec)
+}
+
+func (n *atNodesControl) Log(ctx context.Context, id, exec, after string) (target.LogPage, error) {
+	box, err := n.at(ctx, id)
+	if err != nil {
+		return target.LogPage{}, err
+	}
+	return n.boxes.Log(ctx, box, exec, after)
+}
+
+func (n *atNodesControl) Cancel(ctx context.Context, id, exec string) error {
+	box, err := n.at(ctx, id)
+	if err != nil {
+		return err
+	}
+	return n.boxes.Cancel(ctx, box, exec)
+}
+
+// look is a look of the second home.
+func (n *atNodesControl) look() {
+	n.f.t.Helper()
+	if err := n.home.Pass(n.f.ctx); err != nil {
+		n.f.t.Fatal(err)
+	}
+}
+
+func (n *atNodesControl) until(what string, cond func() bool) {
+	n.f.t.Helper()
+	n.f.until(what, func() bool { n.look(); return cond() })
+}
+
+// away takes a node away for long enough, and empties the volume: elsewhere there is none.
+func (n *atNodesControl) away(node string) {
+	n.f.t.Helper()
+	n.api.Away(node, true)
+	for range 17 {
+		n.clock.add(20 * time.Second)
+		n.look()
+	}
+	fresh := n.f.t.TempDir()
+	n.f.sys.mu.Lock()
+	n.f.sys.volume = fresh
+	n.f.sys.mu.Unlock()
+}
+
+func (n *atNodesControl) nodeOf(id string) string {
+	n.f.t.Helper()
+	if v := n.f.view(id).Volume; v != nil && v.TargetName != nil {
+		return *v.TargetName
+	}
+	return ""
+}
+
+// A release runs at nodes-control from its first step to its last, with nothing in a lease,
+// and leaves nothing behind.
+func TestAReleaseRunsAtNodesControl(t *testing.T) {
+	f := newFixture(t)
+	n := f.useNodes(20000)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	r, _ := f.folded()
+	n.until("the request is ready", f.all(r.ID, checkout.Ready))
+	if on := n.nodeOf(r.ID); on != "target-1" {
+		t.Errorf("it ran on %q", on)
+	}
+	if len(f.sys.holds) != 0 {
+		t.Errorf("qits-system held %q", f.sys.holds)
+	}
+	f.setState(r.ID, requests.Withdrawn, nil)
+	n.until("its end", func() bool {
+		n.clock.add(time.Minute)
+		return f.view(r.ID).Volume.State.String() == apigen.ReleaseVolumeStateReleased.String() && len(n.api.Live()) == 2 && len(n.files.Directories()) == 0
+	})
+}
+
+// A request whose node is away for five minutes finishes on another one (criterion 7), and
+// what still ran on the first one ends when that is back.
+func TestARequestFinishesOnAnotherNode(t *testing.T) {
+	f := newFixture(t)
+	n := f.useNodes(20000)
+	gate := filepath.Join(t.TempDir(), "go")
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("while [ ! -f "+gate+" ]; do sleep 0.05; done"))
+	r, _ := f.folded()
+	n.until("fetch runs", f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateRunning.String()))
+	old := n.api.Live()
+	n.away("target-1")
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n.until("the request is ready", func() bool { return n.nodeOf(r.ID) == "target-2" && f.all(r.ID, checkout.Ready)() })
+	for _, name := range []string{"checkout", "fetch", "build"} {
+		if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), name); s.Attempt > 1 || s.State.String() != apigen.ReleaseStepStateSucceeded.String() {
+			t.Errorf("step %s: %s attempt %d", name, s.State, s.Attempt)
+		}
+	}
+	noExecTwice(t, n.boxes)
+	n.api.Away("target-1", false)
+	n.api.Sweep()
+	n.look()
+	for _, id := range old {
+		if !strings.HasPrefix(id, "preparer-") && n.api.Known(id) {
+			t.Errorf("the old container %s is still there", id)
+		}
+	}
+}
+
+// Nothing is published twice after a change of the node (criterion 8): the publish that
+// still runs on the first node and the one on the second meet at the store, which takes a
+// version once, and once the first is back what runs there is ended.
+func TestNothingIsPublishedTwiceAfterAChangeOfTheNode(t *testing.T) {
+	f := newFixture(t)
+	f.s.Releases = tagReads{gitGithost: f.gh}
+	f.sys.shim = t.TempDir()
+	begun, gate, stored := filepath.Join(f.sys.shim, "begun"), filepath.Join(f.sys.shim, "go"), filepath.Join(f.sys.shim, "store")
+	// The first publish stops right after the store took its files, before it said so.
+	shim := "#!/bin/sh\nif [ \"$1\" = publish-artifacts ]; then\n" +
+		"  if mkdir " + stored + " 2>/dev/null; then echo published >> " + begun + "; outcome=published; while [ ! -f " + gate + " ]; do sleep 0.05; done\n" +
+		"  else echo present >> " + begun + "; outcome=present; fi\n" +
+		"  echo \"$QITS_STEP_NONCE \"'qits-release-publish: {\"artifacts\":[{\"id\":\"a1\",\"type\":\"go\",\"name\":\"qits-x\",\"version\":\"" + relGo + "\",\"outcome\":\"'$outcome'\"}]}'\n" +
+		"  exit 0\nfi\nexec " + filepath.Join(binDir(t), "qits-release-service") + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(f.sys.shim, "qits-release-service"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	n := f.useNodes(20000)
+	r := f.open(requests.Pending)
+	rel := f.released(r, goFold(f, r), true)
+	publish := func(r store.ReleaseRequest) requests.PublishOutcome {
+		out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	n.until("the publish runs", func() bool { publish(r); _, err := os.Stat(begun); return err == nil })
+	n.away("target-1")
+	var out requests.PublishOutcome
+	n.until("the publish phase ends", func() bool { out = publish(r); return out.State != requests.PhasePending })
+	if out.State != requests.PhasePassed || n.nodeOf(r.ID) != "target-2" || len(out.Published) != 1 {
+		t.Fatalf("on %s: %+v\n%s", n.nodeOf(r.ID), out, f.describe())
+	}
+	// The first node is back, and its publish could go on.
+	n.api.Away("target-1", false)
+	n.api.Sweep()
+	n.look()
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		n.clock.add(time.Minute)
+		n.look()
+		f.pass()
+		publish(r)
+	}
+	b, _ := os.ReadFile(begun)
+	if got := strings.Fields(string(b)); len(got) != 2 || got[0] != "published" || got[1] != "present" {
+		t.Errorf("the store heard %q", got)
+	}
+	if st := f.publishStep(r); st.State.String() != apigen.ReleaseStepStateSucceeded.String() {
+		t.Errorf("%+v", st)
+	}
+}
+
+// A step whose memory is not free waits in this service and says why (criterion 5).
+func TestAStepWaitsForItsMemoryAndSaysWhy(t *testing.T) {
+	f := newFixture(t)
+	n := f.useNodes(20000)
+	// Somebody else has most of both nodes.
+	for _, on := range []string{"target-1", "target-2"} {
+		if _, err := n.api.Put(f.ctx, "other-"+on, nodescontrol.Request{Node: on, MemoryMB: 15000}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(stepsWith("true"), "memory: 100", "memory: 6000", 1))
+	r, _ := f.folded()
+	n.until("the build waits", func() bool {
+		return f.stepIs(r.ID, "build", apigen.ReleaseStepStateLeased.String())() &&
+			strings.Contains(detail(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build").Detail), "waits for 6000 MB of release memory: no space available")
+	})
+	for _, x := range n.boxes.Ran() {
+		if x.MemoryMB == 6000 {
+			t.Errorf("it began: %+v", x)
+		}
+	}
+	for _, on := range []string{"target-1", "target-2"} {
+		if _, err := n.api.GiveUp(f.ctx, "other-"+on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n.until("the request is ready", f.all(r.ID, checkout.Ready))
+}
+
+// A step that fits on no node, even an empty one, fails at once (criterion 6).
+func TestAStepThatFitsOnNoNodeFailsAtOnce(t *testing.T) {
+	f := newFixture(t)
+	n := f.useNodes(20000)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(stepsWith("true"), "memory: 100", "memory: 50000", 1))
+	r, _ := f.folded()
+	n.until("the build ends", func() bool {
+		return f.stepIs(r.ID, "build", apigen.ReleaseStepStateFailed.String())()
+	})
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
+	if !strings.Contains(detail(s.Detail), "no node can give one step 50000 MB") || s.Attempt != 1 {
+		t.Errorf("attempt %d: %s", s.Attempt, detail(s.Detail))
+	}
+}
+
+// So does one whose container nodes-control will never take: somebody has to look.
+func TestAStepWhoseContainerIsRefusedFailsAtOnce(t *testing.T) {
+	f := newFixture(t)
+	n := f.useNodes(20000)
+	n.api.Before = func(call, _ string) error {
+		if call == "put" {
+			return &nodescontrol.Problem{Status: 403, Code: nodescontrol.CodeDirectoryRefused, Message: "not under a work root"}
+		}
+		return nil
+	}
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	r, _ := f.folded()
+	n.until("fetch ends", f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateFailed.String()))
+	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "fetch"); !strings.Contains(detail(s.Detail), "not under a work root") {
+		t.Errorf("%s", detail(s.Detail))
+	}
+}
+
+// Without its node on the list a request ends where it is, and a new one goes to a lease
+// (criterion 9).
+func TestANodeOffTheListSendsNewRequestsToLeases(t *testing.T) {
+	f := newFixture(t)
+	n := f.useNodes(20000)
+	gate := filepath.Join(t.TempDir(), "go")
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("while [ ! -f "+gate+" ]; do sleep 0.05; done"))
+	first, _ := f.folded()
+	n.until("fetch runs", f.stepIs(first.ID, "fetch", apigen.ReleaseStepStateRunning.String()))
+	n.list()
+	second, _ := f.folded()
+	n.until("the second one runs", f.stepIs(second.ID, "fetch", apigen.ReleaseStepStateRunning.String()))
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n.until("both are ready", func() bool { return f.all(first.ID, checkout.Ready)() && f.all(second.ID, checkout.Ready)() })
+	if len(f.sys.holds) != 1 || f.sys.holds[0] != f.view(second.ID).Volume.WorkKey {
+		t.Errorf("qits-system held %q", f.sys.holds)
+	}
+}
