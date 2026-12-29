@@ -4879,6 +4879,7 @@
               "QITS_NODE_GO_CACHE": "/caches/go",
               "QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG": "W3JlZ2lzdHJ5LiJkb2NrZXIuaW8iXQogIG1pcnJvcnMgPSBbIjE3Mi4yMS4wLjE6NDczODEvci9odWIiLCAicmVnaXN0cnkucWl0cy5leGFtcGxlLnRlc3QvaHViIl0KW3JlZ2lzdHJ5LiJxdWF5LmlvIl0KICBtaXJyb3JzID0gWyIxNzIuMjEuMC4xOjQ3MzgxL3IvcXVheSIsICJyZWdpc3RyeS5xaXRzLmV4YW1wbGUudGVzdC9xdWF5Il0KW3JlZ2lzdHJ5LiJyZWdpc3RyeS5hY2Nlc3MucmVkaGF0LmNvbSJdCiAgbWlycm9ycyA9IFsiMTcyLjIxLjAuMTo0NzM4MS9yL3JlZGhhdCIsICJyZWdpc3RyeS5xaXRzLmV4YW1wbGUudGVzdC9yZWRoYXQiXQpbcmVnaXN0cnkuInJlZ2lzdHJ5LnFpdHMuZXhhbXBsZS50ZXN0Il0KICBtaXJyb3JzID0gWyIxNzIuMjEuMC4xOjQ3MzgxL3IiXQpbcmVnaXN0cnkuIjE3Mi4yMS4wLjE6NDczODEiXQogIGh0dHAgPSB0cnVlCg==",
               "QITS_RELEASE_IMAGE_BUILDER": "rootless-buildkit",
+              "QITS_RELEASE_NO_RUNNER_BUILDER": "1",
               "QITS_TARGET_ID": "0198c0de-0000-4000-8000-000000000001"
             },
             "image": "registry.qits.example.test/qits/build-images/release-tools@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
