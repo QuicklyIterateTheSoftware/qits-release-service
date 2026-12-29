@@ -117,21 +117,6 @@ const (
 	otherProcessesMarker = "qits-release: other processes in the container: "
 )
 
-// readStepTag reads QITS_STEP_TAG from /proc/<pid>/environ, or "" if absent or unreadable.
-func readStepTag(pid int) string {
-	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
-	if err != nil {
-		return ""
-	}
-	prefix := []byte(stepTagEnv + "=")
-	for entry := range bytes.SplitSeq(b, []byte{0}) {
-		if v, ok := bytes.CutPrefix(entry, prefix); ok {
-			return string(v)
-		}
-	}
-	return ""
-}
-
 // hasStepTag reports whether /proc/<pid>/environ contains QITS_STEP_TAG=<tag>.
 func hasStepTag(pid int, tag string) bool {
 	if tag == "" {
@@ -166,6 +151,7 @@ func (f *family) left() ([]proc, error) {
 		return nil, err
 	}
 	self := os.Getpid()
+	matchTag := f.tag != "" && f.tag != os.Getenv(stepTagEnv)
 	children := map[int][]proc{}
 	var todo, session []proc
 	reused := false
@@ -178,7 +164,7 @@ func (f *family) left() ([]proc, error) {
 			session = append(session, p)
 			reused = reused || p.pid == f.pid && f.born != 0 && p.born != f.born
 		}
-		if f.tag != "" && p.pid != 1 && p.pid != self && hasStepTag(p.pid, f.tag) {
+		if matchTag && p.pid != 1 && p.pid != self && hasStepTag(p.pid, f.tag) {
 			todo = append(todo, p)
 		}
 	}
@@ -240,7 +226,7 @@ func otherProcesses(f *family) []proc {
 			if born, ok := f.seen[p.pid]; ok && born == p.born {
 				continue
 			}
-			if f.tag != "" && hasStepTag(p.pid, f.tag) {
+			if f.tag != "" && f.tag != os.Getenv(stepTagEnv) && hasStepTag(p.pid, f.tag) {
 				continue
 			}
 		}

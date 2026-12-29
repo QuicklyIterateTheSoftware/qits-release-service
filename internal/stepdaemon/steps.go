@@ -66,6 +66,7 @@ type accepted struct {
 	// restarted withholds the log of a step with any.
 	Secrets    int       `json:"secrets"`
 	AcceptedAt time.Time `json:"acceptedAt"`
+	Tag        string    `json:"tag,omitempty"`
 }
 
 // step is one step the daemon holds.
@@ -85,6 +86,7 @@ type step struct {
 	forgotten bool
 	cancelled bool
 	shm       string
+	tmpDir    string
 	done      chan struct{} // closed once it has ended
 	// ending is there once the step is being ended, closed when no process of
 	// it is left.
@@ -197,7 +199,7 @@ func (d *Daemon) run(r *daemonproto.Run) {
 		d.refuseLocked(r.Key, false, "the step was not accepted: "+err.Error())
 		return
 	}
-	s := &step{key: r.Key, dir: dir, state: daemonproto.StateRunning, done: make(chan struct{})}
+	s := &step{key: r.Key, dir: dir, state: daemonproto.StateRunning, tag: acc.Tag, done: make(chan struct{})}
 	for _, k := range sortedKeys(r.Env) {
 		if v := r.Env[k]; utf8.RuneCountInString(v) >= MinSecret && IsSecret(k) {
 			s.secrets = append(s.secrets, []byte(v))
@@ -210,7 +212,15 @@ func (d *Daemon) run(r *daemonproto.Run) {
 // accept checks r and is what of it is written down; secretFiles are the
 // variables that go to files.
 func (d *Daemon) accept(r *daemonproto.Run) (accepted, []string, error) {
-	acc := accepted{Key: r.Key, Script: r.Script, SecretFiles: r.SecretFiles, AcceptedAt: time.Now().UTC()}
+	var tagBytes [8]byte
+	_, _ = rand.Read(tagBytes[:])
+	acc := accepted{
+		Key:         r.Key,
+		Script:      r.Script,
+		SecretFiles: r.SecretFiles,
+		AcceptedAt:  time.Now().UTC(),
+		Tag:         hex.EncodeToString(tagBytes[:]),
+	}
 	// Also beside a Workdir: run looks for its folder under WorkRoot.
 	if r.WorkKey != "" && !validKey(r.WorkKey) {
 		return acc, nil, fmt.Errorf("%q is not a work key", r.WorkKey)
@@ -278,10 +288,16 @@ func (d *Daemon) startLocked(s *step, r *daemonproto.Run, acc accepted, secretFi
 		return
 	}
 	env := mergeEnv(d.Environ, r.Env)
-	var tagBytes [8]byte
-	_, _ = rand.Read(tagBytes[:])
-	s.tag = hex.EncodeToString(tagBytes[:])
 	env = append(dropEnv(env, []string{stepTagEnv}), stepTagEnv+"="+s.tag)
+	if r.Env["TMPDIR"] == "" {
+		tmpDir := filepath.Join(os.TempDir(), "qits-step-"+s.tag)
+		if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+			d.failLocked(s, logf, "qits: cannot create the step's temporary directory: "+err.Error())
+			return
+		}
+		s.tmpDir = tmpDir
+		env = append(dropEnv(env, []string{"TMPDIR"}), "TMPDIR="+tmpDir)
+	}
 	if len(secretFiles) > 0 {
 		s.shm = filepath.Join(d.ShmRoot, "qits-step."+s.key)
 		files, err := writeSecretFiles(s.shm, secretFiles, r.Env)
@@ -401,6 +417,9 @@ func (d *Daemon) failLocked(s *step, logf *os.File, line string) {
 func (d *Daemon) endLocked(s *step, state string, code *int, oom bool, detail string) {
 	if s.shm != "" {
 		os.RemoveAll(s.shm)
+	}
+	if s.tmpDir != "" {
+		os.RemoveAll(s.tmpDir)
 	}
 	now := time.Now().UTC()
 	s.state, s.exitCode, s.oom, s.detail, s.endedAt = state, code, oom, detail, &now
@@ -560,7 +579,10 @@ func (d *Daemon) Recover() error {
 			if p, err := readProc(pid); err == nil {
 				s.born = p.born
 			}
-			s.tag = readStepTag(pid)
+			s.tag = acc.Tag
+			if s.tag != "" && acc.Env["TMPDIR"] == "" {
+				s.tmpDir = filepath.Join(os.TempDir(), "qits-step-"+s.tag)
+			}
 			d.Log.Info("step daemon: a step from before runs on", "key", s.key, "pid", pid)
 			d.wg.Add(1)
 			go d.poll(s)
