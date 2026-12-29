@@ -29,7 +29,9 @@ func (s *Service) queueOf() *queue.Reader {
 func (s *Service) QueueReader() *queue.Reader { return s.queueOf() }
 
 // summaries are the places of rows' requests that have live steps, read
-// per project, so a position is the same in every list.
+// per project, so a position is the same in every list. The steps are read
+// now; the usual run times, which alone make the predictions, are up to a
+// minute old, the same ones that Places uses (qits-5573).
 func (s *Service) summaries(ctx context.Context, q *store.Queries, rows []store.ReleaseRequest) (map[string]queue.Summary, error) {
 	out := map[string]queue.Summary{}
 	seen := map[string]bool{}
@@ -38,7 +40,7 @@ func (s *Service) summaries(ctx context.Context, q *store.Queries, rows []store.
 			continue
 		}
 		seen[r.ProjectID] = true
-		plan, _, err := queue.OfProject(ctx, q, r.ProjectID, s.queueOf().Clock())
+		plan, err := s.queueOf().Plan(ctx, q, r.ProjectID)
 		if err != nil {
 			return nil, err
 		}
@@ -61,19 +63,23 @@ func (s *Service) facts(ctx context.Context, q *store.Queries, rows []store.Rele
 	if err != nil {
 		return nil, err
 	}
+	ids = nil
 	for _, r := range rows {
-		if r.State != Released {
-			continue
+		if r.State == Released {
+			ids = append(ids, r.ID)
 		}
-		builds, err := q.ListBuildingImageBuilds(ctx, r.ID)
-		if err != nil {
-			return nil, err
-		}
-		if len(builds) > 0 {
-			f := out[r.ID]
-			b := builds[0]
-			f.ImageBuild = &b
-			out[r.ID] = f
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	builds, err := q.ListBuildingImageBuildsOf(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i, b := range builds {
+		if f := out[b.RequestID]; f.ImageBuild == nil { // the request's first
+			f.ImageBuild = &builds[i]
+			out[b.RequestID] = f
 		}
 	}
 	return out, nil

@@ -115,7 +115,7 @@ func TestARedQAPhaseEndsBeforeItsReportStep(t *testing.T) {
 	r := store.ReleaseRequest{MergedSha: ptr("abc")}
 	from := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
 	failed, reported := from.Add(time.Minute), from.Add(time.Hour)
-	runs := []store.ReleaseStepRun{
+	runs := []phaseRun{
 		{ID: 1, WorktreeID: 1, Generation: 1, Sha: "abc", Phase: "build", Step: "build", Owner: "repository", State: "FAILED", StartedAt: &from, FinishedAt: &failed},
 		{ID: 2, WorktreeID: 1, Generation: 1, Sha: "abc", Phase: "build", Step: "submit reports", Owner: "platform", State: "RUNNING", StartedAt: &failed},
 	}

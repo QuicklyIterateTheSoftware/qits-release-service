@@ -149,13 +149,13 @@ qits.wohlben.eu/qits-integrations-golib v0.20261229.12051 h1:3/Kmb2TQ51gPsHVIqxN
 qits.wohlben.eu/qits-integrations-golib v0.20261229.12051/go.mod h1:CiStfu4z1L5qd0bX8GjnmAMLw02/eXVjGk9Mw6HN9X4=
 qits.wohlben.eu/qits-maintenance-golden-masters v0.20261224.41105 h1:tR8kOyaL13BlUsb2XAeBMb9NERlOavg9wSUi+jojR0g=
 qits.wohlben.eu/qits-maintenance-golden-masters v0.20261224.41105/go.mod h1:3f8U2K4ckbeAq2Qm5VGW7duAXrwhDqrtcaxXuYfYpZU=
-qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261228.194315 h1:2X60pSJWzBVjDOQyV5PnjDQjRdpCZlzSBrkYRtjNeR4=
-qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261228.194315/go.mod h1:TK3Kb+0pNOmi3qmuuzIhzm0aQ5oRnPSs8rkA1qwRlMc=
+qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261229.114619 h1:NMzYb+FAhs7QBSlpQ9d4f3/kM7pLzsjwFGh4DOOBMIo=
+qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261229.114619/go.mod h1:TK3Kb+0pNOmi3qmuuzIhzm0aQ5oRnPSs8rkA1qwRlMc=
 qits.wohlben.eu/qits-system-golden-masters v0.20261228.175620 h1:z49c/2MmC4eJaST8D8+6eZkULmduHO9bjN1IYhnarzI=
 qits.wohlben.eu/qits-system-golden-masters v0.20261228.175620/go.mod h1:OwHtCpguTY0POF1QxZp+uCFvVXN5nEK4BBrxcI0YY20=
 qits.wohlben.eu/qits-system-golib v0.20261229.92536 h1:he4HL2iXWcNFSfoTfjaSzXhYDf+VbBAnn6LridIpuMw=
 qits.wohlben.eu/qits-system-golib v0.20261229.92536/go.mod h1:2IlmOGYvNIyX+8+v7xMRLBBQ9uOwqvxeZtRPhdbVaUM=
-qits.wohlben.eu/qits-workspaces-golden-masters v0.20261229.3917 h1:pDEFZmg9O9RExEhNaVW4aIPun461tNSCkdRYpHRm8OU=
-qits.wohlben.eu/qits-workspaces-golden-masters v0.20261229.3917/go.mod h1:dYw/qAm/PooRe23LZ+8fKZGwVZVmhpe3yM3BM7E4kIs=
+qits.wohlben.eu/qits-workspaces-golden-masters v0.20261229.113550 h1:t4Cc/9thaZGyArmxcZyV5aPQeMm2rOc4PBlk8dFUANo=
+qits.wohlben.eu/qits-workspaces-golden-masters v0.20261229.113550/go.mod h1:dYw/qAm/PooRe23LZ+8fKZGwVZVmhpe3yM3BM7E4kIs=
 software.sslmate.com/src/go-pkcs12 v0.8.0 h1:uiP5KgZodZfdCs6lsVXnN+BDWWVtq3UNTy2nra47Iro=
 software.sslmate.com/src/go-pkcs12 v0.8.0/go.mod h1:Jp6LxdJrfKTVL7Dz56tB6Dl3L4bdhk84v3bhKnZVZQc=

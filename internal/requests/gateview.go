@@ -2,9 +2,7 @@ package requests
 
 import (
 	"context"
-	"errors"
 
-	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"qits.wohlben.eu/qits-release-service/internal/events"
@@ -21,36 +19,24 @@ var gateOrder = []struct{ kind, label, position string }{
 }
 
 // gatesView fills v with the gates, the build verdict and the approval of
-// r's fold, as the last evaluation stored them.
-func (s *Service) gatesView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, v *View) error {
+// r's fold, as the last evaluation stored them (f).
+func (s *Service) gatesView(ctx context.Context, r store.ReleaseRequest, f gateFacts, v *View) error {
 	v.QualityGates, v.ApprovalRequirements = []QualityGateView{}, []RequirementView{}
-	if r.MergedSha == nil {
+	at, ok := foldOf(r)
+	if !ok {
 		return nil
 	}
-	sha := *r.MergedSha
-	gates, err := q.ListGates(ctx, store.ListGatesParams{RequestID: r.ID, Sha: sha})
-	if err != nil {
-		return err
-	}
-	verdict, err := q.GetVerdict(ctx, store.GetVerdictParams{RequestID: r.ID, Sha: sha})
-	found := err == nil
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return err
-	}
+	sha := at.sha
+	verdict, found := f.verdicts[at]
 	// What failed in the step that turned the verdict red (qits-4026).
 	failed := []apigen.ReleaseStepFailureDto{}
 	if found && verdict.State == VerdictRed && verdict.StepRunID != nil {
-		run, err := q.GetStepRun(ctx, *verdict.StepRunID)
-		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-		case err != nil:
-			return err
-		default:
+		if run, ok := f.steps[*verdict.StepRunID]; ok {
 			failed = failures.Of(run.State == "FAILED", run.Failures)
 		}
 	}
 	for _, g := range gateOrder {
-		for _, row := range gates {
+		for _, row := range f.gates[at] {
 			if row.Kind == g.kind {
 				gate := QualityGateView{Kind: g.kind, Label: g.label, Position: g.position,
 					State: row.State, Detail: row.Detail, Checks: checksOf(row),
@@ -66,19 +52,15 @@ func (s *Service) gatesView(ctx context.Context, q *store.Queries, r store.Relea
 		v.BuildVerdict = &VerdictView{Sha: sha, State: verdict.State, Reason: verdict.Reason, StepRunID: verdict.StepRunID,
 			Detail: verdict.Detail, Failures: failed, UpdatedAt: events.Raw(verdict.UpdatedAt)}
 	}
-	needs, err := readingAt(ctx, q, r.ID, sha)
-	if err != nil || needs == nil {
-		return err
+	needs := f.readings[at]
+	if needs == nil {
+		return nil
 	}
-	decisions, err := s.decisionsAt(ctx, q, r, sha)
+	decisions, err := s.countingAt(ctx, r, sha, f.approvals[r.ID])
 	if err != nil {
 		return err
 	}
-	authors, err := authorsOf(ctx, q, r)
-	if err != nil {
-		return err
-	}
-	st := standingOf(*needs, decisions, authors)
+	st := standingOf(*needs, decisions, authorsIn(r, f.sources[r.ID]))
 	v.ApprovalRequired, v.ApprovalState = len(needs.reqs) > 0, ptr(st.state)
 	for _, req := range needs.reqs {
 		rv := RequirementView{ID: req.ID, Reason: req.Reason, Admits: req.Admits, ExcludesAuthors: req.ExcludesAuthors, Detail: req.Detail, Satisfied: false, SatisfiedBy: nil}

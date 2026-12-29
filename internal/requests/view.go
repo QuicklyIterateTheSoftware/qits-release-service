@@ -51,21 +51,16 @@ func Answers(views []View) []apigen.ReleaseRequestDto {
 // ReleaseView is one release of a fold (release_release).
 type ReleaseView = apigen.ReleaseDto
 
-// releaseView adds the request's release fields and the release of its
-// current fold, returning the release row (or nil when the fold has none
-// yet). A release of an earlier fold is history (Builds), never the
+// releaseView adds the request's release fields and rel, the release of its
+// current fold (nil when the fold has none yet). A release of an earlier fold is history (Builds), never the
 // request's status (qits-3929): the version and retryable it left on the
 // request are shown only while the current fold's release carries them.
-func releaseView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, v *View) (*store.ReleaseRelease, error) {
+func releaseView(r store.ReleaseRequest, rel *store.ReleaseRelease, v *View) {
 	v.DeployHold, v.DeployHoldBy, v.DeployHoldReason = r.DeployHold, r.DeployHoldBy, r.DeployHoldReason
 	v.DeployHoldByAgentID = r.DeployHoldByAgentID
 	v.DeployHoldAt = instantOf(r.DeployHoldAt)
-	rel, err := currentRelease(ctx, q, r)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
+	if rel == nil {
+		return
 	}
 	if r.Version != nil && *r.Version == rel.Version {
 		v.Version = r.Version
@@ -75,8 +70,7 @@ func releaseView(ctx context.Context, q *store.Queries, r store.ReleaseRequest, 
 		v.ReleasedSha = rel.ReleaseSha
 	}
 	v.MergedToMainAt = instantOf(rel.MergedAt)
-	v.Release = releaseViewOf(rel)
-	return &rel, nil
+	v.Release = releaseViewOf(*rel)
 }
 
 // currentRelease is the release of r's current fold (r.MergedSha):
@@ -438,7 +432,8 @@ func (s *Service) view(ctx context.Context, id string) (View, error) {
 	return views[0], nil
 }
 
-// render builds the views of rows, with a few queries for all of them.
+// render builds the views of rows, with a few queries for all of them: one for
+// each row makes every list slow (qits-5573).
 func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.ReleaseRequest, askDeploy bool) ([]View, error) {
 	out := make([]View, 0, len(rows))
 	if len(rows) == 0 {
@@ -555,6 +550,22 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 		return nil, err
 	}
 	p95ByRepo := repoP95ReleaseSeconds(histRows, timing)
+	gates, err := readGateFacts(ctx, q, rows, bySource)
+	if err != nil {
+		return nil, err
+	}
+	threads, err := readThreadFacts(ctx, q, reqIDs)
+	if err != nil {
+		return nil, err
+	}
+	releases, err := readReleases(ctx, q, rows)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := readPhaseRuns(ctx, q, rows, releases)
+	if err != nil {
+		return nil, err
+	}
 	for _, r := range rows {
 		v := View{
 			ID: r.ID, QualifiedID: r.QualifiedID, ProjectID: r.ProjectID, ProjectSlug: r.ProjectSlug, RepoID: r.RepoID, RepoName: r.RepoName,
@@ -629,19 +640,12 @@ func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.Rel
 				})
 			}
 		}
-		if err := s.gatesView(ctx, q, r, &v); err != nil {
+		if err := s.gatesView(ctx, r, gates, &v); err != nil {
 			return nil, err
 		}
-		if err := threadsView(ctx, q, r, &v); err != nil {
-			return nil, err
-		}
-		rel, err := releaseView(ctx, q, r, &v)
-		if err != nil {
-			return nil, err
-		}
-		if err := s.pipelineView(ctx, q, r, rel, &v, askDeploy); err != nil {
-			return nil, err
-		}
+		threadsView(r, threads, &v)
+		releaseView(r, releases[r.ID], &v)
+		s.pipelineView(ctx, r, releases[r.ID], runs[r.ID], &v, askDeploy)
 		if r.TimingValid {
 			v.ReleaseSeconds = releaseSeconds(v, timing)
 		}

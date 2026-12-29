@@ -2941,27 +2941,16 @@ type ReleaseRequestDto struct {
 	ReleasedSha          *string                  `json:"releasedSha"`
 	MergedToMainAt       Instant                  `json:"mergedToMainAt"`
 	Retryable            bool                     `json:"retryable"`
-	// True when the release deploys only once an agent, the desk or a person approves its
-	// deployment request. Switched via setReleaseRequestDeployHold, or set on creation from
-	// manual-deploy in .config/qits/release-requests.yml at main.
-	DeployHold bool `json:"deployHold"`
-	// Who last switched the deploy hold, or .config/qits/release-requests.yml when the request
-	// started held from the repository's manual-deploy setting; null when unheld.
-	DeployHoldBy *string `json:"deployHoldBy"`
-	// The id of the agent deployHoldBy names; null when that is no agent (including
-	// .config/qits/release-requests.yml), or its id is not known.
-	DeployHoldByAgentID *string `json:"deployHoldByAgentId"`
-	// When the deploy hold was switched on (the request's createdAt when set from
-	// .config/qits/release-requests.yml); null when unheld.
-	DeployHoldAt Instant `json:"deployHoldAt"`
-	// Why the deploy is held (at most 120 characters, single line), from
-	// setReleaseRequestDeployHold or .config/qits/release-requests.yml's manual-deploy (or a
-	// fallback reason when that file could not be read or parsed); null when none.
-	DeployHoldReason *string             `json:"deployHoldReason"`
-	Release          *ReleaseDto         `json:"release"`
-	Pipeline         *ReleasePipelineDto `json:"pipeline"`
-	Queue            ReleaseQueueDto     `json:"queue"`
-	Placement        ReleasePlacementDto `json:"placement"`
+	DeployHold           bool                     `json:"deployHold"`
+	DeployHoldBy         *string                  `json:"deployHoldBy"`
+	// The id of the agent deployHoldBy names; null when that is no agent, or its id is not known.
+	DeployHoldByAgentID *string             `json:"deployHoldByAgentId"`
+	DeployHoldAt        Instant             `json:"deployHoldAt"`
+	DeployHoldReason    *string             `json:"deployHoldReason"`
+	Release             *ReleaseDto         `json:"release"`
+	Pipeline            *ReleasePipelineDto `json:"pipeline"`
+	Queue               ReleaseQueueDto     `json:"queue"`
+	Placement           ReleasePlacementDto `json:"placement"`
 	// What it does or waits for now, in one line: `build/build image`, or `MEMORY on ws-proof:
 	// ...`. Null once it ended.
 	Now *string `json:"now"`
