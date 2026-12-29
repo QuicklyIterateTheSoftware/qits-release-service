@@ -629,3 +629,75 @@ func TestMeasuredStepLeavesNoLingeringSleepProcess(t *testing.T) {
 		t.Fatalf("Measured step left lingering processes:\n%s", logText)
 	}
 }
+
+// qits-5884: Recover must never adopt an outer QITS_STEP_TAG inherited from the
+// enclosing step environment, and family.left must never match by the daemon's
+// own QITS_STEP_TAG.
+func TestRecoverDoesNotAdoptOuterStepTag(t *testing.T) {
+	const outerTag = "outer-ci-step-tag"
+	t.Setenv(stepTagEnv, outerTag)
+
+	siblingDir := t.TempDir()
+	sibling := exec.Command("sleep", "300")
+	sibling.Env = append(os.Environ(), mark+"="+siblingDir)
+	sibling.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := sibling.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = sibling.Process.Kill()
+		_ = sibling.Wait()
+	})
+
+	dr := newDoor(t)
+	d := testDaemon(t, dr.url())
+	dir := t.TempDir()
+	cmd := exec.Command("bash", "-c", `echo $$ > "$DIR/ready"; while [ ! -e "$DIR/stop" ]; do sleep 0.05; done`)
+	cmd.Env = append(os.Environ(), mark+"="+dir, "DIR="+dir)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = cmd.Wait() }()
+	t.Cleanup(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+	written(t, filepath.Join(dir, "ready"))
+
+	if err := os.MkdirAll(filepath.Join(d.State, "step-recovered"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := fmt.Sprintf("%d %s\n", cmd.Process.Pid, time.Now().UTC().Format(time.RFC3339Nano))
+	if err := os.WriteFile(filepath.Join(d.State, "step-recovered", filePid), []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	serve(t, d)
+	p, h := dr.accept(t)
+	if s := stepsByKey(h)["step-recovered"]; s.State != dp.StateRunning {
+		t.Fatalf("held = %#v", s)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "stop"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	until[dp.Exited](t, p, "step-recovered")
+
+	if err := syscall.Kill(sibling.Process.Pid, 0); err != nil {
+		t.Fatalf("sibling process carrying outer %s was killed: %v", stepTagEnv, err)
+	}
+	if alive := marked(t, siblingDir); len(alive) == 0 {
+		t.Fatalf("sibling process carrying outer %s is no longer running", stepTagEnv)
+	}
+
+	// Defense in depth: even if a family carries the daemon's own QITS_STEP_TAG,
+	// family.left must not match unrelated processes by that tag.
+	f := &family{pid: 0, tag: outerTag, seen: map[int]uint64{}}
+	left, err := f.left()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, proc := range left {
+		if proc.pid == sibling.Process.Pid {
+			t.Fatalf("family.left matched sibling pid %d via outer %s", sibling.Process.Pid, stepTagEnv)
+		}
+	}
+}
