@@ -1848,6 +1848,253 @@
         "references": {
           "qits-call": {
             "app": "nodes-control-goservice",
+            "operationId": "removeContainerVolume"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "imagebuilder.Service.Converge"
+          }
+        }
+      },
+      "description": "imagebuilder.Service.Converge: removeContainerVolume",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a container without volumes, asked by an admin",
+          "params": {
+            "authorization": "Bearer contract-qits-admin",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "volume": "work"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/nodes/api/containers/${container}/volumes/${volume}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-qits-admin"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "DELETE",
+        "path": "/nodes/api/containers/00000000-0000-4000-8000-000000000001/volumes/work"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "unknown-volume",
+            "message": "the container has no volume of this name"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 404
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "removeContainerVolume"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "imagebuilder.Service.Converge"
+          }
+        }
+      },
+      "description": "imagebuilder.Service.Converge: removeContainerVolume",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a stopped container, asked by an admin",
+          "params": {
+            "authorization": "Bearer contract-qits-admin",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "volume": "work"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/nodes/api/containers/${container}/volumes/${volume}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-qits-admin"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "DELETE",
+        "path": "/nodes/api/containers/00000000-0000-4000-8000-000000000001/volumes/work"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "generation": 1,
+            "id": "00000000-0000-4000-8000-000000000001",
+            "memoryMb": 2048,
+            "problem": null,
+            "state": "stopped",
+            "wanted": "stopped"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.generation": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.memoryMb": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.wanted": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 202
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
             "operationId": "startContainer"
           },
           "qits-trigger": {
@@ -2084,6 +2331,366 @@
           }
         },
         "status": 409
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "stopContainer"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "imagebuilder.Service.Converge"
+          }
+        }
+      },
+      "description": "imagebuilder.Service.Converge: stopContainer",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a container that was given up, asked by an admin",
+          "params": {
+            "authorization": "Bearer contract-qits-admin",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "node": "laptop",
+            "orphan": "00000000-0000-4000-8000-000000000002",
+            "volume": "work"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/nodes/api/containers/${container}/stop",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-qits-admin"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "POST",
+        "path": "/nodes/api/containers/00000000-0000-4000-8000-000000000001/stop"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "ended",
+            "message": "a container with this id was given up: request another one with a new id"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 409
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "stopContainer"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "imagebuilder.Service.Converge"
+          }
+        }
+      },
+      "description": "imagebuilder.Service.Converge: stopContainer",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a running container, asked by an admin",
+          "params": {
+            "authorization": "Bearer contract-qits-admin",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "node": "laptop",
+            "volume": "work"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/nodes/api/containers/${container}/stop",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-qits-admin"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "POST",
+        "path": "/nodes/api/containers/00000000-0000-4000-8000-000000000001/stop"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "generation": 1,
+            "id": "00000000-0000-4000-8000-000000000001",
+            "memoryMb": 2048,
+            "problem": null,
+            "state": "stopping",
+            "wanted": "stopped"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.generation": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.memoryMb": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.wanted": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "stopContainer"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "imagebuilder.Service.Converge"
+          }
+        }
+      },
+      "description": "imagebuilder.Service.Converge: stopContainer",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no such container, asked by an admin",
+          "params": {
+            "authorization": "Bearer contract-qits-admin",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "node": "laptop",
+            "volume": "work"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/nodes/api/containers/${container}/stop",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-qits-admin"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "POST",
+        "path": "/nodes/api/containers/00000000-0000-4000-8000-000000000001/stop"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "unknown-container",
+            "message": "no such container: nobody requested it, or it was given up and is gone"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 404
       },
       "transport": "http",
       "type": "Synchronous/HTTP"

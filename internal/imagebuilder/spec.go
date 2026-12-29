@@ -56,7 +56,8 @@ const (
 //
 // A Dockerfile may name another frontend image only from docker/dockerfile: any other
 // could use the cache mounts of other projects, as the name space of a build's cache
-// mounts is a wish that the frontend carries out.
+// mounts is a wish that the frontend carries out. No frontend image can run in this
+// container today (checkout.OwnBuildNeedsRunner); the rule is there for when one can.
 //
 // BuildKit's own clean-up is off (gc): it deletes by size and age. As many steps run
 // at once as the node has processors, over all builds.
