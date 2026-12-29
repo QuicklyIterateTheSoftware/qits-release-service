@@ -204,13 +204,14 @@ func (r *Reader) targetNames(ctx context.Context) map[string]string {
 	return names
 }
 
-// Steps answers a project's step runs (its id or slug) in execution order:
+// Steps answers the step runs of the projects (ids or slugs; none is all
+// projects) in execution order, in one queue:
 // the live ones the filter keeps, then the newest ended ones, at most
 // f.Limit.
-func (r *Reader) Steps(ctx context.Context, project string, f Filter) (Answer, error) {
+func (r *Reader) Steps(ctx context.Context, projects []string, f Filter) (Answer, error) {
 	q := store.Open(r.DB)
 	now := r.now()
-	plan, d, err := OfProject(ctx, q, project, now)
+	plan, d, err := OfProjects(ctx, q, projects, now)
 	if err != nil {
 		return Answer{}, err
 	}
@@ -226,7 +227,7 @@ func (r *Reader) Steps(ctx context.Context, project string, f Filter) (Answer, e
 		count(&out, p.Group)
 	}
 	if states := f.endedStates(); len(states) > 0 {
-		ended, err := q.ListQueueEndedSteps(ctx, store.ListQueueEndedStepsParams{Project: project, States: states,
+		ended, err := q.ListQueueEndedSteps(ctx, store.ListQueueEndedStepsParams{Projects: append([]string{}, projects...), States: states,
 			Repository: text0(f.Repository), Request: text0(f.Request), MaxRows: int32(f.Limit)})
 		if err != nil {
 			return Answer{}, err
@@ -288,7 +289,7 @@ func (r *Reader) Step(ctx context.Context, project string, id int64) (StepView, 
 		return viewOf(row, EndedPlace(), d, r.targetNames(ctx), now), nil
 	}
 	// A live step's place is among the project's live steps.
-	plan, d, err := OfProject(ctx, q, g.ProjectID, now)
+	plan, d, err := OfProjects(ctx, q, []string{g.ProjectID}, now)
 	if err != nil {
 		return StepView{}, err
 	}

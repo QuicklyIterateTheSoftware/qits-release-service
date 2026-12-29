@@ -153,6 +153,16 @@ func (s *Service) GetInProject(ctx context.Context, project, ref string) (View, 
 	return s.view(ctx, r.ID)
 }
 
+// GetAny reads a request of any project by its qualified id, its id or the start
+// of it (qits-5892).
+func (s *Service) GetAny(ctx context.Context, ref string) (View, error) {
+	_, id, err := s.findRequest(ctx, "", "", Named{Repository: AnyRepository, Request: ref})
+	if err != nil {
+		return View{}, err
+	}
+	return s.view(ctx, id)
+}
+
 // List reads a repository's requests, newest first. state is "" for the
 // open ones (including RELEASED) plus the last RecentFinalizedLimit finalized
 // requests, "all", or one state's name (Java ReleaseRequests.listByRepo).
@@ -165,7 +175,7 @@ func (s *Service) List(ctx context.Context, repoID, state string) ([]View, error
 	if err != nil {
 		return nil, err
 	}
-	views, err := s.render(ctx, s.queries(), filterListing(rows, keep, recentFinalized), false)
+	views, err := s.render(ctx, s.queries(), filterListing(rows, keep, recentFinalized), false, nil)
 	queueOrder(views)
 	return views, err
 }
@@ -253,18 +263,14 @@ func (s *Service) ListProject(ctx context.Context, project string, l ProjectList
 		switch {
 		case l.Agent != "":
 			rows, err = s.queries().ListAgentRequests(ctx, store.ListAgentRequestsParams{
-				Project: project, SubjectStart: agentSubjectStart(l.Agent), Agent: l.Agent, Subjects: s.standingSubjects(ctx, l.Agent)})
+				Projects: []string{project}, SubjectStart: agentSubjectStart(l.Agent), Agent: l.Agent, Subjects: s.standingSubjects(ctx, l.Agent)})
 			rows = slices.DeleteFunc(rows, func(r store.ReleaseRequest) bool { return l.Repository != "" && r.RepoID != l.Repository })
 		case l.Repository != "":
 			rows, err = s.queries().ListRepositoryRequests(ctx, l.Repository)
 			rows = slices.DeleteFunc(rows, func(r store.ReleaseRequest) bool { return r.ProjectID != project && text(r.ProjectSlug) != project })
 		default:
-			finalized := 0
-			if recentFinalized {
-				finalized = RecentFinalizedLimit
-			}
 			rows, err = s.queries().ListProjectRequests(ctx, store.ListProjectRequestsParams{
-				Project: project, States: keep, Finalized: int32(finalized)})
+				Projects: []string{project}, States: keep, Finalized: finalizedWith(recentFinalized)})
 		}
 		if err != nil {
 			return nil, err
@@ -277,7 +283,7 @@ func (s *Service) ListProject(ctx context.Context, project string, l ProjectList
 		case l.Repository == "" && l.Agent == "":
 			wanted = ProjectEndedLimit
 		}
-		if views, err = s.render(ctx, s.queries(), keepEnded(rows, wanted, l.Limit > 0), false); err != nil {
+		if views, err = s.render(ctx, s.queries(), keepEnded(rows, wanted, l.Limit > 0), false, nil); err != nil {
 			return nil, err
 		}
 		queueOrder(views)
@@ -288,19 +294,32 @@ func (s *Service) ListProject(ctx context.Context, project string, l ProjectList
 	return views, nil
 }
 
-// ListAgent reads the requests of all projects that the agent takes part in
-// (qits-5418): the rows and the order of ListProject with the agent. Without a
-// limit it answers at most the ProjectEndedLimit newest ended ones.
-func (s *Service) ListAgent(ctx context.Context, agent, state string, limit int) ([]View, error) {
-	if agent == "" {
-		return nil, refuse(http.StatusBadRequest, "the release requests of all projects need an agent: agent=<its id, or the name of a long-running one>.")
-	}
+// ListAcross reads the requests of the projects (ids or slugs), or of all
+// projects when there is none (qits-5892): the rows of ListProject, all of them
+// in one queue, and the RecentFinalizedLimit last finalized ones of all these
+// projects together. Without a limit it answers at most the ProjectEndedLimit
+// newest ended ones.
+//
+// With an agent and no project (qits-5418) each request has its place in the
+// queue of its own project.
+func (s *Service) ListAcross(ctx context.Context, projects []string, agent, state string, limit int) ([]View, error) {
 	keep, recentFinalized, err := stateFilter(state)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.queries().ListAgentRequests(ctx, store.ListAgentRequestsParams{
-		Project: "", SubjectStart: agentSubjectStart(agent), Agent: agent, Subjects: s.standingSubjects(ctx, agent)})
+	projects = append([]string{}, projects...)
+	over := &oneQueue{projects}
+	var rows []store.ReleaseRequest
+	if agent != "" {
+		if len(projects) == 0 {
+			over = nil
+		}
+		rows, err = s.queries().ListAgentRequests(ctx, store.ListAgentRequestsParams{
+			Projects: projects, SubjectStart: agentSubjectStart(agent), Agent: agent, Subjects: s.standingSubjects(ctx, agent)})
+	} else {
+		rows, err = s.queries().ListProjectRequests(ctx, store.ListProjectRequestsParams{
+			Projects: projects, States: keep, Finalized: finalizedWith(recentFinalized)})
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -308,7 +327,7 @@ func (s *Service) ListAgent(ctx context.Context, agent, state string, limit int)
 	if limit > 0 {
 		wanted = limit
 	}
-	views, err := s.render(ctx, s.queries(), keepEnded(filterListing(rows, keep, recentFinalized), wanted, limit > 0), false)
+	views, err := s.render(ctx, s.queries(), keepEnded(filterListing(rows, keep, recentFinalized), wanted, limit > 0), false, over)
 	if err != nil {
 		return nil, err
 	}
@@ -317,6 +336,15 @@ func (s *Service) ListAgent(ctx context.Context, agent, state string, limit int)
 		views = views[:limit]
 	}
 	return views, nil
+}
+
+// finalizedWith is how many finalized requests a list reads beside those of its
+// states.
+func finalizedWith(recent bool) int32 {
+	if recent {
+		return RecentFinalizedLimit
+	}
+	return 0
 }
 
 // LastReleases reads each repository's last release request in a project
@@ -330,7 +358,7 @@ func (s *Service) LastReleases(ctx context.Context, project string) ([]View, err
 	if err != nil {
 		return nil, err
 	}
-	return s.render(ctx, s.queries(), rows, false)
+	return s.render(ctx, s.queries(), rows, false, nil)
 }
 
 // keepEnded keeps every open row of rows and, of the ended ones, the
@@ -425,7 +453,7 @@ func (s *Service) view(ctx context.Context, id string) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	views, err := s.render(ctx, q, []store.ReleaseRequest{r}, true)
+	views, err := s.render(ctx, q, []store.ReleaseRequest{r}, true, nil)
 	if err != nil {
 		return View{}, err
 	}
@@ -433,13 +461,14 @@ func (s *Service) view(ctx context.Context, id string) (View, error) {
 }
 
 // render builds the views of rows, with a few queries for all of them: one for
-// each row makes every list slow (qits-5573).
-func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.ReleaseRequest, askDeploy bool) ([]View, error) {
+// each row makes every list slow (qits-5573). over is the queue the rows stand
+// in; nil is each row's own project's.
+func (s *Service) render(ctx context.Context, q *store.Queries, rows []store.ReleaseRequest, askDeploy bool, over *oneQueue) ([]View, error) {
 	out := make([]View, 0, len(rows))
 	if len(rows) == 0 {
 		return out, nil
 	}
-	places, err := s.summaries(ctx, q, rows)
+	places, err := s.summaries(ctx, q, rows, over)
 	if err != nil {
 		return nil, err
 	}

@@ -41,7 +41,32 @@ func (a API) GetProjectReleaseStep(ctx context.Context, call apigen.GetProjectRe
 
 // ListReleaseRequests answers GET /release/api/release-requests.
 func (a API) ListReleaseRequests(ctx context.Context, call apigen.ListReleaseRequestsCall) (apigen.ListReleaseRequestsAnswer, error) {
-	return calls.Refusals[apigen.ListReleaseRequestsAnswer]{400: apigen.ListReleaseRequests400}.In(ctx, a.Log)(a.listReleaseRequests(ctx, call))
+	return calls.Refusals[apigen.ListReleaseRequestsAnswer]{400: apigen.ListReleaseRequests400, 404: apigen.ListReleaseRequests404, 409: apigen.ListReleaseRequests409, 503: apigen.ListReleaseRequests503}.In(ctx, a.Log)(a.listReleaseRequests(ctx, call))
+}
+
+// ListPlacesOfReleaseRequests answers GET /release/api/release-requests/places.
+func (a API) ListPlacesOfReleaseRequests(ctx context.Context, call apigen.ListPlacesOfReleaseRequestsCall) (apigen.ListPlacesOfReleaseRequestsAnswer, error) {
+	return calls.Refusals[apigen.ListPlacesOfReleaseRequestsAnswer]{400: apigen.ListPlacesOfReleaseRequests400, 404: apigen.ListPlacesOfReleaseRequests404, 409: apigen.ListPlacesOfReleaseRequests409, 503: apigen.ListPlacesOfReleaseRequests503}.In(ctx, a.Log)(a.listPlacesOfReleaseRequests(ctx, call))
+}
+
+// GetReleaseRequestByRef answers GET /release/api/release-requests/{ref}.
+func (a API) GetReleaseRequestByRef(ctx context.Context, call apigen.GetReleaseRequestByRefCall) (apigen.GetReleaseRequestByRefAnswer, error) {
+	return calls.Refusals[apigen.GetReleaseRequestByRefAnswer]{404: apigen.GetReleaseRequestByRef404, 409: apigen.GetReleaseRequestByRef409}.In(ctx, a.Log)(a.getReleaseRequestByRef(ctx, call))
+}
+
+// ListFlakyTests answers GET /release/api/flaky-tests.
+func (a API) ListFlakyTests(ctx context.Context, call apigen.ListFlakyTestsCall) (apigen.ListFlakyTestsAnswer, error) {
+	return calls.Refusals[apigen.ListFlakyTestsAnswer]{400: apigen.ListFlakyTests400, 404: apigen.ListFlakyTests404, 409: apigen.ListFlakyTests409, 503: apigen.ListFlakyTests503}.In(ctx, a.Log)(a.listFlakyTests(ctx, call))
+}
+
+// ListReleaseSteps answers GET /release/api/steps.
+func (a API) ListReleaseSteps(ctx context.Context, call apigen.ListReleaseStepsCall) (apigen.ListReleaseStepsAnswer, error) {
+	return calls.Refusals[apigen.ListReleaseStepsAnswer]{400: apigen.ListReleaseSteps400, 404: apigen.ListReleaseSteps404, 409: apigen.ListReleaseSteps409, 503: apigen.ListReleaseSteps503}.In(ctx, a.Log)(a.listReleaseSteps(ctx, call))
+}
+
+// GetReleaseStep answers GET /release/api/steps/{stepRunId}.
+func (a API) GetReleaseStep(ctx context.Context, call apigen.GetReleaseStepCall) (apigen.GetReleaseStepAnswer, error) {
+	return calls.Refusals[apigen.GetReleaseStepAnswer]{404: apigen.GetReleaseStep404}.In(ctx, a.Log)(a.getReleaseStep(ctx, call))
 }
 
 // ListProjectReleaseRequests answers GET /release/api/projects/{projectId}/release-requests.

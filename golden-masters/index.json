@@ -3241,6 +3241,164 @@
       ]
     },
     {
+      "name": "steps of two projects in one queue",
+      "slug": "steps-of-two-projects-in-one-queue",
+      "params": {
+        "otherProjectSlug": "second",
+        "projectSlug": "contract",
+        "qualifiedId": "sec-rr-1",
+        "repoId": "00000000-0000-4000-8000-000000000026",
+        "requestId": "00000000-0000-4000-8000-000000000025",
+        "stepRunId": "342"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/release-requests",
+          "status": 200,
+          "file": "steps-of-two-projects-in-one-queue/listReleaseRequests.json",
+          "frozen": {
+            "ids": [
+              "$.requests[*].id",
+              "$.requests[*].repoId",
+              "$.requests[*].queuedBehind",
+              "$.requests[*].queuedNext"
+            ],
+            "instants": [
+              "$.requests[*].createdAt",
+              "$.requests[*].updatedAt",
+              "$.requests[*].attemptStartedAt",
+              "$.requests[*].queue.predictedStartAt",
+              "$.requests[*].queue.predictedFinishAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listPlacesOfReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/release-requests/places",
+          "query": {
+            "project": [
+              "{projectSlug}",
+              "{otherProjectSlug}"
+            ],
+            "requests": "csa-rr-3,sec-rr-1"
+          },
+          "status": 200,
+          "file": "steps-of-two-projects-in-one-queue/listPlacesOfReleaseRequests.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.requests[*].queue.predictedStartAt",
+              "$.requests[*].queue.predictedFinishAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestByRef",
+          "method": "GET",
+          "path": "/release/api/release-requests/{qualifiedId}",
+          "status": 200,
+          "file": "steps-of-two-projects-in-one-queue/getReleaseRequestByRef.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt",
+              "$.request.buildVerdict.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listReleaseSteps",
+          "method": "GET",
+          "path": "/release/api/steps",
+          "query": {
+            "project": [
+              "{projectSlug}",
+              "{otherProjectSlug}"
+            ]
+          },
+          "status": 200,
+          "file": "steps-of-two-projects-in-one-queue/listReleaseSteps.json",
+          "frozen": {
+            "ids": [
+              "$.steps[*].requestId",
+              "$.steps[*].projectId",
+              "$.steps[*].repoId",
+              "$.steps[*].targetId"
+            ],
+            "instants": [
+              "$.steps[*].queuedAt",
+              "$.steps[*].startedAt",
+              "$.steps[*].finishedAt",
+              "$.steps[*].queue.predictedStartAt",
+              "$.steps[*].queue.predictedFinishAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseStep",
+          "method": "GET",
+          "path": "/release/api/steps/{stepRunId}",
+          "status": 200,
+          "file": "steps-of-two-projects-in-one-queue/getReleaseStep.json",
+          "frozen": {
+            "ids": [
+              "$.step.requestId",
+              "$.step.projectId",
+              "$.step.repoId",
+              "$.step.targetId"
+            ],
+            "instants": [
+              "$.step.queuedAt",
+              "$.step.startedAt",
+              "$.step.finishedAt",
+              "$.step.queue.predictedStartAt",
+              "$.step.queue.predictedFinishAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listFlakyTests",
+          "method": "GET",
+          "path": "/release/api/flaky-tests",
+          "query": {
+            "project": [
+              "{projectSlug}",
+              "{otherProjectSlug}"
+            ]
+          },
+          "status": 200,
+          "file": "steps-of-two-projects-in-one-queue/listFlakyTests.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.tests[*].firstFailedAt",
+              "$.tests[*].lastFailedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a project with the steps of a rejected request",
       "slug": "a-project-with-the-steps-of-a-rejected-request",
       "params": {

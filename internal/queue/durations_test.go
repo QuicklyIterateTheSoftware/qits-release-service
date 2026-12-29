@@ -64,7 +64,7 @@ func TestPlanKeepsRunTimes(t *testing.T) {
 	r := &queue.Reader{DB: pool, Now: func() time.Time { return at(int(now.Load())) }}
 
 	reads.broken.Store(true)
-	if _, err := r.Plan(ctx, q, "p"); !errors.Is(err, context.Canceled) {
+	if _, err := r.Plan(ctx, q, []string{"p"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("a read that fails: %v", err)
 	}
 	reads.broken.Store(false)
@@ -76,7 +76,7 @@ func TestPlanKeepsRunTimes(t *testing.T) {
 		for i := range 40 {
 			wg.Go(func() {
 				project := []string{"p", "q"}[i%2]
-				plan, err := r.Plan(ctx, q, project)
+				plan, err := r.Plan(ctx, q, []string{project})
 				if err != nil {
 					t.Error(err)
 					return

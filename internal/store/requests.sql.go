@@ -667,7 +667,7 @@ func (q *Queries) LearnAgentID(ctx context.Context, arg LearnAgentIDParams) erro
 
 const listAgentRequests = `-- name: ListAgentRequests :many
 select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by, legacy, deploy_hold_by_agent_id from release_request r
-where ($1::text = '' or r.project_id = $1::text or r.project_slug = $1::text)
+where (cardinality($1::text[]) = 0 or r.project_id = any($1::text[]) or r.project_slug = any($1::text[]))
   and exists (
     select 1 from release_request_participant p
     where p.request_id = r.id
@@ -681,21 +681,21 @@ order by r.updated_at desc, r.id
 `
 
 type ListAgentRequestsParams struct {
-	Project      string
+	Projects     []string
 	Agent        string
 	SubjectStart string
 	Subjects     []string
 }
 
-// The project's requests an agent takes part in (qits-5254), most recently
+// The projects' requests an agent takes part in (qits-5254), most recently
 // changed first. @agent is its id or its name. By id: the stored agent id is
 // it, or, in a row without one, the token's subject starts with @subject_start
 // (none when that is empty). By name: the subject is that of a long-running
 // agent of the name, of any project (qits-5427): one of @subjects, or of a
-// project that has a request here. An empty @project is all of them (qits-5418).
+// project that has a request here. No @projects is all of them (qits-5418).
 func (q *Queries) ListAgentRequests(ctx context.Context, arg ListAgentRequestsParams) ([]ReleaseRequest, error) {
 	rows, err := q.db.Query(ctx, listAgentRequests,
-		arg.Project,
+		arg.Projects,
 		arg.Agent,
 		arg.SubjectStart,
 		arg.Subjects,
@@ -1065,24 +1065,25 @@ func (q *Queries) ListProjectLastReleases(ctx context.Context, arg ListProjectLa
 
 const listProjectRequests = `-- name: ListProjectRequests :many
 select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by, legacy, deploy_hold_by_agent_id from release_request r
-where (r.project_id = $1::text or r.project_slug = $1::text)
+where (cardinality($1::text[]) = 0 or r.project_id = any($1::text[]) or r.project_slug = any($1::text[]))
   and (r.state = any($2::text[]) or r.id in (
     select f.id from release_request f
-    where (f.project_id = $1::text or f.project_slug = $1::text) and f.state = 'FINALIZED'
+    where (cardinality($1::text[]) = 0 or f.project_id = any($1::text[]) or f.project_slug = any($1::text[])) and f.state = 'FINALIZED'
     order by f.updated_at desc, f.id collate "C" limit $3::int))
 order by r.updated_at desc, r.id
 `
 
 type ListProjectRequestsParams struct {
-	Project   string
+	Projects  []string
 	States    []string
 	Finalized int32
 }
 
-// Those in one of the states, and the @finalized newest FINALIZED ones (qits-5573),
+// Those of the projects (ids or slugs; none is all) in one of the states, and the
+// @finalized newest FINALIZED ones of them together (qits-5573),
 // most recently changed first. The ids compare as Go compares them.
 func (q *Queries) ListProjectRequests(ctx context.Context, arg ListProjectRequestsParams) ([]ReleaseRequest, error) {
-	rows, err := q.db.Query(ctx, listProjectRequests, arg.Project, arg.States, arg.Finalized)
+	rows, err := q.db.Query(ctx, listProjectRequests, arg.Projects, arg.States, arg.Finalized)
 	if err != nil {
 		return nil, err
 	}
@@ -1138,18 +1139,19 @@ func (q *Queries) ListProjectRequests(ctx context.Context, arg ListProjectReques
 }
 
 const listProjectRequestsNamed = `-- name: ListProjectRequestsNamed :many
-select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by, legacy, deploy_hold_by_agent_id from release_request
-where (project_id = $1::text or project_slug = $1::text) and qualified_id = any($2::text[])
+select id, repo_id, project_id, project_slug, repo_name, short_slug, number, qualified_id, fold_branch, main_branch, state, queued_behind, merged_sha, detail, conflict, fold_owed_at, created_at, updated_at, refs_deleted_at, refs_attempts, refs_due_at, version, retryable, deploy_hold, deploy_hold_by, deploy_hold_at, deploy_hold_reason, attempt_started_at, attempt_finished_at, state_since, stalled_at, timing_valid, superseded_by, legacy, deploy_hold_by_agent_id from release_request r
+where (cardinality($1::text[]) = 0 or r.project_id = any($1::text[]) or r.project_slug = any($1::text[]))
+  and r.qualified_id = any($2::text[])
 `
 
 type ListProjectRequestsNamedParams struct {
-	Project      string
+	Projects     []string
 	QualifiedIds []string
 }
 
-// The requests of the project (its id or slug) with one of these qualified ids.
+// The requests of the projects (ids or slugs; none is all) with one of these qualified ids.
 func (q *Queries) ListProjectRequestsNamed(ctx context.Context, arg ListProjectRequestsNamedParams) ([]ReleaseRequest, error) {
-	rows, err := q.db.Query(ctx, listProjectRequestsNamed, arg.Project, arg.QualifiedIds)
+	rows, err := q.db.Query(ctx, listProjectRequestsNamed, arg.Projects, arg.QualifiedIds)
 	if err != nil {
 		return nil, err
 	}

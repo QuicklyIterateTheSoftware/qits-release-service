@@ -126,14 +126,15 @@ func GroupOf(s store.ReleaseStepRun) Group {
 	return Finished
 }
 
-// Plan is the live steps of one project, in answer order, each with its
-// place.
+// Plan is the live steps of one project, or of several in one queue, in
+// answer order, each with its place.
 type Plan struct {
 	Rows   []Row
 	Places map[int64]Place
 }
 
-// Compute orders the live rows of one project and gives each its place.
+// Compute orders the live rows and gives each its place. The scheduler serves
+// all projects by one order, so rows of several stand in one queue (qits-5892).
 // now is the clock the predictions start from.
 func Compute(rows []Row, d Durations, now time.Time) Plan {
 	places := make(map[int64]Place, len(rows))
@@ -386,9 +387,10 @@ func Load(ctx context.Context, q *store.Queries, rows []Row) (Durations, error) 
 	return d, nil
 }
 
-// LiveOfProject reads the live step runs of a project (its id or slug).
-func LiveOfProject(ctx context.Context, q *store.Queries, project string) ([]Row, error) {
-	got, err := q.ListQueueLiveSteps(ctx, store.ListQueueLiveStepsParams{Project: project, Priorities: Priorities, DefaultPriority: DefaultPriority})
+// LiveOf reads the live step runs of the projects (ids or slugs), of all
+// projects when there is none.
+func LiveOf(ctx context.Context, q *store.Queries, projects []string) ([]Row, error) {
+	got, err := q.ListQueueLiveSteps(ctx, store.ListQueueLiveStepsParams{Projects: append([]string{}, projects...), Priorities: Priorities, DefaultPriority: DefaultPriority})
 	if err != nil {
 		return nil, err
 	}
@@ -412,17 +414,17 @@ type expectation struct {
 	at  time.Time
 }
 
-// Plan is OfProject with run times that are up to expectedFor old, for the
+// Plan is OfProjects with run times that are up to expectedFor old, for the
 // reads that come again with every change of the queue: one statement, and
 // another one for the steps it has no run time of.
-func (r *Reader) Plan(ctx context.Context, q *store.Queries, project string) (Plan, error) {
-	return r.PlanAt(ctx, q, project, r.now())
+func (r *Reader) Plan(ctx context.Context, q *store.Queries, projects []string) (Plan, error) {
+	return r.PlanAt(ctx, q, projects, r.now())
 }
 
 // PlanAt is Plan with its predictions made at now. At the zero time they depend
 // on the steps alone, so two plans can be compared.
-func (r *Reader) PlanAt(ctx context.Context, q *store.Queries, project string, now time.Time) (Plan, error) {
-	rows, err := LiveOfProject(ctx, q, project)
+func (r *Reader) PlanAt(ctx context.Context, q *store.Queries, projects []string, now time.Time) (Plan, error) {
+	rows, err := LiveOf(ctx, q, projects)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -467,9 +469,10 @@ func (r *Reader) durations(ctx context.Context, q *store.Queries, rows []Row) (D
 	return d, nil
 }
 
-// OfProject is the plan of a project's live steps.
-func OfProject(ctx context.Context, q *store.Queries, project string, now time.Time) (Plan, Durations, error) {
-	rows, err := LiveOfProject(ctx, q, project)
+// OfProjects is the one plan of the live steps of the projects (ids or slugs),
+// of all projects when there is none.
+func OfProjects(ctx context.Context, q *store.Queries, projects []string, now time.Time) (Plan, Durations, error) {
+	rows, err := LiveOf(ctx, q, projects)
 	if err != nil {
 		return Plan{}, nil, err
 	}

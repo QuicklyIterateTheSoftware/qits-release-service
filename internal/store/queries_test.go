@@ -167,11 +167,11 @@ func TestListOrders(t *testing.T) {
 		t.Fatalf("newest first: %v %v", err, ids(rows))
 	}
 	every := []string{"PENDING", "FOLDED", "FINALIZED", "WITHDRAWN"}
-	rows, err = q.ListProjectRequests(ctx, store.ListProjectRequestsParams{Project: "p", States: every})
+	rows, err = q.ListProjectRequests(ctx, store.ListProjectRequestsParams{Projects: []string{"p"}, States: every})
 	if err != nil || !slices.Equal(ids(rows), []string{"1", "4", "2", "3"}) {
 		t.Fatalf("most recently changed first, then by id: %v %v", err, ids(rows))
 	}
-	if rows, _ = q.ListProjectRequests(ctx, store.ListProjectRequestsParams{Project: "qits", States: every}); len(rows) != 4 {
+	if rows, _ = q.ListProjectRequests(ctx, store.ListProjectRequestsParams{Projects: []string{"qits"}, States: every}); len(rows) != 4 {
 		t.Fatalf("by slug: %v", ids(rows))
 	}
 	rows, err = q.ListRequestsInStates(ctx, store.ListRequestsInStatesParams{RepoID: "a", States: []string{"PENDING", "FOLDED"}})
@@ -509,7 +509,7 @@ func TestADatabaseThatDoesNotAnswer(t *testing.T) {
 		"GetProjectRequest":      func() error { _, err := q.GetProjectRequest(gone, store.GetProjectRequestParams{}); return err },
 		"ListRepositoryRequests": func() error { _, err := q.ListRepositoryRequests(gone, "a"); return err },
 		"ListProjectRequests": func() error {
-			_, err := q.ListProjectRequests(gone, store.ListProjectRequestsParams{Project: "p"})
+			_, err := q.ListProjectRequests(gone, store.ListProjectRequestsParams{Projects: []string{"p"}})
 			return err
 		},
 		"ListAgentRequests":    func() error { _, err := q.ListAgentRequests(gone, store.ListAgentRequestsParams{}); return err },
@@ -565,11 +565,11 @@ func TestAListTheDatabaseStopsIsAnError(t *testing.T) {
 	lists := map[string]func() error{
 		"ListRepositoryRequests": func() error { _, err := q.ListRepositoryRequests(ctx, "a"); return err },
 		"ListProjectRequests": func() error {
-			_, err := q.ListProjectRequests(ctx, store.ListProjectRequestsParams{Project: "p"})
+			_, err := q.ListProjectRequests(ctx, store.ListProjectRequestsParams{Projects: []string{"p"}})
 			return err
 		},
 		"ListAgentRequests": func() error {
-			_, err := q.ListAgentRequests(ctx, store.ListAgentRequestsParams{Project: "p", Agent: "a"})
+			_, err := q.ListAgentRequests(ctx, store.ListAgentRequestsParams{Projects: []string{"p"}, Agent: "a"})
 			return err
 		},
 		"ListRequestsInStates": func() error {

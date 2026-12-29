@@ -136,17 +136,18 @@ func (q *Queries) GetFlakyTicket(ctx context.Context, arg GetFlakyTicketParams) 
 }
 
 const listFlakyTests = `-- name: ListFlakyTests :many
-select distinct on (f.repo_id, f.name) f.repo_name, f.name, f.sha, f.qualified_id, f.step, f.lines,
+select distinct on (f.repo_id, f.name) f.project_slug, f.repo_name, f.name, f.sha, f.qualified_id, f.step, f.lines,
     f.failed_at as last_failed_at, t.ticket,
     (count(*) over (partition by f.repo_id, f.name))::integer as failures,
     (min(f.failed_at) over (partition by f.repo_id, f.name))::timestamptz as first_failed_at
 from release_test_failure f
 left join release_flaky_ticket t on t.repo_id = f.repo_id and t.name = f.name
-where f.flaky and (f.project_id = $1::text or f.project_slug = $1::text)
+where f.flaky and (cardinality($1::text[]) = 0 or f.project_id = any($1::text[]) or f.project_slug = any($1::text[]))
 order by f.repo_id, f.name, f.failed_at desc, f.id desc
 `
 
 type ListFlakyTestsRow struct {
+	ProjectSlug   *string
 	RepoName      *string
 	Name          string
 	Sha           string
@@ -159,10 +160,10 @@ type ListFlakyTestsRow struct {
 	FirstFailedAt time.Time
 }
 
-// The flaky tests of a project, the newest failure first, each with how
+// The flaky tests of the projects (ids or slugs; none is all), the newest failure first, each with how
 // often it failed and its newest failure.
-func (q *Queries) ListFlakyTests(ctx context.Context, project string) ([]ListFlakyTestsRow, error) {
-	rows, err := q.db.Query(ctx, listFlakyTests, project)
+func (q *Queries) ListFlakyTests(ctx context.Context, projects []string) ([]ListFlakyTestsRow, error) {
+	rows, err := q.db.Query(ctx, listFlakyTests, projects)
 	if err != nil {
 		return nil, err
 	}
@@ -171,6 +172,7 @@ func (q *Queries) ListFlakyTests(ctx context.Context, project string) ([]ListFla
 	for rows.Next() {
 		var i ListFlakyTestsRow
 		if err := rows.Scan(
+			&i.ProjectSlug,
 			&i.RepoName,
 			&i.Name,
 			&i.Sha,

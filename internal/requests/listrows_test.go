@@ -286,7 +286,7 @@ func TestAListSendsEachQueryOnce(t *testing.T) {
 			}
 		}
 	}
-	places, err := s.Places(ctx, "p1", names)
+	places, err := s.Places(ctx, []string{"p1"}, names)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func TestAListKeepsTheRunTimesAlone(t *testing.T) {
 				predicted++
 			}
 		}
-		places, err := s.Places(ctx, "p1", names)
+		places, err := s.Places(ctx, []string{"p1"}, names)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -374,7 +374,7 @@ func TestAListKeepsTheRunTimesAlone(t *testing.T) {
 	exec(`update release_step_run set started_at = started_at - interval '1 day' where state = 'SUCCEEDED'`)
 	timed := func() string {
 		t.Helper()
-		v, err := s.Places(ctx, "p1", placed(t, s))
+		v, err := s.Places(ctx, []string{"p1"}, placed(t, s))
 		if err != nil {
 			t.Fatal(err)
 		}
