@@ -433,17 +433,20 @@ func sharedImage(l system.StepLease) string {
 // sharesBuilder says whether the target that holds the request's volume
 // builds images on its shared builder.
 func (p *pipeline) sharesBuilder(ctx context.Context, workKey string) bool {
-	if len(p.s.SharedBuilders) == 0 {
-		return false
-	}
 	if slices.Contains(p.s.SharedBuilders, "*") {
 		return true
+	}
+	if len(p.s.SharedBuilders) == 0 && p.s.HasImageBuilder == nil {
+		return false
 	}
 	v, err := p.s.queries().GetVolumeByWorkKey(ctx, workKey)
 	if err != nil || v.TargetID == nil {
 		return false
 	}
-	return slices.Contains(p.s.SharedBuilders, p.s.targetNames(ctx)[*v.TargetID])
+	if p.s.HasImageBuilder != nil && p.s.HasImageBuilder(ctx, *v.TargetID) {
+		return true
+	}
+	return len(p.s.SharedBuilders) > 0 && slices.Contains(p.s.SharedBuilders, p.s.targetNames(ctx)[*v.TargetID])
 }
 
 // freshRun answers the command id a release image's own build runs under
@@ -813,7 +816,8 @@ func (p *pipeline) tryPendingImages(ctx context.Context) error {
 // and runs there: its base images are unpacked once
 // for the node, and the runner deletes what nothing needs. The script waits
 // for a builder that went away and builds again, once; one that does not
-// answer or stays away leaves the build to the request's own.
+// answer or stays away leaves the build to the request's own. So does a step that is
+// killed for want of memory in a builder of internal/imagebuilder (qits-5760).
 // QITS_IMAGE_SHARED_BUILD=1 tells the reader of the log that the build's
 // memory was the shared builder's.
 //
@@ -1052,6 +1056,15 @@ if [ -n "$shared" ]; then
       start_own
     fi
   fi
+  # A shared image builder of this service has one memory limit for all builds at once
+  # (qits-5760), so a step killed there may well end here.
+  case "$shared" in tcp://nodes-*|unix:*)
+    if [ "$rc" -ne 0 ] && tail -n 5 "$run/build.log" 2>/dev/null | grep -aqE '^error: .*exit code: 137'; then
+      echo "qits-release: a build step was killed in the node's shared builder, as when its memory is used up"
+      shared=''
+      start_own
+    fi
+  esac
 fi
 # Its memory is the builder's, not this container's: it teaches nothing (recordPeak).
 if [ -n "$shared" ]; then echo "QITS_IMAGE_SHARED_BUILD=1"; fi

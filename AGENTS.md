@@ -62,6 +62,9 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
   The `CREDENTIAL_IN_CONTAINER` guard has no exception for image builds. The node's shared builder
   takes a build only when the command exits 75 (the container has no builder of its own) or a
   value cannot be passed safely; keep it that way.
+- **Nothing runs as root in a node's image builder** (`internal/imagebuilder`, qits-5760): README, "The
+  shared image builder of a node", says why. A build is stored before it gets the address, and a
+  clean-up deletes nothing while a list of pins was never read.
 - **A gate fails closed.** A verdict is green only from steps that passed at that fold commit;
   never from the absence of a failure.
 - **Values reach a step through its environment**, checked against a strict pattern first, never

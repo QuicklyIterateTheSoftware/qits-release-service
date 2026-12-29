@@ -279,10 +279,13 @@ func (d *Daemon) handle(v any) {
 }
 
 // heldLocked is every step held, by key.
+// A forgotten step is left out: nobody asks for it any more.
 func (d *Daemon) heldLocked() []daemonproto.Step {
 	out := make([]daemonproto.Step, 0, len(d.steps))
 	for _, s := range d.steps {
-		out = append(out, s.report())
+		if !s.forgotten {
+			out = append(out, s.report())
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out

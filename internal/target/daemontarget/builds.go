@@ -37,6 +37,15 @@ const (
 	askedAgain = 5 * time.Minute
 )
 
+// sharedBuilder is who gives an image build its node's shared builder.
+func (t *Target) sharedBuilder() (target.SharedBuilder, bool) {
+	if t.Builders != nil {
+		return t.Builders, true
+	}
+	b, ok := t.Inner.(target.SharedBuilder)
+	return b, ok
+}
+
 // openBuild says whether a build of r's was asked for and not ended.
 func openBuild(r store.ReleaseDaemonStep) bool { return r.BuildBegunAt != nil && r.BuildEndedAt == nil }
 
@@ -201,7 +210,7 @@ func (t *Target) RunBuildEnds(ctx context.Context, every time.Duration) {
 // EndBuilds tries every end that is owed and due, of one lease or, with "", of
 // all. One that fails is due again later, each time after a longer wait.
 func (t *Target) EndBuilds(ctx context.Context, lease string) error {
-	b, ok := t.Inner.(target.SharedBuilder)
+	b, ok := t.sharedBuilder()
 	if !ok {
 		return nil
 	}
@@ -258,7 +267,7 @@ func (t *Target) endBuild(ctx context.Context, b target.SharedBuilder, r store.R
 func (t *Target) forgetSteps(ctx context.Context, lease string) error {
 	q := t.q()
 	tries := int32(0)
-	if _, ok := t.Inner.(target.SharedBuilder); ok {
+	if _, ok := t.sharedBuilder(); ok {
 		tries = endTriesGone
 		if err := q.LoseDaemonBuildSteps(ctx, store.LoseDaemonBuildStepsParams{LeaseID: lease, Detail: "the container ended", EndedAt: t.now()}); err != nil {
 			return err

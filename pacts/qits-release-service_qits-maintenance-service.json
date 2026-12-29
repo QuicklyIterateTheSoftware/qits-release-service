@@ -654,6 +654,263 @@
         "references": {
           "qits-call": {
             "app": "qits-maintenance-service",
+            "operationId": "listDependencyPins"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "imagebuilder.Service.Converge"
+          }
+        }
+      },
+      "description": "imagebuilder.Service.Converge: listDependencyPins",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "manifests that pin artifacts",
+          "params": {
+            "repoName": "contract-service"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/maintenance/api/pins"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "pins": [
+              {
+                "ecosystem": "daemon",
+                "name": "qits-eventstream-daemon",
+                "version": "2026.811.1"
+              },
+              {
+                "ecosystem": "daemon",
+                "name": "qits-eventstream-daemon",
+                "version": "2026.811.1"
+              },
+              {
+                "ecosystem": "daemon",
+                "name": "qits-eventstream-daemon",
+                "version": "2026.811.1"
+              },
+              {
+                "ecosystem": "daemon",
+                "name": "qits-eventstream-daemon",
+                "version": "2026.811.1"
+              },
+              {
+                "ecosystem": "daemon",
+                "name": "qits-eventstream-daemon",
+                "version": "2026.811.1"
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.pins": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 5,
+                  "min": 5
+                }
+              ]
+            },
+            "$.pins[*].ecosystem": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.pins[*].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.pins[*].version": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-maintenance-service",
+            "operationId": "listImagePins"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "imagebuilder.Service.Converge"
+          }
+        }
+      },
+      "description": "imagebuilder.Service.Converge: listImagePins",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "manifests that pin artifacts",
+          "params": {
+            "repoName": "contract-service"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/maintenance/api/pins/images"
+      },
+      "response": {
+        "body": {
+          "content": [
+            {
+              "name": "hub/library/postgres",
+              "version": "18.4"
+            },
+            {
+              "name": "hub/library/postgres",
+              "version": "18.4"
+            }
+          ],
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 2,
+                  "min": 2
+                }
+              ]
+            },
+            "$[*].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[*].version": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-maintenance-service",
             "operationId": "getRepositoryDownstream"
           },
           "qits-trigger": {

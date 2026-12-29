@@ -1,0 +1,17 @@
+{
+  "builders": [
+    {
+      "node": "workstation",
+      "on": true,
+      "usable": true,
+      "state": "running",
+      "detail": "",
+      "memoryMb": 8192,
+      "builds": 0,
+      "cleanedAt": "2026-01-01T00:00:00Z",
+      "cleaned": "kept 120 layers, deleted 14 (2.1 GiB)",
+      "changedAt": "2026-01-01T00:00:00Z",
+      "changedBy": "a-person"
+    }
+  ]
+}

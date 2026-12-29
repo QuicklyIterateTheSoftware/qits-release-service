@@ -97,11 +97,14 @@ type preparerSyncer interface {
 // Target is a release target whose steps run through the step daemon.
 type Target struct {
 	// Inner holds the containers (systemtarget).
-	Inner  target.Containers
-	Hub    *daemonhost.Hub
-	DB     store.DBTX
-	Tokens Tokens
-	Logger *slog.Logger
+	Inner target.Containers
+	// Builders gives an image build its node's shared builder (qits-5760,
+	// internal/imagebuilder); nil: Inner does.
+	Builders target.SharedBuilder
+	Hub      *daemonhost.Hub
+	DB       store.DBTX
+	Tokens   Tokens
+	Logger   *slog.Logger
 	// ToolsImage is the tools image, by any tag or digest: the one image
 	// that carries the daemon, so the one a request container may run.
 	ToolsImage string
@@ -395,7 +398,7 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 	if err != nil {
 		return target.ExecState{}, err
 	}
-	b, asks := t.Inner.(target.SharedBuilder)
+	b, asks := t.sharedBuilder()
 	asks = asks && e.Env[target.EnvSharedBuild] != ""
 	if found && r.State != daemonhost.Offered {
 		return t.settled(r), nil
@@ -503,11 +506,11 @@ func (t *Target) State(ctx context.Context, containerID, execID string) (target.
 		if t.Hub != nil && t.Hub.Connected(containerID) {
 			break
 		}
-		c, err := t.Inner.Get(ctx, containerID)
-		if err != nil && !errors.Is(err, target.ErrNotFound) {
+		gone, err := t.gone(ctx, containerID)
+		if err != nil {
 			return target.ExecState{}, err
 		}
-		if err == nil && c.State != target.Ended {
+		if !gone {
 			break
 		}
 		now := t.now()
@@ -638,8 +641,12 @@ func (t *Target) forget(ctx context.Context, lease string) error {
 	return nil
 }
 
-// gone says whether a lease ended or qits-system holds none.
+// gone says whether a lease ended or qits-system holds none. An image builder is no
+// lease: it is there until this service gives it up.
 func (t *Target) gone(ctx context.Context, lease string) (bool, error) {
+	if builder, err := t.q().HasImageBuilderContainer(ctx, lease); err != nil || builder {
+		return false, err
+	}
 	c, err := t.Inner.Get(ctx, lease)
 	if errors.Is(err, target.ErrNotFound) {
 		return true, nil

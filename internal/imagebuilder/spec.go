@@ -1,0 +1,172 @@
+package imagebuilder
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"regexp"
+	"strings"
+
+	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
+	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
+)
+
+const (
+	// Consumer and Reference are how a builder shows in `qits nodes containers list`.
+	Consumer  = "qits-release"
+	Reference = "shared image builder"
+	// User runs everything in a builder: the build user of the tools image, by
+	// number. nodes-control refuses imageBuilds for user 0.
+	User = "1001"
+	// Port is where a builder listens on its network.
+	Port = "1234"
+	// StoreName and StorePath are the builder's own volume. It stays for every later
+	// generation of the container (contract, 14.7), so an update keeps the store.
+	StoreName, StorePath = "store", "/workspace"
+	// SocketVolume and SocketPath are the shared volume in which a builder also makes
+	// its socket, for containers of other networks (qits-5342).
+	SocketVolume, SocketPath = "qits-release-builder", "/builder"
+	// Local is the builder's address in its own container.
+	Local = "unix:///tmp/qits-buildkit/buildkitd.sock"
+)
+
+// The variables of Script.
+const (
+	envTables = "QITS_BUILDER_REGISTRIES"
+	envListen = "QITS_BUILDER_LISTEN"
+	envStore  = "QITS_BUILDER_STORE"
+)
+
+// Script is what the container runs, as User: buildkitd in its user namespace, and
+// beside it the step daemon, through which this service looks into the store and
+// cleans it. The container ends when buildkitd does, and Docker starts it again; the
+// step daemon alone is started again here.
+//
+// buildkitd is not a child of the step daemon: the node's agent takes what runs
+// below that for a step, and would wait for it before it replaces the mirror. Its
+// processes get neither the token nor the door of the step daemon.
+//
+// BuildKit's own clean-up is off (gc): it deletes by size and age. As many steps run
+// at once as the node has processors, over all builds.
+const Script = `set -u
+export HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/qits-buildkit DOCKER_CONFIG=/tmp/home
+rm -rf /tmp/qits-buildkit
+mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$QITS_BUILDER_STORE" || exit 1
+echo '{}' > "$HOME/config.json"
+dns=$(sed -n 's/^nameserver \([0-9.]*\)$/"\1"/p' /etc/resolv.conf | paste -sd,)
+{
+  printf '[worker.oci]\n  networkMode = "host"\n  gc = false\n  max-parallelism = %s\n[dns]\n  nameservers = [%s]\n' "$(nproc)" "$dns"
+  printf '%s' "$QITS_BUILDER_REGISTRIES"
+} > "$XDG_RUNTIME_DIR/buildkitd.toml"
+listen=(--addr "$BUILDKIT_HOST")
+[ -z "${QITS_BUILDER_LISTEN:-}" ] || listen+=(--addr "$QITS_BUILDER_LISTEN")
+if [ -d /builder ] && [ -w /builder ]; then rm -f /builder/buildkitd.sock; listen+=(--addr unix:///builder/buildkitd.sock); fi
+env -u ` + daemonproto.EnvToken + ` -u ` + daemonproto.EnvURL + ` rootlesskit --state-dir="$XDG_RUNTIME_DIR/rk" --net=host --copy-up=/etc --copy-up=/run \
+  buildkitd --config "$XDG_RUNTIME_DIR/buildkitd.toml" --root "$QITS_BUILDER_STORE" "${listen[@]}" &
+buildkit=$!
+trap 'kill "$buildkit" 2>/dev/null' TERM INT
+( trap 'kill "$steps" 2>/dev/null; exit' TERM; while :; do /usr/local/bin/qits-release-service ` + daemonproto.Command + ` & steps=$!; wait "$steps"; sleep 2; done ) &
+daemon=$!
+while kill -0 "$buildkit" 2>/dev/null; do wait "$buildkit"; done
+kill "$daemon" 2>/dev/null
+echo 'qits-release: buildkitd ended'
+exit 1
+`
+
+// Spec is what a builder is made from.
+type Spec struct {
+	Node     string
+	MemoryMB int
+	// Image is the tools image by its digest: it has rootless BuildKit and the step
+	// daemon.
+	Image string
+	// Registry is the platform's registry host, Cache the address of the image cache
+	// of the node's mirror; "" without one.
+	Registry, Cache string
+	// Network is a Docker network of the node on which the builder also listens at
+	// Port; "" for the default one, where nothing reaches it.
+	Network string
+	// Socket has the builder make a socket in SocketVolume too. Only with an image that
+	// has SocketPath and gives it to User: Docker gives a new volume the owner of that
+	// directory, and without it root's (qits-5342).
+	Socket bool
+	// Env and Secrets are the step daemon's.
+	Env, Secrets map[string]string
+}
+
+// Request is the container of s. It is permanent: it has no `job`, so its whole
+// memory counts for this service on the node for as long as it is there.
+func (s Spec) Request() nodescontrol.Request {
+	env := map[string]string{"BUILDKIT_HOST": Local, envStore: StorePath + "/store", envTables: RegistryTables(s.Registry, s.Cache)}
+	for k, v := range s.Env {
+		env[k] = v
+	}
+	r := nodescontrol.Request{
+		Consumer: Consumer, Reference: Reference, MemoryMB: s.MemoryMB, Node: s.Node, Image: s.Image,
+		Entrypoint: []string{"/bin/bash", "-c"}, Command: []string{Script}, User: User,
+		Environment: env, Secrets: s.Secrets, Network: s.Network,
+		Restart: &nodescontrol.Restart{Policy: "unless-stopped"}, Init: true, StopTimeoutSeconds: 30,
+		DropCapabilities: true, ImageBuilds: true, ProcessSandbox: true,
+		Volumes: []nodescontrol.Mount{{Name: StoreName, Path: StorePath}},
+	}
+	if s.Network != "" {
+		env[envListen] = "tcp://0.0.0.0:" + Port
+	}
+	if s.Socket {
+		r.SharedVolumes = []nodescontrol.Mount{{Name: SocketVolume, Path: SocketPath}}
+	}
+	return r
+}
+
+// hash names a request without what changes nothing in the container: its memory,
+// which has a call of its own, and the login for the pull.
+func hash(r nodescontrol.Request) string {
+	r.MemoryMB, r.RegistryLogin = 0, nil
+	b, _ := json.Marshal(r)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// mirrored are the registries whose images the platform's registry has under a path
+// of its own, as qits-system tells its runners.
+var mirrored = []struct{ host, path string }{
+	{"docker.io", "hub"}, {"quay.io", "quay"}, {"registry.access.redhat.com", "redhat"},
+}
+
+var hostRule = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,252}(:[0-9]{1,5})?$`)
+
+// RegistryTables are the registry tables of a buildkitd.toml: the image cache of the
+// node's mirror first, then the platform's registry; without a cache the registry
+// alone. A request's own builder reads the same ones, in base64, from
+// checkout.RegistryConfigEnv: the runner sets that for a lease, and who requests the
+// container has to after qits-5342.
+func RegistryTables(registry, cache string) string {
+	cache = strings.TrimSuffix(strings.TrimPrefix(cache, "http://"), "/")
+	if !hostRule.MatchString(cache) {
+		cache = ""
+	}
+	var b strings.Builder
+	table := func(host string, mirrors ...string) {
+		b.WriteString(`[registry."` + host + "\"]\n  mirrors = [\"" + strings.Join(mirrors, `", "`) + "\"]\n")
+	}
+	for _, m := range mirrored {
+		if cache != "" {
+			table(m.host, cache+"/r/"+m.path, registry+"/"+m.path)
+		} else {
+			table(m.host, registry+"/"+m.path)
+		}
+	}
+	if cache != "" {
+		table(registry, cache+"/r")
+		b.WriteString(`[registry."` + cache + "\"]\n  http = true\n")
+	}
+	return b.String()
+}
+
+// LeaseNetwork is the network that the runner of qits-system shares between the
+// builder of a node and the leases that build there (its buildplane.SharedPurpose):
+// it joins a lease to it for a build. It is needed as long as releases run in leases.
+func LeaseNetwork(nodeID string) string {
+	id := strings.ReplaceAll(nodeID, "-", "")
+	return "qits-system-runner-shared-" + id[:min(len(id), 8)]
+}

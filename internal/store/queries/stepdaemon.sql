@@ -106,6 +106,9 @@ delete from release_daemon_step
 where lease_id = @lease_id
   and (build_begun_at is null or build_ended_at is not null or build_end_tries >= @max_tries::int);
 
+-- name: DeleteEndedDaemonStep :exec
+delete from release_daemon_step where lease_id = @lease_id and key = @key and state not in ('OFFERED', 'RUNNING') and build_seq = 0;
+
 -- name: BeginDaemonBuild :one
 -- The step is about to ask for the shared builder: its first ask, the same one
 -- again, or a new one after the last ended. Nothing is answered for a step

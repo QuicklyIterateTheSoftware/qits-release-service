@@ -13,6 +13,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/config"
 	"qits.wohlben.eu/qits-release-service/internal/feed"
+	"qits.wohlben.eu/qits-release-service/internal/imagebuilder"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/signingkeys"
 )
@@ -50,6 +51,8 @@ type Deps struct {
 	Checkout *checkout.Service
 	// SigningKeys keeps the Android signing key (qits-4180).
 	SigningKeys *signingkeys.Service
+	// Builders keeps the nodes' shared image builders (qits-5760).
+	Builders *imagebuilder.Service
 	// Daemon is the step daemon's door (qits-5338, internal/daemonhost);
 	// nil answers 503.
 	Daemon http.Handler

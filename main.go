@@ -18,6 +18,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -48,10 +49,12 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/holdings"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
+	"qits.wohlben.eu/qits-release-service/internal/imagebuilder"
 	"qits.wohlben.eu/qits-release-service/internal/imagepins"
 	"qits.wohlben.eu/qits-release-service/internal/ingress"
 	"qits.wohlben.eu/qits-release-service/internal/maintenance"
 	"qits.wohlben.eu/qits-release-service/internal/mavenpoms"
+	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/origins"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/projects"
@@ -298,6 +301,19 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	daemons := &daemonhost.Hub{DB: pool, Preparers: preparerTarget.Preparers, Log: log, Lifetime: ctx, OnConnected: co.Kick}
 	stepTarget := &daemontarget.Target{Inner: preparerTarget, Hub: daemons, DB: pool, Tokens: credentials, Logger: log,
 		ToolsImage: cfg.ToolsImage, URL: "wss://release.qits." + cfg.Domain + daemonproto.Path}
+	// The nodes' shared image builders (qits-5760). Without a node that is switched on,
+	// every build goes to the runner's as before, and nobody else is asked anything.
+	builders := &imagebuilder.Service{DB: pool, Nodes: nodescontrol.New(cfg.NodesURL, tokens), Daemon: stepTarget, Runner: preparerTarget,
+		OnRunner: func(node string) bool {
+			return slices.Contains(cfg.SharedBuilders, "*") || slices.Contains(cfg.SharedBuilders, node)
+		},
+		Image: preparerTarget.Pin, Login: imagePullLogin(credentials),
+		Registry: "registry.qits." + cfg.Domain, Names: rr.Queue.TargetNames, Logger: log}
+	if cfg.MaintenanceURL != "" {
+		builders.Pins = maintenance.New(cfg.MaintenanceURL, tokens)
+	}
+	stepTarget.Builders, co.HasImageBuilder = builders, builders.Ready
+	go builders.Run(ctx)
 	co.UsePipeline(stepTarget, cfg.PreparerExecs)
 	go stepTarget.RunSweep(ctx, 10*time.Minute)
 	go stepTarget.RunBuildEnds(ctx, 10*time.Second)
@@ -388,6 +404,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		Checkout: co,
 		// The Android signing key (qits-4180).
 		SigningKeys: keys,
+		Builders:    builders,
 		// The step daemon's door (qits-5338).
 		Daemon: daemons,
 		Live:   streams,
@@ -471,6 +488,18 @@ func ingressOptions(cfg config.Config, certificate *tlsserve.Files, validator *a
 		o.Gate = &auth.Normalizer{Validator: validator, Client: tokens, Log: log}
 	}
 	return o
+}
+
+// imagePullLogin is a login for the platform's registry, for the pull of an image
+// builder's image (qits-5760): a token that may do nothing else and ends by itself.
+func imagePullLogin(credentials *idptokens.Client) func(context.Context, string) (*nodescontrol.RegistryLogin, error) {
+	return func(ctx context.Context, container string) (*nodescontrol.RegistryLogin, error) {
+		issued, err := credentials.Commission(ctx, "image-pull", "image-builder "+container, nil, []string{}, 30*time.Minute)
+		if err != nil {
+			return nil, err
+		}
+		return &nodescontrol.RegistryLogin{Username: "token", Password: issued.Token}, nil
+	}
 }
 
 // Publisher names this service on every event it publishes.

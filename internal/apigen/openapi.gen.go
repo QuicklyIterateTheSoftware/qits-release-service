@@ -959,6 +959,48 @@ type ReleaseNodeDto struct {
 	Fits int32 `json:"fits"`
 }
 
+// ImageBuildersDto is the document's schema.
+type ImageBuildersDto struct {
+	Builders []ImageBuilderDto `json:"builders"`
+}
+
+// ImageBuilderDto: The shared image builder of one node (qits-5760): a BuildKit in which the
+// image builds of all release requests there run, and share what they have in common.
+type ImageBuilderDto struct {
+	// The node's name.
+	Node string `json:"node"`
+	// Whether the node is switched on. A builder that is switched off stays until its last build
+	// ended, and then goes from the list.
+	On bool `json:"on"`
+	// Whether new image builds of the node start in it now. Else they go where they went before
+	// the node was switched on.
+	Usable bool `json:"usable"`
+	// The container's state at nodes-control: waiting, pulling, starting, running, stopped,
+	// exited, failed, node-away, …; empty before it was requested.
+	State string `json:"state"`
+	// What is wrong with it, or why it is not there yet; empty when nothing is.
+	Detail string `json:"detail"`
+	// Its memory in MiB, which all builds in it share. It counts for this service on the node for
+	// as long as the builder is there.
+	MemoryMb int32 `json:"memoryMb"`
+	// The image builds that run in it now.
+	Builds int32 `json:"builds"`
+	// When its store was last cleaned.
+	CleanedAt *time.Time `json:"cleanedAt"`
+	// What the last clean-up did, or why it did nothing.
+	Cleaned string `json:"cleaned"`
+	// When the setting was last changed.
+	ChangedAt time.Time `json:"changedAt"`
+	ChangedBy string    `json:"changedBy"`
+}
+
+// ImageBuilderRequest is the document's schema.
+type ImageBuilderRequest struct {
+	// The builder's memory in MiB. Left out: as it is, and 6144 for a node that is switched on
+	// for the first time.
+	MemoryMb *int32 `json:"memoryMb"`
+}
+
 // ReleasePreparersDto is the document's schema.
 type ReleasePreparersDto struct {
 	Preparers []ReleasePreparerDto `json:"preparers"`
@@ -1488,8 +1530,9 @@ type APIError struct {
 	Message string `json:"message"`
 	// The refusal's name, where callers tell it from others: NO_SUCH_RELEASE_REQUEST,
 	// NO_SUCH_STEP_RUN, NO_SUCH_TEST, TEST_REPORT_REPLACED, TEST_REPORT_PRUNED,
-	// GITHOST_UNAVAILABLE, or the signing key's sealing-key-missing, no-signing-key,
-	// signing-key-exists, signing-key-differs, confirm-mismatch, invalid-keystore.
+	// GITHOST_UNAVAILABLE, UNKNOWN_NODE, INVALID_MEMORY, NODES_UNAVAILABLE, or the signing key's
+	// sealing-key-missing, no-signing-key, signing-key-exists, signing-key-differs,
+	// confirm-mismatch, invalid-keystore.
 	Code string `json:"code,omitempty"`
 	// The code of a refusal the Java services named this way.
 	Error string `json:"error,omitempty"`
@@ -3537,6 +3580,126 @@ func GetReleasePreparers403() GetReleasePreparersAnswer {
 // GetReleasePreparers503 answers 503. PREPARERS_UNAVAILABLE: qits-system could not be read
 func GetReleasePreparers503(body APIError) GetReleasePreparersAnswer {
 	return GetReleasePreparersAnswer{apicall.JSON(503, body)}
+}
+
+// OpListImageBuilders is the operation listImageBuilders.
+var OpListImageBuilders = apicall.Operation{ID: "listImageBuilders", Pattern: "GET /release/api/image-builders"}
+
+// ListImageBuildersCall is a call of listImageBuilders.
+type ListImageBuildersCall struct{ isListImageBuildersCall apicall.Call }
+
+// ListImageBuildersAnswer is an answer of listImageBuilders. Only the functions below make one.
+type ListImageBuildersAnswer struct{ isListImageBuildersAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListImageBuildersAnswer) With(name, value string) ListImageBuildersAnswer {
+	return ListImageBuildersAnswer{a.isListImageBuildersAnswer.With(name, value)}
+}
+
+// ListImageBuilders200 answers 200. Every image builder as it is now.
+func ListImageBuilders200(body ImageBuildersDto) ListImageBuildersAnswer {
+	return ListImageBuildersAnswer{apicall.JSON(200, body)}
+}
+
+// ListImageBuilders401 answers 401. Not Authorized
+func ListImageBuilders401() ListImageBuildersAnswer {
+	return ListImageBuildersAnswer{apicall.Empty(401)}
+}
+
+// ListImageBuilders403 answers 403. Not Allowed
+func ListImageBuilders403() ListImageBuildersAnswer {
+	return ListImageBuildersAnswer{apicall.Empty(403)}
+}
+
+// OpPutImageBuilder is the operation putImageBuilder.
+var OpPutImageBuilder = apicall.Operation{ID: "putImageBuilder", Pattern: "PUT /release/api/image-builders/{node}"}
+
+// PutImageBuilderCall is a call of putImageBuilder.
+type PutImageBuilderCall struct{ isPutImageBuilderCall apicall.Call }
+
+// Node is the path parameter node. The node's name, or its id.
+func (c PutImageBuilderCall) Node() string { return c.isPutImageBuilderCall.Text("path", "node") }
+
+// Body is the call's body, of at most limit bytes.
+func (c PutImageBuilderCall) Body(limit int64) (ImageBuilderRequest, error) {
+	return apicall.Body[ImageBuilderRequest](c.isPutImageBuilderCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutImageBuilderCall) ContentType() string { return c.isPutImageBuilderCall.ContentType() }
+
+// PutImageBuilderAnswer is an answer of putImageBuilder. Only the functions below make one.
+type PutImageBuilderAnswer struct{ isPutImageBuilderAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutImageBuilderAnswer) With(name, value string) PutImageBuilderAnswer {
+	return PutImageBuilderAnswer{a.isPutImageBuilderAnswer.With(name, value)}
+}
+
+// PutImageBuilder200 answers 200. Every image builder as it is now.
+func PutImageBuilder200(body ImageBuildersDto) PutImageBuilderAnswer {
+	return PutImageBuilderAnswer{apicall.JSON(200, body)}
+}
+
+// PutImageBuilder400 answers 400. INVALID_MEMORY: memoryMb is not between 1024 and 1048576.
+// Nothing changed.
+func PutImageBuilder400(body APIError) PutImageBuilderAnswer {
+	return PutImageBuilderAnswer{apicall.JSON(400, body)}
+}
+
+// PutImageBuilder401 answers 401. Not Authorized
+func PutImageBuilder401() PutImageBuilderAnswer { return PutImageBuilderAnswer{apicall.Empty(401)} }
+
+// PutImageBuilder403 answers 403. Not Allowed
+func PutImageBuilder403() PutImageBuilderAnswer { return PutImageBuilderAnswer{apicall.Empty(403)} }
+
+// PutImageBuilder404 answers 404. UNKNOWN_NODE: qits-system has no target with that name.
+// Nothing changed.
+func PutImageBuilder404(body APIError) PutImageBuilderAnswer {
+	return PutImageBuilderAnswer{apicall.JSON(404, body)}
+}
+
+// PutImageBuilder413 answers 413. The body is too large
+func PutImageBuilder413(body APIError) PutImageBuilderAnswer {
+	return PutImageBuilderAnswer{apicall.JSON(413, body)}
+}
+
+// PutImageBuilder503 answers 503. NODES_UNAVAILABLE: qits-system could not be read. Nothing
+// changed.
+func PutImageBuilder503(body APIError) PutImageBuilderAnswer {
+	return PutImageBuilderAnswer{apicall.JSON(503, body)}
+}
+
+// OpDeleteImageBuilder is the operation deleteImageBuilder.
+var OpDeleteImageBuilder = apicall.Operation{ID: "deleteImageBuilder", Pattern: "DELETE /release/api/image-builders/{node}"}
+
+// DeleteImageBuilderCall is a call of deleteImageBuilder.
+type DeleteImageBuilderCall struct{ isDeleteImageBuilderCall apicall.Call }
+
+// Node is the path parameter node. The node's name, or its id.
+func (c DeleteImageBuilderCall) Node() string { return c.isDeleteImageBuilderCall.Text("path", "node") }
+
+// DeleteImageBuilderAnswer is an answer of deleteImageBuilder. Only the functions below make one.
+type DeleteImageBuilderAnswer struct{ isDeleteImageBuilderAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a DeleteImageBuilderAnswer) With(name, value string) DeleteImageBuilderAnswer {
+	return DeleteImageBuilderAnswer{a.isDeleteImageBuilderAnswer.With(name, value)}
+}
+
+// DeleteImageBuilder200 answers 200. Every image builder as it is now.
+func DeleteImageBuilder200(body ImageBuildersDto) DeleteImageBuilderAnswer {
+	return DeleteImageBuilderAnswer{apicall.JSON(200, body)}
+}
+
+// DeleteImageBuilder401 answers 401. Not Authorized
+func DeleteImageBuilder401() DeleteImageBuilderAnswer {
+	return DeleteImageBuilderAnswer{apicall.Empty(401)}
+}
+
+// DeleteImageBuilder403 answers 403. Not Allowed
+func DeleteImageBuilder403() DeleteImageBuilderAnswer {
+	return DeleteImageBuilderAnswer{apicall.Empty(403)}
 }
 
 // OpListProjectReleaseSteps is the operation listProjectReleaseSteps.
@@ -8244,6 +8407,36 @@ func RegisterReleasePreparers(mux apicall.Mux, h ReleasePreparersEndpoints, gate
 	mux.Handle(OpGetReleasePreparers.Pattern, gate(OpGetReleasePreparers, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetReleasePreparers(ctx, GetReleasePreparersCall{c})
 		return a.isGetReleasePreparersAnswer, err
+	}, options...)))
+}
+
+// ImageBuildersEndpoints are the operations of the tag Image Builders.
+type ImageBuildersEndpoints interface {
+	// ListImageBuilders answers GET /release/api/image-builders.
+	// The shared image builders of the nodes
+	ListImageBuilders(ctx context.Context, call ListImageBuildersCall) (ListImageBuildersAnswer, error)
+	// PutImageBuilder answers PUT /release/api/image-builders/{node}.
+	// Switch a node on for a shared image builder, or change its memory
+	PutImageBuilder(ctx context.Context, call PutImageBuilderCall) (PutImageBuilderAnswer, error)
+	// DeleteImageBuilder answers DELETE /release/api/image-builders/{node}.
+	// Switch a node off: it has no shared image builder of this service any more
+	DeleteImageBuilder(ctx context.Context, call DeleteImageBuilderCall) (DeleteImageBuilderAnswer, error)
+}
+
+// RegisterImageBuilders registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterImageBuilders(mux apicall.Mux, h ImageBuildersEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpListImageBuilders.Pattern, gate(OpListImageBuilders, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListImageBuilders(ctx, ListImageBuildersCall{c})
+		return a.isListImageBuildersAnswer, err
+	}, options...)))
+	mux.Handle(OpPutImageBuilder.Pattern, gate(OpPutImageBuilder, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutImageBuilder(ctx, PutImageBuilderCall{c})
+		return a.isPutImageBuilderAnswer, err
+	}, options...)))
+	mux.Handle(OpDeleteImageBuilder.Pattern, gate(OpDeleteImageBuilder, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.DeleteImageBuilder(ctx, DeleteImageBuilderCall{c})
+		return a.isDeleteImageBuilderAnswer, err
 	}, options...)))
 }
 

@@ -1,11 +1,13 @@
 // Package nodescontrol is this service's client of nodes-control, the control
 // service of the nodes (project nodes; its docs/contract.md, section 14). It has
 // only what this service asks: how loaded each node is, and what this service may
-// still use of its memory (qits-5764). There is no published client that a
+// still use of its memory (qits-5764); and the containers of its image builders
+// (qits-5760, containers.go). There is no published client that a
 // repository of the project qits may name (qits-5177).
 package nodescontrol
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -47,6 +49,14 @@ type Resources struct {
 	// ContainerMemory and Load are nil while they are not known.
 	ContainerMemory *ContainerMemory `json:"containerMemory"`
 	Load            *Load            `json:"load"`
+	FileSystems     []FileSystem     `json:"fileSystems"`
+}
+
+// FileSystem is one of a node's file systems on block devices.
+type FileSystem struct {
+	MountPoint     string `json:"mountPoint"`
+	SizeBytes      int64  `json:"sizeBytes"`
+	AvailableBytes int64  `json:"availableBytes"`
 }
 
 // ContainerMemory is how the memory of a node is given to containers.
@@ -120,15 +130,31 @@ func (c *Client) Allotments(ctx context.Context, service string) ([]ServiceMemor
 }
 
 func (c *Client) get(ctx context.Context, path string, q url.Values, out any) error {
-	u := c.BaseURL + path
 	if len(q) > 0 {
-		u += "?" + q.Encode()
+		path += "?" + q.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	return c.do(ctx, http.MethodGet, path, nil, out)
+}
+
+// do makes one call. A refusal with a code is a *Problem; an error of any other
+// kind says nothing about whether the call was carried out.
+func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, body)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	res, err := c.HTTP.Do(req)
 	if err != nil {
 		return fmt.Errorf("nodes-control could not be asked: %w", err)
@@ -138,11 +164,18 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 	if err != nil {
 		return fmt.Errorf("nodes-control's answer could not be read: %w", err)
 	}
-	if res.StatusCode != http.StatusOK {
+	if res.StatusCode < 200 || res.StatusCode > 299 {
+		p := &Problem{Status: res.StatusCode}
+		if json.Unmarshal(raw, p) == nil && p.Code != "" {
+			return p
+		}
 		return fmt.Errorf("nodes-control answered %d", res.StatusCode)
 	}
+	if out == nil || len(raw) == 0 {
+		return nil
+	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("nodes-control's answer to GET %s is unreadable: %w", path, err)
+		return fmt.Errorf("nodes-control's answer to %s %s is unreadable: %w", method, path, err)
 	}
 	return nil
 }

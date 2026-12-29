@@ -2,12 +2,14 @@ package contracts_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
 	nodescontrolgm "qits.wohlben.eu/qits-release-service/internal/contracts/foreign/nodescontrol"
+	"qits.wohlben.eu/qits-release-service/internal/imagebuilder"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 )
 
@@ -22,13 +24,14 @@ func (b stateBearer) Token(context.Context) (string, error) {
 // release requests have their containers there (qits-5764): how loaded the node is,
 // and what this service may still use of its memory.
 func nodesControlPact(t *testing.T) contracts.ConsumerPact {
-	const client = "internal/nodescontrol.Client.get"
+	const client = "internal/nodescontrol.Client.do"
 	trigger := contracts.OnOperation("listReleaseNodes")
 	auth := map[string]string{"Authorization": "{authorization}"}
 	on := func(base string, op contracts.Operation) *nodescontrol.Client {
 		return nodescontrol.New(base, stateBearer(op.Params["authorization"]))
 	}
-	return contracts.MustReadGoldenMasters(t, nodescontrolgm.FS, "nodes-control-goservice").Pact(t, "qits-release-service", nil,
+	rows := imageBuilderRows(t, client, auth, on)
+	return contracts.MustReadGoldenMasters(t, nodescontrolgm.FS, "nodes-control-goservice").Pact(t, "qits-release-service", nil, append(rows,
 		contracts.GoldenRow{
 			Trigger: trigger, State: "the resources of nodes, asked by an agent of the platform", OperationID: "listNodeResources", Client: client,
 			RequestHeaders: auth,
@@ -66,5 +69,150 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			},
 		},
+	)...)
+}
+
+// imageBuilderRows are the calls that keep the shared image builder of a node
+// (qits-5760, internal/imagebuilder).
+func imageBuilderRows(t *testing.T, client string, auth map[string]string, on func(string, contracts.Operation) *nodescontrol.Client) []contracts.GoldenRow {
+	var (
+		pass     = contracts.OnSchedule("imagebuilder.Service.Converge")
+		begin    = contracts.OnSchedule("daemontarget.Target.Run")
+		reads    = []string{"id", "memoryMb", "generation", "wanted", "state", "problem"}
+		problems = []string{"code", "message"}
+		// The request as a builder has it. 2048 MiB, as the states record, so there is room.
+		request = imagebuilder.Spec{Node: "laptop", MemoryMB: 2048, Image: "registry.qits.example.test/qits/build-images/release-tools@sha256:" + strings.Repeat("a", 64),
+			Registry: "registry.qits.example.test", Cache: "http://172.21.0.1:47381", Network: "qits-system-runner-shared-00000000",
+			Env: map[string]string{"QITS_RELEASE_DAEMON_URL": "wss://release.qits.example.test/release/daemon"}, Secrets: map[string]string{"QITS_RELEASE_DAEMON_TOKEN": "qits_tok_contract"}}.Request()
 	)
+	request.RegistryLogin = &nodescontrol.RegistryLogin{Username: "token", Password: "qits_tok_contract"}
+	const (
+		sandbox = "a node whose agent knows the process sandbox, asked by a service of the project qits"
+		running = "a running container, asked by an admin"
+		full    = "a running container on a node without free memory, asked by an admin"
+		ended   = "a container that ended by itself, asked by an admin"
+		givenUp = "a container that was given up, asked by an admin"
+		away    = "a running container on a node that is away, asked by an admin"
+		stopped = "a stopped container on a node without free memory, asked by an admin"
+		none    = "no such container, asked by an admin"
+	)
+	row := func(state, operation, refusal string, body any, call func(context.Context, *nodescontrol.Client, string) error) contracts.GoldenRow {
+		r := contracts.GoldenRow{Trigger: pass, State: state, OperationID: operation, Client: client, RequestHeaders: auth, Consumes: reads, Exact: []string{"state"}}
+		if operation == "giveUpContainer" {
+			r.Consumes, r.Exact = nil, nil
+		}
+		if refusal != "" {
+			r.Consumes, r.Exact = problems, []string{"code"}
+		}
+		if body != nil {
+			raw, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Body, r.BodyType = raw, "application/json"
+		}
+		r.Call = func(ctx context.Context, base string, op contracts.Operation) error {
+			id := op.Params["container"]
+			if state == full && operation == "putContainer" {
+				id = op.Params["other"]
+			}
+			err := call(ctx, on(base, op), id)
+			switch {
+			case refusal != "" && !nodescontrol.Is(err, refusal):
+				return fmt.Errorf("the call answered %v, want the refusal %s", err, refusal)
+			case refusal != "":
+				return nil
+			}
+			return err
+		}
+		return r
+	}
+	put := func(state, refusal string) contracts.GoldenRow {
+		return row(state, "putContainer", refusal, request, func(ctx context.Context, c *nodescontrol.Client, id string) error {
+			got, err := c.Put(ctx, id, request)
+			if err == nil && (got.ID != id || got.Generation < 1) {
+				err = fmt.Errorf("the container reads %+v", got)
+			}
+			return err
+		})
+	}
+	get := func(state, want string) contracts.GoldenRow {
+		return row(state, "getContainer", "", nil, func(ctx context.Context, c *nodescontrol.Client, id string) error {
+			got, found, err := c.Container(ctx, id)
+			if err == nil && (!found || got.State != want) {
+				err = fmt.Errorf("the container reads %v %+v, want it %s", found, got, want)
+			}
+			return err
+		})
+	}
+	// The name on its network is what builds connect to.
+	named := get(running, nodescontrol.StateRunning)
+	named.Consumes = append([]string{"inspect.Name"}, named.Consumes...)
+	named.Call = func(ctx context.Context, base string, op contracts.Operation) error {
+		got, _, err := on(base, op).Container(ctx, op.Params["container"])
+		if err == nil && got.DockerName() != "nodes-"+op.Params["container"] {
+			err = fmt.Errorf("the container's name reads %q", got.DockerName())
+		}
+		return err
+	}
+	unknown := row(none, "getContainer", "", nil, func(ctx context.Context, c *nodescontrol.Client, id string) error {
+		_, found, err := c.Container(ctx, id)
+		if err == nil && found {
+			err = fmt.Errorf("a container that is not there was found")
+		}
+		return err
+	})
+	unknown.Consumes, unknown.Exact = problems, []string{"code"}
+	memory := func(state, refusal string) contracts.GoldenRow {
+		return row(state, "putContainerMemory", refusal, map[string]int{"memoryMb": 2048}, func(ctx context.Context, c *nodescontrol.Client, id string) error {
+			_, err := c.SetMemory(ctx, id, 2048)
+			return err
+		})
+	}
+	start := func(state, refusal string) contracts.GoldenRow {
+		return row(state, "startContainer", refusal, nil, func(ctx context.Context, c *nodescontrol.Client, id string) error {
+			_, err := c.Start(ctx, id)
+			return err
+		})
+	}
+	giveUp := func(state string, want bool) contracts.GoldenRow {
+		r := row(state, "giveUpContainer", "", nil, func(ctx context.Context, c *nodescontrol.Client, id string) error {
+			found, err := c.GiveUp(ctx, id)
+			if err == nil && found != want {
+				err = fmt.Errorf("the give-up answered found %v, want %v", found, want)
+			}
+			return err
+		})
+		if !want {
+			r.Consumes, r.Exact = problems, []string{"code"}
+		}
+		return r
+	}
+	return []contracts.GoldenRow{
+		put(sandbox, ""), put(givenUp, nodescontrol.CodeEnded), put(full, nodescontrol.CodeNoSpace),
+		named, get(ended, nodescontrol.StateExited), get(away, nodescontrol.StateNodeAway), unknown,
+		memory(running, ""), memory(full, nodescontrol.CodeNoSpace),
+		start(ended, ""), start(stopped, nodescontrol.CodeNoSpace),
+		giveUp(running, true), giveUp(none, false),
+		{Trigger: pass, State: "a node whose mirror the runner of qits-system has, asked by an admin", OperationID: "getNodeMirror", Client: client,
+			RequestHeaders: auth, Consumes: []string{"reported.addresses.images"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				got, err := on(base, op).ImageCache(ctx, op.Params["node"])
+				if err == nil && got == "" {
+					err = fmt.Errorf("the mirror has no address for images")
+				}
+				return err
+			}},
+		// Whether a build may start in a builder: the free space of its disk.
+		{Trigger: begin, State: "the resources of nodes, asked by an agent of the platform", OperationID: "listNodeResources", Client: client,
+			Variant: "disk", RequestHeaders: auth, Consumes: []string{"$[*].nodeId", "$[*].state", "$[*].fileSystems[].sizeBytes", "$[*].fileSystems[].availableBytes"},
+			KeepsElements: []string{"$"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				got, err := on(base, op).Resources(ctx)
+				if err == nil && (len(got) == 0 || len(got[0].FileSystems) == 0 || got[0].FileSystems[0].SizeBytes <= 0 || got[0].FileSystems[0].AvailableBytes <= 0) {
+					err = fmt.Errorf("the file systems read %+v", got)
+				}
+				return err
+			}},
+	}
 }

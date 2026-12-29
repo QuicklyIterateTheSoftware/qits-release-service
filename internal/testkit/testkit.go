@@ -32,6 +32,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/feed"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/imagebuilder"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/server"
 	"qits.wohlben.eu/qits-release-service/internal/signingkeys"
@@ -272,6 +273,10 @@ func mustSealer(key []byte) *signingkeys.Sealer {
 	return s
 }
 
+// BuilderNodeID is the id of the one node, workstation, that can be switched on for an
+// image builder.
+const BuilderNodeID = "00000000-0000-4000-8000-0000000000b1"
+
 // Start runs the whole service for the test.
 func Start(t testing.TB) *Env {
 	t.Helper()
@@ -300,6 +305,11 @@ func Start(t testing.TB) *Env {
 		// The signing key (qits-4180), sealed under SealingKey.
 		SigningKeys: &signingkeys.Service{DB: pool, Sealer: mustSealer(SealingKey), Events: pub, Domain: "wohlben.eu"},
 	}
+	// The nodes' image builders (qits-5760): the doors change the setting alone, as
+	// nothing runs them here.
+	d.Builders = &imagebuilder.Service{DB: pool, Logger: log, Names: func(context.Context) map[string]string {
+		return map[string]string{BuilderNodeID: "workstation"}
+	}}
 	// The live streams, as main wires them.
 	ctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
