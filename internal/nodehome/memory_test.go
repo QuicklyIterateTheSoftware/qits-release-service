@@ -255,6 +255,21 @@ func TestTheLoopGivesOnWhatBecomesFree(t *testing.T) {
 	e.resize(a, 0)
 	soon("the memory", func() bool { return e.api.MemoryMB(b) == 7000 })
 	soon("its limit", func() bool { return has(e.get(b)) })
+	// So is what becomes free without a container of this service.
+	e.api.Node(n1, "", 8000)
+	if c := e.resize(a, 2000); has(c) {
+		t.Errorf("without room: %+v", c)
+	}
+	// While nothing happens it looks only now and then.
+	time.Sleep(300 * time.Millisecond)
+	looks := e.api.Count("resources")
+	time.Sleep(time.Second)
+	if more := e.api.Count("resources") - looks; more > 2 {
+		t.Errorf("%d looks in a quiet second", more)
+	}
+	e.api.Node(n1, "", 10000)
+	e.api.Settle()
+	soon("what became free", func() bool { return e.api.MemoryMB(a) == 2000 })
 	n := e.api.Count("get")
 	for range 20 {
 		e.get(b)

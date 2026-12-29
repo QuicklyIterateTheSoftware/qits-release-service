@@ -238,6 +238,7 @@ var roleExceptions = map[string]string{
 	"setReleaseRequestThreadResolved qits:agent":      "an agent resolves only a thread it started, here a person's",
 	"putImageBuilder qits:desk-admin":                 "a desk changes a node only with qits:agent and qits:desk beside it",
 	"deleteImageBuilder qits:desk-admin":              "a desk changes a node only with qits:agent and qits:desk beside it",
+	"putPlacementNodes qits:desk-admin":               "a desk changes the list only with qits:agent and qits:desk beside it",
 	"setReleaseRequestThreadResolved qits:desk-admin": "a desk resolves only with qits:agent and qits:desk beside it",
 }
 
@@ -930,6 +931,9 @@ func TestEveryCallHasAPact(t *testing.T) {
 		// client is Maven, with no golden masters. internal/mavenpoms' own
 		// tests pin the paths, the order, the 404 and the retry.
 		"internal/mavenpoms.Client.read": "the Maven repository layout is a wire protocol with no golden masters",
+		// The live stream has no golden master a pact could be held against. What it says
+		// only saves reads, each of which has its row; live_test.go pins how it is read.
+		"live.Listen": "a live stream has no golden master, and nothing depends on it: what it does not say is read",
 		// The report step uploads to this service itself (qits-5225); the
 		// golden master of putStepReport is the contract, and the round trip
 		// is internal/api's TestAReportGoesFromTheStepToTheStore.

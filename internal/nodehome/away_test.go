@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/nodehome"
+	"qits.wohlben.eu/qits-release-service/internal/nodehome/nodehometest"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
@@ -350,4 +351,72 @@ func TestTheEndOfARequest(t *testing.T) {
 	if v, err := e.System().HoldVolumeOn(ctx, "rel-a", n1, true, nil); err != nil || v.VolumeName != nodehome.Directory("rel-a") {
 		t.Errorf("%+v, %v", v, err)
 	}
+}
+
+// While the container is there its directory is, also on a node that is away.
+func TestADirectoryStaysUnderItsContainer(t *testing.T) {
+	e, ctx := setup(t), t.Context()
+	e.list("ws-proof")
+	e.request("rel-a")
+	e.api.Away(n1, true)
+	e.ok(e.System().ReleaseVolume(ctx, "rel-a"))
+	e.look()
+	e.look()
+	if dirs := e.files.Directories(); len(dirs) != 1 {
+		t.Errorf("the directories %q", dirs)
+	}
+	e.api.Away(n1, false)
+	e.api.Sweep()
+	e.look()
+	e.ok(e.nothingLeft())
+}
+
+// A request whose answer was lost is looked for before it is made again: with a new token of
+// its step daemon it would be another container.
+func TestALostRequestIsLookedForFirst(t *testing.T) {
+	e, ctx := setup(t), t.Context()
+	e.list("ws-proof")
+	e.hold("rel-a")
+	e.api.After = func(call, _ string) error {
+		if call == "put" {
+			return nodehometest.ErrLost
+		}
+		return nil
+	}
+	if _, err := e.Containers().Start(ctx, spec("rel-a", 1)); waits(err) == "" {
+		t.Fatal(err)
+	}
+	e.api.After = nil
+	again := spec("rel-a", 1)
+	again.Env["TOKEN"] = "another one"
+	c, err := e.Containers().Start(ctx, again)
+	if err != nil || c.State != target.Running || e.api.Generation(c.ID) != 1 || e.api.Count("put") != 1 {
+		t.Errorf("%+v, %v; generation %d after %d requests", c, err, e.api.Generation(c.ID), e.api.Count("put"))
+	}
+}
+
+// One that arrives after nodes-control said that it has no such container is given up too.
+func TestARequestThatArrivesLate(t *testing.T) {
+	e, ctx := setup(t), t.Context()
+	e.list("ws-proof")
+	e.hold("rel-a")
+	id := ""
+	e.api.Before = func(call, container string) error {
+		if call == "put" {
+			id = container
+			return nodehometest.ErrLost
+		}
+		return nil
+	}
+	if _, err := e.Containers().Start(ctx, spec("rel-a", 1)); waits(err) == "" {
+		t.Fatal(err)
+	}
+	e.api.Before = nil
+	e.ok(e.System().ReleaseVolume(ctx, "rel-a"))
+	e.look()
+	if _, err := e.api.Put(ctx, id, nodescontrol.Request{Node: n1, MemoryMB: 2048}); err != nil {
+		t.Fatal(err)
+	}
+	e.looks(2 * time.Minute)
+	e.ok(e.nothingLeft())
 }

@@ -209,6 +209,22 @@ func TestPlacement(t *testing.T) {
 			}
 		})
 	}
+	// A window of either home is said with its end, so a request there may move off (moves.go).
+	for _, close := range []func(e *env, until time.Time){
+		func(e *env, until time.Time) { e.api.Maintain(n1, &nodescontrol.Maintenance{Until: &until}) },
+		func(e *env, until time.Time) {
+			e.first.targets[0].Maintenance = &systemleases.TargetMaintenance{Active: true, Until: &until}
+		},
+	} {
+		e := setup(t)
+		e.list("ws-proof")
+		close(e, e.now().Add(time.Hour))
+		rooms, err := e.System().Room(t.Context(), false)
+		e.ok(err)
+		if r := rooms[0]; r.TargetID != n1 || !r.Held || r.Away == "" || r.MaintenanceUntil == nil || !r.MaintenanceUntil.Equal(e.now().Add(time.Hour)) {
+			t.Errorf("%+v", r)
+		}
+	}
 	// By name: a person's move goes to a full node too, and never to one that is closed.
 	e := setup(t)
 	e.list("ws-proof")
