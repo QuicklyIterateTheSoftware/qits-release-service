@@ -50,7 +50,7 @@ func TestCancelAndForgetLeaveNoProcess(t *testing.T) {
 				t.Errorf("%+v %v", st, err)
 			}
 		},
-		"forget": func(f *Fake, id string) { f.Forget(id, "x") },
+		"forget": func(f *Fake, id string) { f.LoseCommand(id, "x") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, id, sid, _ := under(t)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
@@ -112,6 +113,7 @@ func (s *Service) hold(ctx context.Context, workKey, targetID string, force bool
 	if !slices.ContainsFunc(rooms, func(r system.Room) bool { return (r.Away == "" || r.Held) && r.Reports(requires) }) && len(requires) > 0 {
 		return system.Volume{}, &system.CapabilityError{Requires: requires}
 	}
+	reasons := why(rooms, requires)
 	rooms = slices.DeleteFunc(rooms, func(r system.Room) bool { return r.Away != "" || r.RequestsFree <= 0 || !r.Reports(requires) })
 	slices.SortStableFunc(rooms, func(a, b system.Room) int { return cmp.Compare(b.FreeMB, a.FreeMB) })
 	var busy error = system.ErrTargetsBusy
@@ -124,6 +126,7 @@ func (s *Service) hold(ctx context.Context, workKey, targetID string, force bool
 		}
 		switch {
 		case err == nil:
+			s.waited("place " + workKey)
 			return got, nil
 		case system.InUse(err):
 			// What it had there before is still being deleted.
@@ -133,6 +136,7 @@ func (s *Service) hold(ctx context.Context, workKey, targetID string, force bool
 			return got, err
 		}
 	}
+	s.waiting("place "+workKey, time.Time{}, "a release request waits for a place on a node", "request", workKey, "reason", reasons)
 	return system.Volume{}, busy
 }
 

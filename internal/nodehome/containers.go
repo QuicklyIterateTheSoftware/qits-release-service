@@ -256,7 +256,7 @@ func (s *Service) request(ctx context.Context, r row, spec target.Spec, made *no
 	if err == nil {
 		return s.took(ctx, r, c)
 	}
-	p, refused := nodescontrol.AsProblem(err)
+	p, refused := refusal(err)
 	if !refused {
 		s.log().Warn("nodes-control did not answer a request for a container; it is looked for", "container", r.ContainerID, "error", err)
 		return r, &target.WaitsError{Detail: "nodes-control did not answer the request for its container; it is looked for"}
@@ -460,7 +460,7 @@ func (s *Service) get(ctx context.Context, r row) (target.Container, error) {
 	if out.State == target.Ended {
 		return out, s.end(ctx, r, out.Detail, failed)
 	}
-	memoryOf(&out, m, c)
+	s.memoryOf(&out, m, c)
 	if out.State == target.Starting && c.State == nodescontrol.StatePulling {
 		var req nodescontrol.Request
 		_ = json.Unmarshal(r.Request, &req)
@@ -612,7 +612,7 @@ func (s *Service) preparer(ctx context.Context, p Preparer) (target.Container, e
 	if state := stateOf(c); state != target.Ended {
 		out.State = state
 	}
-	memoryOf(&out, m, c)
+	s.memoryOf(&out, m, c)
 	if out.Detail == "" && p.Why != "" {
 		out.Detail = p.Why
 	}

@@ -76,7 +76,7 @@ func builtBy(t *testing.T, f *fixture, sb *checkout.SystemImageBuilds, b checkou
 func TestARestartWithTheOwnBuildLostRunsItAgain(t *testing.T) {
 	f, tgt, _, b, first, release := recoverFixture(t)
 	f.restart()
-	tgt.Forget(first.ContainerID, first.ExecID)
+	tgt.LoseCommand(first.ContainerID, first.ExecID)
 	release()
 	builtBy(t, f, ownBuilds(f), b)
 	runs := ownRuns(tgt)

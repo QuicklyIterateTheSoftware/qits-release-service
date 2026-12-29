@@ -3,6 +3,7 @@ package nodehome
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -157,6 +158,12 @@ func (s *Service) look(ctx context.Context) error {
 		}
 	}
 	for _, v := range volumes {
+		if key := fmt.Sprint("away ", v.ID); there[v.NodeID] {
+			s.waited(key)
+		} else {
+			s.waiting(key, time.Time{}, "the node of a release request is away for nodes-control; the request goes elsewhere after a while, unless its step daemon talks or a command of it runs there",
+				"request", v.WorkKey, "node", v.NodeName, "its daemon talks", connected[v.ID], "a command runs", busy[v.ID])
+		}
 		if there[v.NodeID] || connected[v.ID] || busy[v.ID] {
 			if v.AwaySince != nil {
 				if err := q.SeeNodeBack(ctx, v.ID); err != nil {
@@ -208,6 +215,12 @@ func (s *Service) clean(ctx context.Context) error {
 			if gone, err = s.giveUp(ctx, row(c)); err != nil {
 				errs = append(errs, err)
 			}
+			if gone {
+				s.waited("end " + c.ContainerID)
+			} else {
+				s.waiting("end "+c.ContainerID, *c.EndingAt, "a given-up release container is still there; its node may be away, and its directory stays until it is gone",
+					"request", c.WorkKey, "node", c.NodeName, "container", c.ContainerID, "given up because", c.EndingWhy)
+			}
 		}
 		left[c.VolumeID] = left[c.VolumeID] || !gone
 	}
@@ -221,6 +234,8 @@ func (s *Service) clean(ctx context.Context) error {
 		}
 		var not *NotReady
 		if err := s.Files.Delete(ctx, v.NodeID, v.WorkKey); errors.As(err, &not) {
+			s.waiting(fmt.Sprint("directory ", v.ID), *v.LeftAt, "the directory of a release request that left its node is not deleted yet",
+				"request", v.WorkKey, "node", v.NodeName, "reason", not.Why)
 			continue
 		} else if err != nil {
 			errs = append(errs, err)

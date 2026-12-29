@@ -24,7 +24,10 @@ const Service = "dev-qits-release"
 var ErrLost = errors.New("the answer was lost")
 
 // NodesControl is nodes-control: the same request again changes nothing, another one is a new
-// generation, a given-up id never comes back, and memory is only given while it is free.
+// generation, a given-up id never comes back, and memory is only given while it is free. A
+// container that is given up is `ending` first, at least until the next call, and as long as its
+// node is away. A lower limit is in force once what the container uses fits in it (Use); until
+// then the larger one counts. The live stream breaks and comes back with everything (Break).
 type NodesControl struct {
 	mu         sync.Mutex
 	nodes      map[string]*machine
@@ -32,6 +35,9 @@ type NodesControl struct {
 	ended      map[string]bool
 	calls      []string
 	watchers   []nodescontrol.Watcher
+	// broken: the stream is not there. told are the containers that it named.
+	broken bool
+	told   map[string]bool
 
 	// Before and After are called around each call with its name and the container or ""
 	// ("put", "get", "memory", "give up", "resources", "allotments", "nodes"): an error of
@@ -40,6 +46,8 @@ type NodesControl struct {
 	// Hold keeps new containers pulling, and Slow keeps raised limits from coming into
 	// force, until Settle.
 	Hold, Slow bool
+	// Linger keeps what is given up `ending` until Sweep, also on a node that is there.
+	Linger bool
 	// Allotment, when not 0, refuses what would be more for this service on a node, without
 	// saying how much has to be free.
 	Allotment int
@@ -64,11 +72,23 @@ type container struct {
 	request string
 	spec    nodescontrol.Request
 	givenUp bool
+	// usedMB is what the container uses that cannot be taken back, and inForceMB the limit
+	// that its node has set, by change inForce.
+	usedMB, inForceMB int
+	inForce           int64
 }
+
+// waits says that a lower limit is not in force, as what is in use does not fit in it.
+func (c *container) waits() bool {
+	return c.inForceMB > c.MemoryMB && c.usedMB+min(32, c.MemoryMB/4) > c.MemoryMB
+}
+
+// countsMB is what the container takes of its node: the larger limit until the lower one is in force.
+func (c *container) countsMB() int { return max(c.MemoryMB, c.inForceMB) }
 
 // New is a nodes-control without nodes.
 func New() *NodesControl {
-	return &NodesControl{nodes: map[string]*machine{}, containers: map[string]*container{}, ended: map[string]bool{}, Now: time.Now}
+	return &NodesControl{nodes: map[string]*machine{}, containers: map[string]*container{}, ended: map[string]bool{}, told: map[string]bool{}, Now: time.Now}
 }
 
 // Node adds a node, or changes how much its containers may have.
@@ -110,11 +130,15 @@ func (n *NodesControl) call(name, id string) error {
 		}
 	}
 	n.mu.Lock()
+	if !n.Linger {
+		n.sweep()
+	}
 	n.calls = append(n.calls, name)
 	return nil
 }
 
 func (n *NodesControl) done(name, id string) error {
+	n.report()
 	n.mu.Unlock()
 	n.tell()
 	if n.After != nil {
@@ -148,7 +172,7 @@ func (n *NodesControl) held(node string) int {
 	mb := 0
 	for _, c := range n.containers {
 		if c.Node.ID == node && c.State != nodescontrol.StateExited && c.State != nodescontrol.StateFailed && c.State != nodescontrol.StateGone {
-			mb += c.MemoryMB
+			mb += c.countsMB()
 		}
 	}
 	return mb
@@ -184,6 +208,9 @@ func (n *NodesControl) shown(c *container) nodescontrol.Container {
 	out := c.Container
 	if f := c.MemoryInForce; f != nil {
 		out.MemoryInForce = new(*f)
+	}
+	if w := c.MemoryWaits; w != nil {
+		out.MemoryWaits = new(*w)
 	}
 	if n.nodes[c.Node.ID].away {
 		if out.State == nodescontrol.StateEnding {
@@ -247,6 +274,7 @@ func (n *NodesControl) put(id string, r nodescontrol.Request) (none nodescontrol
 	c.Generation++
 	c.MemoryChange++
 	c.MemoryMB, c.State, c.StateSince = r.MemoryMB, nodescontrol.StatePulling, n.Now()
+	c.usedMB, c.inForceMB, c.inForce, c.MemoryInForce, c.MemoryWaits = 0, 0, 0, nil, nil
 	if !n.Hold {
 		n.run(c)
 	}
@@ -255,7 +283,49 @@ func (n *NodesControl) put(id string, r nodescontrol.Request) (none nodescontrol
 
 func (n *NodesControl) run(c *container) {
 	c.State, c.StateSince = nodescontrol.StateRunning, n.Now()
-	c.MemoryInForce = &nodescontrol.MemoryInForce{MemoryMB: c.MemoryMB, Change: new(c.MemoryChange)}
+	n.apply(c)
+}
+
+// apply is the node: it sets the wanted limit, unless that is a lower one that does not fit yet.
+func (n *NodesControl) apply(c *container) {
+	if !c.waits() {
+		c.inForceMB, c.inForce = c.MemoryMB, c.MemoryChange
+	}
+	c.said()
+}
+
+// said is what the node's agent reports of the limit.
+func (c *container) said() {
+	c.MemoryWaits, c.MemoryInForce = nil, nil
+	if c.inForce != 0 {
+		c.MemoryInForce = &nodescontrol.MemoryInForce{MemoryMB: c.inForceMB, Change: new(c.inForce)}
+	}
+	if c.waits() {
+		c.MemoryWaits = &nodescontrol.MemoryWaits{CountedMB: c.inForceMB, Reason: fmt.Sprintf(
+			"its memory limit goes down to %d MiB once that kills nothing: %d MiB are in use that cannot be taken back, and 32 MiB more have to stay free", c.MemoryMB, c.usedMB)}
+	}
+}
+
+// report is what the agents say a moment after a call. The caller holds mu.
+func (n *NodesControl) report() {
+	for _, c := range n.containers {
+		if c.State == nodescontrol.StateRunning && c.waits() && !n.nodes[c.Node.ID].away {
+			c.said()
+		}
+	}
+}
+
+// Use sets how much a container uses that cannot be taken back.
+func (n *NodesControl) Use(id string, mb int) {
+	n.mu.Lock()
+	c := n.containers[id]
+	waited := c.waits()
+	c.usedMB = mb
+	if waited && !c.waits() {
+		n.apply(c)
+	}
+	n.mu.Unlock()
+	n.tell()
 }
 
 // Settle starts what is held, and puts every limit in force.
@@ -312,15 +382,24 @@ func (n *NodesControl) setMemory(id string, mb int) (none nodescontrol.Container
 		if n.nodes[c.Node.ID].away {
 			return none, problem(409, nodescontrol.CodeNodeUnfit, "the node is away")
 		}
-		if err := n.room(n.nodes[c.Node.ID], mb, c.MemoryMB); err != nil {
-			return none, err
+		// What it still has is never refused.
+		if has := c.countsMB(); mb > has {
+			if err := n.room(n.nodes[c.Node.ID], mb, has); err != nil {
+				return none, err
+			}
 		}
 	}
-	raised := mb > c.MemoryMB
+	raised, late := mb > c.MemoryMB, c.inForce != c.MemoryChange
 	c.MemoryMB = mb
 	c.MemoryChange++
 	if c.State == nodescontrol.StateRunning && !(raised && n.Slow) && !n.nodes[c.Node.ID].away {
-		c.MemoryInForce = &nodescontrol.MemoryInForce{MemoryMB: mb, Change: new(c.MemoryChange)}
+		if n.apply(c); c.waits() {
+			// Why comes a moment later, and which limit is there is not known while two
+			// changes are on their way.
+			if c.MemoryWaits = nil; late {
+				c.MemoryInForce = nil
+			}
+		}
 	}
 	return n.shown(c), nil
 }
@@ -337,14 +416,17 @@ func (n *NodesControl) GiveUp(_ context.Context, id string) (found bool, err err
 	if lost := n.done("give up", id); lost != nil {
 		return false, lost
 	}
-	n.Sweep()
 	return found, nil
+}
+
+func (n *NodesControl) sweep() {
+	maps.DeleteFunc(n.containers, func(_ string, c *container) bool { return c.givenUp && !n.nodes[c.Node.ID].away })
 }
 
 // Sweep lets the given-up containers go whose node is there.
 func (n *NodesControl) Sweep() {
 	n.mu.Lock()
-	maps.DeleteFunc(n.containers, func(_ string, c *container) bool { return c.givenUp && !n.nodes[c.Node.ID].away })
+	n.sweep()
 	n.mu.Unlock()
 	n.tell()
 }
@@ -418,22 +500,65 @@ func (n *NodesControl) Watch(ctx context.Context, w nodescontrol.Watcher, _ *slo
 	n.watchers = append(n.watchers, w)
 	n.mu.Unlock()
 	n.tell()
+	n.ready(w)
+	<-ctx.Done()
+	n.mu.Lock()
+	n.watchers = slices.DeleteFunc(n.watchers, func(o nodescontrol.Watcher) bool { return o == w })
+	n.mu.Unlock()
+	return nil
+}
+
+func (n *NodesControl) ready(w nodescontrol.Watcher) {
 	w.Ready(func(id string) bool {
 		n.mu.Lock()
 		defer n.mu.Unlock()
 		return n.containers[id] != nil
 	})
-	<-ctx.Done()
-	return nil
+}
+
+// Break ends the live stream, as with each token: nothing is told until Mend, which tells
+// everything as it is then, and that it is all. What went meanwhile is just missing in it.
+func (n *NodesControl) Break() {
+	n.mu.Lock()
+	n.broken = true
+	watchers := slices.Clone(n.watchers)
+	n.mu.Unlock()
+	for _, w := range watchers {
+		w.Lost(errors.New("EOF"))
+	}
+}
+
+func (n *NodesControl) Mend() {
+	n.mu.Lock()
+	n.broken = false
+	n.told = map[string]bool{}
+	watchers := slices.Clone(n.watchers)
+	n.mu.Unlock()
+	n.tell()
+	for _, w := range watchers {
+		n.ready(w)
+	}
 }
 
 // tell shows every watcher everything.
 func (n *NodesControl) tell() {
 	n.mu.Lock()
+	if n.broken {
+		n.mu.Unlock()
+		return
+	}
 	watchers := slices.Clone(n.watchers)
+	var gone []string
+	for id := range n.told {
+		if n.containers[id] == nil {
+			gone = append(gone, id)
+			delete(n.told, id)
+		}
+	}
 	var cs []nodescontrol.Container
 	for _, c := range n.containers {
 		cs = append(cs, n.shown(c))
+		n.told[c.ID] = true
 	}
 	var ms []nodescontrol.LiveNode
 	for _, m := range n.sorted() {
@@ -445,6 +570,9 @@ func (n *NodesControl) tell() {
 	}
 	n.mu.Unlock()
 	for _, w := range watchers {
+		for _, id := range gone {
+			w.Gone(id)
+		}
 		for _, c := range cs {
 			w.Seen(c)
 		}

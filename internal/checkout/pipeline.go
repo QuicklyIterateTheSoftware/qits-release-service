@@ -131,6 +131,8 @@ type pipeline struct {
 	// states are the commands' states this pass read (states.go,
 	// qits-4220), by container and command; nil outside a pass.
 	states map[string]stateRead
+	// waits are the commands that wait, by owner ref (longwait.go).
+	waits map[string]commandWait
 }
 
 func newPipeline(s *Service, base system.System, t target.Target, execs int) *pipeline {
@@ -595,8 +597,15 @@ func downloads(detail string) string {
 	return out
 }
 
-// try starts a held command when it can start now, and answers its lease.
+// try starts a held command when it can start now, and answers its lease. One that waits for
+// long is told of in the log (longwait.go).
 func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, error) {
+	out, err := p.tryNow(ctx, l)
+	p.longWait(ctx, l, out, err)
+	return out, err
+}
+
+func (p *pipeline) tryNow(ctx context.Context, l system.StepLease) (system.Lease, error) {
 	out := system.Lease{ID: l.OwnerRef, OwnerRef: l.OwnerRef, WorkKey: l.WorkKey, SlotType: "RELEASE", State: system.Queued}
 	var c target.Container
 	var err error

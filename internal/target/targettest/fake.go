@@ -101,6 +101,11 @@ type Fake struct {
 	// use more than the limit it shrinks to (qits-4050, qrels-rr-154). It
 	// is called with the fake's lock held.
 	ShrinkKills func(c target.Container, mb int) bool
+	// InUseMB, when set, is the memory that container id uses and cannot give
+	// back: one that is given back down to less holds that much on, as at
+	// nodes-control, where a lower limit comes into force only once it kills
+	// nothing (qits-5342). It is called with the fake's lock held.
+	InUseMB func(id string) int
 	// PreparerEnv is the preparer's own environment, as a request
 	// container's is its Spec.Env: a command's Env is added on top.
 	PreparerEnv map[string]string
@@ -203,6 +208,8 @@ type box struct {
 type run struct {
 	state target.ExecState
 	log   bytes.Buffer
+	// forgotten: its log is gone, and its row; its key is not (Forget).
+	forgotten, noRow bool
 }
 
 func (f *Fake) init() {
@@ -419,7 +426,7 @@ func (f *Fake) grant() {
 		if blocked[on] {
 			continue
 		}
-		if f.Capacity > 0 && used+f.keptFrom(b)-b.GrantedMB+b.RequestedMB > f.Capacity {
+		if f.Capacity > 0 && used+f.keptFrom(b)-f.takes(b)+max(f.takes(b), b.RequestedMB) > f.Capacity {
 			// A younger ask never passes an older one on the same target.
 			blocked[on] = true
 			continue
@@ -522,7 +529,7 @@ func (f *Fake) takenOn(targetID string) int {
 	n := 0
 	for _, b := range f.containers {
 		if b.State != target.Ended && b.TargetID == targetID {
-			n += b.GrantedMB
+			n += f.takes(b)
 		}
 	}
 	return n
@@ -532,10 +539,18 @@ func (f *Fake) taken() int {
 	n := 0
 	for _, b := range f.containers {
 		if b.State != target.Ended {
-			n += b.GrantedMB
+			n += f.takes(b)
 		}
 	}
 	return n
+}
+
+// takes is what b takes of the release memory: what it uses, when that is more than its limit.
+func (f *Fake) takes(b *box) int {
+	if f.InUseMB == nil {
+		return b.GrantedMB
+	}
+	return max(b.GrantedMB, f.InUseMB(b.ID))
 }
 
 // Resize asks for mb; giving memory back is granted at once and drops a
@@ -649,6 +664,7 @@ func (f *Fake) Run(_ context.Context, id string, e target.Exec) (target.ExecStat
 		return target.ExecState{}, errors.New("targettest: the container does not run yet")
 	}
 	if r, ok := b.execs[e.ID]; ok {
+		r.noRow = false
 		return r.state, nil
 	}
 	workKey := b.workKey
@@ -779,7 +795,7 @@ func (f *Fake) State(_ context.Context, id, execID string) (target.ExecState, er
 		return target.ExecState{}, target.ErrNotFound
 	}
 	r, ok := b.execs[execID]
-	if !ok {
+	if !ok || r.noRow {
 		return target.ExecState{}, target.ErrNotFound
 	}
 	return r.state, nil
@@ -797,6 +813,9 @@ func (f *Fake) Log(_ context.Context, id, execID, after string) (target.LogPage,
 	r, ok := b.execs[execID]
 	if !ok {
 		return target.LogPage{}, nil
+	}
+	if r.forgotten {
+		return target.LogPage{}, fmt.Errorf("%w: the step daemon of %s holds no log of %s", target.ErrNotFound, id, execID)
 	}
 	var page target.LogPage
 	var err error
@@ -866,9 +885,27 @@ func (f *Fake) Cancel(_ context.Context, id, execID string) error {
 	return nil
 }
 
-// Forget makes the runner forget a command, as one that restarted and lost
-// it: its processes are killed, and the command is unknown from then on.
-func (f *Fake) Forget(id, execID string) {
+// ForgetCommand is what the step daemon does (stepdaemon.Daemon.forget, and
+// daemonhost.Hub.Forget): the log and the row of an ended command go, its key
+// and its end stay. The same key never runs again there; it answers its old end,
+// without a log.
+func (f *Fake) ForgetCommand(_ context.Context, id, execID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.init()
+	b, ok := f.containers[id]
+	if !ok {
+		return
+	}
+	if r, ok := b.execs[execID]; ok && r.state.State != target.ExecRunning {
+		r.forgotten, r.noRow = true, true
+		r.log.Reset()
+	}
+}
+
+// LoseCommand is a runner that restarted and lost a command: its processes are
+// killed, and its key is unknown from then on, so it runs again.
+func (f *Fake) LoseCommand(id, execID string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.init()

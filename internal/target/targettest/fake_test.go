@@ -294,3 +294,41 @@ func TestNothingOutlivesTheContainerItRanIn(t *testing.T) {
 		})
 	}
 }
+
+// A forgotten command is never run again under its key, as the step daemon has it: the fake that
+// ran it again hid a release that hung (qits-5342).
+func TestAForgottenCommandNeverRunsAgain(t *testing.T) {
+	dir := t.TempDir()
+	f := &targettest.Fake{Volume: func(string) string { return dir }, Env: os.Environ(), Tmp: t.TempDir()}
+	t.Cleanup(f.Stop)
+	p, err := f.Preparer(t.Context(), "target-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func() target.ExecState {
+		t.Helper()
+		st, err := f.Run(t.Context(), p.ID, target.Exec{ID: "x", WorkKey: "w", Script: "echo ran >> " + dir + "/ran"})
+		for err == nil && st.State == target.ExecRunning {
+			time.Sleep(10 * time.Millisecond)
+			st, err = f.State(t.Context(), p.ID, "x")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	run()
+	f.ForgetCommand(t.Context(), p.ID, "x")
+	if _, err := f.State(t.Context(), p.ID, "x"); !errors.Is(err, target.ErrNotFound) {
+		t.Errorf("its state: %v", err)
+	}
+	if st := run(); st.State != target.ExecExited || st.ExitCode == nil || *st.ExitCode != 0 {
+		t.Errorf("again: %+v", st)
+	}
+	if _, err := f.Log(t.Context(), p.ID, "x", ""); !errors.Is(err, target.ErrNotFound) {
+		t.Errorf("its log: %v", err)
+	}
+	if b, _ := os.ReadFile(dir + "/ran"); string(b) != "ran\n" {
+		t.Errorf("it ran %q", b)
+	}
+}
