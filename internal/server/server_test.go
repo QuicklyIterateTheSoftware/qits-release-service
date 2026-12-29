@@ -180,13 +180,14 @@ func TestNoWriteReachesAnotherProject(t *testing.T) {
 	// a step's cancel and rerun; qits-3964 one: relocate; qits-3721 two on
 	// the project's parity (p1, the request's project): file a ticket,
 	// ignore an entry; qits-5760 two: a node's image builder on and off.
+	// qits-5342 one: the list of nodes at nodes-control.
 	for pattern := range guestMay {
 		if !writes[pattern] {
 			t.Errorf("%s is no write route", pattern)
 		}
 	}
-	if n != 23 {
-		t.Errorf("%d write routes, want 23", n)
+	if n != 24 {
+		t.Errorf("%d write routes, want 24", n)
 	}
 }
 
