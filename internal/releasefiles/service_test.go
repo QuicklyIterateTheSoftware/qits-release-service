@@ -1116,7 +1116,7 @@ func TestARequestThatWaitsForMinutesIsInTheLog(t *testing.T) {
 	said(1, "a minute later")
 	for range 3 {
 		w.pass(3 * time.Minute)
-		_ = w.s.Prepare(t.Context(), ask())
+		waits(t, w.s.Prepare(t.Context(), ask()), "still runs")
 	}
 	said(2, "10 minutes later")
 	if !strings.Contains(w.logs.String(), "work_key=rel-a-rr-1 node=laptop") {

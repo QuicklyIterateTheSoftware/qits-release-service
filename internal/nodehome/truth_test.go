@@ -51,8 +51,8 @@ func TestAStepAfterALimitThatCannotGoDown(t *testing.T) {
 // While an older change may still come into force nothing is certain.
 func TestALimitBetweenTwoChangesIsNotCertain(t *testing.T) {
 	e := small(t, 10000)
+	b := e.request("rel-b") // the older one, so nothing is kept from it
 	a := e.request("rel-a")
-	b := e.request("rel-b")
 	e.resize(a, 6000)
 	e.resize(b, 5000)
 	e.api.Use(a, 3500)
