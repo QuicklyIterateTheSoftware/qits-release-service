@@ -32,9 +32,9 @@ order by created_at desc
 limit 1;
 
 -- name: ListProjectRequestsNamed :many
--- The requests of the projects (ids or slugs; none is all) with one of these qualified ids.
+-- The requests of the projects (ids or slugs; all with @every_project) with one of these qualified ids.
 select * from release_request r
-where (cardinality(@projects::text[]) = 0 or r.project_id = any(@projects::text[]) or r.project_slug = any(@projects::text[]))
+where (@every_project::bool or r.project_id = any(@projects::text[]) or r.project_slug = any(@projects::text[]))
   and r.qualified_id = any(@qualified_ids::text[]);
 
 -- name: ListRepositoryRequests :many
@@ -42,14 +42,14 @@ where (cardinality(@projects::text[]) = 0 or r.project_id = any(@projects::text[
 select * from release_request where repo_id = $1 order by created_at desc, number desc;
 
 -- name: ListProjectRequests :many
--- Those of the projects (ids or slugs; none is all) in one of the states, and the
+-- Those of the projects (ids or slugs; all with @every_project) in one of the states, and the
 -- @finalized newest FINALIZED ones of them together (qits-5573),
 -- most recently changed first. The ids compare as Go compares them.
 select * from release_request r
-where (cardinality(@projects::text[]) = 0 or r.project_id = any(@projects::text[]) or r.project_slug = any(@projects::text[]))
+where (@every_project::bool or r.project_id = any(@projects::text[]) or r.project_slug = any(@projects::text[]))
   and (r.state = any(@states::text[]) or r.id in (
     select f.id from release_request f
-    where (cardinality(@projects::text[]) = 0 or f.project_id = any(@projects::text[]) or f.project_slug = any(@projects::text[])) and f.state = 'FINALIZED'
+    where (@every_project::bool or f.project_id = any(@projects::text[]) or f.project_slug = any(@projects::text[])) and f.state = 'FINALIZED'
     order by f.updated_at desc, f.id collate "C" limit @finalized::int))
 order by r.updated_at desc, r.id;
 
@@ -59,9 +59,9 @@ order by r.updated_at desc, r.id;
 -- it, or, in a row without one, the token's subject starts with @subject_start
 -- (none when that is empty). By name: the subject is that of a long-running
 -- agent of the name, of any project (qits-5427): one of @subjects, or of a
--- project that has a request here. No @projects is all of them (qits-5418).
+-- project that has a request here. @every_project is all of them (qits-5418).
 select * from release_request r
-where (cardinality(@projects::text[]) = 0 or r.project_id = any(@projects::text[]) or r.project_slug = any(@projects::text[]))
+where (@every_project::bool or r.project_id = any(@projects::text[]) or r.project_slug = any(@projects::text[]))
   and exists (
     select 1 from release_request_participant p
     where p.request_id = r.id

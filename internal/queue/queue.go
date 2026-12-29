@@ -390,7 +390,7 @@ func Load(ctx context.Context, q *store.Queries, rows []Row) (Durations, error) 
 // LiveOf reads the live step runs of the projects (ids or slugs), of all
 // projects when there is none.
 func LiveOf(ctx context.Context, q *store.Queries, projects []string) ([]Row, error) {
-	got, err := q.ListQueueLiveSteps(ctx, store.ListQueueLiveStepsParams{Projects: append([]string{}, projects...), Priorities: Priorities, DefaultPriority: DefaultPriority})
+	got, err := q.ListQueueLiveSteps(ctx, store.ListQueueLiveStepsParams{Projects: append([]string{}, projects...), EveryProject: len(projects) == 0, Priorities: Priorities, DefaultPriority: DefaultPriority})
 	if err != nil {
 		return nil, err
 	}

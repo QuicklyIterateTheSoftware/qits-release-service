@@ -339,20 +339,21 @@ select s.id, s.request_id, s.worktree_id, s.generation, s.position, s.phase, s.s
 from release_step_run s
 join release_request r on r.id = s.request_id
 join release_worktree w on w.id = s.worktree_id
-where (cardinality($1::text[]) = 0 or r.project_id = any($1::text[]) or r.project_slug = any($1::text[]))
-  and s.state = any($2::text[])
-  and ($3::text is null or r.repo_id = $3::text or r.repo_name = $3::text)
-  and ($4::text is null or r.id = $4::text or lower(r.qualified_id) = lower($4::text))
+where ($1::bool or r.project_id = any($2::text[]) or r.project_slug = any($2::text[]))
+  and s.state = any($3::text[])
+  and ($4::text is null or r.repo_id = $4::text or r.repo_name = $4::text)
+  and ($5::text is null or r.id = $5::text or lower(r.qualified_id) = lower($5::text))
 order by coalesce(s.finished_at, s.updated_at) desc, s.id desc
-limit $5::int
+limit $6::int
 `
 
 type ListQueueEndedStepsParams struct {
-	Projects   []string
-	States     []string
-	Repository *string
-	Request    *string
-	MaxRows    int32
+	EveryProject bool
+	Projects     []string
+	States       []string
+	Repository   *string
+	Request      *string
+	MaxRows      int32
 }
 
 type ListQueueEndedStepsRow struct {
@@ -368,13 +369,16 @@ type ListQueueEndedStepsRow struct {
 	JobPlace       string
 }
 
-// The ended step runs of the projects' requests (ids or slugs; none is all
-// projects), newest first. job_place is ”
+// The ended step runs of the projects' requests (ids or slugs; all
+// with @every_project), newest first. job_place is ”
 // without a job, and a subquery, not a join: Postgres then reads the jobs of
 // the rows it answers alone, not of every ended step before it sorts them
 // (qits-4253: 330 ms against 190 on 98,000 steps).
+// That all projects are meant is a parameter of its own (qits-5892): an empty
+// @projects alone names none.
 func (q *Queries) ListQueueEndedSteps(ctx context.Context, arg ListQueueEndedStepsParams) ([]ListQueueEndedStepsRow, error) {
 	rows, err := q.db.Query(ctx, listQueueEndedSteps,
+		arg.EveryProject,
 		arg.Projects,
 		arg.States,
 		arg.Repository,
@@ -471,7 +475,7 @@ from release_step_run s
 join release_request r on r.id = s.request_id
 join release_worktree w on w.id = s.worktree_id
 left join release_job j on j.id = s.job_id
-where (cardinality($3::text[]) = 0 or r.project_id = any($3::text[]) or r.project_slug = any($3::text[]))
+where ($3::bool or r.project_id = any($4::text[]) or r.project_slug = any($4::text[]))
   and s.state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING')
 order by s.id
 limit 5000
@@ -480,6 +484,7 @@ limit 5000
 type ListQueueLiveStepsParams struct {
 	Priorities      []string
 	DefaultPriority int32
+	EveryProject    bool
 	Projects        []string
 }
 
@@ -501,8 +506,8 @@ type ListQueueLiveStepsRow struct {
 }
 
 // The project-wide reads of the step runs and the order they run in (qits-3953).
-// The live step runs of the projects' requests (ids or slugs; none is all
-// projects), with the request and the worktree they belong to. turn_at is when the step's turn in its pipeline
+// The live step runs of the projects' requests (ids or slugs; all
+// with @every_project), with the request and the worktree they belong to. turn_at is when the step's turn in its pipeline
 // came: when the step before it in the same move ended, else when it was
 // planned. The pipeline asks for its lease then, so it is the step's place
 // in the scheduler's queue. priority is the highest of the request's
@@ -513,7 +518,12 @@ type ListQueueLiveStepsRow struct {
 // where the step's job was planned to run, as stored (qits-4253); null for a
 // step older than jobs.
 func (q *Queries) ListQueueLiveSteps(ctx context.Context, arg ListQueueLiveStepsParams) ([]ListQueueLiveStepsRow, error) {
-	rows, err := q.db.Query(ctx, listQueueLiveSteps, arg.Priorities, arg.DefaultPriority, arg.Projects)
+	rows, err := q.db.Query(ctx, listQueueLiveSteps,
+		arg.Priorities,
+		arg.DefaultPriority,
+		arg.EveryProject,
+		arg.Projects,
+	)
 	if err != nil {
 		return nil, err
 	}

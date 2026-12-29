@@ -315,10 +315,10 @@ func (s *Service) ListAcross(ctx context.Context, projects []string, agent, stat
 			over = nil
 		}
 		rows, err = s.queries().ListAgentRequests(ctx, store.ListAgentRequestsParams{
-			Projects: projects, SubjectStart: agentSubjectStart(agent), Agent: agent, Subjects: s.standingSubjects(ctx, agent)})
+			Projects: projects, EveryProject: len(projects) == 0, SubjectStart: agentSubjectStart(agent), Agent: agent, Subjects: s.standingSubjects(ctx, agent)})
 	} else {
 		rows, err = s.queries().ListProjectRequests(ctx, store.ListProjectRequestsParams{
-			Projects: projects, States: keep, Finalized: finalizedWith(recentFinalized)})
+			Projects: projects, EveryProject: len(projects) == 0, States: keep, Finalized: finalizedWith(recentFinalized)})
 	}
 	if err != nil {
 		return nil, err

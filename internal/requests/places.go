@@ -23,7 +23,7 @@ func (s *Service) Places(ctx context.Context, projects []string, qualifiedIDs []
 		return nil, refuse(http.StatusBadRequest, "requests names 1 to %d release requests by their qualified ids, separated by commas.", PlacesLimit)
 	}
 	q := s.queries()
-	rows, err := q.ListProjectRequestsNamed(ctx, store.ListProjectRequestsNamedParams{Projects: append([]string{}, projects...), QualifiedIds: qualifiedIDs})
+	rows, err := q.ListProjectRequestsNamed(ctx, store.ListProjectRequestsNamedParams{Projects: append([]string{}, projects...), EveryProject: len(projects) == 0, QualifiedIds: qualifiedIDs})
 	if err != nil {
 		return nil, err
 	}

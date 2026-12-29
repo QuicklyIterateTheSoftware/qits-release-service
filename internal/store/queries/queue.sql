@@ -1,8 +1,8 @@
 -- The project-wide reads of the step runs and the order they run in (qits-3953).
 
 -- name: ListQueueLiveSteps :many
--- The live step runs of the projects' requests (ids or slugs; none is all
--- projects), with the request and the worktree they belong to. turn_at is when the step's turn in its pipeline
+-- The live step runs of the projects' requests (ids or slugs; all
+-- with @every_project), with the request and the worktree they belong to. turn_at is when the step's turn in its pipeline
 -- came: when the step before it in the same move ended, else when it was
 -- planned. The pipeline asks for its lease then, so it is the step's place
 -- in the scheduler's queue. priority is the highest of the request's
@@ -24,7 +24,7 @@ from release_step_run s
 join release_request r on r.id = s.request_id
 join release_worktree w on w.id = s.worktree_id
 left join release_job j on j.id = s.job_id
-where (cardinality(@projects::text[]) = 0 or r.project_id = any(@projects::text[]) or r.project_slug = any(@projects::text[]))
+where (@every_project::bool or r.project_id = any(@projects::text[]) or r.project_slug = any(@projects::text[]))
   and s.state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING')
 order by s.id
 limit 5000;
@@ -45,18 +45,20 @@ order by s.id
 limit 5000;
 
 -- name: ListQueueEndedSteps :many
--- The ended step runs of the projects' requests (ids or slugs; none is all
--- projects), newest first. job_place is ''
+-- The ended step runs of the projects' requests (ids or slugs; all
+-- with @every_project), newest first. job_place is ''
 -- without a job, and a subquery, not a join: Postgres then reads the jobs of
 -- the rows it answers alone, not of every ended step before it sorts them
 -- (qits-4253: 330 ms against 190 on 98,000 steps).
+-- That all projects are meant is a parameter of its own (qits-5892): an empty
+-- @projects alone names none.
 select sqlc.embed(s), r.qualified_id, r.state as request_state, r.project_id, r.project_slug, r.repo_id,
        coalesce(r.repo_name, '')::text as repo_name, w.kind as worktree_kind, w.name as worktree_name,
        coalesce((select j.place from release_job j where j.id = s.job_id), '')::text as job_place
 from release_step_run s
 join release_request r on r.id = s.request_id
 join release_worktree w on w.id = s.worktree_id
-where (cardinality(@projects::text[]) = 0 or r.project_id = any(@projects::text[]) or r.project_slug = any(@projects::text[]))
+where (@every_project::bool or r.project_id = any(@projects::text[]) or r.project_slug = any(@projects::text[]))
   and s.state = any(@states::text[])
   and (sqlc.narg(repository)::text is null or r.repo_id = sqlc.narg(repository)::text or r.repo_name = sqlc.narg(repository)::text)
   and (sqlc.narg(request)::text is null or r.id = sqlc.narg(request)::text or lower(r.qualified_id) = lower(sqlc.narg(request)::text))

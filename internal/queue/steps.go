@@ -227,7 +227,7 @@ func (r *Reader) Steps(ctx context.Context, projects []string, f Filter) (Answer
 		count(&out, p.Group)
 	}
 	if states := f.endedStates(); len(states) > 0 {
-		ended, err := q.ListQueueEndedSteps(ctx, store.ListQueueEndedStepsParams{Projects: append([]string{}, projects...), States: states,
+		ended, err := q.ListQueueEndedSteps(ctx, store.ListQueueEndedStepsParams{Projects: append([]string{}, projects...), EveryProject: len(projects) == 0, States: states,
 			Repository: text0(f.Repository), Request: text0(f.Request), MaxRows: int32(f.Limit)})
 		if err != nil {
 			return Answer{}, err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/store"
 	"slices"
 )
 
@@ -17,7 +18,7 @@ type FlakyTests = apigen.ProjectFlakyTestsDto
 // FlakyTestsOf lists the flaky tests of the projects (ids or slugs), of all
 // projects when there is none.
 func (s *Service) FlakyTestsOf(ctx context.Context, projects []string) (FlakyTests, error) {
-	rows, err := s.queries().ListFlakyTests(ctx, append([]string{}, projects...))
+	rows, err := s.queries().ListFlakyTests(ctx, store.ListFlakyTestsParams{Projects: append([]string{}, projects...), EveryProject: len(projects) == 0})
 	if err != nil {
 		return FlakyTests{}, err
 	}
