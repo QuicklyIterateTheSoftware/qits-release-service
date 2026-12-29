@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/target"
+	"qits.wohlben.eu/qits-release-service/internal/testkit/steptmp"
 )
 
 // Ran is one command a container was given.
@@ -680,7 +681,7 @@ func (f *Fake) Run(_ context.Context, id string, e target.Exec) (target.ExecStat
 		tmp = filepath.Join(b.tmp, e.ID)
 		_ = os.MkdirAll(tmp, 0o700)
 	}
-	text = strings.ReplaceAll(text, "/tmp/qits-", filepath.Join(tmp, "qits-"))
+	text = steptmp.Replace(text, "/tmp/qits-", filepath.Join(tmp, "qits-"))
 	cmd := exec.Command("bash", "-c", text)
 	cmd.Env = append([]string{}, f.Env...)
 	for k, v := range b.env {
