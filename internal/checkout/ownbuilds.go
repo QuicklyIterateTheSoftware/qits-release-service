@@ -817,7 +817,9 @@ func (p *pipeline) tryPendingImages(ctx context.Context) error {
 // for the node, and the runner deletes what nothing needs. The script waits
 // for a builder that went away and builds again, once; one that does not
 // answer or stays away leaves the build to the request's own. So does a step that is
-// killed for want of memory in a builder of internal/imagebuilder (qits-5760).
+// killed for want of memory in a builder of internal/imagebuilder (qits-5760). Such a
+// builder takes the build with the certificate that came with its address, and keeps the
+// cache mounts of each project apart; the runner's builder has neither.
 // QITS_IMAGE_SHARED_BUILD=1 tells the reader of the log that the build's
 // memory was the shared builder's.
 //
@@ -862,6 +864,7 @@ cleanup() {
   st=$?
   if [ -n "$bk" ]; then kill "$bk" 2>/dev/null || true; wait "$bk" 2>/dev/null || true; fi
   rm -rf -- "$run" "$cfg" "$meta"
+  if [ -n "${tlsdir:-}" ]; then rm -rf -- "$tlsdir"; fi
   if [ "$st" -ne 0 ] && [ -n "${QITS_IMAGE_BUILD_LAYOUT:-}" ]; then
     # A failed build's layout is never pushed (qits-4285).
     rm -rf -- "$root/$QITS_IMAGE_BUILD_LAYOUT" || true
@@ -883,6 +886,7 @@ if [ -n "${QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG:-}" ]; then
 fi
 own="unix://$run/buildkitd.sock"
 start_own() {
+if [ -n "$tlsdir" ]; then rm -rf -- "$tlsdir"; tls=(); fi
 rootlesskit --state-dir="$run/rk" --net=host --copy-up=/etc --copy-up=/run \
   buildkitd ${bkconfig[@]+"${bkconfig[@]}"} --root "$state" --addr "unix://$run/buildkitd.sock" --oci-worker-no-process-sandbox >"$run/buildkitd.log" 2>&1 &
 bk=$!
@@ -900,9 +904,25 @@ addr=$own
 }
 # The node's shared builder, when its address was given (qits-5447).
 shared=${QITS_IMAGE_BUILD_BUILDKIT_HOST:-}
+# A builder of this service lets in who has a certificate of its own (qits-5760).
+tls=()
+tlsdir=''
+if [ -n "$shared" ] && [ -n "${QITS_IMAGE_BUILD_TLS_PRIVATE_KEY:-}" ]; then
+  tlsdir=$(mktemp -d /dev/shm/qits-build-tls.XXXXXX 2>/dev/null || mktemp -d "$run/tls.XXXXXX")
+  if printf '%s' "${QITS_IMAGE_BUILD_TLS_CA:-}" | base64 -d > "$tlsdir/ca.pem" 2>/dev/null &&
+    printf '%s' "${QITS_IMAGE_BUILD_TLS_CERT:-}" | base64 -d > "$tlsdir/cert.pem" 2>/dev/null &&
+    printf '%s' "$QITS_IMAGE_BUILD_TLS_PRIVATE_KEY" | base64 -d > "$tlsdir/key.pem" 2>/dev/null; then
+    tls=(--tlsservername ` + target.SharedBuilderName + ` --tlscacert "$tlsdir/ca.pem" --tlscert "$tlsdir/cert.pem" --tlskey "$tlsdir/key.pem")
+  else
+    echo "qits-release: the certificate for the node's shared builder cannot be read"
+    shared=''
+  fi
+fi
+# No process of a build in the request's own builder has it.
+unset QITS_IMAGE_BUILD_TLS_CA QITS_IMAGE_BUILD_TLS_CERT QITS_IMAGE_BUILD_TLS_PRIVATE_KEY
 shared_up() {
   for _ in $(seq 1 "$1"); do
-    if timeout 10 buildctl --addr "$shared" debug workers >/dev/null 2>&1; then return 0; fi
+    if timeout 10 buildctl --addr "$shared" ${tls[@]+"${tls[@]}"} debug workers >/dev/null 2>&1; then return 0; fi
     sleep 1
   done
   return 1
@@ -1017,9 +1037,28 @@ lost() {
   if tail -n 5 "$run/build.log" 2>/dev/null | grep -aqE '^error: .*code = Unavailable'; then return 0; fi
   ! shared_up 1
 }
+# Whether the step that failed was killed, as the kernel does when the builder's memory is
+# used up. BuildKit has no other word for it: the step ends with 137, or, when only a
+# child of its command was killed, with the command's own code and what that printed. So
+# only the lines of the failed step count, "#<number> <seconds> <text>"; what a step
+# printed that went on or was cancelled says nothing.
+killed() {
+  local n
+  if tail -n 5 "$run/build.log" 2>/dev/null | grep -aE '^error: .*exit code: 137' >/dev/null; then return 0; fi
+  for n in $(LC_ALL=C sed -nE 's/^#([0-9]+) ERROR: process .* did not complete successfully: exit code: [0-9]+$/\1/p' "$run/build.log" 2>/dev/null); do
+    if LC_ALL=C grep -aE "^#$n [0-9.]+ " "$run/build.log" |
+      LC_ALL=C grep -aE 'signal: killed|SIGKILL|Killed signal terminated program|(^#[0-9]+ [0-9.]+|[]:]) Killed[[:space:]]*$|line [0-9]+: +[0-9]+ Killed( |$)' >/dev/null; then return 0; fi
+  done
+  return 1
+}
 run_build() {
 if [ -n "${QITS_IMAGE_BUILD_LAYOUT:-}" ]; then rm -rf -- "$root/$QITS_IMAGE_BUILD_LAYOUT"; fi
-build=(timeout --kill-after=30 "${QITS_IMAGE_BUILD_TIMEOUT:-3600}" buildctl --addr "$addr" "${args[@]}")
+build=(timeout --kill-after=30 "${QITS_IMAGE_BUILD_TIMEOUT:-3600}" buildctl --addr "$addr" ${tls[@]+"${tls[@]}"} "${args[@]}")
+# The cache mounts of a builder of this service are apart for each project. The last
+# value of an option counts, so this is never the one of a Dockerfile's own arguments.
+if [ -n "$shared" ] && [ -n "${QITS_IMAGE_BUILD_CACHE_NS:-}" ]; then
+  build+=(--opt "build-arg:BUILDKIT_CACHE_MOUNT_NS=$QITS_IMAGE_BUILD_CACHE_NS")
+fi
 case "$year" in
   [0-9][0-9][0-9][0-9])
     rc=0
@@ -1057,12 +1096,21 @@ if [ -n "$shared" ]; then
     fi
   fi
   # A shared image builder of this service has one memory limit for all builds at once
-  # (qits-5760), so a step killed there may well end here.
+  # (qits-5760), so a step killed there may well end here. And it takes
+  # frontend images of docker/dockerfile only, for the sake of the cache mounts.
   case "$shared" in tcp://nodes-*|unix:*)
-    if [ "$rc" -ne 0 ] && tail -n 5 "$run/build.log" 2>/dev/null | grep -aqE '^error: .*exit code: 137'; then
-      echo "qits-release: a build step was killed in the node's shared builder, as when its memory is used up"
-      shared=''
-      start_own
+    if [ "$rc" -ne 0 ] && [ "$rc" -lt 124 ]; then
+      again=''
+      if killed; then
+        again="a build step was killed in the node's shared builder, as when its memory is used up"
+      elif tail -n 5 "$run/build.log" 2>/dev/null | grep -aE '^error: .*is not an allowed gateway source' >/dev/null; then
+        again="the node's shared builder does not take the frontend image of this Dockerfile"
+      fi
+      if [ -n "$again" ]; then
+        echo "qits-release: $again"
+        shared=''
+        start_own
+      fi
     fi
   esac
 fi

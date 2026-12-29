@@ -28,7 +28,7 @@ func (s *Service) List(ctx context.Context) ([]store.ListImageBuildersRow, error
 
 // Usable says whether new builds start in the builder of a listed row.
 func Usable(r store.ListImageBuildersRow) bool {
-	return r.Enabled && r.RequestHash != nil && !r.Exchanging && r.Address != ""
+	return r.Enabled && !r.Ending && r.RequestHash != nil && !r.Exchanging && r.Address != ""
 }
 
 // Enable switches a node on, by its name or id, or changes its memory; memoryMB nil

@@ -253,6 +253,20 @@ const EnvSharedBuild = "QITS_IMAGE_BUILD_SHARED"
 // Without it the build uses its request's own builder.
 const EnvSharedBuildHost = "QITS_IMAGE_BUILD_BUILDKIT_HOST"
 
+// What a build in a builder of internal/imagebuilder gets beside its address (qits-5760):
+// the builder's authority, a certificate for this build and its key, each a PEM in base64,
+// and the name space of its cache mounts. The step daemon takes the key for a secret by
+// its name: it is neither written down nor shown in a log.
+const (
+	EnvSharedBuildCA     = "QITS_IMAGE_BUILD_TLS_CA"
+	EnvSharedBuildCert   = "QITS_IMAGE_BUILD_TLS_CERT"
+	EnvSharedBuildKey    = "QITS_IMAGE_BUILD_TLS_PRIVATE_KEY"
+	EnvSharedBuildCaches = "QITS_IMAGE_BUILD_CACHE_NS"
+)
+
+// SharedBuilderName is the name in the certificate of every such builder.
+const SharedBuilderName = "qits-image-builder"
+
 // ErrNoSharedBuilder: the target cannot be asked for its node's shared builder
 // (an older runner or qits-system); the build uses its request's own.
 var ErrNoSharedBuilder = errors.New("target: the node's shared builder cannot be asked for")

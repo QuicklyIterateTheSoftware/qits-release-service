@@ -42,6 +42,28 @@ select * from release_image_builder where node_id = $1 for update;
 -- name: SetImageBuilderExchanging :exec
 update release_image_builder set exchanging = @exchanging where node_id = @node_id and container_id = @container_id;
 
+-- name: EndImageBuilder :exec
+-- It is about to be given up: no build starts in it any more, whatever the setting says.
+update release_image_builder set ending = true where node_id = @node_id and container_id = @container_id;
+
+-- name: AddImageBuilderKey :exec
+insert into release_image_builder_key (container_id, ca_cert, ca_key, cert, key) values (@container_id, @ca_cert, @ca_key, @cert, @key)
+on conflict (container_id) do nothing;
+
+-- name: GetImageBuilderKey :one
+select * from release_image_builder_key where container_id = $1;
+
+-- name: DeleteImageBuilderKey :exec
+delete from release_image_builder_key where container_id = $1;
+
+-- name: OpenSharedBuildKey :one
+-- What a build in a builder needs to get in, and the project whose cache it uses.
+select k.*, r.project_id
+from release_shared_build i
+join release_image_builder_key k on k.container_id = i.container_id
+join release_request r on r.id = i.request_id
+where i.lease_id = @lease_id and i.build_id = @build_id and i.ended_at is null;
+
 -- name: CountOpenSharedBuilds :one
 select count(*) from release_shared_build where container_id = $1 and ended_at is null;
 
@@ -62,16 +84,16 @@ update release_image_builder set problem = @problem, retry_at = sqlc.narg('retry
 where node_id = @node_id and container_id = @container_id;
 
 -- name: SeeImageBuilder :exec
--- What nodes-control says of the container now.
+-- What nodes-control says of the container now. Without an address it keeps the one it has.
 -- While it waits after a refusal, the refusal is the problem.
 update release_image_builder
-set state = @state, address = @address, problem = case when retry_at > @now::timestamptz then problem else @problem::text end
+set state = @state, address = coalesce(sqlc.narg('address')::text, address), problem = case when retry_at > @now::timestamptz then problem else @problem::text end
 where node_id = @node_id and container_id = @container_id;
 
 -- name: RenewImageBuilder :execrows
 -- The container was given up behind this service's back: a new one, by a new id.
 update release_image_builder
-set container_id = @new_id, request_hash = null, requested_at = null, exchanging = false, state = '', address = '', retry_at = null,
+set container_id = @new_id, request_hash = null, requested_at = null, exchanging = false, ending = false, state = '', address = '', retry_at = null,
     cleaned_at = null, clean_asked_at = null, clean_retry_at = null, clean_result = '', disk_bytes = 0, oom_kills = 0
 where node_id = @node_id and container_id = @container_id;
 

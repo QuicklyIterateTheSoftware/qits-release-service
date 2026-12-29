@@ -94,13 +94,21 @@ type preparerSyncer interface {
 	PreparerPendingUpdate() bool
 }
 
+// Builders is a SharedBuilder with builders of its own.
+type Builders interface {
+	target.SharedBuilder
+	// BuildEnv is what a build that has an address of BeginImageBuild needs beside it
+	// (target.EnvSharedBuildCA and the others); nil for one in the runner's builder.
+	BuildEnv(ctx context.Context, containerID, buildID string) (map[string]string, error)
+}
+
 // Target is a release target whose steps run through the step daemon.
 type Target struct {
 	// Inner holds the containers (systemtarget).
 	Inner target.Containers
 	// Builders gives an image build its node's shared builder (qits-5760,
 	// internal/imagebuilder); nil: Inner does.
-	Builders target.SharedBuilder
+	Builders Builders
 	Hub      *daemonhost.Hub
 	DB       store.DBTX
 	Tokens   Tokens
@@ -425,7 +433,7 @@ func (t *Target) Run(ctx context.Context, containerID string, e target.Exec) (ta
 	if asks {
 		return t.runBuild(ctx, b, conn, containerID, e)
 	}
-	return t.offer(ctx, conn, containerID, e, "")
+	return t.offer(ctx, conn, containerID, e, nil)
 }
 
 func (t *Target) conn(containerID string) *daemonhost.Conn {
@@ -439,10 +447,10 @@ func notConnected(containerID, key string) error {
 	return &target.DaemonAwayError{ContainerID: containerID, Key: key}
 }
 
-// offer offers e down conn, with the shared builder's address when there is one,
+// offer offers e down conn, with the shared builder's variables when it has one,
 // and answers what the daemon did with it within OfferWait. conn was taken before
 // the offer is stored (daemonhost.Hub.Offer).
-func (t *Target) offer(ctx context.Context, conn *daemonhost.Conn, containerID string, e target.Exec, builder string) (target.ExecState, error) {
+func (t *Target) offer(ctx context.Context, conn *daemonhost.Conn, containerID string, e target.Exec, builder map[string]string) (target.ExecState, error) {
 	run := daemonproto.Run{Type: daemonproto.TypeRun, Key: e.ID, Script: e.Script, Env: buildEnv(e.Env, builder), Workdir: e.Workdir, SecretFiles: e.SecretFiles}
 	if t.isPreparer(containerID) {
 		run.WorkKey = e.WorkKey

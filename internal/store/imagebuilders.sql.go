@@ -36,6 +36,30 @@ func (q *Queries) AcceptImageBuilder(ctx context.Context, arg AcceptImageBuilder
 	return err
 }
 
+const addImageBuilderKey = `-- name: AddImageBuilderKey :exec
+insert into release_image_builder_key (container_id, ca_cert, ca_key, cert, key) values ($1, $2, $3, $4, $5)
+on conflict (container_id) do nothing
+`
+
+type AddImageBuilderKeyParams struct {
+	ContainerID string
+	CaCert      string
+	CaKey       string
+	Cert        string
+	Key         string
+}
+
+func (q *Queries) AddImageBuilderKey(ctx context.Context, arg AddImageBuilderKeyParams) error {
+	_, err := q.db.Exec(ctx, addImageBuilderKey,
+		arg.ContainerID,
+		arg.CaCert,
+		arg.CaKey,
+		arg.Cert,
+		arg.Key,
+	)
+	return err
+}
+
 const askImageBuilder = `-- name: AskImageBuilder :execrows
 update release_image_builder set requested_at = $1::timestamptz where node_id = $2 and container_id = $3 and enabled
 `
@@ -125,6 +149,15 @@ func (q *Queries) DeleteImageBuilder(ctx context.Context, arg DeleteImageBuilder
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteImageBuilderKey = `-- name: DeleteImageBuilderKey :exec
+delete from release_image_builder_key where container_id = $1
+`
+
+func (q *Queries) DeleteImageBuilderKey(ctx context.Context, containerID string) error {
+	_, err := q.db.Exec(ctx, deleteImageBuilderKey, containerID)
+	return err
 }
 
 const deleteSharedBuild = `-- name: DeleteSharedBuild :exec
@@ -229,6 +262,21 @@ func (q *Queries) EnableImageBuilder(ctx context.Context, arg EnableImageBuilder
 	return err
 }
 
+const endImageBuilder = `-- name: EndImageBuilder :exec
+update release_image_builder set ending = true where node_id = $1 and container_id = $2
+`
+
+type EndImageBuilderParams struct {
+	NodeID      string
+	ContainerID string
+}
+
+// It is about to be given up: no build starts in it any more, whatever the setting says.
+func (q *Queries) EndImageBuilder(ctx context.Context, arg EndImageBuilderParams) error {
+	_, err := q.db.Exec(ctx, endImageBuilder, arg.NodeID, arg.ContainerID)
+	return err
+}
+
 const endSharedBuild = `-- name: EndSharedBuild :many
 with ended as (
     update release_shared_build set ended_at = $1::timestamptz
@@ -330,7 +378,7 @@ func (q *Queries) ForgetSharedBuild(ctx context.Context, arg ForgetSharedBuildPa
 }
 
 const getImageBuilder = `-- name: GetImageBuilder :one
-select node_id, node_name, enabled, memory_mb, changed_at, changed_by, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, image_cache, state, problem, address, retry_at, clean_asked_at, clean_retry_at, cleaned_at, clean_result, disk_bytes, oom_kills from release_image_builder where node_id = $1
+select node_id, node_name, enabled, memory_mb, changed_at, changed_by, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, ending, image_cache, state, problem, address, retry_at, clean_asked_at, clean_retry_at, cleaned_at, clean_result, disk_bytes, oom_kills from release_image_builder where node_id = $1
 `
 
 func (q *Queries) GetImageBuilder(ctx context.Context, nodeID string) (ReleaseImageBuilder, error) {
@@ -349,6 +397,7 @@ func (q *Queries) GetImageBuilder(ctx context.Context, nodeID string) (ReleaseIm
 		&i.WantedHash,
 		&i.WantedSince,
 		&i.Exchanging,
+		&i.Ending,
 		&i.ImageCache,
 		&i.State,
 		&i.Problem,
@@ -360,6 +409,23 @@ func (q *Queries) GetImageBuilder(ctx context.Context, nodeID string) (ReleaseIm
 		&i.CleanResult,
 		&i.DiskBytes,
 		&i.OomKills,
+	)
+	return i, err
+}
+
+const getImageBuilderKey = `-- name: GetImageBuilderKey :one
+select container_id, ca_cert, ca_key, cert, key from release_image_builder_key where container_id = $1
+`
+
+func (q *Queries) GetImageBuilderKey(ctx context.Context, containerID string) (ReleaseImageBuilderKey, error) {
+	row := q.db.QueryRow(ctx, getImageBuilderKey, containerID)
+	var i ReleaseImageBuilderKey
+	err := row.Scan(
+		&i.ContainerID,
+		&i.CaCert,
+		&i.CaKey,
+		&i.Cert,
+		&i.Key,
 	)
 	return i, err
 }
@@ -403,7 +469,7 @@ func (q *Queries) HasImageBuilderContainer(ctx context.Context, containerID stri
 
 const listImageBuilders = `-- name: ListImageBuilders :many
 
-select b.node_id, b.node_name, b.enabled, b.memory_mb, b.changed_at, b.changed_by, b.container_id, b.requested_at, b.request_hash, b.wanted_hash, b.wanted_since, b.exchanging, b.image_cache, b.state, b.problem, b.address, b.retry_at, b.clean_asked_at, b.clean_retry_at, b.cleaned_at, b.clean_result, b.disk_bytes, b.oom_kills, (select count(*) from release_shared_build i where i.container_id = b.container_id and i.ended_at is null)::int as builds
+select b.node_id, b.node_name, b.enabled, b.memory_mb, b.changed_at, b.changed_by, b.container_id, b.requested_at, b.request_hash, b.wanted_hash, b.wanted_since, b.exchanging, b.ending, b.image_cache, b.state, b.problem, b.address, b.retry_at, b.clean_asked_at, b.clean_retry_at, b.cleaned_at, b.clean_result, b.disk_bytes, b.oom_kills, (select count(*) from release_shared_build i where i.container_id = b.container_id and i.ended_at is null)::int as builds
 from release_image_builder b order by b.node_name, b.node_id
 `
 
@@ -420,6 +486,7 @@ type ListImageBuildersRow struct {
 	WantedHash   *string
 	WantedSince  *time.Time
 	Exchanging   bool
+	Ending       bool
 	ImageCache   string
 	State        string
 	Problem      string
@@ -457,6 +524,7 @@ func (q *Queries) ListImageBuilders(ctx context.Context) ([]ListImageBuildersRow
 			&i.WantedHash,
 			&i.WantedSince,
 			&i.Exchanging,
+			&i.Ending,
 			&i.ImageCache,
 			&i.State,
 			&i.Problem,
@@ -556,7 +624,7 @@ func (q *Queries) ListSharedBuilds(ctx context.Context, containerID string) ([]L
 }
 
 const lockImageBuilder = `-- name: LockImageBuilder :one
-select node_id, node_name, enabled, memory_mb, changed_at, changed_by, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, image_cache, state, problem, address, retry_at, clean_asked_at, clean_retry_at, cleaned_at, clean_result, disk_bytes, oom_kills from release_image_builder where node_id = $1 for update
+select node_id, node_name, enabled, memory_mb, changed_at, changed_by, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, ending, image_cache, state, problem, address, retry_at, clean_asked_at, clean_retry_at, cleaned_at, clean_result, disk_bytes, oom_kills from release_image_builder where node_id = $1 for update
 `
 
 // Held to the end of the transaction: a build is let in, or the builder is taken
@@ -577,6 +645,7 @@ func (q *Queries) LockImageBuilder(ctx context.Context, nodeID string) (ReleaseI
 		&i.WantedHash,
 		&i.WantedSince,
 		&i.Exchanging,
+		&i.Ending,
 		&i.ImageCache,
 		&i.State,
 		&i.Problem,
@@ -634,6 +703,43 @@ func (q *Queries) NoteSharedBuild(ctx context.Context, arg NoteSharedBuildParams
 	return err
 }
 
+const openSharedBuildKey = `-- name: OpenSharedBuildKey :one
+select k.container_id, k.ca_cert, k.ca_key, k.cert, k.key, r.project_id
+from release_shared_build i
+join release_image_builder_key k on k.container_id = i.container_id
+join release_request r on r.id = i.request_id
+where i.lease_id = $1 and i.build_id = $2 and i.ended_at is null
+`
+
+type OpenSharedBuildKeyParams struct {
+	LeaseID string
+	BuildID string
+}
+
+type OpenSharedBuildKeyRow struct {
+	ContainerID string
+	CaCert      string
+	CaKey       string
+	Cert        string
+	Key         string
+	ProjectID   string
+}
+
+// What a build in a builder needs to get in, and the project whose cache it uses.
+func (q *Queries) OpenSharedBuildKey(ctx context.Context, arg OpenSharedBuildKeyParams) (OpenSharedBuildKeyRow, error) {
+	row := q.db.QueryRow(ctx, openSharedBuildKey, arg.LeaseID, arg.BuildID)
+	var i OpenSharedBuildKeyRow
+	err := row.Scan(
+		&i.ContainerID,
+		&i.CaCert,
+		&i.CaKey,
+		&i.Cert,
+		&i.Key,
+		&i.ProjectID,
+	)
+	return i, err
+}
+
 const refuseImageBuilder = `-- name: RefuseImageBuilder :exec
 update release_image_builder set problem = $1, retry_at = $2::timestamptz
 where node_id = $3 and container_id = $4
@@ -659,7 +765,7 @@ func (q *Queries) RefuseImageBuilder(ctx context.Context, arg RefuseImageBuilder
 
 const renewImageBuilder = `-- name: RenewImageBuilder :execrows
 update release_image_builder
-set container_id = $1, request_hash = null, requested_at = null, exchanging = false, state = '', address = '', retry_at = null,
+set container_id = $1, request_hash = null, requested_at = null, exchanging = false, ending = false, state = '', address = '', retry_at = null,
     cleaned_at = null, clean_asked_at = null, clean_retry_at = null, clean_result = '', disk_bytes = 0, oom_kills = 0
 where node_id = $2 and container_id = $3
 `
@@ -697,20 +803,20 @@ func (q *Queries) SaveImagePins(ctx context.Context, arg SaveImagePinsParams) er
 
 const seeImageBuilder = `-- name: SeeImageBuilder :exec
 update release_image_builder
-set state = $1, address = $2, problem = case when retry_at > $3::timestamptz then problem else $4::text end
+set state = $1, address = coalesce($2::text, address), problem = case when retry_at > $3::timestamptz then problem else $4::text end
 where node_id = $5 and container_id = $6
 `
 
 type SeeImageBuilderParams struct {
 	State       string
-	Address     string
+	Address     *string
 	Now         time.Time
 	Problem     string
 	NodeID      string
 	ContainerID string
 }
 
-// What nodes-control says of the container now.
+// What nodes-control says of the container now. Without an address it keeps the one it has.
 // While it waits after a refusal, the refusal is the problem.
 func (q *Queries) SeeImageBuilder(ctx context.Context, arg SeeImageBuilderParams) error {
 	_, err := q.db.Exec(ctx, seeImageBuilder,
@@ -777,7 +883,7 @@ update release_image_builder
 set wanted_since = case when wanted_hash = $1::text then wanted_since else $2::timestamptz end,
     wanted_hash = $1::text
 where node_id = $3 and container_id = $4
-returning node_id, node_name, enabled, memory_mb, changed_at, changed_by, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, image_cache, state, problem, address, retry_at, clean_asked_at, clean_retry_at, cleaned_at, clean_result, disk_bytes, oom_kills
+returning node_id, node_name, enabled, memory_mb, changed_at, changed_by, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, ending, image_cache, state, problem, address, retry_at, clean_asked_at, clean_retry_at, cleaned_at, clean_result, disk_bytes, oom_kills
 `
 
 type WantImageBuilderParams struct {
@@ -809,6 +915,7 @@ func (q *Queries) WantImageBuilder(ctx context.Context, arg WantImageBuilderPara
 		&i.WantedHash,
 		&i.WantedSince,
 		&i.Exchanging,
+		&i.Ending,
 		&i.ImageCache,
 		&i.State,
 		&i.Problem,

@@ -28,7 +28,7 @@ type freeSpace struct {
 var _ target.SharedBuilder = (*Service)(nil)
 
 func usable(r store.ReleaseImageBuilder) bool {
-	return r.Enabled && r.RequestHash != nil && !r.Exchanging && r.Address != ""
+	return r.Enabled && !r.Ending && r.RequestHash != nil && !r.Exchanging && r.Address != ""
 }
 
 // Ready says whether image builds on the node get its builder now.

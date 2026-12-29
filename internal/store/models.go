@@ -243,6 +243,7 @@ type ReleaseImageBuilder struct {
 	WantedHash   *string
 	WantedSince  *time.Time
 	Exchanging   bool
+	Ending       bool
 	ImageCache   string
 	State        string
 	Problem      string
@@ -254,6 +255,14 @@ type ReleaseImageBuilder struct {
 	CleanResult  string
 	DiskBytes    int64
 	OomKills     int64
+}
+
+type ReleaseImageBuilderKey struct {
+	ContainerID string
+	CaCert      string
+	CaKey       string
+	Cert        string
+	Key         string
 }
 
 type ReleaseImagePin struct {

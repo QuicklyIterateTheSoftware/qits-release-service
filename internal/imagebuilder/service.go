@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -208,7 +209,7 @@ func (s *Service) converge(ctx context.Context, node string) error {
 			return err
 		}
 	}
-	if !r.Enabled {
+	if !r.Enabled || r.Ending {
 		return s.off(ctx, r)
 	}
 	return s.on(ctx, r)
@@ -236,6 +237,19 @@ func (s *Service) on(ctx context.Context, r store.ReleaseImageBuilder) error {
 	if r.RetryAt != nil && r.RetryAt.After(s.now()) {
 		return nil
 	}
+	ended := found && slices.Contains([]string{nodescontrol.StateExited, nodescontrol.StateFailed, nodescontrol.StateGone}, c.State)
+	// First, as all else may wait for the builds for long. What is requested below has
+	// the new memory anyway.
+	if found && !ended && r.RequestHash != nil && c.MemoryMB != int(r.MemoryMb) {
+		c, err := s.Nodes.SetMemory(ctx, r.ContainerID, int(r.MemoryMb))
+		if err != nil {
+			return s.refused(ctx, r, "the memory could not be changed", err)
+		}
+		s.log().Info("the memory of a node's image builder was changed", "node", r.NodeName, "memory_mb", r.MemoryMb)
+		if err := s.see(ctx, r, c); err != nil {
+			return err
+		}
+	}
 	req, err := s.request(ctx, &r)
 	if err != nil {
 		return q.RefuseImageBuilder(ctx, store.RefuseImageBuilderParams{NodeID: r.NodeID, ContainerID: r.ContainerID, Problem: clip(err.Error()), RetryAt: s.later()})
@@ -251,6 +265,10 @@ func (s *Service) on(ctx context.Context, r store.ReleaseImageBuilder) error {
 	switch {
 	case !found || r.RequestHash == nil:
 		return s.put(ctx, r, req, false)
+	case ended:
+		// No build runs in it, so an exchange that waits for them is made at once too.
+		s.log().Warn("the image builder of a node ended; it is started again", "node", r.NodeName, "state", c.State, "problem", deref(c.Problem))
+		return s.put(ctx, r, req, true)
 	case *r.RequestHash != wanted || r.Exchanging:
 		// Exchanging with the same hash: the answer to the exchange was lost, and what
 		// is wanted has changed back since.
@@ -260,27 +278,23 @@ func (s *Service) on(ctx context.Context, r store.ReleaseImageBuilder) error {
 		}
 		r.Exchanging = true // what mayExchange stored, for a refusal to take back
 		return s.put(ctx, r, req, false)
-	case slices.Contains([]string{nodescontrol.StateExited, nodescontrol.StateFailed, nodescontrol.StateGone}, c.State):
-		s.log().Warn("the image builder of a node ended; it is started again", "node", r.NodeName, "state", c.State, "problem", deref(c.Problem))
-		return s.put(ctx, r, req, true)
-	case c.MemoryMB != int(r.MemoryMb):
-		c, err := s.Nodes.SetMemory(ctx, r.ContainerID, int(r.MemoryMb))
-		if err != nil {
-			return s.refused(ctx, r, "the memory could not be changed", err)
-		}
-		s.log().Info("the memory of a node's image builder was changed", "node", r.NodeName, "memory_mb", r.MemoryMb)
-		return s.see(ctx, r, c)
 	}
 	return nil
 }
 
 func (s *Service) later() *time.Time { t := s.now().Add(refusedWait); return &t }
 
-// see stores what nodes-control says of the container.
+// see stores what nodes-control says of the container. The name is in the inspect
+// document, which only Container's answer has, and not at once: without it one that runs
+// keeps its address. A new generation begins without one (AcceptImageBuilder).
 func (s *Service) see(ctx context.Context, r store.ReleaseImageBuilder, c nodescontrol.Container) error {
-	address := ""
-	if name := c.DockerName(); c.State == nodescontrol.StateRunning && name != "" {
-		address = "tcp://" + name + ":" + Port
+	address := new(string)
+	if c.State == nodescontrol.StateRunning {
+		if name := c.DockerName(); name != "" {
+			*address = "tcp://" + name + ":" + Port
+		} else {
+			address = nil
+		}
 	}
 	return s.q().SeeImageBuilder(ctx, store.SeeImageBuilderParams{NodeID: r.NodeID, ContainerID: r.ContainerID, State: c.State, Address: address,
 		Problem: clip(deref(c.Problem)), Now: s.now()})
@@ -307,6 +321,11 @@ func (s *Service) request(ctx context.Context, r *store.ReleaseImageBuilder) (no
 	if err != nil {
 		return nodescontrol.Request{}, fmt.Errorf("the token of the builder's step daemon could not be had: %w", err)
 	}
+	keys, err := s.keyEnv(ctx, r.ContainerID)
+	if err != nil {
+		return nodescontrol.Request{}, fmt.Errorf("the keys of the builder could not be had: %w", err)
+	}
+	maps.Copy(secrets, keys)
 	return Spec{Node: r.NodeID, MemoryMB: int(r.MemoryMb), Image: image, Registry: s.Registry, Cache: r.ImageCache,
 		Network: LeaseNetwork(r.NodeID), Env: env, Secrets: secrets}.Request(), nil
 }
@@ -379,7 +398,7 @@ func (s *Service) renew(ctx context.Context, r store.ReleaseImageBuilder) error 
 		if err != nil || n == 0 {
 			return err
 		}
-		return q.DeleteSharedBuildsOf(ctx, r.ContainerID)
+		return forget(ctx, q, r.ContainerID)
 	})
 	if err != nil {
 		return err
@@ -416,12 +435,45 @@ func (s *Service) mayExchange(ctx context.Context, r store.ReleaseImageBuilder) 
 	return ready && err == nil, err
 }
 
+// forget deletes what is stored of a container that was given up, but for its row.
+func forget(ctx context.Context, q *store.Queries, containerID string) error {
+	if err := q.DeleteImageBuilderKey(ctx, containerID); err != nil {
+		return err
+	}
+	return q.DeleteSharedBuildsOf(ctx, containerID)
+}
+
+// mayEnd says whether the builder may be given up now, and then lets no build in any
+// more: the node may be switched on again before nodes-control has answered.
+func (s *Service) mayEnd(ctx context.Context, r store.ReleaseImageBuilder) (bool, error) {
+	if r.Ending {
+		return true, nil
+	}
+	may := false
+	err := s.tx(ctx, func(q *store.Queries) error {
+		now, err := q.LockImageBuilder(ctx, r.NodeID)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && (now.ContainerID != r.ContainerID || now.Enabled) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		open, err := q.CountOpenSharedBuilds(ctx, r.ContainerID)
+		if err != nil || open > 0 {
+			return err
+		}
+		may = true
+		return q.EndImageBuilder(ctx, store.EndImageBuilderParams{NodeID: r.NodeID, ContainerID: r.ContainerID})
+	})
+	return may && err == nil, err
+}
+
 // off gives the builder of a node that was switched off up, once no build runs in it.
-// New builds go to the runner's builder since the setting changed.
+// New builds go to the runner's builder since the setting changed. Once it has begun it
+// is done to the end: a node that was switched on again meanwhile gets a new builder.
 func (s *Service) off(ctx context.Context, r store.ReleaseImageBuilder) error {
-	q := s.q()
-	open, err := q.CountOpenSharedBuilds(ctx, r.ContainerID)
-	if err != nil || open > 0 {
+	may, err := s.mayEnd(ctx, r)
+	if err != nil || !may {
 		return err
 	}
 	if r.RequestedAt != nil {
@@ -441,16 +493,19 @@ func (s *Service) off(ctx context.Context, r store.ReleaseImageBuilder) error {
 	err = s.tx(ctx, func(q *store.Queries) error {
 		n, err := q.DeleteImageBuilder(ctx, store.DeleteImageBuilderParams{NodeID: r.NodeID, ContainerID: r.ContainerID})
 		if gone = n > 0; err != nil || !gone {
-			// Switched on again meanwhile: the request answers that it ended, and the
-			// node gets a new one.
 			return err
 		}
-		return q.DeleteSharedBuildsOf(ctx, r.ContainerID)
+		return forget(ctx, q, r.ContainerID)
 	})
-	if err == nil && gone {
-		s.log().Info("the image builder of a node was given up", "node", r.NodeName, "container", r.ContainerID)
+	if err != nil {
+		return err
 	}
-	return err
+	if !gone {
+		// Switched on again meanwhile.
+		return s.renew(ctx, r)
+	}
+	s.log().Info("the image builder of a node was given up", "node", r.NodeName, "container", r.ContainerID)
+	return nil
 }
 
 func (s *Service) tx(ctx context.Context, f func(q *store.Queries) error) error {

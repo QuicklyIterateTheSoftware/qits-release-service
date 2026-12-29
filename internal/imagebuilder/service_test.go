@@ -48,14 +48,27 @@ type nodes struct {
 	lose   map[string]bool
 	free   int64
 	cache  string
+	// before runs at the start of a call, by its name, without the lock.
+	before map[string]func()
+}
+
+// answer is c as every call but Container answers it: without the inspect document
+// (nodes-control's docs/openapi.yml: "Only in getContainer").
+func answer(c *nodescontrol.Container) nodescontrol.Container {
+	out := *c
+	out.Inspect = nil
+	return out
 }
 
 func newNodes() *nodes {
 	return &nodes{containers: map[string]*nodescontrol.Container{}, requests: map[string]string{}, givenUp: map[string]bool{},
-		refuse: map[string]error{}, lose: map[string]bool{}, free: 100 << 30, cache: "http://172.21.0.1:47381"}
+		before: map[string]func(){}, refuse: map[string]error{}, lose: map[string]bool{}, free: 100 << 30, cache: "http://172.21.0.1:47381"}
 }
 
 func (n *nodes) call(name string) (func(), error) {
+	if f := n.before[name]; f != nil {
+		f()
+	}
 	n.mu.Lock()
 	n.calls = append(n.calls, name)
 	if err := n.refuse[name]; err != nil {
@@ -107,7 +120,7 @@ func (n *nodes) Put(_ context.Context, id string, r nodescontrol.Request) (nodes
 	if n.lose["put"] {
 		return nodescontrol.Container{}, errLost
 	}
-	return *c, nil
+	return answer(c), nil
 }
 
 func (n *nodes) Container(_ context.Context, id string) (nodescontrol.Container, bool, error) {
@@ -120,6 +133,9 @@ func (n *nodes) Container(_ context.Context, id string) (nodescontrol.Container,
 	if c == nil {
 		return nodescontrol.Container{}, false, nil
 	}
+	if c.State != nodescontrol.StateRunning {
+		return answer(c), true, nil
+	}
 	return *c, true, nil
 }
 
@@ -129,7 +145,7 @@ func (n *nodes) Start(_ context.Context, id string) (nodescontrol.Container, err
 		return nodescontrol.Container{}, err
 	}
 	defer done()
-	return *n.containers[id], nil
+	return answer(n.containers[id]), nil
 }
 
 func (n *nodes) SetMemory(_ context.Context, id string, mb int) (nodescontrol.Container, error) {
@@ -139,7 +155,7 @@ func (n *nodes) SetMemory(_ context.Context, id string, mb int) (nodescontrol.Co
 	}
 	defer done()
 	n.containers[id].MemoryMB = mb
-	return *n.containers[id], nil
+	return answer(n.containers[id]), nil
 }
 
 func (n *nodes) GiveUp(_ context.Context, id string) (bool, error) {
@@ -153,6 +169,9 @@ func (n *nodes) GiveUp(_ context.Context, id string) (bool, error) {
 	}
 	n.givenUp[id] = true
 	n.containers[id].State = nodescontrol.StateEnding
+	if n.lose["give up"] {
+		return false, errLost
+	}
 	return true, nil
 }
 

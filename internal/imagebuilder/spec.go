@@ -46,6 +46,14 @@ const (
 // below that for a step, and would wait for it before it replaces the mirror. Its
 // processes get neither the token nor the door of the step daemon.
 //
+// buildkitd listens on the network with TLS alone, for clients with a certificate of its
+// own authority (keys.go): the RUN steps of all builds are on that network. Its sockets
+// have no TLS (BuildKit's cmd/buildkitd, getListener); no RUN step sees their files.
+//
+// A Dockerfile may name another frontend image only from docker/dockerfile: any other
+// could use the cache mounts of other projects, as the name space of a build's cache
+// mounts is a wish that the frontend carries out.
+//
 // BuildKit's own clean-up is off (gc): it deletes by size and age. As many steps run
 // at once as the node has processors, over all builds.
 const Script = `set -u
@@ -55,11 +63,23 @@ mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$QITS_BUILDER_STORE" || exit 1
 echo '{}' > "$HOME/config.json"
 dns=$(sed -n 's/^nameserver \([0-9.]*\)$/"\1"/p' /etc/resolv.conf | paste -sd,)
 {
+  printf '[frontend."gateway.v0"]\n  allowedRepositories = ["docker/dockerfile"]\n'
   printf '[worker.oci]\n  networkMode = "host"\n  gc = false\n  max-parallelism = %s\n[dns]\n  nameservers = [%s]\n' "$(nproc)" "$dns"
   printf '%s' "$QITS_BUILDER_REGISTRIES"
 } > "$XDG_RUNTIME_DIR/buildkitd.toml"
 listen=(--addr "$BUILDKIT_HOST")
-[ -z "${QITS_BUILDER_LISTEN:-}" ] || listen+=(--addr "$QITS_BUILDER_LISTEN")
+if [ -n "${QITS_BUILDER_LISTEN:-}" ]; then
+  tls="$XDG_RUNTIME_DIR/tls"
+  (umask 077; mkdir "$tls"
+  printf '%s' "${QITS_BUILDER_TLS_CA:-}" | base64 -d > "$tls/ca.pem"
+  printf '%s' "${QITS_BUILDER_TLS_CERT:-}" | base64 -d > "$tls/cert.pem"
+  printf '%s' "${QITS_BUILDER_TLS_PRIVATE_KEY:-}" | base64 -d > "$tls/key.pem")
+  if [ ! -s "$tls/ca.pem" ] || [ ! -s "$tls/cert.pem" ] || [ ! -s "$tls/key.pem" ]; then
+    echo 'qits-release: without its keys the builder would let everybody in'; exit 1
+  fi
+  listen+=(--addr "$QITS_BUILDER_LISTEN" --tlscacert "$tls/ca.pem" --tlscert "$tls/cert.pem" --tlskey "$tls/key.pem")
+fi
+unset QITS_BUILDER_TLS_CA QITS_BUILDER_TLS_CERT QITS_BUILDER_TLS_PRIVATE_KEY
 if [ -d /builder ] && [ -w /builder ]; then rm -f /builder/buildkitd.sock; listen+=(--addr unix:///builder/buildkitd.sock); fi
 env -u ` + daemonproto.EnvToken + ` -u ` + daemonproto.EnvURL + ` rootlesskit --state-dir="$XDG_RUNTIME_DIR/rk" --net=host --copy-up=/etc --copy-up=/run \
   buildkitd --config "$XDG_RUNTIME_DIR/buildkitd.toml" --root "$QITS_BUILDER_STORE" "${listen[@]}" &
@@ -90,7 +110,7 @@ type Spec struct {
 	// has SocketPath and gives it to User: Docker gives a new volume the owner of that
 	// directory, and without it root's (qits-5342).
 	Socket bool
-	// Env and Secrets are the step daemon's.
+	// Env and Secrets are the step daemon's, and Secrets the builder's keys (keyEnv) too.
 	Env, Secrets map[string]string
 }
 

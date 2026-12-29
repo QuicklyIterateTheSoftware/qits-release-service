@@ -98,23 +98,48 @@ is a row of `release_image_builder`, and without one nothing of this calls anybo
     qits release-request image-builders list
     qits release-request image-builders off <node>                       # back
 
+**Before this service goes back to an older version, switch every node off** and wait until `list` is
+empty: a version without the builder gives none up, so each would keep its memory on its node, and that
+version's sweep deletes the token of its step daemon. Whoever switches a node on has to know that.
+
+Steps for switching a node on:
+
+1. The runner on it is a version that knows the builder (below), and the node has the memory free.
+2. `set <node>`, then `list` until it is `usable`: the first start pulls the tools image.
+3. Watch the builds of the next releases there. Each says in its log whether it builds on the shared builder.
+4. If something is wrong, `off <node>`. **If this service has to go back to an older version, first
+   `off` for every node that `list` shows, and wait until it shows none.**
+
 - **On:** the builder is requested within 15 seconds, and builds go to it once it runs. Until then, and
   whenever it is not usable (it is exchanged, stopped, or its node is away), a build goes where it went
   before: to the runner's builder on a node of `QITS_RELEASE_SHARED_BUILDERS`, else to its request's own.
 - **Off:** new builds go back at once, those in the builder end there, then it is given up. Its store
-  stays on the node for a week as an orphan volume. **Switch every node off before this service goes
-  back to a version without the builder:** that version's sweep deletes the token of its step daemon.
+  stays on the node for a week as an orphan volume. Once it is being given up that is done to the end: a
+  node that is switched on again meanwhile gets a new builder with an empty store.
+- **Only the step that starts a build gets in.** The RUN steps of all builds are on the builder's network,
+  and whoever reaches `buildkitd` controls it. So it takes only clients with a certificate of an authority
+  that is made with each container and kept as the step daemon's token is. A build gets a certificate of
+  its own, good for a day, with the address; the step daemon takes its key for a secret, and BuildKit gives
+  a RUN step nothing of the environment of its client. A handshake takes about 1 ms, and a GB to or from
+  the builder about 0.2 s of one processor more.
+- **Cache mounts are apart for each project** (`BUILDKIT_CACHE_MOUNT_NS`, the project's id). A project keeps
+  its warm caches. The first build of each project fills its own, and a RUN step with a cache mount without
+  an `id` is taken from the layers of its own project only. The builder takes frontend images
+  (`# syntax=`) of `docker/dockerfile` only, as another one could ignore that; a Dockerfile with another
+  one builds in its request's own builder.
 - **The runner has to know it:** qits-system-runner-godaemon joins a release container to the network of
   the builder for a build, as long as releases run in leases (qits-5342). It has to be a version that
   makes that network at its start, and does not count this builder as a build in its own.
 - **Memory:** 6144 MiB unless the setting names another, changed while it runs. The container is
   permanent (no `job`), so all of it counts for this service on its node for as long as the node is on,
-  whether something builds or not. A step that is killed there is built once more in the request's own.
+  whether something builds or not. When the step that fails says that it or a process of it was killed, the
+  build is made once more in the request's own, whose result counts. The first failure stays in the log.
 - **One per node:** the container's id is stored before it is asked for, and each request repeats it, so
   a lost answer, a crash or a second process of this service never makes a second one. What to do about a
   node is decided under one lock (`internal/pglock`).
 - **Updates:** a new tools image or another start script is a new generation of the container, made when no
-  build runs in it. After an hour without such a moment new builds go elsewhere until it is done. The
+  build runs in it. After an hour without such a moment new builds go elsewhere until it is done. A builder
+  that ended is exchanged at once, and another memory never waits for an exchange. The
   store is the container's own volume and stays.
 - **The clean-up** follows each build and each change of the pins, beside the builds, in the process the
   builder's step daemon is connected to. It keeps what a running build or an open request uses, the

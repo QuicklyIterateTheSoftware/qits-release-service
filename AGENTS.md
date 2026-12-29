@@ -64,7 +64,8 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
   value cannot be passed safely; keep it that way.
 - **Nothing runs as root in a node's image builder** (`internal/imagebuilder`, qits-5760): README, "The
   shared image builder of a node", says why. A build is stored before it gets the address, and a
-  clean-up deletes nothing while a list of pins was never read.
+  clean-up deletes nothing while a list of pins was never read. It listens on the network with TLS and
+  client certificates only, and no RUN step may ever get one.
 - **A gate fails closed.** A verdict is green only from steps that passed at that fold commit;
   never from the absence of a failure.
 - **Values reach a step through its environment**, checked against a strict pattern first, never

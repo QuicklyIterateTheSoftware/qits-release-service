@@ -8,12 +8,19 @@
 --   request_hash     the request nodes-control took last, without its memory
 --   wanted_hash      the request as it should be now, since wanted_since
 --   exchanging       no new build starts in it: it is about to be exchanged
+--   ending           it is being given up, and no build starts in it any more, also
+--                    when the node was switched on again since: it gets a new one
 --   retry_at         after a refusal: not before then
 --   disk_bytes       the size of the file system its store is on
 --   clean_asked_at   a clean-up is owed since then; null when none is
 --
 -- release_shared_build is a build in such a builder. layers is null until it was
 -- read after the end what the build used.
+--
+-- release_image_builder_key is what lets a client into the builder of the same
+-- container_id over the network, and nobody else: the keys and certificates (PEM) of a
+-- certificate authority of its own and of the builder. A build gets a certificate of
+-- its own, which is stored nowhere. Like a step daemon's token they are never logged.
 --
 -- release_image_pins is what qits-maintenance answered last, each list by itself.
 --
@@ -35,6 +42,7 @@ create table release_image_builder (
     wanted_hash     varchar(64),
     wanted_since    timestamptz,
     exchanging      boolean       not null default false,
+    ending          boolean       not null default false,
     image_cache     varchar(200)  not null default '',
     state           varchar(40)   not null default '',
     problem         varchar(2000) not null default '',
@@ -46,6 +54,14 @@ create table release_image_builder (
     clean_result    varchar(2000) not null default '',
     disk_bytes      bigint        not null default 0,
     oom_kills       bigint        not null default 0
+);
+
+create table release_image_builder_key (
+    container_id varchar(64) primary key,
+    ca_cert      text        not null,
+    ca_key       text        not null,
+    cert         text        not null,
+    key          text        not null
 );
 
 create table release_shared_build (
