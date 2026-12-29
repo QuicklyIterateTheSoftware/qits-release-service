@@ -63,6 +63,8 @@ type FileSystem struct {
 type ContainerMemory struct {
 	// FreeBytes is the largest limit a new container can have there, whoever asks.
 	FreeBytes int64 `json:"freeBytes"`
+	// UsableBytes is what all containers together may have.
+	UsableBytes int64 `json:"usableBytes"`
 }
 
 // Load is how much a machine has to do. Each part is nil while it is not known,
@@ -72,6 +74,17 @@ type Load struct {
 	Seconds *int         `json:"seconds"`
 	Average *LoadAverage `json:"average"`
 	Busy    *LoadBusy    `json:"busy"`
+	Waiting *LoadWaiting `json:"waiting"`
+}
+
+// LoadWaiting is how long work had to wait, in percent of the time. Each is nil while it
+// is not known.
+type LoadWaiting struct {
+	CPUPercent *float64 `json:"cpuPercent"`
+	// IOPercent: something waited for a disk. AllIOPercent: everything that had work
+	// did, so nothing went on.
+	IOPercent    *float64 `json:"ioPercent"`
+	AllIOPercent *float64 `json:"allIoPercent"`
 }
 
 // LoadAverage is Linux's load average: what waits for a disk counts like what
@@ -125,6 +138,34 @@ func (c *Client) Allotments(ctx context.Context, service string) ([]ServiceMemor
 	}
 	if out == nil {
 		return nil, errors.New("nodes-control answered no list of allotments")
+	}
+	return out, nil
+}
+
+// Maintenance is a maintenance of a node that holds now (section 14.13).
+type Maintenance struct {
+	Until  *time.Time `json:"until"`
+	Reason *string    `json:"reason"`
+}
+
+// Node is a target of qits-system as a node of the network, as far as this service reads it.
+type Node struct {
+	ID     string `json:"id"`
+	Target string `json:"target"`
+	// JoinedAt is nil for a target that never joined.
+	JoinedAt *time.Time `json:"joinedAt"`
+	// Maintenance is what holds now, nil outside of any window.
+	Maintenance *Maintenance `json:"maintenance"`
+}
+
+// Nodes is every node (GET /nodes/api/nodes).
+func (c *Client) Nodes(ctx context.Context) ([]Node, error) {
+	var out []Node
+	if err := c.get(ctx, "/nodes/api/nodes", nil, &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return nil, errors.New("nodes-control answered no list of nodes")
 	}
 	return out, nil
 }

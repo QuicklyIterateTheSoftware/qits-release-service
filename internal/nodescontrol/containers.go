@@ -8,17 +8,23 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // The states of a container (contract, section 14.2) that this service tells apart.
 const (
-	StateRunning  = "running"
-	StateStopped  = "stopped"
-	StateExited   = "exited"
-	StateFailed   = "failed"
-	StateGone     = "gone"
-	StateEnding   = "ending"
-	StateNodeAway = "node-away"
+	StateWaiting    = "waiting"
+	StatePulling    = "pulling"
+	StateStarting   = "starting"
+	StateRunning    = "running"
+	StateRestarting = "restarting"
+	StateStopping   = "stopping"
+	StateStopped    = "stopped"
+	StateExited     = "exited"
+	StateFailed     = "failed"
+	StateGone       = "gone"
+	StateEnding     = "ending"
+	StateNodeAway   = "node-away"
 )
 
 // The codes of refusals that this service tells apart (section 14.1).
@@ -28,6 +34,11 @@ const (
 	CodeNodeUnfit        = "node-unfit"
 	CodeEnded            = "ended"
 	CodeSecretsLost      = "secrets-lost"
+	// CodeTooLarge has nothing to do with memory, and nothing tells when it is over.
+	CodeTooLarge         = "too-large"
+	CodeInvalidRequest   = "invalid-request"
+	CodeUnknownNode      = "unknown-node"
+	CodeDirectoryRefused = "directory-refused"
 )
 
 // Problem is a refusal with a code: nodes-control did not do what was asked.
@@ -35,6 +46,28 @@ type Problem struct {
 	Status  int    `json:"-"`
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// The rest is of CodeNoSpace. FreeMemoryNeededMB is how much a node that counts has
+	// to have free before asking again helps: each of Nodes, else Node, else any. Without
+	// it an allotment is the reason, or the turn of another service, and free memory
+	// does not help.
+	Node               string   `json:"node"`
+	Nodes              []string `json:"nodes"`
+	FreeMemoryNeededMB *int64   `json:"freeMemoryNeededMb"`
+	// Maintenance are the nodes that could take it but for a maintenance.
+	Maintenance []struct {
+		Node   NodeRef    `json:"node"`
+		Until  *time.Time `json:"until"`
+		Reason *string    `json:"reason"`
+	} `json:"maintenance"`
+}
+
+// AsProblem is the refusal in err.
+func AsProblem(err error) (*Problem, bool) { return errors.AsType[*Problem](err) }
+
+// NodeRef names a node: its id, which is its target's, and the target's name.
+type NodeRef struct {
+	ID     string `json:"id"`
+	Target string `json:"target"`
 }
 
 func (p *Problem) Error() string {
@@ -55,8 +88,25 @@ func Refused(err error) bool {
 
 // Mount is a volume at a path of the container.
 type Mount struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
+	Subpath  string `json:"subpath,omitempty"`
+}
+
+// Directory is a directory of the node itself, below /srv/<project>, at a path of the
+// container. A missing one fails the container, unless Create has Docker make it for root.
+type Directory struct {
+	Source   string `json:"source"`
+	Path     string `json:"path"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
+	Create   bool   `json:"create,omitempty"`
+}
+
+// Tmpfs is a directory in memory. What is in it counts as memory of the container.
+type Tmpfs struct {
+	Path   string `json:"path"`
+	SizeMB int    `json:"sizeMb"`
 }
 
 // Restart is Docker's restart policy.
@@ -82,23 +132,31 @@ type Request struct {
 	Consumer           string            `json:"consumer"`
 	Reference          string            `json:"reference"`
 	MemoryMB           int               `json:"memoryMb"`
+	SwapMB             int               `json:"swapMb,omitempty"`
 	Node               string            `json:"node"`
 	Image              string            `json:"image"`
 	RegistryLogin      *RegistryLogin    `json:"registryLogin,omitempty"`
 	Entrypoint         []string          `json:"entrypoint,omitempty"`
 	Command            []string          `json:"command,omitempty"`
 	User               string            `json:"user"`
+	Groups             []string          `json:"groups,omitempty"`
 	Environment        map[string]string `json:"environment,omitempty"`
 	Secrets            map[string]string `json:"secrets,omitempty"`
 	Network            string            `json:"network,omitempty"`
+	Devices            []string          `json:"devices,omitempty"`
 	Restart            *Restart          `json:"restart,omitempty"`
 	Init               bool              `json:"init,omitempty"`
+	SharedMemoryMB     int               `json:"sharedMemoryMb,omitempty"`
+	Tmpfs              []Tmpfs           `json:"tmpfs,omitempty"`
 	StopTimeoutSeconds int               `json:"stopTimeoutSeconds,omitempty"`
 	DropCapabilities   bool              `json:"dropCapabilities,omitempty"`
+	NoNewPrivileges    bool              `json:"noNewPrivileges,omitempty"`
+	Job                bool              `json:"job,omitempty"`
 	ImageBuilds        bool              `json:"imageBuilds,omitempty"`
 	ProcessSandbox     bool              `json:"processSandbox,omitempty"`
 	Volumes            []Mount           `json:"volumes,omitempty"`
 	SharedVolumes      []Mount           `json:"sharedVolumes,omitempty"`
+	Directories        []Directory       `json:"directories,omitempty"`
 }
 
 func (r Request) String() string {
@@ -110,19 +168,57 @@ func (r Request) GoString() string { return r.String() }
 
 // Container is what nodes-control shows of one, as far as this service reads it.
 type Container struct {
-	ID   string `json:"id"`
-	Node struct {
-		ID     string `json:"id"`
-		Target string `json:"target"`
-	} `json:"node"`
-	MemoryMB   int    `json:"memoryMb"`
-	Generation int64  `json:"generation"`
-	Wanted     string `json:"wanted"`
-	State      string `json:"state"`
+	ID   string  `json:"id"`
+	Node NodeRef `json:"node"`
+	// MemoryMB is the wanted limit, MemoryChange its number, and MemoryInForce the
+	// limit that is set on the machine; nil while nobody knows it (section 14.4).
+	MemoryMB      int            `json:"memoryMb"`
+	MemoryChange  int64          `json:"memoryChange"`
+	MemoryInForce *MemoryInForce `json:"memoryInForce"`
+	// MemoryWaits is why a lower limit is not in force yet; nil when nothing waits.
+	MemoryWaits *MemoryWaits `json:"memoryWaits"`
+	Generation  int64        `json:"generation"`
+	Wanted      string       `json:"wanted"`
+	State       string       `json:"state"`
+	// LastState is the state before node-away, and StateSince since when it has State.
+	LastState   *string   `json:"lastState"`
+	StateSince  time.Time `json:"stateSince"`
+	ExitCode    *int      `json:"exitCode"`
+	OutOfMemory bool      `json:"outOfMemory"`
 	// Problem is why it failed, or what else is wrong with it.
 	Problem *string `json:"problem"`
 	// Inspect is Docker's own document, null before it is there.
 	Inspect json.RawMessage `json:"inspect"`
+}
+
+// MemoryInForce is a limit that Docker has confirmed. Change is nil when the agent does
+// not know which change set it.
+type MemoryInForce struct {
+	MemoryMB int    `json:"memoryMb"`
+	Change   *int64 `json:"change"`
+}
+
+// MemoryWaits says why a lower limit waits, and which one counts for the node meanwhile.
+type MemoryWaits struct {
+	CountedMB int    `json:"countedMb"`
+	Reason    string `json:"reason"`
+}
+
+// LimitMB is the memory that the container may certainly use now: 0 while that is not
+// known. A lower limit may come into force at any moment, so it counts at once; a higher
+// one only when it is in force. With more than one change under way the ones between are
+// not known, and nothing is certain.
+func (c Container) LimitMB() int {
+	f := c.MemoryInForce
+	switch {
+	case f == nil || f.Change == nil:
+		return 0
+	case *f.Change >= c.MemoryChange:
+		return f.MemoryMB
+	case *f.Change == c.MemoryChange-1:
+		return min(f.MemoryMB, c.MemoryMB)
+	}
+	return 0
 }
 
 // DockerName is the container's name on its node, by which the other containers of
