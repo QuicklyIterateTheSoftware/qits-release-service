@@ -125,9 +125,7 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 			"Repository %s has no short slug yet, so its requests have no name. Set one in the githost "+
 				"(PUT /githost/api/repository-records/%s/short-slug), then ask again.", nameOf(repo), repo.ID)}
 	}
-	settings := s.readRepoSettings(ctx, of.Repository)
-	freeze := s.freezeFrom(ctx, of, settings)
-	hold := manualDeployFrom(settings)
+	freeze := s.freezeOf(ctx, of)
 	main := repo.Main()
 	feature := counts(branch, main)
 	liveRed := s.liveRedDeployments(ctx, repo.ID, "")
@@ -165,7 +163,7 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 		}
 		active := activeOf(rows)
 		if active == nil {
-			r, err := s.mint(ctx, q, of, nil, c.who(), automatic, hold, &box)
+			r, err := s.mint(ctx, q, of, nil, c.who(), automatic, &box)
 			if err != nil {
 				return err
 			}
@@ -210,7 +208,7 @@ func (s *Service) open(ctx context.Context, repoID, rawBranch, rawPriority strin
 				return s.participate(ctx, q, r.ID, c.who(), automatic)
 			}
 		}
-		r, err := s.mint(ctx, q, of, &active.ID, c.who(), automatic, hold, &box)
+		r, err := s.mint(ctx, q, of, &active.ID, c.who(), automatic, &box)
 		if err != nil {
 			return err
 		}
@@ -394,7 +392,6 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 		return Moved{}, archived(live)
 	}
 	repo := repositoryOf(r)
-	hold := manualDeployFrom(s.readRepoSettings(ctx, repo.Repository))
 	var to string
 	var box outbox
 	err = s.act(ctx, r, c, func(q *store.Queries) error {
@@ -445,7 +442,7 @@ func (s *Service) Move(ctx context.Context, repoID, ref, rawBranch, rawReason st
 		var next store.ReleaseRequest
 		if minted {
 			repo.ShortSlug = &r.ShortSlug
-			if next, err = s.mint(ctx, q, repo, &r.ID, adder, automatic, hold, &box); err != nil {
+			if next, err = s.mint(ctx, q, repo, &r.ID, adder, automatic, &box); err != nil {
 				return err
 			}
 		} else {
@@ -694,9 +691,8 @@ func (s *Service) closed(ctx context.Context, q *store.Queries, r store.ReleaseR
 
 // mint opens a request with main as its one source. queuedBehind makes it
 // a queued one; else it is pending and owes its first fold. automatic says
-// that by opens it for the platform, with nobody asking. hold applies the
-// repository's manual-deploy setting from main atomically on creation.
-func (s *Service) mint(ctx context.Context, q *store.Queries, repo ownedRepository, queuedBehind *string, by who, automatic bool, hold initialDeployHold, box *outbox) (store.ReleaseRequest, error) {
+// that by opens it for the platform, with nobody asking.
+func (s *Service) mint(ctx context.Context, q *store.Queries, repo ownedRepository, queuedBehind *string, by who, automatic bool, box *outbox) (store.ReleaseRequest, error) {
 	n, err := q.NextNumber(ctx, repo.ID)
 	if err != nil {
 		return store.ReleaseRequest{}, err
@@ -715,21 +711,6 @@ func (s *Service) mint(ctx context.Context, q *store.Queries, repo ownedReposito
 		ID: ids.New().String(), RepoID: repo.ID, ProjectID: repo.ProjectID, ProjectSlug: slug, RepoName: repo.Name,
 		ShortSlug: *repo.ShortSlug, Number: n, QualifiedID: qid, FoldBranch: "rel/" + qid + "/fold",
 		MainBranch: repo.Main(), State: state, QueuedBehind: queuedBehind, CreatedAt: at,
-	}
-	if hold.on {
-		if hold.problem != nil {
-			msg := "invalid manual-deploy in release-requests.yml; starting the request with a deploy hold"
-			if hold.unread {
-				msg = "release-requests.yml could not be read; starting the request with a deploy hold"
-			}
-			s.log().Warn(msg, "request", qid, "repository", repo.ID, "path", repositorySettings, "error", hold.problem)
-		}
-		byConfig := repositorySettings
-		why := hold.reason
-		p.DeployHold = true
-		p.DeployHoldBy = &byConfig
-		p.DeployHoldAt = &at
-		p.DeployHoldReason = &why
 	}
 	if err := q.InsertRequest(ctx, p); err != nil {
 		return store.ReleaseRequest{}, err

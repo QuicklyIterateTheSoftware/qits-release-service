@@ -2431,21 +2431,17 @@ components:
           type: boolean
         deployHold:
           type: boolean
-          description: "True when the release deploys only once an agent, the desk or a person approves its deployment request. Switched via setReleaseRequestDeployHold, or set on creation from manual-deploy in .config/qits/release-requests.yml at main."
         deployHoldBy:
           type: [string, "null"]
-          description: "Who last switched the deploy hold, or .config/qits/release-requests.yml when the request started held from the repository's manual-deploy setting; null when unheld."
         deployHoldByAgentId:
           type: [string, "null"]
-          description: "The id of the agent deployHoldBy names; null when that is no agent (including .config/qits/release-requests.yml), or its id is not known."
+          description: "The id of the agent deployHoldBy names; null when that is no agent, or its id is not known."
         deployHoldAt:
           oneOf:
             - $ref: "#/components/schemas/Instant"
             - type: "null"
-          description: "When the deploy hold was switched on (the request's createdAt when set from .config/qits/release-requests.yml); null when unheld."
         deployHoldReason:
           type: [string, "null"]
-          description: "Why the deploy is held (at most 120 characters, single line), from setReleaseRequestDeployHold or .config/qits/release-requests.yml's manual-deploy (or a fallback reason when that file could not be read or parsed); null when none."
         release:
           oneOf:
             - $ref: "#/components/schemas/ReleaseDto"
@@ -6663,7 +6659,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/deploy-hold:
     put:
       summary: "Deploy this request's release by hand (a manual deployment), or by itself again"
-      description: "With hold true, the release is tagged and published as ever, but deploys only when an agent, the desk or a person starts it, to coordinate it with other work: its deployment request at qits-deployments waits until then (qits deployments requests approve --request <id>). It is not a review; that happens on the release request. hold false lifts it. A repository can also set manual-deploy (a single-line reason of at most 120 characters) in .config/qits/release-requests.yml at main so every newly minted request — automatic dependency bumps, queued requests and Move-minted requests included — starts held with deployHoldBy set to .config/qits/release-requests.yml; an unreadable or invalid file also starts the request held with that as its reason. Lifting the hold with hold false stays lifted across later refolds. The value is read when the request releases, so it may be switched while the request is PENDING, READY, REJECTED or CONFLICTED, and any other state is a 409. Asking for the value the request already has changes nothing. Nothing is re-folded and no state moves. deployHoldBy and deployHoldAt on the answer name who last switched it and when, off as well as on, and deployHoldReason the reason that switch gave (null for none). The same hold with a different reason records the new reason. The delivery desk must give a reason with every hold, also when the request is held already: the reason can be a ticket's id, with the explanation in a comment there. A missing hold, a hold by the delivery desk without a reason, or a reason that spans lines or holds more than 120 characters, is a 400, an unknown request a 404. Every person and every agent may switch it, in any project."
+      description: "With hold true, the release is tagged and published as ever, but deploys only when an agent, the desk or a person starts it, to coordinate it with other work: its deployment request at qits-deployments waits until then (qits deployments requests approve --request <id>). It is not a review; that happens on the release request. hold false lifts it. The value is read when the request releases, so it may be switched while the request is PENDING, READY, REJECTED or CONFLICTED, and any other state is a 409. Asking for the value the request already has changes nothing. Nothing is re-folded and no state moves. deployHoldBy and deployHoldAt on the answer name who last switched it and when, off as well as on, and deployHoldReason the reason that switch gave (null for none). The same hold with a different reason records the new reason. The delivery desk must give a reason with every hold, also when the request is held already: the reason can be a ticket's id, with the explanation in a comment there. A missing hold, a hold by the delivery desk without a reason, or a reason that spans lines or holds more than 120 characters, is a 400, an unknown request a 404. Every person and every agent may switch it, in any project."
       operationId: setReleaseRequestDeployHold
       x-qits-action:
         version: 1
@@ -6671,7 +6667,6 @@ paths:
         summary: "Manual deployment: the release is published, but deploys only when somebody starts it. --off lets it deploy by itself again."
         notes:
           - "Use it to coordinate a deployment with other work. The release is tagged and published as ever, but deploys only when an agent, the desk or a person starts it: `qits deployments requests approve --request <deployment request id>`. It is not a review; that happens on the release request."
-          - "A repository can also set `manual-deploy: \"<reason>\"` in `.config/qits/release-requests.yml` on `main` so every newly minted request (automatic dependency bumps included) starts held automatically; `--off` lifts it for that request across later refolds."
           - "The hold is read when the request releases, so it may be switched while the request is PENDING, READY, REJECTED or CONFLICTED. Nothing is folded again and no state moves."
           - "--reason says why, in one line of at most 120 characters. It is stored with the switch, and qits-deployments quotes it in the issue it files for the held deploy. The delivery desk must give one with a hold: it can be a ticket's id, with the explanation in a comment on that ticket."
           - "The first line says whether the deploy is now held; the request follows, its `deploy hold` row naming who switched it last, when, and why."

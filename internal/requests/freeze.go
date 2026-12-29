@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
-	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
@@ -28,17 +26,6 @@ const (
 	projectSettings    = ".config/qits/project.yml"
 )
 
-// Fallback deploy hold reasons when .config/qits/release-requests.yml at main
-// cannot be read, does not parse, or holds an invalid manual-deploy value
-// (qits-5815): each fits inside varchar(120).
-const (
-	holdReasonUnread      = "could not read .config/qits/release-requests.yml at main; held until verified"
-	holdReasonUnparseable = "could not parse .config/qits/release-requests.yml at main; held until fixed"
-	holdReasonInvalid     = "manual-deploy in .config/qits/release-requests.yml is invalid; held until fixed"
-)
-
-var errSettingsUnparseable = errors.New("release-requests.yml does not parse")
-
 // The levels a threshold comes from.
 const (
 	FromRepository = "REPOSITORY"
@@ -56,21 +43,11 @@ type Freeze struct {
 func (f Freeze) freezes(counted int) bool { return f.Threshold > 0 && counted >= f.Threshold }
 
 // repoSettingsFile is one read of .config/qits/release-requests.yml at a
-// repository's main branch, shared between freezeFrom and manualDeployFrom so
-// open() fetches the file once.
+// repository's main branch.
 type repoSettingsFile struct {
 	found   bool
 	content string
 	err     error
-}
-
-// initialDeployHold is the deploy hold a newly minted request starts with,
-// read from .config/qits/release-requests.yml at main (qits-5815).
-type initialDeployHold struct {
-	on      bool
-	reason  string
-	problem error
-	unread  bool
 }
 
 func (s *Service) readRepoSettings(ctx context.Context, repo githost.Repository) repoSettingsFile {
@@ -93,6 +70,7 @@ func (s *Service) freezeOf(ctx context.Context, repo ownedRepository) Freeze {
 }
 
 func (s *Service) freezeFrom(ctx context.Context, repo ownedRepository, file repoSettingsFile) Freeze {
+	s.warnRetiredManualDeploy(repo.Repository, file)
 	if v, ok := s.freezeInFile(repo.Repository, repositorySettings, file, func(doc map[string]any) any { return doc["feature_freeze"] }); ok {
 		return Freeze{v, FromRepository}
 	}
@@ -108,6 +86,21 @@ func (s *Service) freezeFrom(ctx context.Context, repo ownedRepository, file rep
 		}
 	}
 	return Freeze{DefaultFreeze, FromPlatform}
+}
+
+// warnRetiredManualDeploy logs a warning and ignores any lingering non-nil
+// manual-deploy key in .config/qits/release-requests.yml (qits-5865).
+func (s *Service) warnRetiredManualDeploy(repo githost.Repository, file repoSettingsFile) {
+	if !file.found || file.err != nil {
+		return
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(file.content), &doc); err != nil {
+		return
+	}
+	if doc["manual-deploy"] != nil {
+		s.log().Warn("manual-deploy in .config/qits/release-requests.yml is retired and ignored; use hold-deploy on single release requests", "repo", nameOf(repo))
+	}
 }
 
 // wrapperOf is the project's wrapper: its repository of archetype PROJECT.
@@ -167,59 +160,4 @@ func parseFreeze(content string, key func(map[string]any) any) (int, bool, error
 		return 0, false, fmt.Errorf("feature_freeze must be an integer from 0 to %d, not %v", maxFreeze, v)
 	}
 	return n, true, nil
-}
-
-// manualDeployFrom derives the initial deploy hold for a newly minted request
-// from the already-fetched .config/qits/release-requests.yml at main (qits-5815).
-// An unreadable, unparseable or invalid file never refuses the request: it
-// starts the request held with a concise reason saying so.
-func manualDeployFrom(file repoSettingsFile) initialDeployHold {
-	if file.err != nil {
-		return initialDeployHold{on: true, reason: holdReasonUnread, problem: file.err, unread: true}
-	}
-	if !file.found {
-		return initialDeployHold{}
-	}
-	reason, on, err := parseManualDeploy(file.content)
-	if err != nil {
-		why := holdReasonInvalid
-		if errors.Is(err, errSettingsUnparseable) {
-			why = holdReasonUnparseable
-		}
-		return initialDeployHold{on: true, reason: why, problem: err}
-	}
-	return initialDeployHold{on: on, reason: reason}
-}
-
-// parseManualDeploy reads manual-deploy from .config/qits/release-requests.yml:
-// absent, null or false is off; a non-empty single-line string of at most 120
-// runes is on with that trimmed reason; broken YAML or any other value is an
-// error.
-func parseManualDeploy(content string) (string, bool, error) {
-	var doc map[string]any
-	if err := yaml.Unmarshal([]byte(content), &doc); err != nil {
-		return "", false, fmt.Errorf("%w: %v", errSettingsUnparseable, err)
-	}
-	v, ok := doc["manual-deploy"]
-	if !ok || v == nil {
-		return "", false, nil
-	}
-	switch val := v.(type) {
-	case bool:
-		if !val {
-			return "", false, nil
-		}
-		return "", false, errors.New("manual-deploy must be false or a single-line reason of at most 120 characters, not true")
-	case string:
-		reason := strings.TrimSpace(val)
-		if reason == "" {
-			return "", false, errors.New("manual-deploy must be a non-empty single-line reason of at most 120 characters")
-		}
-		if strings.ContainsAny(reason, "\r\n") || utf8.RuneCountInString(reason) > maxDeployHoldReason {
-			return "", false, fmt.Errorf("manual-deploy must be one line of at most %d characters", maxDeployHoldReason)
-		}
-		return reason, true, nil
-	default:
-		return "", false, fmt.Errorf("manual-deploy must be false or a single-line reason of at most %d characters, not %T", maxDeployHoldReason, v)
-	}
 }

@@ -136,44 +136,6 @@ func TestParseFreeze(t *testing.T) {
 	}
 }
 
-// manual-deploy is absent, null or false (off), or a non-empty single-line
-// string of at most 120 runes (on); broken YAML or any other value is an error.
-func TestParseManualDeploy(t *testing.T) {
-	cases := []struct {
-		doc    string
-		reason string
-		on     bool
-		fail   bool
-	}{
-		{"", "", false, false},
-		{"# comment\n", "", false, false},
-		{"manual-review: true\n", "", false, false},
-		{"manual-deploy:\n", "", false, false},
-		{"manual-deploy: null\n", "", false, false},
-		{"manual-deploy: false\n", "", false, false},
-		{"manual-deploy: \"  stops deployer  \"\n", "stops deployer", true, false},
-		{"manual-deploy: \"" + strings.Repeat("ä", 120) + "\"\n", strings.Repeat("ä", 120), true, false},
-		{"manual-deploy: true\n", "", false, true},
-		{"manual-deploy: \"\"\n", "", false, true},
-		{"manual-deploy: \"   \"\n", "", false, true},
-		{"manual-deploy: \"a\\nb\"\n", "", false, true},
-		{"manual-deploy: \"a\\rb\"\n", "", false, true},
-		{"manual-deploy: \"" + strings.Repeat("a", 121) + "\"\n", "", false, true},
-		{"manual-deploy: \"" + strings.Repeat("ä", 121) + "\"\n", "", false, true},
-		{"manual-deploy: 123\n", "", false, true},
-		{"manual-deploy: [a]\n", "", false, true},
-		{"manual-deploy: {a: b}\n", "", false, true},
-		{"manual-deploy: [\n", "", false, true},
-		{"- a\n- b\n", "", false, true},
-	}
-	for _, c := range cases {
-		reason, on, err := parseManualDeploy(c.doc)
-		if reason != c.reason || on != c.on || (err != nil) != c.fail {
-			t.Errorf("%q: got (%q, %v, %v), want (%q, %v, fail=%v)", c.doc, reason, on, err, c.reason, c.on, c.fail)
-		}
-	}
-}
-
 // A blank branch is covered by no git_refs.
 func TestABlankBranchIsNotCovered(t *testing.T) {
 	c := Caller{Roles: []string{roleAgent}, Project: "p1", GitRefs: []string{"refs/heads/*"}}

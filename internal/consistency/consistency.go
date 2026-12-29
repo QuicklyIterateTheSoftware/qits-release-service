@@ -31,10 +31,6 @@
 // did; the rule only keeps a new release from making a path public by
 // forgetting the line.
 //
-// It also validates .config/qits/release-requests.yml when present (qits-5815):
-// broken YAML or a non-mapping root is refused, and manual-deploy must be
-// absent, null, false, or a non-empty single-line string of at most 120 runes.
-//
 // Before the step runs, the service asks qits-deployments whether the
 // fold's deployments.yml would be refused at deploy for its host
 // (qits-4001, internal/checkout hostRefusal), and fails the step on a
@@ -116,19 +112,6 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 		}
 		refusal += access
 	}
-	releaseRequests, err := tool.ReadFile(root, ReleaseRequestsPath, maxFile)
-	if err != nil {
-		fmt.Fprintln(stderr, "qits-release: the consistency check cannot read the fold:", err)
-		return 1
-	}
-	if releaseRequests != nil {
-		if rrRefusal := ReleaseRequestsRefusal(releaseRequests); rrRefusal != "" {
-			if refusal != "" {
-				refusal += "; "
-			}
-			refusal += rrRefusal
-		}
-	}
 	if refusal != "" {
 		fmt.Fprintln(stderr, "qits-release: this fold is refused: "+refusal)
 		return 1
@@ -142,9 +125,6 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "qits-release: no public.yml or endpoints.yml: nothing public to check for its access")
 	} else {
 		fmt.Fprintln(stdout, "qits-release: every public claim and https endpoint says its access")
-	}
-	if releaseRequests != nil {
-		fmt.Fprintln(stdout, "qits-release: "+ReleaseRequestsPath+" is valid")
 	}
 	return 0
 }
