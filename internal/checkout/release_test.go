@@ -27,6 +27,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
+	"qits.wohlben.eu/qits-system-golib/leases"
 )
 
 const (
@@ -1199,5 +1200,103 @@ func TestTheManifestNamesTheProjectOfTheRequest(t *testing.T) {
 		if m.ProjectSlug != c.want {
 			t.Errorf("%s: the manifest names the project %q, want %q", c.name, m.ProjectSlug, c.want)
 		}
+	}
+}
+
+// A daemon whose release.yml declares sbom: .sbom/sbom.json, and whose
+// publish failed at staging because the SBOM export wrote out/sbom.json
+// (qword-rr-8, qprod-rr-8: qits-3879), publishes on a PUBLISH rerun: the
+// rerun moves the release worktree, so its steps are planned anew from
+// the tag's release.yml by the running service, and the export writes
+// into the declared directory, where staging reads it.
+func TestADaemonSbomPublishFailurePublishesOnARerun(t *testing.T) {
+	f := newFixture(t)
+	f.sys.run = true
+	f.s.Releases = tagReads{gitGithost: f.gh}
+	f.s.Builds = &checkout.SystemImageBuilds{
+		System: f.sys, Credentials: f.creds, Platform: f.s.Platform,
+		Image: f.s.ToolsImage, Pin: f.s.PinImage, Holdings: f.held,
+	}
+	f.sys.shim = t.TempDir()
+	shim := "#!/bin/sh\nif [ \"$1\" = publish-artifacts ]; then\n" +
+		"  test -n \"$QITS_TOKEN\" || exit 7\n" +
+		"  d=\"$QITS_WORKTREE/../../state/release/" + relVersion + "\"; ls \"$d\"/*.bin \"$d\"/*.sbom.json >/dev/null || exit 8\n" +
+		"  echo \"$QITS_STEP_NONCE \"'qits-release-publish: {\"artifacts\":[{\"id\":\"a1\",\"type\":\"daemon\",\"name\":\"qits-x-daemon\",\"version\":\"" + relVersion + "\",\"outcome\":\"published\"}]}'\n" +
+		"  exit 0\nfi\nexec " + filepath.Join(binDir(t), "qits-release-service") + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(f.sys.shim, "qits-release-service"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := f.open(requests.Pending)
+	f.repo.Commit(r.FoldBranch, ".config/qits/release.yml", "artifacts:\n  - { type: docker, name: qits/x, sbom: .sbom/sbom.json }\n  - { type: daemon, name: qits-x-daemon, sbom: .sbom/sbom.json }\n")
+	f.repo.Commit(r.FoldBranch, "docker/Dockerfile", "FROM scratch\n")
+	rel := f.released(r, f.fold(r, requests.Released, nil), true)
+
+	// The fake runner ends each export lease as buildkit would, writing
+	// into its output directory; sbomDir, when set, stands in for the
+	// fixed out/ the SBOM export wrote before qits-3879.
+	done := map[string]bool{}
+	var sbomDirs []string
+	export := func(sbomDir string) func() bool {
+		return func() bool {
+			out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.sys.mu.Lock()
+			for id, l := range f.sys.leases {
+				if l.SlotType != "IMAGE_BUILD" || done[id] {
+					continue
+				}
+				var ib *leases.ImageBuild
+				for _, s := range f.sys.started {
+					if s.OwnerRef == l.OwnerRef && s.ImageBuild != nil {
+						ib = s.ImageBuild
+					}
+				}
+				code := 0
+				l.State, l.ExitCode, done[id] = system.Exited, &code, true
+				if ib.Push {
+					l.Digest = "sha256:" + strings.Repeat("0", 64)
+					continue
+				}
+				dir, file, body := ib.OutputDir, "qits-x-daemon", "\x7fELF"
+				if ib.Target == "sbom" {
+					sbomDirs = append(sbomDirs, ib.OutputDir)
+					file, body = "sbom.json", `{"bomFormat":"CycloneDX","specVersion":"1.6"}`
+					if sbomDir != "" {
+						dir = sbomDir
+					}
+				}
+				target := filepath.Join(f.sys.volume, ib.Worktree, dir)
+				if err := os.MkdirAll(target, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(target, file), []byte(body), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.sys.mu.Unlock()
+			return out.State != requests.PhasePending
+		}
+	}
+
+	// As released before the fix: the SBOM lands in out/, staging fails.
+	f.until("the publish phase fails at staging", export("out"))
+	if out, _ := f.s.Publish(f.ctx, r, rel, release.Plan{}); out.State != requests.PhaseFailed || !strings.Contains(out.Detail, "the release directory has no .sbom/sbom.json") {
+		t.Fatalf("%+v\n%s", out, f.describe())
+	}
+	_ = os.RemoveAll(filepath.Join(f.sys.volume, "rel", relVersion, "out", "sbom.json"))
+
+	// The PUBLISH rerun: every step runs again, the export into .sbom.
+	if err := f.s.Republish(f.ctx, r.ID, relVersion); err != nil {
+		t.Fatal(err)
+	}
+	f.until("the rerun's publish phase ends", export(""))
+	out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
+	if err != nil || out.State != requests.PhasePassed || len(out.Published) != 2 || out.Published[0].Type != "daemon" || out.Published[0].Name != "qits-x-daemon" || out.Published[1].Name != "qits/x" {
+		t.Fatalf("%+v %v\n%s", out, err, f.describe())
+	}
+	if len(sbomDirs) != 2 || sbomDirs[0] != ".sbom" || sbomDirs[1] != ".sbom" {
+		t.Fatalf("the SBOM exports wrote into %v, want .sbom both times", sbomDirs)
 	}
 }
