@@ -116,6 +116,15 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   `.config/qits/release-requests.yml`, else `release_requests.feature_freeze` in the project
   wrapper's `.config/qits/project.yml`, else 3. 0 turns the freeze off. A join that names a frozen
   request is admitted.
+- **Repository-level manual deploy** (qits-5815). Setting `manual-deploy: "<single-line reason>"`
+  (at most 120 characters; absent, `null` or `false` turns it off) in `.config/qits/release-requests.yml`
+  on `main` makes every newly minted request of the repository — manual opens, `OpenAutomatic`,
+  dependency bumps, feature-frozen queued requests and `Move`-minted requests alike — start with
+  `deployHold: true`, `deployHoldBy: ".config/qits/release-requests.yml"`, `deployHoldByAgentId: null`,
+  `deployHoldAt: createdAt` and `deployHoldReason` set to the trimmed reason. If `.config/qits/release-requests.yml`
+  cannot be read from the githost, does not parse, or holds an invalid `manual-deploy` value, the
+  request is still minted and starts held with a concise reason saying so. Lifting the hold with
+  `hold-deploy --off` (or updating its reason) stays preserved across later refolds.
 - **The queue moves on every conclusion.** The active request holds the slot while it is open
   (`REJECTED` and `FAILED` included). The write that takes it out of the open states (`RELEASED`,
   `FINALIZED`, `OBSOLETE`, `WITHDRAWN`) promotes the request queued behind it to `PENDING` in the
@@ -509,7 +518,8 @@ roles.
   refuses a public claim of `public[.<variant>].yml` or an https endpoint of
   `endpoints[.<variant>].yml` that does not say `access: key` or `access: open`, an open one with its
   reason in a comment beside it; ports are not checked, and the deployer still reads a missing line
-  in old tags as open) and the pact parity check
+  in old tags as open; since qits-5815 it also validates `.config/qits/release-requests.yml` when
+  present, refusing broken YAML or an invalid `manual-deploy` value) and the pact parity check
   (`check-pact-parity`, qits-ci's `CiPactParity`) start the build phase. These two run in the
   target's preparer (qits-4252), where no process the repository's dependency steps left running can
   write their log or exit code; `submit reports`, `check golden-master coverage`

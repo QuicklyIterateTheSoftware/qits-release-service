@@ -442,7 +442,7 @@ func (s *Service) SetDeployHold(ctx context.Context, repoID, ref string, hold *b
 		return View{}, &Problem{Status: http.StatusBadRequest, Message: "hold is required: true holds the deploy, false releases it."}
 	}
 	reason = strings.TrimSpace(reason)
-	if strings.ContainsAny(reason, "\r\n") || utf8.RuneCountInString(reason) > 120 {
+	if strings.ContainsAny(reason, "\r\n") || utf8.RuneCountInString(reason) > maxDeployHoldReason {
 		return View{}, &Problem{Status: http.StatusBadRequest, Message: "The reason is one line of at most 120 characters."}
 	}
 	r, err := resolve(ctx, s.queries(), repoID, ref)
