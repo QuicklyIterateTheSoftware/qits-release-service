@@ -63,6 +63,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/parity"
 	"qits.wohlben.eu/qits-release-service/internal/projects"
 	"qits.wohlben.eu/qits-release-service/internal/publish"
+	"qits.wohlben.eu/qits-release-service/internal/releasefiles"
 	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/room"
@@ -328,8 +329,16 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		builders.Pins = maintenance.New(cfg.MaintenanceURL, tokens)
 	}
 	stepTarget.Builders, co.HasImageBuilder = builders, builders.Ready
+	// What a request's container at nodes-control has: its directory, the caches, and the
+	// preparer of its node. The builder of such a node makes a socket for them: the tools
+	// image has its directory /builder since qits-build-images 2026.1229.104520.
+	files := &releasefiles.Service{DB: pool, Containers: atNodes, Daemon: stepTarget, Nodes: home, Builder: builders,
+		Image: preparerTarget.Pin, Login: imagePullLogin(credentials, "release container"), Environment: platform.Registries(),
+		Registry: "registry.qits." + cfg.Domain, Logger: log}
+	home.Files, home.Connected = files, stepTarget.DaemonConnected
+	builders.InRelease, builders.WithSocket = files.Socket, files.Used
 	go builders.Run(ctx)
-	home.Connected = stepTarget.DaemonConnected
+	go files.Run(ctx)
 	go home.Run(ctx)
 	co.UsePipeline(stepTarget, cfg.PreparerExecs)
 	go stepTarget.RunSweep(ctx, 10*time.Minute)

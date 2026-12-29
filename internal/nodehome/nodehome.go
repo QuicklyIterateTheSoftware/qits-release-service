@@ -88,8 +88,8 @@ type Service struct {
 	QitsSystem QitsSystem
 	Leases     target.Containers
 	API        API
-	// Files is nil while this service cannot make a request's container at nodes-control:
-	// then no node can be listed.
+	// Files makes what is in a request's container and around it (internal/releasefiles).
+	// Without it no node can be listed.
 	Files Files
 	// Login is for the pull of a container's image; nil when it needs none.
 	Login func(ctx context.Context, containerID string) (*nodescontrol.RegistryLogin, error)

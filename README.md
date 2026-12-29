@@ -99,8 +99,9 @@ every call reaches qits-system as before and nodes-control is asked nothing abou
 
 - **A request keeps the home it began with.** Its place is a row in `release_node_volume`. A node that
   leaves the list gets no new request, and what runs there ends there. **Before this service goes back to a
-  version without `internal/nodehome`, clear the list and wait until `release_node_volume` is empty:** such
-  a version does not know these containers and gives none of them up.
+  version without `internal/nodehome`, clear the list and wait until `release_node_volume`,
+  `release_node_directory` and `release_node_standing` are empty:** such a version does not know these
+  containers and gives none of them up, nor does it delete their directories.
 - **Placement** (`place.go`, `internal/room`). The node with the most free memory that has what the request
   requires, among those of both homes. A node takes none while its CPUs are 90 % busy or all its work waits
   for the disk half of the time, while it is in maintenance or quarantined in either home (the windows of
@@ -116,8 +117,9 @@ every call reaches qits-system as before and nodes-control is asked nothing abou
 - **A node that is away for 5 minutes** (`loop.go`) loses its requests: they begin again elsewhere, as with
   a volume that qits-system lost. Their containers are given up, so nodes-control ends them when the node
   is back. While nodes-control does not answer, no node counts as away.
-- The files, the preparer and the container's request are behind `nodehome.Files`. While `main.go` sets
-  none, the list cannot be set.
+- The files, the preparer and the container's request are behind `nodehome.Files`, which is
+  `internal/releasefiles` ("The files of releases on a node of nodes-control"). A node that was just listed
+  has to pull the tools image first. Until its preparer runs, new requests go to leases.
 
 ## The shared image builder of a node
 

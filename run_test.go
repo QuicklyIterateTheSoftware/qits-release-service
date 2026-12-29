@@ -232,6 +232,76 @@ func TestRunFollowsTheLeases(t *testing.T) {
 	}
 }
 
+// The whole service with releases at nodes-control (qits-5342). With an empty list it asks
+// nodes-control nothing. A list with a node is taken, and the next process begins with that
+// node: it looks for the standing containers of the node, and reads the live stream.
+func TestRunWithNodesOfNodesControl(t *testing.T) {
+	idp, _ := environment(t)
+	var mu sync.Mutex
+	asked := map[string]int{}
+	atNodes := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		if strings.HasPrefix(path, "/nodes/api/containers/") {
+			path = "/nodes/api/containers/"
+		}
+		mu.Lock()
+		asked[r.Method+" "+path]++
+		mu.Unlock()
+		if path != "/nodes/api/nodes" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `[{"id":"0a1b2c3d-0000-4000-8000-000000000001","target":"laptop","joinedAt":"2026-12-29T12:00:00Z"}]`)
+	}))
+	t.Cleanup(atNodes.Close)
+	t.Setenv("QITS_RELEASE_NODES_URL", atNodes.URL)
+	calls := func(what string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		return asked[what]
+	}
+	put := func(url, body string) {
+		t.Helper()
+		req, _ := http.NewRequest("PUT", url+"/release/api/placement-nodes", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+idp.Mint(t, "qits:admin"))
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if raw, _ := io.ReadAll(res.Body); res.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d %s", body, res.StatusCode, raw)
+		}
+	}
+
+	url, stop := serve(t)
+	time.Sleep(time.Second) // each loop looks once at the start
+	mu.Lock()
+	if len(asked) != 0 {
+		t.Errorf("with an empty list nodes-control was asked %v", asked)
+	}
+	mu.Unlock()
+	put(url, `{"nodes": ["laptop"]}`)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+
+	url, stop = serve(t)
+	for _, what := range []string{"GET /nodes/api/containers/", "GET /nodes/api/live"} {
+		for deadline := time.Now().Add(20 * time.Second); calls(what) == 0; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("never asked: %s", what)
+			}
+		}
+	}
+	put(url, `{"nodes": []}`)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A migration's phases are logged as it raises them, and its failure names the
 // statement Postgres was in, also one a function ran (qrels-rr-245).
 func TestAFailedMigrationNamesItsStatement(t *testing.T) {

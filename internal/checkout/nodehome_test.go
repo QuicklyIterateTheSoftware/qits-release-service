@@ -15,6 +15,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/nodehome/nodehometest"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/release"
+	"qits.wohlben.eu/qits-release-service/internal/releasefiles"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -50,6 +51,8 @@ type atNodesControl struct {
 	clock *clock
 	mu    sync.Mutex
 	box   map[string]string
+	// real is internal/releasefiles in the place of files (bothparts_test.go).
+	real *releasefiles.Service
 }
 
 // useNodes runs the steps at nodes-control, on target-1 and target-2 with usableMB each.
@@ -100,11 +103,10 @@ func (n *atNodesControl) at(ctx context.Context, id string) (string, error) {
 	}
 	var c target.Container
 	var err error
-	if node, ok := strings.CutPrefix(id, "preparer-"); ok {
-		c, err = n.boxes.Preparer(ctx, node)
+	if r := n.api.Request(id); len(r.Directories) == 0 || r.Directories[0].Source == nodehome.Root {
+		c, err = n.boxes.Preparer(ctx, r.Node)
 	} else {
-		r := n.api.Request(id)
-		c, err = n.boxes.Start(ctx, target.Spec{OwnerRef: id, WorkKey: strings.TrimPrefix(r.Directories[0].Path, "/work/"), Env: r.Environment})
+		c, err = n.boxes.Start(ctx, target.Spec{OwnerRef: id, WorkKey: filepath.Base(r.Directories[0].Source), Env: r.Environment})
 	}
 	n.box[id] = c.ID
 	return c.ID, err
@@ -145,6 +147,10 @@ func (n *atNodesControl) Cancel(ctx context.Context, id, exec string) error {
 // look is a look of the second home.
 func (n *atNodesControl) look() {
 	n.f.t.Helper()
+	if n.real != nil {
+		n.lookAtFiles()
+
+	}
 	if err := n.home.Pass(n.f.ctx); err != nil {
 		n.f.t.Fatal(err)
 	}

@@ -29,5 +29,6 @@ type ReportedMirror struct {
 // Mirrors is the mirror of every node.
 func (c *Client) Mirrors(ctx context.Context) ([]Mirror, error) {
 	var out []Mirror
-	return out, c.get(ctx, "/nodes/api/mirrors", nil, &out)
+	err := c.get(ctx, "/nodes/api/mirrors", nil, &out)
+	return out, err
 }
