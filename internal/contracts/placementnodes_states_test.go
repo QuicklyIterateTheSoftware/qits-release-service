@@ -28,6 +28,8 @@ func (s *states) placementNodesStates() map[string]func() params {
 			listed(otherTargetID, "laptop")
 			// One request is there.
 			s.exec(`insert into release_node_volume (work_key, node_id, node_name, requires, held_at) values ('rel-csa-rr-9', $1, 'laptop', '{}', $2)`, otherTargetID, at)
+			s.exec(`insert into release_node_container (container_id, volume_id, owner_ref, request, created_at, requested_at, generation)
+				select '00000000-0000-4000-8000-0000000000c1', id, 'step-900-1', '{}', $1, $1, 1 from release_node_volume`, at)
 			s.useQueueClock()
 			q := s.env.Deps.Requests.Queue
 			q.Nodes = recordedNodes{

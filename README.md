@@ -87,6 +87,38 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   request and stops before the tag: no tag, no `SCMRelease`, no publish, no deploy, and its events
   carry a prefix. Turning the toggle on makes it the real flow.
 
+## Release containers at nodes-control
+
+`internal/nodehome` (qits-5342). A new release request goes to nodes-control instead of a lease of
+qits-system when its node is on this service's list. The list is empty at first, and while it is empty
+every call reaches qits-system as before and nodes-control is asked nothing about releases:
+
+    qits release-request placement-nodes show
+    qits release-request placement-nodes set <node> [<node> ...]    # the whole list
+    qits release-request placement-nodes clear
+
+- **A request keeps the home it began with.** Its place is a row in `release_node_volume`. A node that
+  leaves the list gets no new request, and what runs there ends there. **Before this service goes back to a
+  version without `internal/nodehome`, clear the list and wait until `release_node_volume` is empty:** such
+  a version does not know these containers and gives none of them up.
+- **Placement** (`place.go`, `internal/room`). The node with the most free memory that has what the request
+  requires, among those of both homes. A node takes none while its CPUs are 90 % busy or all its work waits
+  for the disk half of the time, while it is in maintenance or quarantined in either home (the windows of
+  qits-system are not known to nodes-control), and when two requests began there within the last two minutes.
+- **A container** (`containers.go`) is written down with its id before it is asked for, so that one whose
+  answer was lost is found. One that is gone, or was started anew, is asked for again under a new id with
+  the same files. Three that fail in a row fail the step.
+- **Memory** (`memory.go`). A container waits with 128 MB; each step raises the limit
+  (`PUT .../memory`) and starts once that limit is in force. nodes-control keeps no place for who waits, so
+  the order is made here: the preparer, then by priority and by which request came first. What an earlier
+  one still needs, and what a running one had at most, is kept from those behind it. A step that no node
+  could run when it is empty fails at once.
+- **A node that is away for 5 minutes** (`loop.go`) loses its requests: they begin again elsewhere, as with
+  a volume that qits-system lost. Their containers are given up, so nodes-control ends them when the node
+  is back. While nodes-control does not answer, no node counts as away.
+- The files, the preparer and the container's request are behind `nodehome.Files`. While `main.go` sets
+  none, the list cannot be set.
+
 ## The shared image builder of a node
 
 `internal/imagebuilder` (qits-5760). On a node that is switched on, this service requests one

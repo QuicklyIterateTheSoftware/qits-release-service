@@ -18,7 +18,7 @@
       "takesRequests": true,
       "reason": null,
       "detail": null,
-      "running": 0,
+      "running": 1,
       "waiting": 0,
       "atMost": 5,
       "fits": 2
