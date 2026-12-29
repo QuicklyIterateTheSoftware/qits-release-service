@@ -523,3 +523,109 @@ func TestOOMFallbackLogsOtherProcessesWhenShellKilledBySIGKILL(t *testing.T) {
 		t.Fatalf("expected OOM fallback other processes line, got:\n%s", logBytes)
 	}
 }
+
+// qits-5884: concurrent steps without an explicit TMPDIR each receive their own
+// isolated per-step TMPDIR, which is removed after the step exits without
+// affecting concurrent steps.
+func TestConcurrentStepsGetIsolatedTMPDIRCleanedUpOnExit(t *testing.T) {
+	dr := newDoor(t)
+	d := testDaemon(t, dr.url())
+	serve(t, d)
+	p, _ := dr.accept(t)
+
+	dirA, dirB := t.TempDir(), t.TempDir()
+	p.send(t, markedRun(t, "step-tmp-a", `echo "$TMPDIR" > "$DIR/tmpdir"; touch "$TMPDIR/marker-a"; while [ ! -e "$DIR/stop" ]; do sleep 0.05; done; [ -f "$TMPDIR/marker-a" ]`, dirA))
+	p.send(t, markedRun(t, "step-tmp-b", `echo "$TMPDIR" > "$DIR/tmpdir"; touch "$TMPDIR/marker-b"; while [ ! -e "$DIR/stop" ]; do sleep 0.05; done; [ -f "$TMPDIR/marker-b" ]`, dirB))
+	until[dp.Started](t, p, "step-tmp-a")
+	until[dp.Started](t, p, "step-tmp-b")
+
+	tmpA := written(t, filepath.Join(dirA, "tmpdir"))
+	tmpB := written(t, filepath.Join(dirB, "tmpdir"))
+	if tmpA == "" || tmpB == "" {
+		t.Fatalf("expected non-empty TMPDIRs, got %q and %q", tmpA, tmpB)
+	}
+	if tmpA == tmpB {
+		t.Fatalf("concurrent steps shared TMPDIR %q", tmpA)
+	}
+	if _, err := os.Stat(tmpA); err != nil {
+		t.Fatalf("tmpA %q does not exist while running: %v", tmpA, err)
+	}
+	if _, err := os.Stat(tmpB); err != nil {
+		t.Fatalf("tmpB %q does not exist while running: %v", tmpB, err)
+	}
+
+	// End step-tmp-a first; its TMPDIR is removed while step-tmp-b's stays intact.
+	if err := os.WriteFile(filepath.Join(dirA, "stop"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exA := until[dp.Exited](t, p, "step-tmp-a")
+	if exA.State != dp.StateExited || exA.ExitCode == nil || *exA.ExitCode != 0 {
+		t.Fatalf("step-tmp-a = %#v", exA.Step)
+	}
+	if _, err := os.Stat(tmpA); !os.IsNotExist(err) {
+		t.Fatalf("tmpA %q was not removed after step exit: %v", tmpA, err)
+	}
+	if _, err := os.Stat(filepath.Join(tmpB, "marker-b")); err != nil {
+		t.Fatalf("tmpB marker missing after step-tmp-a exited: %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(dirB, "stop"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exB := until[dp.Exited](t, p, "step-tmp-b")
+	if exB.State != dp.StateExited || exB.ExitCode == nil || *exB.ExitCode != 0 {
+		t.Fatalf("step-tmp-b = %#v", exB.Step)
+	}
+	if _, err := os.Stat(tmpB); !os.IsNotExist(err) {
+		t.Fatalf("tmpB %q was not removed after step exit: %v", tmpB, err)
+	}
+
+	// A step that explicitly sets TMPDIR keeps its own directory and stepdaemon does not remove it.
+	explicitTmp := t.TempDir()
+	r := markedRun(t, "step-tmp-explicit", `echo "$TMPDIR" > "$DIR/tmpdir"`, t.TempDir())
+	r.Env["TMPDIR"] = explicitTmp
+	p.send(t, r)
+	until[dp.Started](t, p, "step-tmp-explicit")
+	exExplicit := until[dp.Exited](t, p, "step-tmp-explicit")
+	if exExplicit.State != dp.StateExited || exExplicit.ExitCode == nil || *exExplicit.ExitCode != 0 {
+		t.Fatalf("step-tmp-explicit = %#v", exExplicit.Step)
+	}
+	if got := written(t, filepath.Join(r.Env["DIR"], "tmpdir")); got != explicitTmp {
+		t.Fatalf("explicit TMPDIR = %q, want %q", got, explicitTmp)
+	}
+	if _, err := os.Stat(explicitTmp); err != nil {
+		t.Fatalf("explicit TMPDIR %q was removed: %v", explicitTmp, err)
+	}
+}
+
+// qits-5884: a normal step wrapped in checkout.Measured exits cleanly without
+// leaving the sampler's sleep process behind for stepdaemon to reap.
+func TestMeasuredStepLeavesNoLingeringSleepProcess(t *testing.T) {
+	dr := newDoor(t)
+	d := testDaemon(t, dr.url())
+	serve(t, d)
+	p, _ := dr.accept(t)
+
+	dir := t.TempDir()
+	script := checkout.Measured("sleep 0.2\necho measured-ok\n")
+	p.send(t, markedRun(t, "step-measured", script, dir))
+	until[dp.Started](t, p, "step-measured")
+	ex := until[dp.Exited](t, p, "step-measured")
+	if ex.State != dp.StateExited || ex.ExitCode == nil || *ex.ExitCode != 0 {
+		t.Fatalf("step-measured = %#v", ex.Step)
+	}
+	if left := marked(t, dir); len(left) > 0 {
+		t.Fatalf("lingering process survived Measured step: %q", left)
+	}
+	logBytes, err := os.ReadFile(filepath.Join(d.State, "step-measured", fileLog))
+	if err != nil {
+		t.Fatal(err)
+	}
+	logText := string(logBytes)
+	if !strings.Contains(logText, "measured-ok\n") {
+		t.Fatalf("missing step output in log:\n%s", logText)
+	}
+	if strings.Contains(logText, lingeringMarker) {
+		t.Fatalf("Measured step left lingering processes:\n%s", logText)
+	}
+}

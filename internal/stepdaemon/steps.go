@@ -85,6 +85,7 @@ type step struct {
 	forgotten bool
 	cancelled bool
 	shm       string
+	tmpDir    string
 	done      chan struct{} // closed once it has ended
 	// ending is there once the step is being ended, closed when no process of
 	// it is left.
@@ -282,6 +283,15 @@ func (d *Daemon) startLocked(s *step, r *daemonproto.Run, acc accepted, secretFi
 	_, _ = rand.Read(tagBytes[:])
 	s.tag = hex.EncodeToString(tagBytes[:])
 	env = append(dropEnv(env, []string{stepTagEnv}), stepTagEnv+"="+s.tag)
+	if r.Env["TMPDIR"] == "" {
+		tmpDir := filepath.Join(os.TempDir(), "qits-step-"+s.tag)
+		if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+			d.failLocked(s, logf, "qits: cannot create the step's temporary directory: "+err.Error())
+			return
+		}
+		s.tmpDir = tmpDir
+		env = append(dropEnv(env, []string{"TMPDIR"}), "TMPDIR="+tmpDir)
+	}
 	if len(secretFiles) > 0 {
 		s.shm = filepath.Join(d.ShmRoot, "qits-step."+s.key)
 		files, err := writeSecretFiles(s.shm, secretFiles, r.Env)
@@ -401,6 +411,9 @@ func (d *Daemon) failLocked(s *step, logf *os.File, line string) {
 func (d *Daemon) endLocked(s *step, state string, code *int, oom bool, detail string) {
 	if s.shm != "" {
 		os.RemoveAll(s.shm)
+	}
+	if s.tmpDir != "" {
+		os.RemoveAll(s.tmpDir)
 	}
 	now := time.Now().UTC()
 	s.state, s.exitCode, s.oom, s.detail, s.endedAt = state, code, oom, detail, &now
@@ -561,6 +574,9 @@ func (d *Daemon) Recover() error {
 				s.born = p.born
 			}
 			s.tag = readStepTag(pid)
+			if s.tag != "" && acc.Env["TMPDIR"] == "" {
+				s.tmpDir = filepath.Join(os.TempDir(), "qits-step-"+s.tag)
+			}
 			d.Log.Info("step daemon: a step from before runs on", "key", s.key, "pid", pid)
 			d.wg.Add(1)
 			go d.poll(s)
