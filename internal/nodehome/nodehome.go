@@ -1,0 +1,350 @@
+// Package nodehome is the second home of the release requests' containers (qits-5342):
+// containers of nodes-control, beside the leases of qits-system.
+//
+// It stands between internal/checkout and qits-system, as a system.System (System) and as
+// a target.Containers (Containers), and sends each call to one of the two homes. A request
+// gets its home when it gets its place, by the list of nodes (release_node), and keeps it
+// until it leaves the node, whatever the list says meanwhile. While no node is listed and
+// no request is left at nodes-control, every call goes to qits-system as it came, and
+// nodes-control is not asked anything.
+//
+// At nodes-control nobody queues: it takes a container or a limit, or refuses it. So the
+// queue is here (memory.go), and so are the choice of the node (place.go) and what happens
+// when a node is away (loop.go).
+//
+// Everything that is asked for is written down first, and every pass looks at the rows
+// anew. So a process may end at any point, and two may run at once, as during a deploy.
+package nodehome
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
+	"qits.wohlben.eu/qits-release-service/internal/room"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
+	"qits.wohlben.eu/qits-release-service/internal/target"
+)
+
+const (
+	// idleMB is the limit of a request's container in which nothing runs, and
+	// preparerMB that of a preparer.
+	idleMB     = 128
+	preparerMB = 512
+	// standingMB is what the standing containers of a node take of it at least, the
+	// preparer and the one that keeps the directories: no step ever has that.
+	standingMB = preparerMB + 128
+	// askAgain is when a refused ask is repeated although nothing says that it helps:
+	// its turn at nodes-control is kept for 3 minutes.
+	askAgain = 2 * time.Minute
+	// awayFor is how long a node may be away before its requests go elsewhere.
+	awayFor = 5 * time.Minute
+	// lookEvery is how often the loop looks, and lookGap the longest time between two
+	// looks that still count as one time.
+	lookEvery = 10 * time.Second
+	lookGap   = 2 * time.Minute
+	// settled is how long a container has to run for the failures before it not to count.
+	settled = time.Minute
+	// tooOften is how many containers of a request in a row may fail before a step does.
+	tooOften = 3
+	// underWay is how long a request whose answer was lost may still arrive.
+	underWay = time.Minute
+	// unfitFor is how long a node may be unfit for a container before the step fails.
+	unfitFor = 5 * time.Minute
+)
+
+// API is nodes-control (nodescontrol.Client).
+type API interface {
+	Put(ctx context.Context, id string, r nodescontrol.Request) (nodescontrol.Container, error)
+	Container(ctx context.Context, id string) (c nodescontrol.Container, found bool, err error)
+	SetMemory(ctx context.Context, id string, mb int) (nodescontrol.Container, error)
+	GiveUp(ctx context.Context, id string) (found bool, err error)
+	Nodes(ctx context.Context) ([]nodescontrol.Node, error)
+	Resources(ctx context.Context) ([]nodescontrol.Resources, error)
+	Allotments(ctx context.Context, service string) ([]nodescontrol.ServiceMemory, error)
+	Watch(ctx context.Context, w nodescontrol.Watcher, log *slog.Logger) error
+}
+
+// QitsSystem is what is asked of qits-system beside system.System.
+type QitsSystem interface {
+	system.System
+	ReleaseTargets(ctx context.Context) ([]system.ReleaseTarget, error)
+	Uses(ctx context.Context) ([]system.Use, error)
+	Preparers(ctx context.Context) ([]system.Preparer, error)
+}
+
+// Service is the second home.
+type Service struct {
+	DB *db.Pool
+	// QitsSystem and Leases are the first home (system.Client, systemtarget.Target).
+	QitsSystem QitsSystem
+	Leases     target.Containers
+	API        API
+	// Files is nil while this service cannot make a request's container at nodes-control:
+	// then no node can be listed.
+	Files Files
+	// Login is for the pull of a container's image; nil when it needs none.
+	Login func(ctx context.Context, containerID string) (*nodescontrol.RegistryLogin, error)
+	// Subject is this service as nodes-control knows it, the subject of its token.
+	Subject func(ctx context.Context) (string, error)
+	// TypicalMB is the memory that a typical request needs.
+	TypicalMB func(ctx context.Context) (int, error)
+	// Connected says whether a container's step daemon is connected to this process.
+	Connected func(containerID string) bool
+	// Kick wakes the pass of the steps.
+	Kick   func()
+	Logger *slog.Logger
+	Now    func() time.Time
+
+	view view
+	once sync.Once
+	wake chan struct{}
+	mu   sync.Mutex
+	// up is since when each node is seen without a break.
+	up map[string]time.Time
+}
+
+func (s *Service) init() { s.once.Do(func() { s.wake = make(chan struct{}, 1) }) }
+
+func (s *Service) poke() {
+	s.init()
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Service) kick() {
+	if s.Kick != nil {
+		s.Kick()
+	}
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+func (s *Service) log() *slog.Logger {
+	if s.Logger != nil {
+		return s.Logger
+	}
+	return slog.Default()
+}
+
+func (s *Service) q() *store.Queries { return store.Open(s.DB) }
+
+func (s *Service) tx(ctx context.Context, f func(q *store.Queries) error) error {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	if err := f(store.Open(tx)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// List is the nodes where a new request gets its containers from nodes-control.
+func (s *Service) List(ctx context.Context) ([]store.ReleaseNode, error) {
+	return s.q().ListReleaseNodes(ctx)
+}
+
+// BadListError is a list of nodes that is not taken, and why.
+type BadListError struct{ Why string }
+
+func (e *BadListError) Error() string { return e.Why }
+
+// ErrNoNodes says that nodes-control did not say which nodes it has.
+var ErrNoNodes = errors.New("the nodes could not be read from nodes-control")
+
+// SetList replaces the list. What runs on a node that leaves it, or comes on it, ends
+// where it is.
+func (s *Service) SetList(ctx context.Context, names []string, by string) ([]store.ReleaseNode, error) {
+	var nodes []nodescontrol.Node
+	if len(names) > 0 {
+		if s.Files == nil {
+			return nil, &BadListError{"This version of qits-release cannot run a request in a container of nodes-control yet; the list has to stay empty."}
+		}
+		var err error
+		if nodes, err = s.API.Nodes(ctx); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrNoNodes, err)
+		}
+	}
+	ids := make([]string, 0, len(names))
+	for _, name := range names {
+		at := slices.IndexFunc(nodes, func(n nodescontrol.Node) bool { return n.Target == name })
+		switch {
+		case at < 0:
+			return nil, &BadListError{fmt.Sprintf("nodes-control has no node %q.", name)}
+		case nodes[at].JoinedAt == nil:
+			return nil, &BadListError{fmt.Sprintf("The node %q has not joined nodes-control.", name)}
+		case slices.Contains(ids, nodes[at].ID):
+			return nil, &BadListError{fmt.Sprintf("The node %q is named twice.", name)}
+		}
+		ids = append(ids, nodes[at].ID)
+	}
+	err := s.tx(ctx, func(q *store.Queries) error {
+		if err := q.LockReleaseNodes(ctx); err != nil {
+			return err
+		}
+		if err := q.DeleteReleaseNodes(ctx, ids); err != nil {
+			return err
+		}
+		for i, id := range ids {
+			if err := q.PutReleaseNode(ctx, store.PutReleaseNodeParams{NodeID: id, NodeName: names[i], Position: int32(i), AddedAt: s.now(), AddedBy: by}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.log().Info("the nodes whose new release requests go to nodes-control were set", "nodes", names, "by", by)
+	s.poke()
+	s.kick()
+	return s.List(ctx)
+}
+
+// Listed are the nodes that take new requests.
+func (s *Service) Listed(ctx context.Context) ([]Node, error) {
+	rows, err := s.List(ctx)
+	out := make([]Node, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, Node{r.NodeID, r.NodeName})
+	}
+	return out, err
+}
+
+// Kept are the nodes that still have a request of this home.
+func (s *Service) Kept(ctx context.Context) ([]Node, error) {
+	rows, err := s.q().ListNodeVolumes(ctx)
+	var out []Node
+	for _, r := range rows {
+		if !slices.ContainsFunc(out, func(n Node) bool { return n.ID == r.NodeID }) {
+			out = append(out, Node{r.NodeID, r.NodeName})
+		}
+	}
+	return out, err
+}
+
+// Uses says that the node has a preparer of this home: it is listed, or still has a request.
+func (s *Service) Uses(ctx context.Context, nodeID string) (bool, error) {
+	nodes, err := s.nodes(ctx)
+	return slices.ContainsFunc(nodes, func(n Node) bool { return n.ID == nodeID }), err
+}
+
+// nodes are the listed nodes and the kept ones: none while there is no second home.
+func (s *Service) nodes(ctx context.Context) ([]Node, error) {
+	out, err := s.Listed(ctx)
+	if err != nil {
+		return nil, err
+	}
+	kept, err := s.Kept(ctx)
+	for _, n := range kept {
+		if !slices.ContainsFunc(out, func(o Node) bool { return o.ID == n.ID }) {
+			out = append(out, n)
+		}
+	}
+	return out, err
+}
+
+// Placed is what of this home counts for the room of the nodes (room.Containers).
+func (s *Service) Placed(ctx context.Context) (room.Placed, error) {
+	p, _, err := s.placed(ctx)
+	return p, err
+}
+
+// placed also answers how many places are taken on each node, by which place knows that
+// nobody was faster.
+func (s *Service) placed(ctx context.Context) (room.Placed, map[string]int, error) {
+	p := room.Placed{Listed: map[string]bool{}, HeldMB: map[string][]int{}, Began: map[string]int{}, Unready: map[string]string{}}
+	taken := map[string]int{}
+	q := s.q()
+	// The places first: one that is taken after this is noticed by place.
+	volumes, err := q.ListNodeVolumes(ctx)
+	if err != nil {
+		return p, nil, err
+	}
+	list, err := q.ListReleaseNodes(ctx)
+	if err != nil {
+		return p, nil, err
+	}
+	containers := map[int64]string{}
+	asked := map[string]int{}
+	if len(volumes) > 0 {
+		rows, err := q.ListNodeContainers(ctx)
+		if err != nil {
+			return p, nil, err
+		}
+		for _, c := range rows {
+			if c.EndingAt == nil {
+				containers[c.VolumeID] = c.ContainerID
+			}
+		}
+		memory, err := q.ListAllNodeMemory(ctx)
+		if err != nil {
+			return p, nil, err
+		}
+		for _, m := range memory {
+			asked[m.ContainerID] = int(m.AskedMb)
+		}
+	}
+	for _, v := range volumes {
+		if v.LeftAt != nil {
+			continue
+		}
+		taken[v.NodeID]++
+		age := s.now().Sub(v.HeldAt)
+		id, has := containers[v.ID]
+		// One whose container ended at a gate counts nowhere, as at qits-system.
+		if v.Lost || !has && age >= provisionGrace {
+			continue
+		}
+		p.HeldMB[v.NodeID] = append(p.HeldMB[v.NodeID], max(idleMB, asked[id]))
+		if age < room.BeginFor {
+			p.Began[v.NodeID]++
+		}
+	}
+	for _, n := range list {
+		p.Listed[n.NodeID] = true
+		if s.Files == nil {
+			p.Unready[n.NodeID] = "this version cannot make containers there"
+		} else if err := s.Files.Ready(ctx, n.NodeID); err != nil {
+			p.Unready[n.NodeID] = err.Error()
+		}
+	}
+	return p, taken, nil
+}
+
+// provisionGrace is how long a request counts on its node before it has a container.
+const provisionGrace = 10 * time.Minute
+
+func none(err error) bool { return errors.Is(err, pgx.ErrNoRows) }
+
+func text(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+// clip is text as a column of n characters takes it.
+func clip(text string, n int) string {
+	if r := []rune(text); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return text
+}

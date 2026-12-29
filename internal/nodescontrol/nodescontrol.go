@@ -156,6 +156,10 @@ type Node struct {
 	JoinedAt *time.Time `json:"joinedAt"`
 	// Maintenance is what holds now, nil outside of any window.
 	Maintenance *Maintenance `json:"maintenance"`
+	// Capabilities is what the machine can do.
+	Capabilities struct {
+		KVM bool `json:"kvm"`
+	} `json:"capabilities"`
 }
 
 // Nodes is every node (GET /nodes/api/nodes).

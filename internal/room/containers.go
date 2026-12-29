@@ -2,6 +2,8 @@ package room
 
 import (
 	"context"
+	"errors"
+	"sync"
 
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 )
@@ -12,9 +14,10 @@ type Containers struct {
 	API interface {
 		Resources(ctx context.Context) ([]nodescontrol.Resources, error)
 		Allotments(ctx context.Context, service string) ([]nodescontrol.ServiceMemory, error)
+		Nodes(ctx context.Context) ([]nodescontrol.Node, error)
 	}
 	// Service is the subject of this service's token, by which an allotment is given.
-	Service string
+	Service func(ctx context.Context) (string, error)
 	// Placed answers, from this service's own rows, which nodes are listed and
 	// which requests are there.
 	Placed func(ctx context.Context) (Placed, error)
@@ -29,25 +32,32 @@ func (c *Containers) Read(ctx context.Context) (Placed, NodesControl, error) {
 	if err != nil || len(placed.Listed) == 0 {
 		return placed, NodesControl{}, err
 	}
-	type answer struct {
-		rows []nodescontrol.ServiceMemory
-		err  error
+	service, err := c.Service(ctx)
+	if err != nil {
+		return placed, NodesControl{Err: err}, nil
 	}
-	memory := make(chan answer, 1)
-	go func() {
-		rows, err := c.API.Allotments(ctx, c.Service)
-		memory <- answer{rows, err}
-	}()
-	var out NodesControl
+	var rows []nodescontrol.ServiceMemory
+	var nodes []nodescontrol.Node
+	var memoryErr, nodesErr error
+	var both sync.WaitGroup
+	both.Go(func() { rows, memoryErr = c.API.Allotments(ctx, service) })
+	both.Go(func() { nodes, nodesErr = c.API.Nodes(ctx) })
+	out := NodesControl{Maintenance: map[string]nodescontrol.Maintenance{}, KVM: map[string]bool{}}
 	out.Resources, out.Err = c.API.Resources(ctx)
-	m := <-memory
-	for _, row := range m.rows {
-		if row.Service == c.Service {
+	both.Wait()
+	for _, n := range nodes {
+		out.KVM[n.ID] = n.Capabilities.KVM
+		if n.Maintenance != nil {
+			out.Maintenance[n.ID] = *n.Maintenance
+		}
+	}
+	for _, row := range rows {
+		if row.Service == service {
 			out.Memory = append(out.Memory, row)
 		}
 	}
 	if out.Err == nil {
-		out.Err = m.err
+		out.Err = errors.Join(memoryErr, nodesErr)
 	}
 	return placed, out, nil
 }

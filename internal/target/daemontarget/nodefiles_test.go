@@ -14,7 +14,7 @@ const nodeBox = "00000000-0000-4000-8000-0000000000c3"
 
 func (e *env) nodeContainer(kind, hash string) {
 	e.t.Helper()
-	if _, err := e.pool.Exec(e.t.Context(), `insert into release_node_container (node_id, kind, node_name, container_id, request_hash) values ('n', $1, 'n', $2, $3)`, kind, nodeBox, hash); err != nil {
+	if _, err := e.pool.Exec(e.t.Context(), `insert into release_node_standing (node_id, kind, node_name, container_id, request_hash) values ('n', $1, 'n', $2, $3)`, kind, nodeBox, hash); err != nil {
 		e.t.Fatal(err)
 	}
 	if _, _, err := e.dt.BuilderEnv(e.t.Context(), nodeBox); err != nil {
@@ -37,7 +37,7 @@ func (e *env) nodeDaemon(mark string) *daemon {
 
 func (e *env) set(what string) {
 	e.t.Helper()
-	if _, err := e.pool.Exec(e.t.Context(), "update release_node_container set "+what); err != nil {
+	if _, err := e.pool.Exec(e.t.Context(), "update release_node_standing set "+what); err != nil {
 		e.t.Fatal(err)
 	}
 }

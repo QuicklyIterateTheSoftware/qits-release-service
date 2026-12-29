@@ -45,68 +45,68 @@ join release_node_directory d on d.work_key = v.work_key and d.node_id = v.targe
 where c.container_id = @container_id::text
 order by d.ended_at is null desc, d.ended_at desc limit 1;
 
--- name: ListNodeContainers :many
-select * from release_node_container order by node_id, kind;
+-- name: ListNodeStandings :many
+select * from release_node_standing order by node_id, kind;
 
--- name: GetNodeContainer :one
-select * from release_node_container where node_id = $1 and kind = $2;
+-- name: GetNodeStanding :one
+select * from release_node_standing where node_id = $1 and kind = $2;
 
--- name: FindNodeContainer :one
-select * from release_node_container where container_id = $1;
+-- name: FindNodeStanding :one
+select * from release_node_standing where container_id = $1;
 
--- name: AddNodeContainer :exec
-insert into release_node_container (node_id, kind, node_name, container_id) values (@node_id, @kind, @node_name, @container_id)
+-- name: AddNodeStanding :exec
+insert into release_node_standing (node_id, kind, node_name, container_id) values (@node_id, @kind, @node_name, @container_id)
 on conflict (node_id, kind) do nothing;
 
--- name: SeeNodeContainer :exec
+-- name: SeeNodeStanding :exec
 -- What nodes-control says of it now. While it waits after a refusal, that is the problem.
-update release_node_container
+update release_node_standing
 set state = @state, problem = case when retry_at > @now::timestamptz then problem else @problem::text end
 where container_id = @container_id;
 
 -- name: ProveNodeImage :exec
-update release_node_container set proven_image = image, failed_image = '', failed_at = null
+update release_node_standing set proven_image = image, failed_image = '', failed_at = null
 where container_id = @container_id and request_hash = @request_hash and (proven_image <> image or failed_image <> '');
 
 -- name: FailNodeImage :exec
-update release_node_container set failed_image = image, failed_at = @failed_at::timestamptz
+update release_node_standing set failed_image = image, failed_at = @failed_at::timestamptz
 where container_id = @container_id and image <> proven_image;
 
--- name: WantNodeContainer :one
+-- name: WantNodeStanding :one
 -- Notes the request as it should be now, and since when it is so.
-update release_node_container
+update release_node_standing
 set wanted_since = case when wanted_hash = @wanted_hash then wanted_since else @now::timestamptz end, wanted_hash = @wanted_hash
 where container_id = @container_id
 returning *;
 
--- name: SetNodeContainerExchanging :exec
-update release_node_container set exchanging = @exchanging where container_id = @container_id;
+-- name: SetNodeStandingExchanging :exec
+update release_node_standing set exchanging = @exchanging where container_id = @container_id;
 
--- name: AskNodeContainer :exec
+-- name: AskNodeStanding :exec
 -- Right before nodes-control is asked for it.
-update release_node_container set requested_at = @requested_at::timestamptz where container_id = @container_id;
+update release_node_standing set requested_at = @requested_at::timestamptz where container_id = @container_id;
 
--- name: AcceptNodeContainer :exec
+-- name: AcceptNodeStanding :exec
 -- nodes-control took the request. A command starts once a container of it is connected.
-update release_node_container
+update release_node_standing
 set request_hash = @request_hash, image = @image, exchanging = false, state = @state, problem = @problem, retry_at = sqlc.narg('retry_at')::timestamptz
 where container_id = @container_id;
 
--- name: RefuseNodeContainer :exec
-update release_node_container set problem = @problem, retry_at = sqlc.narg('retry_at')::timestamptz where container_id = @container_id;
+-- name: RefuseNodeStanding :exec
+update release_node_standing set problem = @problem, retry_at = sqlc.narg('retry_at')::timestamptz where container_id = @container_id;
 
 -- name: SweptNodeCaches :exec
-update release_node_container set swept_at = @swept_at::timestamptz where container_id = @container_id;
+update release_node_standing set swept_at = @swept_at::timestamptz where container_id = @container_id;
 
--- name: RenewNodeContainer :execrows
+-- name: RenewNodeStanding :execrows
 -- The container was given up: the node gets another one.
-update release_node_container
+update release_node_standing
 set container_id = @new_id, requested_at = null, request_hash = '', wanted_hash = '', wanted_since = null, exchanging = false,
     state = '', problem = '', retry_at = null
 where container_id = @container_id;
 
--- name: DeleteNodeContainer :exec
-delete from release_node_container where container_id = $1;
+-- name: DeleteNodeStanding :exec
+delete from release_node_standing where container_id = $1;
 
 -- name: CountNodeCommands :one
 -- The commands that run in a container, or may have been taken by its step daemon. One

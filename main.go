@@ -11,6 +11,8 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -19,6 +21,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -54,6 +57,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/ingress"
 	"qits.wohlben.eu/qits-release-service/internal/maintenance"
 	"qits.wohlben.eu/qits-release-service/internal/mavenpoms"
+	"qits.wohlben.eu/qits-release-service/internal/nodehome"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/origins"
 	"qits.wohlben.eu/qits-release-service/internal/parity"
@@ -61,6 +65,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/publish"
 	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/room"
 	"qits.wohlben.eu/qits-release-service/internal/server"
 	"qits.wohlben.eu/qits-release-service/internal/signingkeys"
 	"qits.wohlben.eu/qits-release-service/internal/stepdaemon"
@@ -298,22 +303,34 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	// it; qits-system runs no command in a release container. A daemon that
 	// connects wakes the steps that wait for it, and for an exchanged preparer
 	// (qits-5451).
-	daemons := &daemonhost.Hub{DB: pool, Preparers: preparerTarget.Preparers, Log: log, Lifetime: ctx, OnConnected: co.Kick}
-	stepTarget := &daemontarget.Target{Inner: preparerTarget, Hub: daemons, DB: pool, Tokens: credentials, Logger: log,
+	//
+	// The containers have two homes (qits-5342): leases of qits-system, and containers of
+	// nodes-control on the nodes that are listed. While none is, home hands every call on
+	// to qits-system and asks nodes-control nothing.
+	atNodes := nodescontrol.New(cfg.NodesURL, tokens)
+	home := &nodehome.Service{DB: pool, QitsSystem: sys, Leases: preparerTarget, API: atNodes, Login: imagePullLogin(credentials, "release container"),
+		Subject: subjectOf(tokens), TypicalMB: rr.Queue.TypicalMB, Kick: co.Kick, Logger: log}
+	co.System = home.System()
+	rr.Queue.Leases, rr.Queue.Preparers = home.Reads(), home.Reads()
+	rr.Queue.Containers = &room.Containers{API: atNodes, Service: home.Subject, Placed: home.Placed}
+	daemons := &daemonhost.Hub{DB: pool, Preparers: home.Containers().Preparers, Log: log, Lifetime: ctx, OnConnected: co.Kick}
+	stepTarget := &daemontarget.Target{Inner: home.Containers(), Hub: daemons, DB: pool, Tokens: credentials, Logger: log,
 		ToolsImage: cfg.ToolsImage, URL: "wss://release.qits." + cfg.Domain + daemonproto.Path}
 	// The nodes' shared image builders (qits-5760). Without a node that is switched on,
 	// every build goes to the runner's as before, and nobody else is asked anything.
-	builders := &imagebuilder.Service{DB: pool, Nodes: nodescontrol.New(cfg.NodesURL, tokens), Daemon: stepTarget, Runner: preparerTarget,
+	builders := &imagebuilder.Service{DB: pool, Nodes: atNodes, Daemon: stepTarget, Runner: home.Containers(),
 		OnRunner: func(node string) bool {
 			return slices.Contains(cfg.SharedBuilders, "*") || slices.Contains(cfg.SharedBuilders, node)
 		},
-		Image: preparerTarget.Pin, Login: imagePullLogin(credentials),
+		Image: preparerTarget.Pin, Login: imagePullLogin(credentials, "image-builder"),
 		Registry: "registry.qits." + cfg.Domain, Names: rr.Queue.TargetNames, Logger: log}
 	if cfg.MaintenanceURL != "" {
 		builders.Pins = maintenance.New(cfg.MaintenanceURL, tokens)
 	}
 	stepTarget.Builders, co.HasImageBuilder = builders, builders.Ready
 	go builders.Run(ctx)
+	home.Connected = stepTarget.DaemonConnected
+	go home.Run(ctx)
 	co.UsePipeline(stepTarget, cfg.PreparerExecs)
 	go stepTarget.RunSweep(ctx, 10*time.Minute)
 	go stepTarget.RunBuildEnds(ctx, 10*time.Second)
@@ -405,6 +422,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		// The Android signing key (qits-4180).
 		SigningKeys: keys,
 		Builders:    builders,
+		Nodes:       home,
 		// The step daemon's door (qits-5338).
 		Daemon: daemons,
 		Live:   streams,
@@ -490,11 +508,37 @@ func ingressOptions(cfg config.Config, certificate *tlsserve.Files, validator *a
 	return o
 }
 
-// imagePullLogin is a login for the platform's registry, for the pull of an image
-// builder's image (qits-5760): a token that may do nothing else and ends by itself.
-func imagePullLogin(credentials *idptokens.Client) func(context.Context, string) (*nodescontrol.RegistryLogin, error) {
+// subjectOf reads the subject of this service's own token, by which nodes-control knows it.
+// The token is this service's, so its signature is not looked at.
+func subjectOf(tokens httpx.TokenSource) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		token, err := tokens.Token(ctx)
+		if err != nil {
+			return "", err
+		}
+		var claims struct {
+			Subject string `json:"sub"`
+		}
+		parts := strings.Split(token, ".")
+		if len(parts) != 3 {
+			return "", errors.New("this service's token is no JWT")
+		}
+		raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+		if err != nil {
+			return "", errors.New("this service's token is not readable")
+		}
+		if err := json.Unmarshal(raw, &claims); err != nil || claims.Subject == "" {
+			return "", errors.New("this service's token names no subject")
+		}
+		return claims.Subject, nil
+	}
+}
+
+// imagePullLogin is a login for the platform's registry, for the pull of the image
+// of a container at nodes-control, an image builder (qits-5760) or a request's: a token that may do nothing else and ends by itself.
+func imagePullLogin(credentials *idptokens.Client, what string) func(context.Context, string) (*nodescontrol.RegistryLogin, error) {
 	return func(ctx context.Context, container string) (*nodescontrol.RegistryLogin, error) {
-		issued, err := credentials.Commission(ctx, "image-pull", "image-builder "+container, nil, []string{}, 30*time.Minute)
+		issued, err := credentials.Commission(ctx, "image-pull", what+" "+container, nil, []string{}, 30*time.Minute)
 		if err != nil {
 			return nil, err
 		}

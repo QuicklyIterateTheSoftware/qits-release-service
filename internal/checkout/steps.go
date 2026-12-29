@@ -714,6 +714,8 @@ func (s *Service) asked(ctx context.Context, w *store.ReleaseWorktree, run store
 		// Another process asked for the step meanwhile: what it stored
 		// stands, and the next pass follows that.
 		return nil
+	case err == nil && got.Never:
+		return s.never(ctx, w, run, got)
 	case err == nil:
 		if err := s.placed(ctx, &run, got.TargetID); err != nil {
 			return err
@@ -762,6 +764,13 @@ func (s *Service) asked(ctx context.Context, w *store.ReleaseWorktree, run store
 		run.Detail = ptr(clip("qits-system did not answer the lease; it is asked again: " + err.Error()))
 		return s.saveStep(ctx, run)
 	}
+}
+
+// never fails a step that no node can run: waiting, and moving its request, would be in
+// vain (qits-5342).
+func (s *Service) never(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, l system.Lease) error {
+	s.end(ctx, l.ID, ReasonFailed)
+	return s.fail(ctx, w, run, FailNotStarted, "It cannot run: "+l.Detail)
 }
 
 // asks records the release memory, in MB, run's lease asks for, so a
@@ -935,6 +944,9 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 		if l.ExitCode != nil {
 			return s.verdict(ctx, r, w, run, l)
 		}
+	}
+	if l.Never {
+		return true, s.never(ctx, w, run, l)
 	}
 	why := "its lease is " + l.State + " without a verdict"
 	if l.Detail != "" {

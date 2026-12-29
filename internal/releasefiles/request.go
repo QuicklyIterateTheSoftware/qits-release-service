@@ -16,6 +16,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/imagebuilder"
+	"qits.wohlben.eu/qits-release-service/internal/nodehome"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/stepdaemon"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -26,7 +27,7 @@ const (
 	// Consumer is how the containers show in `qits nodes containers list`.
 	Consumer = "qits-release"
 	// Root is where a node has the directories of the requests, one for each work key.
-	Root = "/srv/qits/releases"
+	Root = nodehome.Root
 	// WorkRoot is where a container has them: the preparer all, a request's its own.
 	WorkRoot = "/work"
 	// User is the build user of the tools image, by number.
@@ -72,7 +73,7 @@ func goCacheVolume(nodeID string) string { return "qits-system-runner-go-" + sho
 func (s *Service) mirrorOf(ctx context.Context, nodeID string) (nodescontrol.ReportedMirror, error) {
 	all, err := s.mirrors(ctx)
 	if err != nil {
-		return nodescontrol.ReportedMirror{}, &NotReady{"nodes-control does not say whether the node's mirror serves: " + err.Error()}
+		return nodescontrol.ReportedMirror{}, &NotReady{Why: "nodes-control does not say whether the node's mirror serves: " + err.Error()}
 	}
 	for _, m := range all {
 		if m.Node.ID != nodeID {
@@ -84,7 +85,7 @@ func (s *Service) mirrorOf(ctx context.Context, nodeID string) (nodescontrol.Rep
 		}
 		return *r, nil
 	}
-	return nodescontrol.ReportedMirror{}, &NotReady{"the mirror of the node does not serve now"}
+	return nodescontrol.ReportedMirror{}, &NotReady{Why: "the mirror of the node does not serve now"}
 }
 
 // mirrors is asked for at every pass and for every node, so an answer counts for a while.
@@ -184,7 +185,7 @@ func (s *Service) Request(ctx context.Context, a Ask) (nodescontrol.Request, err
 	}
 	d, err := s.q().GetNodeDirectory(ctx, store.GetNodeDirectoryParams{NodeID: a.NodeID, WorkKey: a.WorkKey})
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && d.MadeAt == nil {
-		return nodescontrol.Request{}, &NotReady{"the directory of the request is not made yet"}
+		return nodescontrol.Request{}, &NotReady{Why: "the directory of the request is not made yet"}
 	}
 	if err != nil {
 		return nodescontrol.Request{}, err

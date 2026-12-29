@@ -1001,6 +1001,29 @@ type ImageBuilderRequest struct {
 	MemoryMb *int32 `json:"memoryMb"`
 }
 
+// PlacementNodesDto is the document's schema.
+type PlacementNodesDto struct {
+	Nodes []PlacementNodeDto `json:"nodes"`
+}
+
+// PlacementNodeDto: A node whose new release requests get their containers from nodes-control
+// (qits-5342).
+type PlacementNodeDto struct {
+	// Its place in the list, from 1.
+	Position int32 `json:"position"`
+	// The node's name.
+	Name    string    `json:"name"`
+	AddedAt time.Time `json:"addedAt"`
+	AddedBy string    `json:"addedBy"`
+}
+
+// PlacementNodesRequest is the document's schema.
+type PlacementNodesRequest struct {
+	// The nodes, by their names at nodes-control. Empty or left out: every new release request
+	// gets leases of qits-system.
+	Nodes []string `json:"nodes,omitempty"`
+}
+
 // ReleasePreparersDto is the document's schema.
 type ReleasePreparersDto struct {
 	Preparers []ReleasePreparerDto `json:"preparers"`
@@ -3693,6 +3716,91 @@ func DeleteImageBuilder401() DeleteImageBuilderAnswer {
 // project than the platform's
 func DeleteImageBuilder403(body APIError) DeleteImageBuilderAnswer {
 	return DeleteImageBuilderAnswer{apicall.JSON(403, body)}
+}
+
+// OpListPlacementNodes is the operation listPlacementNodes.
+var OpListPlacementNodes = apicall.Operation{ID: "listPlacementNodes", Pattern: "GET /release/api/placement-nodes"}
+
+// ListPlacementNodesCall is a call of listPlacementNodes.
+type ListPlacementNodesCall struct{ isListPlacementNodesCall apicall.Call }
+
+// ListPlacementNodesAnswer is an answer of listPlacementNodes. Only the functions below make one.
+type ListPlacementNodesAnswer struct{ isListPlacementNodesAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListPlacementNodesAnswer) With(name, value string) ListPlacementNodesAnswer {
+	return ListPlacementNodesAnswer{a.isListPlacementNodesAnswer.With(name, value)}
+}
+
+// ListPlacementNodes200 answers 200. The list as it is now.
+func ListPlacementNodes200(body PlacementNodesDto) ListPlacementNodesAnswer {
+	return ListPlacementNodesAnswer{apicall.JSON(200, body)}
+}
+
+// ListPlacementNodes401 answers 401. Not Authorized
+func ListPlacementNodes401() ListPlacementNodesAnswer {
+	return ListPlacementNodesAnswer{apicall.Empty(401)}
+}
+
+// ListPlacementNodes403 answers 403. Not Allowed
+func ListPlacementNodes403() ListPlacementNodesAnswer {
+	return ListPlacementNodesAnswer{apicall.Empty(403)}
+}
+
+// OpPutPlacementNodes is the operation putPlacementNodes.
+var OpPutPlacementNodes = apicall.Operation{ID: "putPlacementNodes", Pattern: "PUT /release/api/placement-nodes"}
+
+// PutPlacementNodesCall is a call of putPlacementNodes.
+type PutPlacementNodesCall struct{ isPutPlacementNodesCall apicall.Call }
+
+// Body is the call's body, of at most limit bytes.
+func (c PutPlacementNodesCall) Body(limit int64) (PlacementNodesRequest, error) {
+	return apicall.Body[PlacementNodesRequest](c.isPutPlacementNodesCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutPlacementNodesCall) ContentType() string { return c.isPutPlacementNodesCall.ContentType() }
+
+// PutPlacementNodesAnswer is an answer of putPlacementNodes. Only the functions below make one.
+type PutPlacementNodesAnswer struct{ isPutPlacementNodesAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutPlacementNodesAnswer) With(name, value string) PutPlacementNodesAnswer {
+	return PutPlacementNodesAnswer{a.isPutPlacementNodesAnswer.With(name, value)}
+}
+
+// PutPlacementNodes200 answers 200. The list as it is now.
+func PutPlacementNodes200(body PlacementNodesDto) PutPlacementNodesAnswer {
+	return PutPlacementNodesAnswer{apicall.JSON(200, body)}
+}
+
+// PutPlacementNodes400 answers 400. INVALID_PLACEMENT_NODES: a node that is named twice, that
+// nodes-control does not have, or that has not joined; or this version cannot use
+// nodes-control yet. Nothing changed.
+func PutPlacementNodes400(body APIError) PutPlacementNodesAnswer {
+	return PutPlacementNodesAnswer{apicall.JSON(400, body)}
+}
+
+// PutPlacementNodes401 answers 401. Not Authorized
+func PutPlacementNodes401() PutPlacementNodesAnswer {
+	return PutPlacementNodesAnswer{apicall.Empty(401)}
+}
+
+// PutPlacementNodes403 answers 403. Not Allowed; also for the delivery desk of another
+// project than the platform's
+func PutPlacementNodes403(body APIError) PutPlacementNodesAnswer {
+	return PutPlacementNodesAnswer{apicall.JSON(403, body)}
+}
+
+// PutPlacementNodes413 answers 413. The body is too large
+func PutPlacementNodes413(body APIError) PutPlacementNodesAnswer {
+	return PutPlacementNodesAnswer{apicall.JSON(413, body)}
+}
+
+// PutPlacementNodes503 answers 503. NODES_UNAVAILABLE: nodes-control could not be read.
+// Nothing changed.
+func PutPlacementNodes503(body APIError) PutPlacementNodesAnswer {
+	return PutPlacementNodesAnswer{apicall.JSON(503, body)}
 }
 
 // OpListProjectReleaseSteps is the operation listProjectReleaseSteps.
@@ -8430,6 +8538,30 @@ func RegisterImageBuilders(mux apicall.Mux, h ImageBuildersEndpoints, gate apica
 	mux.Handle(OpDeleteImageBuilder.Pattern, gate(OpDeleteImageBuilder, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.DeleteImageBuilder(ctx, DeleteImageBuilderCall{c})
 		return a.isDeleteImageBuilderAnswer, err
+	}, options...)))
+}
+
+// PlacementNodesEndpoints are the operations of the tag Placement Nodes.
+type PlacementNodesEndpoints interface {
+	// ListPlacementNodes answers GET /release/api/placement-nodes.
+	// The nodes whose new release requests get their containers from nodes-control
+	ListPlacementNodes(ctx context.Context, call ListPlacementNodesCall) (ListPlacementNodesAnswer, error)
+	// PutPlacementNodes answers PUT /release/api/placement-nodes.
+	// Replace the list of nodes whose new release requests get their containers from
+	// nodes-control
+	PutPlacementNodes(ctx context.Context, call PutPlacementNodesCall) (PutPlacementNodesAnswer, error)
+}
+
+// RegisterPlacementNodes registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterPlacementNodes(mux apicall.Mux, h PlacementNodesEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpListPlacementNodes.Pattern, gate(OpListPlacementNodes, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListPlacementNodes(ctx, ListPlacementNodesCall{c})
+		return a.isListPlacementNodesAnswer, err
+	}, options...)))
+	mux.Handle(OpPutPlacementNodes.Pattern, gate(OpPutPlacementNodes, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutPlacementNodes(ctx, PutPlacementNodesCall{c})
+		return a.isPutPlacementNodesAnswer, err
 	}, options...)))
 }
 

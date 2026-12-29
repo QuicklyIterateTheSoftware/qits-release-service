@@ -461,7 +461,7 @@ func (q *Queries) GetSharedBuild(ctx context.Context, arg GetSharedBuildParams) 
 
 const hasImageBuilderContainer = `-- name: HasImageBuilderContainer :one
 select (exists (select 1 from release_image_builder b where b.container_id = $1)
-    or exists (select 1 from release_node_container n where n.container_id = $1))::boolean
+    or exists (select 1 from release_node_standing n where n.container_id = $1))::boolean
 `
 
 // Also a standing container of internal/releasefiles: neither is a lease of qits-system.

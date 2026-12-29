@@ -10,7 +10,7 @@ select * from release_image_builder where node_id = $1;
 -- name: HasImageBuilderContainer :one
 -- Also a standing container of internal/releasefiles: neither is a lease of qits-system.
 select (exists (select 1 from release_image_builder b where b.container_id = $1)
-    or exists (select 1 from release_node_container n where n.container_id = $1))::boolean;
+    or exists (select 1 from release_node_standing n where n.container_id = $1))::boolean;
 
 -- name: EnableImageBuilder :exec
 -- Switches a node on, or changes its memory. A row that is there keeps its

@@ -34,7 +34,7 @@ func (t *Target) nodeKind(ctx context.Context, containerID string) (string, erro
 	if known {
 		return kind, nil
 	}
-	row, err := t.q().FindNodeContainer(ctx, containerID)
+	row, err := t.q().FindNodeStanding(ctx, containerID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", err
 	}
@@ -54,7 +54,7 @@ func (t *Target) nodeMayStart(ctx context.Context, containerID, key string) erro
 	if !connected {
 		return notConnected(containerID, key)
 	}
-	row, err := t.q().FindNodeContainer(ctx, containerID)
+	row, err := t.q().FindNodeStanding(ctx, containerID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && (row.Exchanging || row.RequestHash != mark) {
 		return target.ErrReplacing
 	}

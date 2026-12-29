@@ -280,9 +280,9 @@ func (w *world) up() {
 	}
 }
 
-func (w *world) row(kind string) store.ReleaseNodeContainer {
+func (w *world) row(kind string) store.ReleaseNodeStanding {
 	w.t.Helper()
-	r, err := w.s.q().GetNodeContainer(w.t.Context(), store.GetNodeContainerParams{NodeID: nodeID, Kind: kind})
+	r, err := w.s.q().GetNodeStanding(w.t.Context(), store.GetNodeStandingParams{NodeID: nodeID, Kind: kind})
 	if err != nil {
 		w.t.Fatalf("the %s: %v", kind, err)
 	}
@@ -653,7 +653,7 @@ func TestDirectoryOfANodeThatWasAway(t *testing.T) {
 		t.Errorf("left: %v", left)
 	}
 	w.converge()
-	if rows, _ := w.s.q().ListNodeContainers(t.Context()); len(rows) != 0 || w.count("giveup") != 2 {
+	if rows, _ := w.s.q().ListNodeStandings(t.Context()); len(rows) != 0 || w.count("giveup") != 2 {
 		t.Errorf("left on the node: %v", rows)
 	}
 }

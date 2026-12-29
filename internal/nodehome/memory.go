@@ -1,0 +1,338 @@
+package nodehome
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
+	"qits.wohlben.eu/qits-release-service/internal/pglock"
+	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/target"
+)
+
+// The memory of the containers at nodes-control, those of the preparers too (qits-5342).
+//
+// nodes-control takes a higher limit or refuses it, and keeps no place for who waits. So
+// who gets memory first is decided here, by the rules that qits-system has for its leases:
+// the preparer, then the requests by priority and by when they got their place. What an
+// ask before needs is kept free for it, so a large step is not overtaken for ever by small
+// ones; and a running request keeps room up to the most it asked for so far, so that it
+// can end and give everything back.
+
+// floor is what a container never has less than.
+func floor(preparer bool) int {
+	if preparer {
+		return preparerMB
+	}
+	return idleMB
+}
+
+// wantedMB is the limit that a container is to have.
+func wantedMB(m store.ReleaseNodeMemory) int { return max(floor(m.Preparer), int(m.AskedMb)) }
+
+// owed is what the asks that wait on each node need yet.
+func (s *Service) owed(ctx context.Context) (map[string]int, error) {
+	rows, err := s.q().ListAllNodeMemory(ctx)
+	out := map[string]int{}
+	for _, m := range rows {
+		out[m.NodeID] += max(0, wantedMB(m)-max(floor(m.Preparer), int(m.SetMb)))
+	}
+	return out, err
+}
+
+// ask is a container with its memory, as serve looks at it.
+type ask struct {
+	m    store.ReleaseNodeMemory
+	c    nodescontrol.Container
+	name string
+	// v is nil for a preparer.
+	v *store.ListNodeContainersRow
+}
+
+// needs is how much more it has to get.
+func (a ask) needs() int { return max(0, wantedMB(a.m)-a.c.MemoryMB) }
+
+// keeps is how much room is kept for what it will ask for later.
+func (a ask) keeps() int {
+	if a.v == nil || a.m.AskedMb == 0 {
+		return 0
+	}
+	return max(0, int(a.v.PeakMb)-max(wantedMB(a.m), a.c.MemoryMB))
+}
+
+// before is the order in which memory is given.
+func before(a, b ask) int {
+	switch {
+	case (a.v == nil) != (b.v == nil):
+		if a.v == nil {
+			return -1
+		}
+		return 1
+	case a.v == nil:
+		return cmp.Compare(a.m.ContainerID, b.m.ContainerID)
+	}
+	return cmp.Or(cmp.Compare(b.v.Priority, a.v.Priority), a.v.HeldAt.Compare(b.v.HeldAt), cmp.Compare(a.v.VolumeID, b.v.VolumeID))
+}
+
+// serve sets the limits on a node: first the lower ones, which are never refused, then the
+// higher ones in their order. One process at a time does it for a node; another one that
+// comes meanwhile leaves it to the loop.
+func (s *Service) serve(ctx context.Context, node string) error {
+	release, ok, err := pglock.For(s.DB).Try(ctx, "release-node-memory:"+node)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		s.poke()
+		return nil
+	}
+	defer release()
+	asks, err := s.asks(ctx, node)
+	if err != nil {
+		return err
+	}
+	slices.SortStableFunc(asks, before)
+	for i, a := range asks {
+		if a.c.MemoryMB > wantedMB(a.m) {
+			if err := s.set(ctx, &asks[i]); err != nil {
+				s.log().Warn("the memory of a container could not be given back; it is tried again", "container", a.m.ContainerID, "error", err)
+			}
+		}
+	}
+
+	var free *int64
+	if slices.ContainsFunc(asks, func(a ask) bool { return a.needs() > 0 }) {
+		if free, err = s.free(ctx, node); err != nil {
+			s.log().Warn("nodes-control did not say what a node has free; nobody gets more memory there until it does", "node", node, "error", err)
+			return nil
+		}
+	}
+	kept := 0
+	refused := false
+	for i := range asks {
+		a := &asks[i]
+		need := a.needs()
+		if need == 0 {
+			if err := s.say(ctx, a.m, "", nil, false); err != nil {
+				return err
+			}
+			kept += a.keeps()
+			continue
+		}
+		switch {
+		case free != nil && int64(need) > *free-int64(kept) && int64(need) <= *free:
+			if err := s.say(ctx, a.m, fmt.Sprintf("%s has %d MB free, and %d MB of them are kept for release requests before this one", a.name, *free, kept), a.m.NeededMb, false); err != nil {
+				return err
+			}
+		case free == nil && refused:
+			if err := s.say(ctx, a.m, "a release request before this one waits for memory on "+a.name, a.m.NeededMb, false); err != nil {
+				return err
+			}
+		case !s.mayAsk(a.m, need, free):
+		default:
+			err := s.set(ctx, a)
+			p, isRefusal := nodescontrol.AsProblem(err)
+			switch {
+			case err == nil:
+				if free != nil {
+					*free -= int64(need)
+				}
+				if err := s.say(ctx, a.m, "", nil, true); err != nil {
+					return err
+				}
+				kept += a.keeps()
+				continue
+			case isRefusal:
+				if err := s.say(ctx, a.m, p.Message, p.FreeMemoryNeededMB, true); err != nil {
+					return err
+				}
+			default:
+				// It may have been taken: the next look at the container tells.
+				s.log().Warn("nodes-control did not answer an ask for memory; it is asked again", "container", a.m.ContainerID, "error", err)
+			}
+		}
+		// It waits: what it needs is kept from all behind it, and so is what it may need yet.
+		refused = true
+		kept += need + a.keeps()
+	}
+	return nil
+}
+
+// free is what node has free. Without the live stream it is asked for: what is kept for the
+// requests before an ask depends on it, and two that each wait for the other would never end.
+func (s *Service) free(ctx context.Context, node string) (*int64, error) {
+	if free := s.view.free(node); free != nil {
+		return free, nil
+	}
+	all, err := s.API.Resources(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range all {
+		if r.NodeID == node && r.ContainerMemory != nil {
+			return new(r.ContainerMemory.FreeBytes >> 20), nil
+		}
+	}
+	return nil, nil
+}
+
+// mayAsk says whether nodes-control may be asked now for an ask that it refused before.
+func (s *Service) mayAsk(m store.ReleaseNodeMemory, need int, free *int64) bool {
+	if m.TriedAt == nil || m.Refused == "" || s.now().Sub(*m.TriedAt) >= askAgain {
+		return true
+	}
+	return free != nil && m.NeededMb != nil && *free >= max(*m.NeededMb, int64(need))
+}
+
+// set asks nodes-control for the limit that a is to have.
+func (s *Service) set(ctx context.Context, a *ask) error {
+	mb := wantedMB(a.m)
+	c, err := s.API.SetMemory(ctx, a.m.ContainerID, mb)
+	if err != nil {
+		if !nodescontrol.Refused(err) {
+			s.view.forget(a.m.ContainerID)
+		}
+		return err
+	}
+	s.view.answered(c, s.now())
+	a.c.MemoryMB = mb
+	return s.q().TookNodeMemory(ctx, store.TookNodeMemoryParams{Change: c.MemoryChange, SetMb: int32(mb), ContainerID: a.m.ContainerID})
+}
+
+// say writes down why an ask waits, when that is something new.
+func (s *Service) say(ctx context.Context, m store.ReleaseNodeMemory, why string, needed *int64, tried bool) error {
+	why = clip(why, 2000)
+	if !tried && why == m.Refused {
+		return nil
+	}
+	return s.q().SayNodeMemory(ctx, store.SayNodeMemoryParams{Refused: why, NeededMb: needed, Tried: tried, Now: s.now(), ContainerID: m.ContainerID})
+}
+
+// asks are the containers on node whose memory is set here: those that nodes-control has,
+// and that are not to end. One that cannot be read now is left out.
+func (s *Service) asks(ctx context.Context, node string) ([]ask, error) {
+	q := s.q()
+	rows, err := q.ListNodeMemory(ctx, node)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	containers, err := q.ListNodeContainers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p := Preparer{}
+	if s.Files != nil {
+		if p, err = s.Files.Preparer(ctx, node); err != nil {
+			return nil, err
+		}
+	}
+	if err := q.DeleteStrayNodeMemory(ctx, store.DeleteStrayNodeMemoryParams{NodeID: node, Keep: []string{p.ContainerID}}); err != nil {
+		return nil, err
+	}
+	var out []ask
+	for _, m := range rows {
+		a := ask{m: m, name: "the node"}
+		generation := int64(0)
+		if m.Preparer {
+			if m.ContainerID != p.ContainerID {
+				continue
+			}
+		} else {
+			at := slices.IndexFunc(containers, func(c store.ListNodeContainersRow) bool { return c.ContainerID == m.ContainerID })
+			if at < 0 || containers[at].EndingAt != nil || containers[at].Generation == nil {
+				continue
+			}
+			a.v = &containers[at]
+			generation, a.name = *a.v.Generation, a.v.NodeName
+		}
+		c, found, err := s.container(ctx, m.ContainerID, generation, m.Change)
+		if err != nil {
+			s.log().Info("the memory of a container could not be read from nodes-control", "container", m.ContainerID, "error", err)
+			continue
+		}
+		if !found || !m.Preparer && c.Generation != generation || stateOf(c) == target.Ended {
+			continue
+		}
+		a.c = c
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+// resize asks for mb of memory for a container of this home. preparer says what it is.
+func (s *Service) resize(ctx context.Context, id, node, name string, preparer bool, mb int, requires []string) error {
+	if mb > 0 {
+		if most, known := s.usable(ctx, node); known && mb > most {
+			never := &target.NeverFitsError{Detail: neverFits(mb, most, name)}
+			if anywhere, all := s.largestMB(ctx, requires); all && mb > anywhere {
+				never.Nowhere = true
+				never.Detail = fmt.Sprintf("no node can give one step %d MB; the largest one has %d MB for it", mb, anywhere)
+			}
+			return never
+		}
+	}
+	q := s.q()
+	if _, err := q.AskNodeMemory(ctx, store.AskNodeMemoryParams{ContainerID: id, NodeID: node, Preparer: preparer, AskedMb: int32(mb), Now: s.now()}); err != nil {
+		return err
+	}
+	if !preparer {
+		if err := q.RaiseNodePeak(ctx, store.RaiseNodePeakParams{Mb: int32(mb), ContainerID: id}); err != nil {
+			return err
+		}
+	}
+	return s.serve(ctx, node)
+}
+
+// usable is the most that one step can have on a node when nothing else runs there.
+func (s *Service) usable(ctx context.Context, node string) (int, bool) {
+	all, err := s.API.Resources(ctx)
+	if err != nil {
+		return 0, false
+	}
+	for _, r := range all {
+		if r.NodeID == node && r.ContainerMemory != nil && r.ContainerMemory.UsableBytes > 0 {
+			return int(r.ContainerMemory.UsableBytes>>20) - standingMB, true
+		}
+	}
+	return 0, false
+}
+
+// memoryOf puts the memory of a container into what internal/checkout reads.
+func memoryOf(out *target.Container, m store.ReleaseNodeMemory, c nodescontrol.Container) {
+	asked := int(m.AskedMb)
+	out.RequestedMB = asked
+	out.GrantedMB = min(asked, c.LimitMB())
+	out.HeldMB = min(asked, c.MemoryMB)
+	if out.HeldMB < asked {
+		out.Detail = m.Refused
+	}
+}
+
+// memory is the ask of a container; one that never asked asks for nothing.
+func (s *Service) memory(ctx context.Context, id string) (store.ReleaseNodeMemory, error) {
+	m, err := s.q().GetNodeMemory(ctx, id)
+	if none(err) {
+		return store.ReleaseNodeMemory{ContainerID: id}, nil
+	}
+	return m, err
+}
+
+// serveAll serves every node with an ask.
+func (s *Service) serveAll(ctx context.Context) error {
+	rows, err := s.q().ListAllNodeMemory(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	done := map[string]bool{}
+	for _, m := range rows {
+		if !done[m.NodeID] {
+			done[m.NodeID] = true
+			errs = append(errs, s.serve(ctx, m.NodeID))
+		}
+	}
+	return errors.Join(errs...)
+}

@@ -48,13 +48,13 @@ func directoryEnv(d store.ReleaseNodeDirectory) map[string]string {
 }
 
 // standing is a standing container that takes commands now.
-func (s *Service) standing(ctx context.Context, nodeID, kind string) (store.ReleaseNodeContainer, error) {
-	r, err := s.q().GetNodeContainer(ctx, store.GetNodeContainerParams{NodeID: nodeID, Kind: kind})
+func (s *Service) standing(ctx context.Context, nodeID, kind string) (store.ReleaseNodeStanding, error) {
+	r, err := s.q().GetNodeStanding(ctx, store.GetNodeStandingParams{NodeID: nodeID, Kind: kind})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return r, err
 	}
 	if why := s.away(r, err == nil); why != "" {
-		return r, &NotReady{why}
+		return r, &NotReady{Why: why}
 	}
 	return r, nil
 }
@@ -114,7 +114,7 @@ func notYet(what string, err error) error {
 	if n, ok := errors.AsType[*NotReady](err); ok {
 		return n
 	}
-	return &NotReady{what + ": " + err.Error()}
+	return &NotReady{Why: what + ": " + err.Error()}
 }
 
 // make runs also for a directory that was made: one that is gone would fail every
@@ -188,7 +188,7 @@ func (s *Service) move(ctx context.Context, keeper string, d store.ReleaseNodeDi
 
 // startCleaning cleans every node that has a keeper, each by itself.
 func (s *Service) startCleaning(ctx context.Context) error {
-	rows, err := s.q().ListNodeContainers(ctx)
+	rows, err := s.q().ListNodeStandings(ctx)
 	if err != nil {
 		return err
 	}

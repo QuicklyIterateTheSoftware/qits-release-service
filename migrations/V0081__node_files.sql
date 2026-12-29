@@ -13,7 +13,7 @@
 --   socket       the node's image builder had a socket at that look: the container
 --                mounts it
 --
--- release_node_container are the standing containers of a node: the PREPARER, and the
+-- release_node_standing are the standing containers of a node: the PREPARER, and the
 -- KEEPER, which makes and deletes the directories. container_id is the id at
 -- nodes-control, stored before it is asked for.
 --   request_hash   the request nodes-control took last, without its memory; the step
@@ -44,7 +44,7 @@ create table release_node_directory (
 
 create unique index ux_release_node_directory on release_node_directory (node_id, work_key) where ended_at is null;
 
-create table release_node_container (
+create table release_node_standing (
     node_id      varchar(64)   not null,
     kind         varchar(16)   not null check (kind in ('PREPARER', 'KEEPER')),
     node_name    varchar(200)  not null,

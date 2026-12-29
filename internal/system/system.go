@@ -110,6 +110,9 @@ type Lease struct {
 	// OOMKilled: the kernel killed the step for its memory.
 	OOMKilled bool
 	Detail    string
+	// Never: the lease FAILED because no node can run it, so asking again is in vain
+	// (qits-5342).
+	Never bool
 	// OnNode: the lease is QUEUED because its node refused or failed to
 	// start its command (qits-4386), not for memory, a turn or a target.
 	OnNode bool
@@ -267,6 +270,9 @@ type Room struct {
 	// (qits-4173): a request whose release.yml requires one moves only to a
 	// target that reports it.
 	Capabilities []string
+	// TotalMB is all the memory for releases there, when nothing uses it; 0 when it is
+	// not known (qits-5342).
+	TotalMB int
 }
 
 // Reports says whether the target reports every capability of requires.
@@ -487,7 +493,7 @@ func (c *Client) Room(ctx context.Context, imageBuild bool) ([]Room, error) {
 		}
 		out = append(out, Room{TargetID: id, Name: t.Name, FreeMB: t.Grantable, Detail: t.Detail,
 			RequestsFree: m.RequestsFree, Provisioned: m.Provisioned, RequestsAtOnce: m.RequestsAtOnce, Capabilities: caps[t.Name], Away: why,
-			Held: held[t.Name], MaintenanceUntil: window.Until})
+			Held: held[t.Name], MaintenanceUntil: window.Until, TotalMB: m.Total})
 	}
 	return out, nil
 }

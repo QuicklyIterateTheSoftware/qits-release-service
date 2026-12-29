@@ -33,6 +33,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/feed"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/imagebuilder"
+	"qits.wohlben.eu/qits-release-service/internal/nodehome"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/server"
 	"qits.wohlben.eu/qits-release-service/internal/signingkeys"
@@ -310,6 +311,8 @@ func Start(t testing.TB) *Env {
 	d.Builders = &imagebuilder.Service{DB: pool, Logger: log, Names: func(context.Context) map[string]string {
 		return map[string]string{BuilderNodeID: "workstation"}
 	}}
+	// The nodes at nodes-control (qits-5342): the list alone.
+	d.Nodes = &nodehome.Service{DB: pool, Logger: log}
 	// The live streams, as main wires them.
 	ctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)

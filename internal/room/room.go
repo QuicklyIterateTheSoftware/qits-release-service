@@ -15,6 +15,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
@@ -22,10 +23,13 @@ import (
 )
 
 // The load at which a node gets no new release request (qits-5342): the rule that
-// qits-system has too (TakesAnotherRequest in its allocator).
+// qits-system has too (TakesAnotherRequest in its allocator), but for the load average.
 const (
 	// busyPercent is the share of time in which its CPUs were busy.
 	busyPercent = 90
+	// stalledPercent is the share of time in which everything that had work waited for
+	// the disk.
+	stalledPercent = 50
 	// busySeconds is over how long that has to be averaged to say anything.
 	busySeconds = 10
 )
@@ -38,6 +42,11 @@ type Placed struct {
 	// HeldMB has for every request with a place on a node the memory limit that
 	// its container has there now, also on a node that is not listed any more.
 	HeldMB map[string][]int
+	// Began is how many requests got a place on a node within BeginFor.
+	Began map[string]int
+	// Unready says why a listed node cannot take a request, whatever is free there:
+	// its mirror or its preparer does not serve.
+	Unready map[string]string
 }
 
 // NodesControl is what nodes-control said of its nodes. Err says why it could not
@@ -46,7 +55,11 @@ type NodesControl struct {
 	Resources []nodescontrol.Resources
 	// Memory are the rows of this service alone.
 	Memory []nodescontrol.ServiceMemory
-	Err    error
+	// Maintenance is what holds now, by node id.
+	Maintenance map[string]nodescontrol.Maintenance
+	// KVM are the nodes whose machine has /dev/kvm.
+	KVM map[string]bool
+	Err error
 }
 
 // Facts are what Nodes answers from.
@@ -70,7 +83,7 @@ func Nodes(f Facts) []apigen.ReleaseNodeDto {
 		seen[t.ID] = true
 		var n apigen.ReleaseNodeDto
 		if f.Placed.Listed[t.ID] {
-			n = f.atNodesControl(t.ID, t.Name, t.Provisioned)
+			n = f.At(t)
 		} else {
 			n = atQitsSystem(t, len(f.Placed.HeldMB[t.ID]))
 		}
@@ -80,7 +93,9 @@ func Nodes(f Facts) []apigen.ReleaseNodeDto {
 	// A listed node that qits-system does not have (any more).
 	for id := range f.Placed.Listed {
 		if f.Placed.Listed[id] && !seen[id] {
-			n := f.atNodesControl(id, f.nameOf(id), 0)
+			var gone system.ReleaseTarget
+			gone.ID, gone.Name = id, f.nameOf(id)
+			n := f.At(gone)
 			n.Waiting = int32(f.Waiting[id])
 			out = append(out, n)
 		}
@@ -126,14 +141,7 @@ func atQitsSystem(t system.ReleaseTarget, elsewhere int) apigen.ReleaseNodeDto {
 	case t.Maintenance != nil:
 		// qits-system still counts the free places of such a node, and refuses a
 		// request there (qits-4373).
-		detail := "It is in maintenance"
-		if t.Maintenance.Until != nil {
-			detail += " until " + t.Maintenance.Until.UTC().Format("2006-01-02 15:04Z")
-		}
-		if t.Maintenance.Reason != "" {
-			detail += ": " + t.Maintenance.Reason
-		}
-		return no(0, apigen.ReleaseNodeDtoReasonMaintenance, detail)
+		return no(0, apigen.ReleaseNodeDtoReasonMaintenance, maintained(t.Maintenance.Until, t.Maintenance.Reason))
 	case t.AtOnce <= 0:
 		return no(0, apigen.ReleaseNodeDtoReasonNotOffered, "It offers no memory for releases.")
 	case fits > 0:
@@ -142,6 +150,64 @@ func atQitsSystem(t system.ReleaseTarget, elsewhere int) apigen.ReleaseNodeDto {
 		return no(t.AtOnce, apigen.ReleaseNodeDtoReasonFull, fmt.Sprintf("It has %d release requests and is given %d at once.", running, t.AtOnce))
 	}
 	return no(t.AtOnce, apigen.ReleaseNodeDtoReasonBusy, "Its memory for releases or its CPUs take no more now, as "+home+" counts them.")
+}
+
+// How many requests may begin on a node at once (qits-5342). The first minutes of a
+// request, its checkout and its dependencies, load a node most, and neither the memory
+// nor the load of the node shows a request that just came.
+const (
+	BeginAtOnce = 2
+	BeginFor    = 2 * time.Minute
+)
+
+// maintained says since when, until when and why a node is in maintenance.
+func maintained(until *time.Time, reason string) string {
+	out := "It is in maintenance"
+	if until != nil {
+		out += " until " + until.UTC().Format("2006-01-02 15:04Z")
+	}
+	if reason != "" {
+		out += ": " + reason
+	}
+	return out
+}
+
+// At is a listed node: t as qits-system has it, and what nodes-control says.
+//
+// A window that was set in qits-system, and a quarantine there, are not known to
+// nodes-control, nor the other way round, so either keeps requests away. Whether
+// qits-system reaches the node's runner says nothing here.
+func (f Facts) At(t system.ReleaseTarget) apigen.ReleaseNodeDto {
+	n := f.atNodesControl(t.ID, t.Name, t.Provisioned)
+	no := func(why apigen.ReleaseNodeDtoReason, detail string) apigen.ReleaseNodeDto {
+		return none(t.Name, n.Home, int(n.Running), 0, why, detail)
+	}
+	if t.Quarantined {
+		return no(apigen.ReleaseNodeDtoReasonQuarantined, "It is quarantined.")
+	}
+	if t.Maintenance != nil {
+		return no(apigen.ReleaseNodeDtoReasonMaintenance, maintained(t.Maintenance.Until, t.Maintenance.Reason))
+	}
+	if m, ok := f.NodesControl.Maintenance[t.ID]; ok {
+		reason := ""
+		if m.Reason != nil {
+			reason = *m.Reason
+		}
+		return no(apigen.ReleaseNodeDtoReasonMaintenance, maintained(m.Until, reason))
+	}
+	if !n.TakesRequests {
+		return n
+	}
+	if why := f.Placed.Unready[t.ID]; why != "" {
+		return no(apigen.ReleaseNodeDtoReasonAway, "It is not ready for releases: "+why)
+	}
+	left := BeginAtOnce - f.Placed.Began[t.ID]
+	if left <= 0 {
+		return none(t.Name, n.Home, int(n.Running), int(n.AtMost), apigen.ReleaseNodeDtoReasonBusy,
+			fmt.Sprintf("%d requests began there within the last %d minutes, and no more do at once.", f.Placed.Began[t.ID], int(BeginFor.Minutes())))
+	}
+	n.Fits = min(n.Fits, int32(left))
+	return n
 }
 
 // atNodesControl is a node whose new requests get containers of nodes-control.
@@ -215,26 +281,30 @@ func (f Facts) atNodesControl(id, name string, leased int) apigen.ReleaseNodeDto
 }
 
 // overloaded says why a node with that load gets no new request, "" when nothing
-// speaks against it. known is false when a figure is missing and no other one
-// decides. A disk that is behind shows in the load average. How long work waited
-// for the disk (waiting.ioPercent) has no threshold yet (qits-5342).
+// speaks against it. known is false when a figure is missing and no other one decides.
+//
+// The load average does not count: tasks that hang are in it for ever (workstation
+// showed 9 of 24 while it was 3 % busy, qits-5838). How long some work waited for the
+// disk (waiting.ioPercent) has no threshold yet: it is to be chosen from the figures of
+// real releases. That all of it waited does have one: then the node gets nothing done.
 func overloaded(l *nodescontrol.Load) (why string, known bool) {
 	if l == nil {
 		return "Its load is not known.", false
 	}
-	var out []string
-	average := l.Average != nil && l.Average.CPUs != nil && *l.Average.CPUs > 0
-	if average && l.Average.OneMinute >= float64(*l.Average.CPUs) {
-		out = append(out, fmt.Sprintf("its load is %.1f on %d CPUs", l.Average.OneMinute, *l.Average.CPUs))
+	if l.Seconds == nil || *l.Seconds < busySeconds {
+		return "Its load is not known yet.", false
 	}
-	busy := l.Busy != nil && l.Seconds != nil && *l.Seconds >= busySeconds
-	if busy && l.Busy.Percent >= busyPercent {
+	var out []string
+	if l.Busy != nil && l.Busy.Percent >= busyPercent {
 		out = append(out, fmt.Sprintf("its CPUs are %.0f %% busy", l.Busy.Percent))
+	}
+	if w := l.Waiting; w != nil && w.AllIOPercent != nil && *w.AllIOPercent >= stalledPercent {
+		out = append(out, fmt.Sprintf("all its work waits for the disk %.0f %% of the time", *w.AllIOPercent))
 	}
 	if len(out) > 0 {
 		return "It is overloaded: " + strings.Join(out, ", ") + ".", true
 	}
-	if !average || !busy {
+	if l.Busy == nil {
 		return "Its load is not known yet.", false
 	}
 	return "", true

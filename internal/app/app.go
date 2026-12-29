@@ -14,6 +14,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/config"
 	"qits.wohlben.eu/qits-release-service/internal/feed"
 	"qits.wohlben.eu/qits-release-service/internal/imagebuilder"
+	"qits.wohlben.eu/qits-release-service/internal/nodehome"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/signingkeys"
 )
@@ -53,6 +54,8 @@ type Deps struct {
 	SigningKeys *signingkeys.Service
 	// Builders keeps the nodes' shared image builders (qits-5760).
 	Builders *imagebuilder.Service
+	// Nodes is the list of nodes with containers of nodes-control (qits-5342).
+	Nodes *nodehome.Service
 	// Daemon is the step daemon's door (qits-5338, internal/daemonhost);
 	// nil answers 503.
 	Daemon http.Handler

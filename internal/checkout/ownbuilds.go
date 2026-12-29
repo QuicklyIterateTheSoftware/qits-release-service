@@ -703,7 +703,7 @@ func (p *pipeline) ownWhere(ctx context.Context, ref string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return p.preparerID(ctx, *v.TargetID)
+		return p.preparerID(ctx, *v.TargetID, v.WorkKey)
 	}
 	row, err := q.LiveContainer(ctx, b.RequestID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && row.ContainerID == nil {

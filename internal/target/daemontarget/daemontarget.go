@@ -298,10 +298,28 @@ func (t *Target) prepare(ctx context.Context) error {
 // target.ReplacingDetail, while its container is still the one of the spec
 // before (qits-5451).
 func (t *Target) Preparer(ctx context.Context, targetID string) (target.Container, error) {
+	return t.PreparerOf(ctx, targetID, "")
+}
+
+// preparerOf is an inner target that has more than one preparer on a target
+// (internal/nodehome).
+type preparerOf interface {
+	PreparerOf(ctx context.Context, targetID, workKey string) (target.Container, error)
+}
+
+// PreparerOf is Preparer for the request of workKey: while the requests of a node move
+// from leases to nodes-control, the node has a preparer of each (qits-5342).
+func (t *Target) PreparerOf(ctx context.Context, targetID, workKey string) (target.Container, error) {
 	if err := t.prepare(ctx); err != nil {
 		return target.Container{}, err
 	}
-	c, err := t.Inner.Preparer(ctx, targetID)
+	ask := t.Inner.Preparer
+	if p, ok := t.Inner.(preparerOf); ok {
+		ask = func(ctx context.Context, targetID string) (target.Container, error) {
+			return p.PreparerOf(ctx, targetID, workKey)
+		}
+	}
+	c, err := ask(ctx, targetID)
 	if err != nil {
 		return c, err
 	}

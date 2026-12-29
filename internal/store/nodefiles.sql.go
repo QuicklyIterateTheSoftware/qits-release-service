@@ -10,13 +10,13 @@ import (
 	"time"
 )
 
-const acceptNodeContainer = `-- name: AcceptNodeContainer :exec
-update release_node_container
+const acceptNodeStanding = `-- name: AcceptNodeStanding :exec
+update release_node_standing
 set request_hash = $1, image = $2, exchanging = false, state = $3, problem = $4, retry_at = $5::timestamptz
 where container_id = $6
 `
 
-type AcceptNodeContainerParams struct {
+type AcceptNodeStandingParams struct {
 	RequestHash string
 	Image       string
 	State       string
@@ -26,35 +26,13 @@ type AcceptNodeContainerParams struct {
 }
 
 // nodes-control took the request. A command starts once a container of it is connected.
-func (q *Queries) AcceptNodeContainer(ctx context.Context, arg AcceptNodeContainerParams) error {
-	_, err := q.db.Exec(ctx, acceptNodeContainer,
+func (q *Queries) AcceptNodeStanding(ctx context.Context, arg AcceptNodeStandingParams) error {
+	_, err := q.db.Exec(ctx, acceptNodeStanding,
 		arg.RequestHash,
 		arg.Image,
 		arg.State,
 		arg.Problem,
 		arg.RetryAt,
-		arg.ContainerID,
-	)
-	return err
-}
-
-const addNodeContainer = `-- name: AddNodeContainer :exec
-insert into release_node_container (node_id, kind, node_name, container_id) values ($1, $2, $3, $4)
-on conflict (node_id, kind) do nothing
-`
-
-type AddNodeContainerParams struct {
-	NodeID      string
-	Kind        string
-	NodeName    string
-	ContainerID string
-}
-
-func (q *Queries) AddNodeContainer(ctx context.Context, arg AddNodeContainerParams) error {
-	_, err := q.db.Exec(ctx, addNodeContainer,
-		arg.NodeID,
-		arg.Kind,
-		arg.NodeName,
 		arg.ContainerID,
 	)
 	return err
@@ -84,18 +62,40 @@ func (q *Queries) AddNodeDirectory(ctx context.Context, arg AddNodeDirectoryPara
 	return err
 }
 
-const askNodeContainer = `-- name: AskNodeContainer :exec
-update release_node_container set requested_at = $1::timestamptz where container_id = $2
+const addNodeStanding = `-- name: AddNodeStanding :exec
+insert into release_node_standing (node_id, kind, node_name, container_id) values ($1, $2, $3, $4)
+on conflict (node_id, kind) do nothing
 `
 
-type AskNodeContainerParams struct {
+type AddNodeStandingParams struct {
+	NodeID      string
+	Kind        string
+	NodeName    string
+	ContainerID string
+}
+
+func (q *Queries) AddNodeStanding(ctx context.Context, arg AddNodeStandingParams) error {
+	_, err := q.db.Exec(ctx, addNodeStanding,
+		arg.NodeID,
+		arg.Kind,
+		arg.NodeName,
+		arg.ContainerID,
+	)
+	return err
+}
+
+const askNodeStanding = `-- name: AskNodeStanding :exec
+update release_node_standing set requested_at = $1::timestamptz where container_id = $2
+`
+
+type AskNodeStandingParams struct {
 	RequestedAt time.Time
 	ContainerID string
 }
 
 // Right before nodes-control is asked for it.
-func (q *Queries) AskNodeContainer(ctx context.Context, arg AskNodeContainerParams) error {
-	_, err := q.db.Exec(ctx, askNodeContainer, arg.RequestedAt, arg.ContainerID)
+func (q *Queries) AskNodeStanding(ctx context.Context, arg AskNodeStandingParams) error {
+	_, err := q.db.Exec(ctx, askNodeStanding, arg.RequestedAt, arg.ContainerID)
 	return err
 }
 
@@ -120,21 +120,21 @@ func (q *Queries) CountNodeCommands(ctx context.Context, arg CountNodeCommandsPa
 	return count, err
 }
 
-const deleteNodeContainer = `-- name: DeleteNodeContainer :exec
-delete from release_node_container where container_id = $1
-`
-
-func (q *Queries) DeleteNodeContainer(ctx context.Context, containerID string) error {
-	_, err := q.db.Exec(ctx, deleteNodeContainer, containerID)
-	return err
-}
-
 const deleteNodeDirectory = `-- name: DeleteNodeDirectory :exec
 delete from release_node_directory where id = $1 and ended_at is not null
 `
 
 func (q *Queries) DeleteNodeDirectory(ctx context.Context, id string) error {
 	_, err := q.db.Exec(ctx, deleteNodeDirectory, id)
+	return err
+}
+
+const deleteNodeStanding = `-- name: DeleteNodeStanding :exec
+delete from release_node_standing where container_id = $1
+`
+
+func (q *Queries) DeleteNodeStanding(ctx context.Context, containerID string) error {
+	_, err := q.db.Exec(ctx, deleteNodeStanding, containerID)
 	return err
 }
 
@@ -171,7 +171,7 @@ func (q *Queries) FailNodeDirectory(ctx context.Context, arg FailNodeDirectoryPa
 }
 
 const failNodeImage = `-- name: FailNodeImage :exec
-update release_node_container set failed_image = image, failed_at = $1::timestamptz
+update release_node_standing set failed_image = image, failed_at = $1::timestamptz
 where container_id = $2 and image <> proven_image
 `
 
@@ -185,47 +185,13 @@ func (q *Queries) FailNodeImage(ctx context.Context, arg FailNodeImageParams) er
 	return err
 }
 
-const findNodeContainer = `-- name: FindNodeContainer :one
-select node_id, kind, node_name, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, image, proven_image, failed_image, failed_at, state, problem, retry_at, swept_at from release_node_container where container_id = $1
+const findNodeStanding = `-- name: FindNodeStanding :one
+select node_id, kind, node_name, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, image, proven_image, failed_image, failed_at, state, problem, retry_at, swept_at from release_node_standing where container_id = $1
 `
 
-func (q *Queries) FindNodeContainer(ctx context.Context, containerID string) (ReleaseNodeContainer, error) {
-	row := q.db.QueryRow(ctx, findNodeContainer, containerID)
-	var i ReleaseNodeContainer
-	err := row.Scan(
-		&i.NodeID,
-		&i.Kind,
-		&i.NodeName,
-		&i.ContainerID,
-		&i.RequestedAt,
-		&i.RequestHash,
-		&i.WantedHash,
-		&i.WantedSince,
-		&i.Exchanging,
-		&i.Image,
-		&i.ProvenImage,
-		&i.FailedImage,
-		&i.FailedAt,
-		&i.State,
-		&i.Problem,
-		&i.RetryAt,
-		&i.SweptAt,
-	)
-	return i, err
-}
-
-const getNodeContainer = `-- name: GetNodeContainer :one
-select node_id, kind, node_name, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, image, proven_image, failed_image, failed_at, state, problem, retry_at, swept_at from release_node_container where node_id = $1 and kind = $2
-`
-
-type GetNodeContainerParams struct {
-	NodeID string
-	Kind   string
-}
-
-func (q *Queries) GetNodeContainer(ctx context.Context, arg GetNodeContainerParams) (ReleaseNodeContainer, error) {
-	row := q.db.QueryRow(ctx, getNodeContainer, arg.NodeID, arg.Kind)
-	var i ReleaseNodeContainer
+func (q *Queries) FindNodeStanding(ctx context.Context, containerID string) (ReleaseNodeStanding, error) {
+	row := q.db.QueryRow(ctx, findNodeStanding, containerID)
+	var i ReleaseNodeStanding
 	err := row.Scan(
 		&i.NodeID,
 		&i.Kind,
@@ -271,6 +237,40 @@ func (q *Queries) GetNodeDirectory(ctx context.Context, arg GetNodeDirectoryPara
 		&i.GitObjects,
 		&i.Socket,
 		&i.Problem,
+	)
+	return i, err
+}
+
+const getNodeStanding = `-- name: GetNodeStanding :one
+select node_id, kind, node_name, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, image, proven_image, failed_image, failed_at, state, problem, retry_at, swept_at from release_node_standing where node_id = $1 and kind = $2
+`
+
+type GetNodeStandingParams struct {
+	NodeID string
+	Kind   string
+}
+
+func (q *Queries) GetNodeStanding(ctx context.Context, arg GetNodeStandingParams) (ReleaseNodeStanding, error) {
+	row := q.db.QueryRow(ctx, getNodeStanding, arg.NodeID, arg.Kind)
+	var i ReleaseNodeStanding
+	err := row.Scan(
+		&i.NodeID,
+		&i.Kind,
+		&i.NodeName,
+		&i.ContainerID,
+		&i.RequestedAt,
+		&i.RequestHash,
+		&i.WantedHash,
+		&i.WantedSince,
+		&i.Exchanging,
+		&i.Image,
+		&i.ProvenImage,
+		&i.FailedImage,
+		&i.FailedAt,
+		&i.State,
+		&i.Problem,
+		&i.RetryAt,
+		&i.SweptAt,
 	)
 	return i, err
 }
@@ -342,19 +342,19 @@ func (q *Queries) ListEndedNodeDirectories(ctx context.Context, arg ListEndedNod
 	return items, nil
 }
 
-const listNodeContainers = `-- name: ListNodeContainers :many
-select node_id, kind, node_name, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, image, proven_image, failed_image, failed_at, state, problem, retry_at, swept_at from release_node_container order by node_id, kind
+const listNodeStandings = `-- name: ListNodeStandings :many
+select node_id, kind, node_name, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, image, proven_image, failed_image, failed_at, state, problem, retry_at, swept_at from release_node_standing order by node_id, kind
 `
 
-func (q *Queries) ListNodeContainers(ctx context.Context) ([]ReleaseNodeContainer, error) {
-	rows, err := q.db.Query(ctx, listNodeContainers)
+func (q *Queries) ListNodeStandings(ctx context.Context) ([]ReleaseNodeStanding, error) {
+	rows, err := q.db.Query(ctx, listNodeStandings)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ReleaseNodeContainer
+	var items []ReleaseNodeStanding
 	for rows.Next() {
-		var i ReleaseNodeContainer
+		var i ReleaseNodeStanding
 		if err := rows.Scan(
 			&i.NodeID,
 			&i.Kind,
@@ -431,7 +431,7 @@ func (q *Queries) NodeContainerSocket(ctx context.Context, containerID string) (
 }
 
 const proveNodeImage = `-- name: ProveNodeImage :exec
-update release_node_container set proven_image = image, failed_image = '', failed_at = null
+update release_node_standing set proven_image = image, failed_image = '', failed_at = null
 where container_id = $1 and request_hash = $2 and (proven_image <> image or failed_image <> '')
 `
 
@@ -445,64 +445,40 @@ func (q *Queries) ProveNodeImage(ctx context.Context, arg ProveNodeImageParams) 
 	return err
 }
 
-const refuseNodeContainer = `-- name: RefuseNodeContainer :exec
-update release_node_container set problem = $1, retry_at = $2::timestamptz where container_id = $3
+const refuseNodeStanding = `-- name: RefuseNodeStanding :exec
+update release_node_standing set problem = $1, retry_at = $2::timestamptz where container_id = $3
 `
 
-type RefuseNodeContainerParams struct {
+type RefuseNodeStandingParams struct {
 	Problem     string
 	RetryAt     *time.Time
 	ContainerID string
 }
 
-func (q *Queries) RefuseNodeContainer(ctx context.Context, arg RefuseNodeContainerParams) error {
-	_, err := q.db.Exec(ctx, refuseNodeContainer, arg.Problem, arg.RetryAt, arg.ContainerID)
+func (q *Queries) RefuseNodeStanding(ctx context.Context, arg RefuseNodeStandingParams) error {
+	_, err := q.db.Exec(ctx, refuseNodeStanding, arg.Problem, arg.RetryAt, arg.ContainerID)
 	return err
 }
 
-const renewNodeContainer = `-- name: RenewNodeContainer :execrows
-update release_node_container
+const renewNodeStanding = `-- name: RenewNodeStanding :execrows
+update release_node_standing
 set container_id = $1, requested_at = null, request_hash = '', wanted_hash = '', wanted_since = null, exchanging = false,
     state = '', problem = '', retry_at = null
 where container_id = $2
 `
 
-type RenewNodeContainerParams struct {
+type RenewNodeStandingParams struct {
 	NewID       string
 	ContainerID string
 }
 
 // The container was given up: the node gets another one.
-func (q *Queries) RenewNodeContainer(ctx context.Context, arg RenewNodeContainerParams) (int64, error) {
-	result, err := q.db.Exec(ctx, renewNodeContainer, arg.NewID, arg.ContainerID)
+func (q *Queries) RenewNodeStanding(ctx context.Context, arg RenewNodeStandingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, renewNodeStanding, arg.NewID, arg.ContainerID)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const seeNodeContainer = `-- name: SeeNodeContainer :exec
-update release_node_container
-set state = $1, problem = case when retry_at > $2::timestamptz then problem else $3::text end
-where container_id = $4
-`
-
-type SeeNodeContainerParams struct {
-	State       string
-	Now         time.Time
-	Problem     string
-	ContainerID string
-}
-
-// What nodes-control says of it now. While it waits after a refusal, that is the problem.
-func (q *Queries) SeeNodeContainer(ctx context.Context, arg SeeNodeContainerParams) error {
-	_, err := q.db.Exec(ctx, seeNodeContainer,
-		arg.State,
-		arg.Now,
-		arg.Problem,
-		arg.ContainerID,
-	)
-	return err
 }
 
 const seeNodeDirectory = `-- name: SeeNodeDirectory :exec
@@ -521,22 +497,46 @@ func (q *Queries) SeeNodeDirectory(ctx context.Context, arg SeeNodeDirectoryPara
 	return err
 }
 
-const setNodeContainerExchanging = `-- name: SetNodeContainerExchanging :exec
-update release_node_container set exchanging = $1 where container_id = $2
+const seeNodeStanding = `-- name: SeeNodeStanding :exec
+update release_node_standing
+set state = $1, problem = case when retry_at > $2::timestamptz then problem else $3::text end
+where container_id = $4
 `
 
-type SetNodeContainerExchangingParams struct {
+type SeeNodeStandingParams struct {
+	State       string
+	Now         time.Time
+	Problem     string
+	ContainerID string
+}
+
+// What nodes-control says of it now. While it waits after a refusal, that is the problem.
+func (q *Queries) SeeNodeStanding(ctx context.Context, arg SeeNodeStandingParams) error {
+	_, err := q.db.Exec(ctx, seeNodeStanding,
+		arg.State,
+		arg.Now,
+		arg.Problem,
+		arg.ContainerID,
+	)
+	return err
+}
+
+const setNodeStandingExchanging = `-- name: SetNodeStandingExchanging :exec
+update release_node_standing set exchanging = $1 where container_id = $2
+`
+
+type SetNodeStandingExchangingParams struct {
 	Exchanging  bool
 	ContainerID string
 }
 
-func (q *Queries) SetNodeContainerExchanging(ctx context.Context, arg SetNodeContainerExchangingParams) error {
-	_, err := q.db.Exec(ctx, setNodeContainerExchanging, arg.Exchanging, arg.ContainerID)
+func (q *Queries) SetNodeStandingExchanging(ctx context.Context, arg SetNodeStandingExchangingParams) error {
+	_, err := q.db.Exec(ctx, setNodeStandingExchanging, arg.Exchanging, arg.ContainerID)
 	return err
 }
 
 const sweptNodeCaches = `-- name: SweptNodeCaches :exec
-update release_node_container set swept_at = $1::timestamptz where container_id = $2
+update release_node_standing set swept_at = $1::timestamptz where container_id = $2
 `
 
 type SweptNodeCachesParams struct {
@@ -549,23 +549,23 @@ func (q *Queries) SweptNodeCaches(ctx context.Context, arg SweptNodeCachesParams
 	return err
 }
 
-const wantNodeContainer = `-- name: WantNodeContainer :one
-update release_node_container
+const wantNodeStanding = `-- name: WantNodeStanding :one
+update release_node_standing
 set wanted_since = case when wanted_hash = $1 then wanted_since else $2::timestamptz end, wanted_hash = $1
 where container_id = $3
 returning node_id, kind, node_name, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, image, proven_image, failed_image, failed_at, state, problem, retry_at, swept_at
 `
 
-type WantNodeContainerParams struct {
+type WantNodeStandingParams struct {
 	WantedHash  string
 	Now         time.Time
 	ContainerID string
 }
 
 // Notes the request as it should be now, and since when it is so.
-func (q *Queries) WantNodeContainer(ctx context.Context, arg WantNodeContainerParams) (ReleaseNodeContainer, error) {
-	row := q.db.QueryRow(ctx, wantNodeContainer, arg.WantedHash, arg.Now, arg.ContainerID)
-	var i ReleaseNodeContainer
+func (q *Queries) WantNodeStanding(ctx context.Context, arg WantNodeStandingParams) (ReleaseNodeStanding, error) {
+	row := q.db.QueryRow(ctx, wantNodeStanding, arg.WantedHash, arg.Now, arg.ContainerID)
+	var i ReleaseNodeStanding
 	err := row.Scan(
 		&i.NodeID,
 		&i.Kind,
