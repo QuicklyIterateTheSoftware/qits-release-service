@@ -134,3 +134,25 @@ select count(*) from release_daemon_step
 where lease_id = sqlc.arg('container_id') and ended_at is null
   and (state = 'RUNNING' and coalesce(started_at, offered_at, created_at) > clock_timestamp() - make_interval(secs => sqlc.arg('longest_seconds')::int)
     or state = 'OFFERED' and unheld_at is null and coalesce(offered_at, created_at) > clock_timestamp() - interval '30 seconds');
+
+-- name: JoinNodeCommand :one
+-- The run of a command that somebody waits for already, or else the new one.
+insert into release_node_command as c (container_id, command, run, begun_at) values (@container_id, @command, @run, @begun_at)
+on conflict (container_id, command) do update set run = c.run
+returning run;
+
+-- name: SeeNodeCommandRun :one
+-- It runs on though a caller stops waiting for it: since when that is so.
+update release_node_command set running_since = coalesce(running_since, @now::timestamptz)
+where container_id = @container_id and command = @command and run = @run
+returning running_since::timestamptz;
+
+-- name: EndNodeCommand :exec
+-- The end of the run was read. Only of this one: another reader may have ended it, and
+-- the next one may be under way.
+delete from release_node_command where container_id = @container_id and command = @command and run = @run;
+
+-- name: DropNodeCommands :many
+-- Runs that nobody came back for, such as of a request that ended meanwhile.
+delete from release_node_command where container_id = @container_id and begun_at < @before::timestamptz
+returning command, run;

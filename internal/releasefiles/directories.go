@@ -65,6 +65,14 @@ func (s *Service) standing(ctx context.Context, nodeID, kind string) (store.Rele
 // container can mount. What is in a directory that is there stays. It answers within a
 // second or so, NotReady while it is not done.
 func (s *Service) Prepare(ctx context.Context, a Ask) error {
+	err := s.prepare(ctx, a)
+	if ctx.Err() == nil {
+		s.waited(a, err)
+	}
+	return err
+}
+
+func (s *Service) prepare(ctx context.Context, a Ask) error {
 	if !workKeyRule.MatchString(a.WorkKey) {
 		return fmt.Errorf("%q is no work key", a.WorkKey)
 	}
@@ -289,7 +297,7 @@ func (s *Service) Clean(ctx context.Context, nodeID string) error {
 		}
 	}
 	if (keeper.SweptAt == nil || s.now().Sub(*keeper.SweptAt) >= sweepEvery) && !s.pauses("sweep:"+nodeID) {
-		err := s.sweep(ctx, keeper.ContainerID)
+		err := errors.Join(s.sweep(ctx, keeper.ContainerID), s.dropRuns(ctx, nodeID))
 		if s.tried("sweep:"+nodeID, err); err != nil {
 			failed = append(failed, fmt.Errorf("the caches: %w", err))
 		}
@@ -324,4 +332,25 @@ func (s *Service) sweep(ctx context.Context, keeper string) error {
 		s.log().Info("caches of a node that nothing uses were deleted", "deleted", strings.ReplaceAll(out, "\n", ", "))
 	}
 	return s.q().SweptNodeCaches(ctx, store.SweptNodeCachesParams{ContainerID: keeper, SweptAt: s.now()})
+}
+
+// dropRuns forgets the runs on a node that nobody came back for.
+func (s *Service) dropRuns(ctx context.Context, nodeID string) error {
+	for _, kind := range []string{Keeper, PreparerKind} {
+		r, err := s.q().GetNodeStanding(ctx, store.GetNodeStandingParams{NodeID: nodeID, Kind: kind})
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		left, err := s.q().DropNodeCommands(ctx, store.DropNodeCommandsParams{ContainerID: r.ContainerID, Before: s.now().Add(-forgottenRun)})
+		if err != nil {
+			return err
+		}
+		for _, c := range left {
+			s.Daemon.ForgetCommand(ctx, r.ContainerID, runKey(c.Command, c.Run))
+		}
+	}
+	return nil
 }

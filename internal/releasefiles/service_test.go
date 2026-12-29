@@ -55,8 +55,12 @@ type world struct {
 	bad     map[string]bool // images that cannot be pulled
 	states  map[string]target.ExecState
 	texts   map[string]string
+	// forgot are the commands that a daemon was told to forget: as the real one, it keeps
+	// how they ended, and never runs their keys again.
+	forgot  map[string]target.ExecState
 	ran     []string
 	slow    chan struct{} // commands of the keeper wait for it
+	noLog   error         // instead of any log
 	onCount func()
 	builder bool
 }
@@ -65,7 +69,7 @@ func newWorld(t *testing.T) *world {
 	t.Helper()
 	w := &world{t: t, disk: newDisk(t), logs: &bytes.Buffer{}, at: time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC), listed: []Node{{ID: nodeID, Name: "laptop"}},
 		containers: map[string]*nodescontrol.Container{}, requests: map[string]nodescontrol.Request{}, marks: map[string]string{}, refuse: map[string]error{},
-		image: image1, bad: map[string]bool{}, states: map[string]target.ExecState{}, texts: map[string]string{}}
+		image: image1, bad: map[string]bool{}, states: map[string]target.ExecState{}, texts: map[string]string{}, forgot: map[string]target.ExecState{}}
 	w.mirrors = []nodescontrol.Mirror{mirror()}
 	w.s = &Service{DB: testkit.Database(t), Containers: w, Daemon: w, Nodes: w, Builder: w,
 		Image:       func(context.Context) (string, error) { return w.image, w.call("image") },
@@ -213,16 +217,12 @@ func (w *world) Run(_ context.Context, id string, e target.Exec) (target.ExecSta
 	if st, ok := w.states[e.ID]; ok {
 		return st, nil
 	}
+	if st, ok := w.forgot[e.ID]; ok {
+		w.states[e.ID] = st
+		return st, nil
+	}
 	w.ran = append(w.ran, e.ID)
-	env := maps.Clone(e.Env)
-	for k, v := range map[string]string{"QITS_FILES_ROOT": w.disk.root, "QITS_FILES_GO": w.disk.go_, "QITS_FILES_USER": fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())} {
-		if _, has := env[k]; has {
-			env[k] = v
-		}
-	}
-	if p, has := env["QITS_FILES_OBJECTS"]; has {
-		env["QITS_FILES_OBJECTS"] = strings.Replace(p, dsl.NodeGitDir, w.disk.out, 1)
-	}
+	env := w.disk.places(e.Env)
 	run := func() target.ExecState {
 		out, err := w.disk.try(e.Script, env)
 		code := 0
@@ -246,6 +246,20 @@ func (w *world) Run(_ context.Context, id string, e target.Exec) (target.ExecSta
 	return w.states[e.ID], nil
 }
 
+// places is the environment of a command, with the places of the disk.
+func (d *disk) places(of map[string]string) map[string]string {
+	env := maps.Clone(of)
+	for k, v := range map[string]string{"QITS_FILES_ROOT": d.root, "QITS_FILES_GO": d.go_, "QITS_FILES_USER": fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())} {
+		if _, has := env[k]; has {
+			env[k] = v
+		}
+	}
+	if p, has := env["QITS_FILES_OBJECTS"]; has {
+		env["QITS_FILES_OBJECTS"] = strings.Replace(p, dsl.NodeGitDir, d.out, 1)
+	}
+	return env
+}
+
 func (w *world) State(_ context.Context, _, key string) (target.ExecState, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -258,13 +272,24 @@ func (w *world) State(_ context.Context, _, key string) (target.ExecState, error
 func (w *world) Log(_ context.Context, _, key, _ string) (target.LogPage, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return target.LogPage{Text: w.texts[key]}, nil
+	if w.noLog != nil {
+		return target.LogPage{}, w.noLog
+	}
+	text, ok := w.texts[key]
+	if !ok {
+		return target.LogPage{}, fmt.Errorf("%w: the step daemon holds no log of %s", target.ErrNotFound, key)
+	}
+	return target.LogPage{Text: text}, nil
 }
 
 func (w *world) ForgetCommand(_ context.Context, _, key string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	delete(w.states, key)
+	if st, ok := w.states[key]; ok && st.State != target.ExecRunning {
+		w.forgot[key] = st
+		delete(w.states, key)
+		delete(w.texts, key)
+	}
 }
 
 func (w *world) converge() {
@@ -720,7 +745,7 @@ func TestCachesAreSweptOnceAnHour(t *testing.T) {
 		}
 		n := 0
 		for _, k := range w.ran {
-			if k == "files-sweep" {
+			if strings.HasPrefix(k, "files-sweep") {
 				n++
 			}
 		}
@@ -988,4 +1013,112 @@ func TestSwapOfARequest(t *testing.T) {
 	if got := swap(); got != 9000 {
 		t.Errorf("with a step of 9000 MB in another request of the repository: %d", got)
 	}
+}
+
+func directoryOfAsk() store.GetNodeDirectoryParams {
+	return store.GetNodeDirectoryParams{NodeID: nodeID, WorkKey: ask().WorkKey}
+}
+
+// Nobody hears of the end of a run: it is given up, and the next one begins (a step
+// daemon that does not come to it, a disk that hangs).
+func TestACommandThatDoesNotStop(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	w.slow = make(chan struct{})
+	waits(t, w.s.Prepare(t.Context(), ask()), "it still runs")
+	w.pass(commandLongest)
+	waits(t, w.s.Prepare(t.Context(), ask()), "was told to stop")
+	w.pass(stopWithin)
+	waits(t, w.s.Prepare(t.Context(), ask()), "does not stop")
+	close(w.slow)
+	w.slow = nil
+	w.prepare()
+	if n := w.times("files-make-"); n != 2 {
+		t.Errorf("it was begun %d times", n)
+	}
+}
+
+// A log that a connected daemon cannot give is not asked for again and again.
+func TestALogThatCannotBeRead(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	for _, why := range []error{target.ErrLogWithheld, errors.New("the log cannot be read")} {
+		w.noLog = why
+		waits(t, w.s.Prepare(t.Context(), ask()), "it is run again")
+		w.noLog = nil
+		w.prepare()
+	}
+}
+
+func TestARequestThatWaitsForMinutesIsInTheLog(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	const says = "a release waits for its directory on a node for minutes"
+	w.slow = make(chan struct{})
+	said := func(want int, when string) {
+		t.Helper()
+		_ = w.s.Prepare(t.Context(), ask())
+		if n := strings.Count(w.logs.String(), says); n != want {
+			t.Errorf("%s: said %d times, want %d", when, n, want)
+		}
+	}
+	said(0, "at first")
+	w.pass(2 * time.Minute)
+	said(0, "after 2 minutes")
+	w.pass(time.Minute)
+	said(1, "after 3 minutes")
+	w.pass(time.Minute)
+	said(1, "a minute later")
+	for range 3 {
+		w.pass(3 * time.Minute)
+		_ = w.s.Prepare(t.Context(), ask())
+	}
+	said(2, "10 minutes later")
+	if !strings.Contains(w.logs.String(), "work_key=rel-a-rr-1 node=laptop") {
+		t.Errorf("not said which: %s", w.logs)
+	}
+	close(w.slow)
+	w.slow = nil
+	for range 100 {
+		if w.s.Prepare(t.Context(), ask()) == nil {
+			break
+		}
+	}
+	w.pass(time.Hour)
+	said(2, "once it went on")
+}
+
+// A request ends while its command runs: nobody comes back for that.
+func TestRunsThatNobodyWaitsForGo(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	w.slow = make(chan struct{})
+	waits(t, w.s.Prepare(t.Context(), ask()), "it still runs")
+	close(w.slow)
+	w.slow = nil
+	left := func() (n int) {
+		t.Helper()
+		if err := w.s.DB.QueryRow(t.Context(), `select count(*) from release_node_command`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	w.clean()
+	if left() != 1 {
+		t.Errorf("%d runs", left())
+	}
+	w.pass(forgottenRun + time.Minute)
+	w.clean()
+	if left() != 0 {
+		t.Errorf("%d runs are kept", left())
+	}
+	// And with their container.
+	w.slow = make(chan struct{})
+	waits(t, w.s.Prepare(t.Context(), ask()), "it still runs")
+	w.containers[w.row(Keeper).ContainerID].State = nodescontrol.StateEnding
+	w.converge()
+	if left() != 0 {
+		t.Errorf("%d runs of a container that was given up", left())
+	}
+	close(w.slow)
 }

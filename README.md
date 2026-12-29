@@ -232,6 +232,11 @@ qits-system's runner has. While no node is on the list it asks nobody for anythi
 - **The keeper** is a small standing container of each node (128 MB, root). It makes, moves and deletes the directories
   through its step daemon: Docker makes `/srv/qits/releases` for root, and a request's own BuildKit leaves files of other
   users. Its scripts (`scripts.go`) go through no link and can be cut off at any place.
+- **A command in a standing container** (`command`) runs under a key of its own each time: a step daemon never runs a key
+  twice, also not one that it was told to forget. `release_node_command` has the run that is under way, so that any
+  process joins it; the row goes once its end was read. An ended run whose log is gone is run again. One that callers have
+  waited for in vain for 15 minutes is stopped, and given up when that does not help. A request that waits for its directory
+  for 3 minutes is a WARN in the log, and every 10 minutes after that.
 - **The preparer** of each node has all directories and the whole git mirror. When the tools image or anything else in its
   request changes, no command starts there any more, and it is exchanged once none runs (qits-5451); a command starts again
   when the step daemon of the new container is connected. The keeper gets a new image first: nodes-control ends a container

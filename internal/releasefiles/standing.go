@@ -447,7 +447,15 @@ func (s *Service) renew(ctx context.Context, r store.ReleaseNodeStanding) error 
 		return err
 	}
 	s.Kick()
-	return s.Daemon.ForgetBuilder(ctx, r.ContainerID)
+	return s.forgetContainer(ctx, r.ContainerID)
+}
+
+// forgetContainer deletes what is known of the commands of a container that was given up.
+func (s *Service) forgetContainer(ctx context.Context, id string) error {
+	if _, err := s.q().DropNodeCommands(ctx, store.DropNodeCommandsParams{ContainerID: id, Before: s.now().Add(time.Hour)}); err != nil {
+		return err
+	}
+	return s.Daemon.ForgetBuilder(ctx, id)
 }
 
 // end gives a container up that nothing needs any more, once no command runs in it.
@@ -467,7 +475,7 @@ func (s *Service) end(ctx context.Context, r store.ReleaseNodeStanding, busy fun
 			return nil // a request whose answer was lost may still be on its way
 		}
 	}
-	if err := s.Daemon.ForgetBuilder(ctx, r.ContainerID); err != nil {
+	if err := s.forgetContainer(ctx, r.ContainerID); err != nil {
 		return err
 	}
 	s.log().Info("a standing container of the releases was given up", "node", r.NodeName, "kind", called(r.Kind), "container", r.ContainerID)

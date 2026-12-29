@@ -138,6 +138,42 @@ func (q *Queries) DeleteNodeStanding(ctx context.Context, containerID string) er
 	return err
 }
 
+const dropNodeCommands = `-- name: DropNodeCommands :many
+delete from release_node_command where container_id = $1 and begun_at < $2::timestamptz
+returning command, run
+`
+
+type DropNodeCommandsParams struct {
+	ContainerID string
+	Before      time.Time
+}
+
+type DropNodeCommandsRow struct {
+	Command string
+	Run     string
+}
+
+// Runs that nobody came back for, such as of a request that ended meanwhile.
+func (q *Queries) DropNodeCommands(ctx context.Context, arg DropNodeCommandsParams) ([]DropNodeCommandsRow, error) {
+	rows, err := q.db.Query(ctx, dropNodeCommands, arg.ContainerID, arg.Before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DropNodeCommandsRow
+	for rows.Next() {
+		var i DropNodeCommandsRow
+		if err := rows.Scan(&i.Command, &i.Run); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const endForgottenNodeDirectories = `-- name: EndForgottenNodeDirectories :execrows
 update release_node_directory d set ended_at = $1::timestamptz
 where d.node_id = $2 and d.ended_at is null and d.created_at < $3::timestamptz
@@ -158,6 +194,23 @@ func (q *Queries) EndForgottenNodeDirectories(ctx context.Context, arg EndForgot
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const endNodeCommand = `-- name: EndNodeCommand :exec
+delete from release_node_command where container_id = $1 and command = $2 and run = $3
+`
+
+type EndNodeCommandParams struct {
+	ContainerID string
+	Command     string
+	Run         string
+}
+
+// The end of the run was read. Only of this one: another reader may have ended it, and
+// the next one may be under way.
+func (q *Queries) EndNodeCommand(ctx context.Context, arg EndNodeCommandParams) error {
+	_, err := q.db.Exec(ctx, endNodeCommand, arg.ContainerID, arg.Command, arg.Run)
+	return err
 }
 
 const endNodeDirectory = `-- name: EndNodeDirectory :execrows
@@ -317,6 +370,32 @@ func (q *Queries) GetNodeStanding(ctx context.Context, arg GetNodeStandingParams
 		&i.SweptAt,
 	)
 	return i, err
+}
+
+const joinNodeCommand = `-- name: JoinNodeCommand :one
+insert into release_node_command as c (container_id, command, run, begun_at) values ($1, $2, $3, $4)
+on conflict (container_id, command) do update set run = c.run
+returning run
+`
+
+type JoinNodeCommandParams struct {
+	ContainerID string
+	Command     string
+	Run         string
+	BegunAt     time.Time
+}
+
+// The run of a command that somebody waits for already, or else the new one.
+func (q *Queries) JoinNodeCommand(ctx context.Context, arg JoinNodeCommandParams) (string, error) {
+	row := q.db.QueryRow(ctx, joinNodeCommand,
+		arg.ContainerID,
+		arg.Command,
+		arg.Run,
+		arg.BegunAt,
+	)
+	var run string
+	err := row.Scan(&run)
+	return run, err
 }
 
 const largestStepMemory = `-- name: LargestStepMemory :one
@@ -540,6 +619,32 @@ func (q *Queries) RenewNodeStanding(ctx context.Context, arg RenewNodeStandingPa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const seeNodeCommandRun = `-- name: SeeNodeCommandRun :one
+update release_node_command set running_since = coalesce(running_since, $1::timestamptz)
+where container_id = $2 and command = $3 and run = $4
+returning running_since::timestamptz
+`
+
+type SeeNodeCommandRunParams struct {
+	Now         time.Time
+	ContainerID string
+	Command     string
+	Run         string
+}
+
+// It runs on though a caller stops waiting for it: since when that is so.
+func (q *Queries) SeeNodeCommandRun(ctx context.Context, arg SeeNodeCommandRunParams) (time.Time, error) {
+	row := q.db.QueryRow(ctx, seeNodeCommandRun,
+		arg.Now,
+		arg.ContainerID,
+		arg.Command,
+		arg.Run,
+	)
+	var running_since time.Time
+	err := row.Scan(&running_since)
+	return running_since, err
 }
 
 const seeNodeDirectory = `-- name: SeeNodeDirectory :exec

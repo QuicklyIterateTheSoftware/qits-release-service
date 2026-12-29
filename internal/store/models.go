@@ -302,6 +302,14 @@ type ReleaseNode struct {
 	AddedBy  string
 }
 
+type ReleaseNodeCommand struct {
+	ContainerID  string
+	Command      string
+	Run          string
+	BegunAt      time.Time
+	RunningSince *time.Time
+}
+
 type ReleaseNodeContainer struct {
 	ContainerID string
 	VolumeID    int64

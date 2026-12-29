@@ -40,6 +40,7 @@ type nodesDaemons struct {
 
 	mu    sync.Mutex
 	ended map[string]target.ExecState
+	// texts are the logs. A forgotten command has none, and never runs again.
 	texts map[string]string
 }
 
@@ -109,7 +110,11 @@ func (d *nodesDaemons) State(_ context.Context, _, key string) (target.ExecState
 func (d *nodesDaemons) Log(_ context.Context, _, key, _ string) (target.LogPage, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return target.LogPage{Text: d.texts[key]}, nil
+	text, ok := d.texts[key]
+	if !ok {
+		return target.LogPage{}, fmt.Errorf("%w: the step daemon holds no log of %s", target.ErrNotFound, key)
+	}
+	return target.LogPage{Text: text}, nil
 }
 
 func (d *nodesDaemons) Cancel(context.Context, string, string) error { return nil }
@@ -117,7 +122,7 @@ func (d *nodesDaemons) Cancel(context.Context, string, string) error { return ni
 func (d *nodesDaemons) ForgetCommand(_ context.Context, _, key string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	delete(d.ended, key)
+	delete(d.texts, key)
 }
 
 func (d *nodesDaemons) ForgetBuilder(context.Context, string) error { return nil }

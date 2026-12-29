@@ -22,6 +22,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -38,6 +40,17 @@ const (
 	deleteWithin = 30 * time.Minute
 	// maxText is the most that is read of a command's output.
 	maxText = 64 << 10
+	// commandLongest is how long callers wait in vain for a command before it is told to
+	// stop, and stopWithin how long it may take to: its daemon kills it before that.
+	commandLongest = 15 * time.Minute
+	stopWithin     = 2 * time.Minute
+	// forgottenRun is the age at which a run goes that nobody came back for.
+	forgottenRun = 24 * time.Hour
+	// waitWarned is how long a request waits for its directory before the log says so, and
+	// waitWarnEvery how often it does. One that did not ask for waitOver does not wait.
+	waitWarned    = 3 * time.Minute
+	waitWarnEvery = 10 * time.Minute
+	waitOver      = 5 * time.Minute
 )
 
 // Containers is the part of nodes-control the service calls (nodescontrol.Client).
@@ -104,6 +117,7 @@ type Service struct {
 	cleaning map[string]bool
 	watched  map[string]bool
 	failures map[string]failure
+	waiting  map[string]waiter
 }
 
 func (s *Service) log() *slog.Logger {
@@ -225,11 +239,43 @@ func (s *Service) watch(ctx context.Context, containerID, key string) {
 	}()
 }
 
-// command runs script in a standing container and answers its output. The same key again
-// joins the one that runs. Its end is read once: then it is forgotten, and the key starts
-// a new one.
-func (s *Service) command(ctx context.Context, containerID, key, script string, env map[string]string, within time.Duration) (string, error) {
+// command runs script in a standing container and answers its output. The same name again
+// joins the run that is under way, also from another process. A step daemon never runs a
+// key twice, so each run has a key of its own (release_node_command): once its end was
+// read, the name begins a new one.
+//
+// No run is waited for without end. One that ended and whose log is gone says nothing: it
+// is run again, as each script can be. One that runs for too long is told to stop, and
+// one that does not stop is given up.
+func (s *Service) command(ctx context.Context, containerID, name, script string, env map[string]string, within time.Duration) (string, error) {
 	deadline := time.Now().Add(within)
+	for tries := 1; ; tries++ {
+		out, err := s.commandRun(ctx, containerID, name, script, env, within, deadline)
+		// Another reader of the same run may have come first, and then its log is gone.
+		if !errors.Is(err, errLogGone) || tries == 3 || ctx.Err() != nil || time.Now().After(deadline) {
+			return out, err
+		}
+	}
+}
+
+// errLogGone: the run ended, and what it said is lost.
+var errLogGone = errors.New("the command ended, and its log is gone; it is run again")
+
+func (s *Service) commandRun(ctx context.Context, containerID, name, script string, env map[string]string, within time.Duration, deadline time.Time) (string, error) {
+	run, err := s.q().JoinNodeCommand(ctx, store.JoinNodeCommandParams{ContainerID: containerID, Command: name, Run: uuid.NewString(), BegunAt: s.now()})
+	if err != nil {
+		return "", err
+	}
+	key := runKey(name, run)
+	// First the name is free for the next run, then the daemon forgets this one: cut off
+	// between the two, a log stays there that nobody reads.
+	read := func() error {
+		if err := s.q().EndNodeCommand(ctx, store.EndNodeCommandParams{ContainerID: containerID, Command: name, Run: run}); err != nil {
+			return err
+		}
+		s.Daemon.ForgetCommand(ctx, containerID, key)
+		return nil
+	}
 	st, err := s.Daemon.Run(ctx, containerID, target.Exec{ID: key, Script: script, Env: env, Workdir: "/"})
 	if err != nil {
 		return "", err
@@ -237,6 +283,9 @@ func (s *Service) command(ctx context.Context, containerID, key, script string, 
 	for wait := 10 * time.Millisecond; st.State == target.ExecRunning; wait = min(2*wait, time.Second) {
 		left := time.Until(deadline)
 		if left <= 0 {
+			if over, err := s.tooLong(ctx, containerID, name, run, within); over || err != nil {
+				return "", err
+			}
 			if within <= answerWithin {
 				s.watch(ctx, containerID, key)
 			}
@@ -248,6 +297,10 @@ func (s *Service) command(ctx context.Context, containerID, key, script string, 
 		case <-time.After(min(wait, left)):
 		}
 		if st, err = s.Daemon.State(ctx, containerID, key); err != nil {
+			if errors.Is(err, target.ErrNotFound) {
+				// Another reader had its end.
+				return "", errors.Join(errLogGone, s.q().EndNodeCommand(ctx, store.EndNodeCommandParams{ContainerID: containerID, Command: name, Run: run}))
+			}
 			return "", err
 		}
 	}
@@ -255,9 +308,13 @@ func (s *Service) command(ctx context.Context, containerID, key, script string, 
 	for after := ""; ; {
 		page, err := s.Daemon.Log(ctx, containerID, key, after)
 		if err != nil {
-			// With its log lost it says nothing: each script can run again.
-			s.Daemon.ForgetCommand(ctx, containerID, key)
-			return "", err
+			if _, connected := s.Daemon.DaemonSpec(containerID); connected && ctx.Err() == nil {
+				if rerr := read(); rerr != nil {
+					return "", rerr
+				}
+				return "", fmt.Errorf("%w: %w", errLogGone, err)
+			}
+			return "", err // it is read once the daemon is back
 		}
 		out.WriteString(page.Text)
 		if page.Next == "" || out.Len() > maxText {
@@ -265,7 +322,9 @@ func (s *Service) command(ctx context.Context, containerID, key, script string, 
 		}
 		after = page.Next
 	}
-	s.Daemon.ForgetCommand(ctx, containerID, key)
+	if err := read(); err != nil {
+		return "", err
+	}
 	if st.State != target.ExecExited || st.ExitCode == nil || *st.ExitCode != 0 {
 		code := "none"
 		if st.ExitCode != nil {
@@ -275,6 +334,67 @@ func (s *Service) command(ctx context.Context, containerID, key, script string, 
 		return "", fmt.Errorf("%w %s ended %s with exit code %s: %s", errCommand, key, st.State, code, clip(text[max(0, len(text)-500):]))
 	}
 	return out.String(), nil
+}
+
+func runKey(name, run string) string { return name + "-" + run }
+
+// tooLong ends a run that callers have waited for in vain since commandLongest, or since
+// within when that is longer. over: it is not waited for any more, which err says too.
+func (s *Service) tooLong(ctx context.Context, containerID, name, run string, within time.Duration) (over bool, err error) {
+	since, err := s.q().SeeNodeCommandRun(ctx, store.SeeNodeCommandRunParams{ContainerID: containerID, Command: name, Run: run, Now: s.now()})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil // another reader had its end just now
+	}
+	if err != nil {
+		return false, err
+	}
+	longest, ran := max(within, commandLongest), s.now().Sub(since)
+	if ran < longest {
+		return false, nil
+	}
+	key := runKey(name, run)
+	if err := s.Daemon.Cancel(ctx, containerID, key); err != nil {
+		return true, fmt.Errorf("%w %s runs since %s and could not be told to stop: %w", errCommand, key, ran.Round(time.Second), err)
+	}
+	if ran < longest+stopWithin {
+		return true, fmt.Errorf("%w %s ran longer than %s and was told to stop", errCommand, key, longest)
+	}
+	s.log().Warn("a command in a standing container of the releases does not stop; it is given up, and begins anew", "container", containerID, "command", key, "since", since)
+	return true, errors.Join(fmt.Errorf("%w %s ran longer than %s and does not stop; it is begun anew", errCommand, key, longest),
+		s.q().EndNodeCommand(ctx, store.EndNodeCommandParams{ContainerID: containerID, Command: name, Run: run}))
+}
+
+// waiter is a request whose directory is not ready.
+type waiter struct{ since, last, said time.Time }
+
+// waited warns of a request that waits for its directory for minutes: nothing else in the
+// log would tell.
+func (s *Service) waited(a Ask, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key, now := a.NodeID+"/"+a.WorkKey, s.now()
+	if err == nil {
+		delete(s.waiting, key)
+		return
+	}
+	for k, w := range s.waiting {
+		if now.Sub(w.last) > waitOver { // nobody asks any more
+			delete(s.waiting, k)
+		}
+	}
+	if s.waiting == nil {
+		s.waiting = map[string]waiter{}
+	}
+	w, known := s.waiting[key]
+	if !known {
+		w.since = now
+	}
+	w.last = now
+	if now.Sub(w.since) >= waitWarned && now.Sub(w.said) >= waitWarnEvery {
+		w.said = now
+		s.log().Warn("a release waits for its directory on a node for minutes", "work_key", a.WorkKey, "node", a.NodeName, "since", w.since, "error", err)
+	}
+	s.waiting[key] = w
 }
 
 func deref(s *string) string {
