@@ -6,12 +6,16 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 )
 
+// Every field has a value of its own, so that one that is left out or read
+// from another is noticed (qits-5617). The second request holds its id only:
+// what qits-deployments leaves out stays unset, and the order stays.
 func TestForReleaseReadsDeploymentRequests(t *testing.T) {
 	var gotPath, gotQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -22,17 +26,17 @@ func TestForReleaseReadsDeploymentRequests(t *testing.T) {
 			"deploymentRequests": [
 				{
 					"id": "00000000-0000-4000-8000-000000000001",
-					"applicationName": "contract-app-00000001",
-					"variant": null,
-					"variants": ["private"],
-					"version": "2026.101.120000",
-					"qualityGate": "MET",
-					"gateDetail": null,
-					"createdAt": "2026-01-01T00:00:00Z",
-					"gateSettledAt": "2026-01-01T00:00:00Z",
 					"deploymentStatus": "ACTIVE",
-					"deployHold": false
-				}
+					"createdAt": "2026-01-01T00:00:01Z",
+					"qualityGate": "UNMET",
+					"gateSettledAt": "2026-01-01T00:00:02Z",
+					"gateDetail": "declined by an-operator: the change is wrong",
+					"deployHold": true,
+					"declinedBy": "an-operator",
+					"declinedAt": "2026-01-01T00:00:03Z",
+					"variants": ["private", " ", "public"]
+				},
+				{"id": "00000000-0000-4000-8000-000000000002", "deploymentStatus": null, "declinedAt": null}
 			]
 		}`))
 	}))
@@ -46,14 +50,31 @@ func TestForReleaseReadsDeploymentRequests(t *testing.T) {
 	if gotPath != "/deployments/api/deployment-requests" || gotQuery != "repoId=repo-1&version=2026.101.120000" {
 		t.Fatalf("unexpected request: %s?%s", gotPath, gotQuery)
 	}
-	if len(rows) != 1 || rows[0].ID != "00000000-0000-4000-8000-000000000001" {
-		t.Fatalf("unexpected rows: %+v", rows)
+	str := func(s string) *string { return &s }
+	hold := true
+	full := requests.DeploymentRequestView{
+		ID:               "00000000-0000-4000-8000-000000000001",
+		DeploymentStatus: str("ACTIVE"),
+		CreatedAt:        str("2026-01-01T00:00:01Z"),
+		QualityGate:      str("UNMET"),
+		GateSettledAt:    str("2026-01-01T00:00:02Z"),
+		GateDetail:       str("declined by an-operator: the change is wrong"),
+		DeployHold:       &hold,
+		DeclinedBy:       str("an-operator"),
+		DeclinedAt:       str("2026-01-01T00:00:03Z"),
+		Variants:         []string{"private", "public"},
 	}
-	if rows[0].DeploymentStatus == nil || *rows[0].DeploymentStatus != "ACTIVE" {
-		t.Fatalf("unexpected status: %+v", rows[0].DeploymentStatus)
+	// A field added to the view belongs into the answer above and into full.
+	for i, v := 0, reflect.ValueOf(full); i < v.NumField(); i++ {
+		if v.Field(i).IsZero() {
+			t.Errorf("the test gives %s no value", v.Type().Field(i).Name)
+		}
 	}
-	if len(rows[0].Variants) != 1 || rows[0].Variants[0] != "private" {
-		t.Fatalf("unexpected variants: %+v", rows[0].Variants)
+	want := []requests.DeploymentRequestView{full, {ID: "00000000-0000-4000-8000-000000000002"}}
+	if !reflect.DeepEqual(rows, want) {
+		got, _ := json.Marshal(rows)
+		wanted, _ := json.Marshal(want)
+		t.Fatalf("unexpected rows:\n got %s\nwant %s", got, wanted)
 	}
 }
 
