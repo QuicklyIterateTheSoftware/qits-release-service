@@ -61,9 +61,28 @@ func TestALimitBetweenTwoChangesIsNotCertain(t *testing.T) {
 	if c := e.resize(a, 3000); has(c) {
 		t.Errorf("before its node confirmed anything: %+v", c)
 	}
+	if e.look(); e.api.MemoryMB(a) != 6000 {
+		t.Errorf("one more change before that: %d MB", e.api.MemoryMB(a))
+	}
 	e.api.Settle()
 	if c := e.get(a); !has(c) {
 		t.Errorf("confirmed: %+v", c)
+	}
+}
+
+// What is only kept counts in the allotment of this service: it is given back when that is why
+// another one waits, however much the node has free.
+func TestKeptMemoryIsGivenBackForTheAllotment(t *testing.T) {
+	e := small(t, 10000)
+	a, b := e.request("rel-a"), e.request("rel-b")
+	e.api.Allotment = 6000
+	e.resize(a, 4000)
+	e.resize(a, 0)
+	if c := e.resize(b, 4000); has(c) {
+		t.Fatalf("%+v", c)
+	}
+	if e.look(); e.api.MemoryMB(a) != 128 {
+		t.Errorf("it keeps %d MB", e.api.MemoryMB(a))
 	}
 }
 

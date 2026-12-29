@@ -1100,7 +1100,9 @@ func TestARequestThatWaitsForMinutesIsInTheLog(t *testing.T) {
 	w.slow = make(chan struct{})
 	said := func(want int, when string) {
 		t.Helper()
-		_ = w.s.Prepare(t.Context(), ask())
+		if err := w.s.Prepare(t.Context(), ask()); err != nil {
+			waits(t, err, "") // what only runs is no failure
+		}
 		if n := strings.Count(w.logs.String(), says); n != want {
 			t.Errorf("%s: said %d times, want %d", when, n, want)
 		}
