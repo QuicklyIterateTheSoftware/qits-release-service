@@ -42,10 +42,15 @@ where (project_id = @project::text or project_slug = @project::text) and qualifi
 select * from release_request where repo_id = $1 order by created_at desc, number desc;
 
 -- name: ListProjectRequests :many
--- Most recently changed first.
-select * from release_request
-where project_id = @project::text or project_slug = @project::text
-order by updated_at desc, id;
+-- Those in one of the states, and the @finalized newest FINALIZED ones (qits-5573),
+-- most recently changed first. The ids compare as Go compares them.
+select * from release_request r
+where (r.project_id = @project::text or r.project_slug = @project::text)
+  and (r.state = any(@states::text[]) or r.id in (
+    select f.id from release_request f
+    where (f.project_id = @project::text or f.project_slug = @project::text) and f.state = 'FINALIZED'
+    order by f.updated_at desc, f.id collate "C" limit @finalized::int))
+order by r.updated_at desc, r.id;
 
 -- name: ListAgentRequests :many
 -- The project's requests an agent takes part in (qits-5254), most recently
