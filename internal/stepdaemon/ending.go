@@ -1,10 +1,12 @@
 package stepdaemon
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -32,6 +34,7 @@ type proc struct {
 	pid, ppid, pgrp, sid int
 	threads              int
 	born                 uint64
+	rssBytes             int64
 	state, name          string
 }
 
@@ -54,13 +57,20 @@ func parseStat(stat string) (proc, error) {
 		return proc{}, fmt.Errorf("a stat line of %d fields", len(f))
 	}
 	p := proc{name: stat[open+1 : end], state: f[0]}
-	var errs [6]error
+	var errs [7]error
 	p.pid, errs[0] = strconv.Atoi(strings.TrimSpace(stat[:open]))
 	p.ppid, errs[1] = strconv.Atoi(f[1])
 	p.pgrp, errs[2] = strconv.Atoi(f[2])
 	p.sid, errs[3] = strconv.Atoi(f[3])
 	p.threads, errs[4] = strconv.Atoi(f[17])
 	p.born, errs[5] = strconv.ParseUint(f[19], 10, 64)
+	if len(f) > 21 {
+		var rssPages int64
+		rssPages, errs[6] = strconv.ParseInt(f[21], 10, 64)
+		if rssPages > 0 {
+			p.rssBytes = rssPages * int64(os.Getpagesize())
+		}
+	}
 	return p, errors.Join(errs[:]...)
 }
 
@@ -97,11 +107,55 @@ func processes() ([]proc, error) {
 	return out, nil
 }
 
+// stepTagEnv is the environment variable injected into every step so even a
+// process that called setsid and was reparented to PID 1 can still be tied
+// back to its step (qits-5884).
+const stepTagEnv = "QITS_STEP_TAG"
+
+const (
+	lingeringMarker      = "qits-release: stopped lingering processes: "
+	otherProcessesMarker = "qits-release: other processes in the container: "
+)
+
+// readStepTag reads QITS_STEP_TAG from /proc/<pid>/environ, or "" if absent or unreadable.
+func readStepTag(pid int) string {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
+	if err != nil {
+		return ""
+	}
+	prefix := []byte(stepTagEnv + "=")
+	for entry := range bytes.SplitSeq(b, []byte{0}) {
+		if v, ok := bytes.CutPrefix(entry, prefix); ok {
+			return string(v)
+		}
+	}
+	return ""
+}
+
+// hasStepTag reports whether /proc/<pid>/environ contains QITS_STEP_TAG=<tag>.
+func hasStepTag(pid int, tag string) bool {
+	if tag == "" {
+		return false
+	}
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
+	if err != nil {
+		return false
+	}
+	needle := []byte(stepTagEnv + "=" + tag)
+	for entry := range bytes.SplitSeq(b, []byte{0}) {
+		if bytes.Equal(entry, needle) {
+			return true
+		}
+	}
+	return false
+}
+
 // family is the processes of one step. One seen once stays in it, also when
 // its parent has ended and nothing else tells whose it is.
 type family struct {
 	pid  int    // the step's shell, whose pid is the session's id
 	born uint64 // the shell's; 0: not known
+	tag  string // QITS_STEP_TAG value, if set
 	seen map[int]uint64
 }
 
@@ -111,6 +165,7 @@ func (f *family) left() ([]proc, error) {
 	if err != nil {
 		return nil, err
 	}
+	self := os.Getpid()
 	children := map[int][]proc{}
 	var todo, session []proc
 	reused := false
@@ -123,6 +178,9 @@ func (f *family) left() ([]proc, error) {
 			session = append(session, p)
 			reused = reused || p.pid == f.pid && f.born != 0 && p.born != f.born
 		}
+		if f.tag != "" && p.pid != 1 && p.pid != self && hasStepTag(p.pid, f.tag) {
+			todo = append(todo, p)
+		}
 	}
 	if !reused { // else the step's session is empty, and its id another's
 		todo = append(todo, session...)
@@ -132,7 +190,7 @@ func (f *family) left() ([]proc, error) {
 	for len(todo) > 0 {
 		p := todo[0]
 		todo = todo[1:]
-		if done[p.pid] {
+		if done[p.pid] || p.pid == 1 || p.pid == self {
 			continue
 		}
 		done[p.pid] = true
@@ -143,6 +201,82 @@ func (f *family) left() ([]proc, error) {
 		todo = append(todo, children[p.pid]...)
 	}
 	return out, nil
+}
+
+func formatMB(rssBytes int64) string {
+	mb := (rssBytes + (1<<20)/2) / (1 << 20)
+	if mb < 1 {
+		return "<1 MB"
+	}
+	return fmt.Sprintf("%d MB", mb)
+}
+
+func formatLingering(procs []proc) string {
+	sorted := append([]proc(nil), procs...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].rssBytes > sorted[j].rssBytes })
+	parts := make([]string, len(sorted))
+	for i, p := range sorted {
+		parts[i] = fmt.Sprintf("%s (%s)", p.name, formatMB(p.rssBytes))
+	}
+	return lingeringMarker + strings.Join(parts, ", ")
+}
+
+// otherProcesses returns up to 5 largest live non-step processes holding at least 1 MB RSS.
+func otherProcesses(f *family) []proc {
+	all, err := processes()
+	if err != nil {
+		return nil
+	}
+	self := os.Getpid()
+	var out []proc
+	for _, p := range all {
+		if p.pid == 1 || p.pid == self || p.ended() || p.rssBytes < 1<<20 {
+			continue
+		}
+		if f != nil {
+			if p.pid == f.pid || p.sid == f.pid {
+				continue
+			}
+			if born, ok := f.seen[p.pid]; ok && born == p.born {
+				continue
+			}
+			if f.tag != "" && hasStepTag(p.pid, f.tag) {
+				continue
+			}
+		}
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].rssBytes > out[j].rssBytes })
+	if len(out) > 5 {
+		out = out[:5]
+	}
+	return out
+}
+
+func formatOtherProcesses(procs []proc) string {
+	parts := make([]string, len(procs))
+	for i, p := range procs {
+		parts[i] = fmt.Sprintf("%s %d MB", p.name, p.rssBytes/(1<<20))
+	}
+	return otherProcessesMarker + strings.Join(parts, ", ")
+}
+
+func logHasOOMFooter(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	const tail = 4096
+	off := max(int64(0), fi.Size()-tail)
+	buf := make([]byte, fi.Size()-off)
+	n, _ := f.ReadAt(buf, off)
+	s := string(buf[:n])
+	return strings.Contains(s, otherProcessesMarker) || strings.Contains(s, "qits-release: memory peak ")
 }
 
 // signalAll sends sig once to each of procs, by their process groups: so a
@@ -177,9 +311,10 @@ func (d *Daemon) endProcessesLocked(s *step) {
 		return
 	}
 	s.ending = make(chan struct{})
+	f := &family{pid: s.pid, born: s.born, tag: s.tag, seen: map[int]uint64{}}
 	go func() {
 		defer close(s.ending)
-		d.endProcesses(s.key, &family{pid: s.pid, born: s.born, seen: map[int]uint64{}})
+		d.endProcesses(s.key, f)
 	}()
 }
 
