@@ -381,7 +381,8 @@ func (s *Service) there(ctx context.Context, node string) bool {
 }
 
 // took writes down that nodes-control has the container. From then on its memory is set by
-// itself: the limit that it was asked for with is given back once somebody waits for it. When another process wrote that
+// itself: the limit that it was asked for with is given back when somebody waits for it, or
+// after a moment (kept). When another process wrote that
 // down before, a step may have its memory already, and nothing is changed.
 func (s *Service) took(ctx context.Context, r row, c nodescontrol.Container) (row, error) {
 	err := s.tx(ctx, func(q *store.Queries) error {
@@ -401,6 +402,7 @@ func (s *Service) took(ctx context.Context, r row, c nodescontrol.Container) (ro
 		return r, err
 	}
 	s.view.answered(c, s.now())
+	s.kept(r.ContainerID, c.MemoryMB)
 	if _, err := s.serve(ctx, r.NodeID); err != nil {
 		s.log().Warn("the memory of a new container is given back later", "container", r.ContainerID, "error", err)
 	}

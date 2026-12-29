@@ -14,9 +14,10 @@ type LiveNode struct {
 	Target string `json:"target"`
 	// FreeMemoryMB is what a new container can have there now, whoever asks; nil while
 	// the node takes none.
-	FreeMemoryMB *int64          `json:"freeMemoryMb"`
-	Services     []ServiceMemory `json:"services"`
-	Maintenance  *Maintenance    `json:"maintenance"`
+	FreeMemoryMB *int64 `json:"freeMemoryMb"`
+	// Services are all that have an allotment or a container there.
+	Services    []ServiceMemory `json:"services"`
+	Maintenance *Maintenance    `json:"maintenance"`
 }
 
 // Watcher hears what the live stream says. Its functions are called one at a time, and

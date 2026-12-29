@@ -129,6 +129,10 @@ type Container struct {
 	// still waits for memory (qits-4219): never start a command by it,
 	// only by GrantedMB (qits-3945).
 	HeldMB int
+	// KeepsItself: its home keeps what a step needed for the next one, for a moment and only
+	// while nobody waits. So its ask is always what it needs (qits-5342); at qits-system the
+	// ask stays instead (qits-4219).
+	KeepsItself bool
 	// RoomMB, of a request's container that waits for room on its node, is how much memory
 	// that is; 0 when it does not, or when the target only says it in words (Detail), as
 	// qits-system does (qits-5342).

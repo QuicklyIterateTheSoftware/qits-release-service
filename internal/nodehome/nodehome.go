@@ -67,10 +67,10 @@ const (
 	// heardOf is how long a node may take to hear of a changed limit: from then on what its
 	// agent says is about that one.
 	heardOf = 20 * time.Second
-	// spareFor is how long a container keeps memory that it does not ask for while no release
-	// request waits for it: its next step needs no change then. Others, as workspaces, wait
-	// for it no longer than that.
-	spareFor = time.Minute
+	// spareFor is how long a container keeps what its last step needed while nobody is known
+	// to wait for it: its next step needs no change then. It is short, as nodes-control does
+	// not always say that another service waits, and none is to be refused for it.
+	spareFor = 10 * time.Second
 	// roomFor is how long a container that waits for room keeps its turn after it was asked
 	// for last, as at nodes-control: longer than askAgain.
 	roomFor = 3 * time.Minute

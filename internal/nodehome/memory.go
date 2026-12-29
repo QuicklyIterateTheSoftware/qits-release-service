@@ -95,32 +95,48 @@ func (a ask) needs() int {
 	return max(0, wantedMB(a.m)-a.hasMB())
 }
 
-// limits is since when a container has more than it asks for, and when its limit was changed.
-// Only this process knows it: another one that takes over begins anew, which costs a minute.
-type limits struct{ spare, set time.Time }
+// limits is when the limit of a container was changed, and what its steps needed lately. Only
+// this process knows it: one that takes over lowers a limit earlier, which costs a change.
+type limits struct {
+	set    time.Time
+	needed []need
+}
+
+// need is what a container asked for until a step ended.
+type need struct {
+	mb    int
+	until time.Time
+}
+
+// kept says that mb was needed until now: it stays for spareFor, as the next step of a pipeline
+// comes within seconds.
+func (s *Service) kept(id string, mb int) {
+	now := s.now()
+	s.mu.Lock()
+	l := s.limits[id]
+	l.needed = append(slices.DeleteFunc(l.needed, func(n need) bool { return n.mb <= mb || now.Sub(n.until) >= spareFor }), need{mb, now})
+	s.putLimits(id, l)
+	s.mu.Unlock()
+	time.AfterFunc(spareFor+100*time.Millisecond, s.poke)
+}
 
 // lowerTo is the limit that a is to have now, never more than it has. Each change is a round
-// trip to the node that a step waits for, so memory that nobody waits for is kept for its next
-// step (spareFor), and so is what those that wait may not have, as it is kept for a.
-func (s *Service) lowerTo(a ask, waits []ask) int {
+// trip to the node that a step waits for, so what a step needed just now is kept for the next
+// one (kept), unless somebody waits: another service (others), or a request (waits) that may
+// have it.
+func (s *Service) lowerTo(a ask, waits []ask, others bool) int {
 	has, wanted, now := a.c.MemoryMB, wantedMB(a.m), s.now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	l, known := s.limits[a.m.ContainerID]
 	if has <= wanted {
-		if known {
-			l.spare = time.Time{}
-			s.limits[a.m.ContainerID] = l
-		}
 		return has
 	}
-	if l.spare.IsZero() {
-		l.spare = now
-		s.putLimits(a.m.ContainerID, l)
-	}
-	mb := has
-	if now.Sub(l.spare) >= spareFor {
-		mb = wanted
+	s.mu.Lock()
+	l := s.limits[a.m.ContainerID]
+	s.mu.Unlock()
+	mb := wanted
+	for _, n := range l.needed {
+		if !others && now.Sub(n.until) < spareFor {
+			mb = max(mb, min(has, n.mb))
+		}
 	}
 	for _, w := range waits {
 		if a.v != nil && a.m.AskedMb > 0 && w.roomMB == 0 && before(a, w) < 0 {
@@ -135,6 +151,23 @@ func (s *Service) lowerTo(a ask, waits []ask) int {
 		return has
 	}
 	return mb
+}
+
+// othersWait says whether nodes-control refused memory on node to another service in the last
+// minutes. It says so on its live stream, and only where the allotments decide.
+func (s *Service) othersWait(ctx context.Context, node string) bool {
+	waits := s.view.waits(node)
+	if len(waits) == 0 {
+		return false
+	}
+	own := ""
+	if s.Subject != nil {
+		var err error
+		if own, err = s.Subject(ctx); err != nil {
+			s.log().Warn("the name of this service at nodes-control is not known; what its containers do not need is given back", "error", err)
+		}
+	}
+	return slices.ContainsFunc(waits, func(of string) bool { return of != own })
 }
 
 // putLimits is called with mu held.
@@ -227,7 +260,7 @@ func (s *Service) serve(ctx context.Context, node string) (room bool, err error)
 	if slices.ContainsFunc(asks, needy) {
 		free, unknown = s.free(ctx, node)
 	}
-	waits, lowered := wanting(asks, free), false
+	waits, others, lowered := wanting(asks, free), s.othersWait(ctx, node), false
 	for i, a := range asks {
 		if a.roomMB > 0 || a.needs() > 0 {
 			continue
@@ -249,7 +282,7 @@ func (s *Service) serve(ctx context.Context, node string) (room bool, err error)
 			asks[i].m.Refused = ""
 			continue
 		}
-		if mb := s.lowerTo(a, waits); mb < a.c.MemoryMB {
+		if mb := s.lowerTo(a, waits, others); mb < a.c.MemoryMB {
 			lowered = true
 			if err := s.set(ctx, &asks[i], mb); err != nil {
 				s.log().Warn("the memory of a container could not be given back; it is tried again", "container", a.m.ContainerID, "error", err)
@@ -367,7 +400,9 @@ func (s *Service) mayAsk(m store.ReleaseNodeMemory, need int, free *int64) bool 
 // set asks nodes-control for the limit mb for a.
 func (s *Service) set(ctx context.Context, a *ask, mb int) error {
 	s.mu.Lock()
-	s.putLimits(a.m.ContainerID, limits{set: s.now()})
+	l := s.limits[a.m.ContainerID]
+	l.set = s.now()
+	s.putLimits(a.m.ContainerID, l)
 	s.mu.Unlock()
 	c, err := s.API.SetMemory(ctx, a.m.ContainerID, mb)
 	if err != nil {
@@ -464,6 +499,13 @@ func (s *Service) resize(ctx context.Context, id, node, name string, preparer bo
 		}
 	}
 	q := s.q()
+	was, err := s.memory(ctx, id)
+	if err != nil {
+		return err
+	}
+	if int(was.AskedMb) > mb {
+		s.kept(id, int(was.AskedMb))
+	}
 	if _, err := q.AskNodeMemory(ctx, store.AskNodeMemoryParams{ContainerID: id, NodeID: node, Preparer: preparer, AskedMb: int32(mb), Now: s.now()}); err != nil {
 		return err
 	}
@@ -472,7 +514,7 @@ func (s *Service) resize(ctx context.Context, id, node, name string, preparer bo
 			return err
 		}
 	}
-	_, err := s.serve(ctx, node)
+	_, err = s.serve(ctx, node)
 	return err
 }
 
@@ -549,6 +591,7 @@ func (s *Service) memoryOf(out *target.Container, m store.ReleaseNodeMemory, c n
 	out.RequestedMB = asked
 	out.GrantedMB = min(asked, limit)
 	out.HeldMB = min(asked, c.MemoryMB)
+	out.KeepsItself = true
 	if out.HeldMB == asked && out.GrantedMB < asked && out.State == target.Running {
 		out.Detail = "nodes-control gave it the memory, and its node has not set the limit yet"
 	}

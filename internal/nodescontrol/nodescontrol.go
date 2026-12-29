@@ -118,6 +118,9 @@ type ServiceMemory struct {
 	// NewJobMB is the largest new job it can get there now, by the memory of the
 	// node, its allotment and whose turn it is; nil while the node takes none.
 	NewJobMB *int64 `json:"newJobMb"`
+	// Waits: it was refused there for want of memory, below its allotment, in the last 3
+	// minutes. Never where the allotments do not decide.
+	Waits bool `json:"waits"`
 }
 
 // Resources is what each node's agent last measured (GET /nodes/api/resources).

@@ -296,6 +296,35 @@ func TestNothingIsPublishedTwiceAfterAChangeOfTheNode(t *testing.T) {
 	}
 }
 
+// A large step's memory does not stay for all the steps after it, as others use the node too
+// (workspaces): while a small one runs it goes back.
+func TestTheMemoryOfALargeStepGoesBack(t *testing.T) {
+	f := newFixture(t)
+	n := f.useNodes(20000)
+	gate := filepath.Join(t.TempDir(), "go")
+	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(stepsWith("while [ ! -f "+gate+" ]; do sleep 0.05; done"),
+		"build:\n", "build:\n  - name: before\n    memory: 6000\n    script: 'true'\n", 1))
+	r, _ := f.folded()
+	n.until("the small step runs", f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateRunning.String()))
+	most := func() (mb int) {
+		for _, id := range n.api.Live() {
+			mb = max(mb, n.api.MemoryMB(id))
+		}
+		return mb
+	}
+	if got := most(); got != 6000 {
+		t.Errorf("right after it: %d MB", got)
+	}
+	n.clock.add(11 * time.Second)
+	if n.look(); most() >= 6000 {
+		t.Errorf("later: %d MB", most())
+	}
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n.until("the request is ready", f.all(r.ID, checkout.Ready))
+}
+
 // A step whose memory is not free waits in this service and says why (criterion 5).
 func TestAStepWaitsForItsMemoryAndSaysWhy(t *testing.T) {
 	f := newFixture(t)

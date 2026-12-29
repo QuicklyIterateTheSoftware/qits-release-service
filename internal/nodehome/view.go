@@ -2,6 +2,7 @@ package nodehome
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -73,12 +74,29 @@ func (w watcher) SeenNode(n nodescontrol.LiveNode) {
 	if v.nodes == nil {
 		v.nodes = map[string]nodescontrol.LiveNode{}
 	}
-	old := v.nodes[n.ID].FreeMemoryMB
+	old, waited := v.nodes[n.ID].FreeMemoryMB, waiting(v.nodes[n.ID])
 	v.nodes[n.ID] = n
 	v.mu.Unlock()
-	if n.FreeMemoryMB != nil && (old == nil || *old < *n.FreeMemoryMB) {
+	if n.FreeMemoryMB != nil && (old == nil || *old < *n.FreeMemoryMB) || !slices.Equal(waited, waiting(n)) {
 		w.s.poke()
 	}
+}
+
+// waiting are the services that nodes-control refused memory on a node.
+func waiting(n nodescontrol.LiveNode) (out []string) {
+	for _, m := range n.Services {
+		if m.Waits {
+			out = append(out, m.Service)
+		}
+	}
+	return out
+}
+
+// waits is waiting of a node; nothing while the stream is away.
+func (v *view) waits(node string) []string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return waiting(v.nodes[node])
 }
 
 func (w watcher) Ready(has func(id string) bool) {

@@ -1404,9 +1404,10 @@ func idleWait(c target.Container, runs int) bool {
 // and the most one command waiting for it needs beside that) when it
 // gives back, else what qits-system holds for it now, so its next command
 // that fits under that starts at once. It never comes to less than peak,
-// and the caller never grows c to it: only an ask above it is cut.
+// and the caller never grows c to it: only an ask above it is cut. A container that
+// nodes-control has asks for no more than peak: its home keeps the rest (KeepsItself).
 func keptMB(c target.Container, peak int, give bool) int {
-	if give {
+	if give || c.KeepsItself {
 		return peak
 	}
 	return max(peak, min(c.RequestedMB, max(c.HeldMB, c.GrantedMB)))

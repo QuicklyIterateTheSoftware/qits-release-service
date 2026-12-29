@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/nodehome/nodehometest"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 )
@@ -140,16 +141,23 @@ func TestStepsKeepTheirLimit(t *testing.T) {
 	}
 	step(3000, 1)
 	step(0, 1)
-	e.pass(10 * time.Second)
+	e.pass(9 * time.Second)
 	e.look()
-	step(2900, 1)
-	step(0, 1)
-	// Others than releases do not wait for it longer than a minute.
-	e.looks(time.Minute)
-	if mb := e.api.MemoryMB(a); mb != 128 {
-		t.Errorf("after a minute it has %d MB", mb)
+	step(2500, 1)
+	e.pass(time.Minute)
+	step(0, 2)
+	// What the last step needed stays for ten seconds more, and what only one before it did
+	// is gone.
+	for _, c := range []struct {
+		after time.Duration
+		mb    int
+	}{{0, 2500}, {9 * time.Second, 2500}, {time.Second, 128}} {
+		e.pass(c.after)
+		e.look()
+		if mb := e.api.MemoryMB(a); mb != c.mb {
+			t.Errorf("%s later it has %d MB, want %d", c.after, mb, c.mb)
+		}
 	}
-	step(100, 2)
 }
 
 // What is only kept counts as free for a new request, and is given back for its container.
@@ -186,6 +194,40 @@ func TestKeptMemoryHoldsUpNobody(t *testing.T) {
 	if c := e.start("rel-c", 1); c.State != target.Running {
 		t.Errorf("a container: %+v", c)
 	}
+}
+
+// Another service that nodes-control refused memory gets back at once what is only kept, and
+// nothing is kept while it waits. That this service itself waits is no reason.
+func TestNothingIsKeptWhileAnotherServiceWaits(t *testing.T) {
+	e := small(t, 10000)
+	e.hold("rel-a")
+	a := e.start("rel-a", 1).ID
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { e.Run(ctx); close(done) }()
+	defer func() { stop(); <-done }()
+	soon := func(what string, mb int) {
+		t.Helper()
+		for range 100 {
+			if e.api.MemoryMB(a) == mb {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("%s: %d MB", what, e.api.MemoryMB(a))
+	}
+	e.resize(a, 4000)
+	e.resize(a, 0)
+	e.api.Refuse(nodehometest.Service)
+	time.Sleep(500 * time.Millisecond)
+	soon("kept", 4000)
+	e.api.Refuse("dev-qits-workspaces-goservice", nodehometest.Service)
+	soon("another one waits", 128)
+	if c := e.resize(a, 3000); c.HeldMB != 3000 {
+		t.Errorf("a step while it waits: %+v", c)
+	}
+	e.resize(a, 1000)
+	soon("after that step", 1000)
 }
 
 // What a container still has is not asked for again: only what is more has to be free.

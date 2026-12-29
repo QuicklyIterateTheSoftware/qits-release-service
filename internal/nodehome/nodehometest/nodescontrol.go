@@ -54,6 +54,8 @@ type NodesControl struct {
 	// Turn, when not "", is another service whose turn it is on every node: this one gets no
 	// new container, whatever is free. TurnOn, when not "", is the only node where it is so.
 	Turn, TurnOn string
+	// Refused are the services that wait for memory on every node, as the live stream has them.
+	Refused []string
 	// Now is the clock.
 	Now func() time.Time
 }
@@ -585,6 +587,9 @@ func (n *NodesControl) tell() {
 		if !m.away && m.maintenance == nil {
 			l.FreeMemoryMB = new(int64(max(0, n.free(m.id))))
 		}
+		for _, of := range n.Refused {
+			l.Services = append(l.Services, nodescontrol.ServiceMemory{Service: of, Applies: true, Waits: true})
+		}
 		ms = append(ms, l)
 	}
 	n.mu.Unlock()
@@ -599,6 +604,14 @@ func (n *NodesControl) tell() {
 			w.SeenNode(m)
 		}
 	}
+}
+
+// Refuse says on the live stream which services wait for memory.
+func (n *NodesControl) Refuse(services ...string) {
+	n.mu.Lock()
+	n.Refused = services
+	n.mu.Unlock()
+	n.tell()
 }
 
 // Set changes a container behind the service's back.
