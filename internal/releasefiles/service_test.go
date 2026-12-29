@@ -524,7 +524,15 @@ func TestRefusedExchange(t *testing.T) {
 	w.up()
 	w.exchange()
 	w.refuse["put"] = &nodescontrol.Problem{Status: 409, Code: nodescontrol.CodeNoSpace, Message: "no room"}
+	w.s.Login = func(context.Context, string) (*nodescontrol.RegistryLogin, error) {
+		return &nodescontrol.RegistryLogin{Username: "token", TokenID: "login-1"}, nil
+	}
+	var dropped []string
+	w.s.DropLogin = func(_ context.Context, id string) { dropped = append(dropped, id) }
 	w.converge()
+	if !slices.Equal(dropped, []string{"login-1"}) {
+		t.Errorf("the token of a login that nobody took is not deleted: %v", dropped)
+	}
 	if p, _ := w.s.Preparer(t.Context(), nodeID); p.Why != "" {
 		t.Errorf("the preparer from before does not work on: %+v", p)
 	}

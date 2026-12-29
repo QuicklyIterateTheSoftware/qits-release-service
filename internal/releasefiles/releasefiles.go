@@ -82,6 +82,9 @@ type Service struct {
 	// pull needs none.
 	Image func(ctx context.Context) (string, error)
 	Login func(ctx context.Context, containerID string) (*nodescontrol.RegistryLogin, error)
+	// DropLogin deletes the token of a login that nodes-control did not take; nil: it ends
+	// by itself.
+	DropLogin func(ctx context.Context, tokenID string)
 	// Environment is what the preparer has beside the node's variables: the platform's
 	// registries (checkout.Platform.Registries).
 	Environment map[string]string

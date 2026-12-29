@@ -341,7 +341,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	// image has its directory /builder since qits-build-images 2026.1229.104520.
 	files := &releasefiles.Service{DB: pool, Containers: atNodes, Daemon: stepTarget, Nodes: home, Builder: builders,
 		Image: preparerTarget.Pin, Login: imagePullLogin(credentials, "release container"), Environment: platform.Registries(),
-		Registry: "registry.qits." + cfg.Domain, Changed: co.Kick, Logger: log}
+		Registry: "registry.qits." + cfg.Domain, Changed: co.Kick, DropLogin: home.DropLogin, Logger: log}
 	home.Files, home.Connected = files, stepTarget.DaemonConnected
 	builders.InRelease, builders.WithSocket = files.Socket, files.Used
 	go builders.Run(ctx)

@@ -404,6 +404,9 @@ func (s *Service) put(ctx context.Context, r store.ReleaseNodeStanding, req node
 		return err
 	}
 	c, err := s.Containers.Put(ctx, r.ContainerID, req)
+	if l := req.RegistryLogin; nodescontrol.Refused(err) && l != nil && l.TokenID != "" && s.DropLogin != nil {
+		s.DropLogin(ctx, l.TokenID)
+	}
 	if err == nil && start && slices.Contains([]string{nodescontrol.StateExited, nodescontrol.StateFailed, nodescontrol.StateGone}, c.State) {
 		c, err = s.Containers.Start(ctx, r.ContainerID)
 	}
