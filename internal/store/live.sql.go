@@ -31,16 +31,17 @@ select r.id, r.qualified_id, r.repo_id, r.project_id, coalesce(r.project_slug, '
   ))::text as print
 from release_request r
 where r.id = any($1::text[])
-   or (r.project_id = any($2::text[]) or r.project_slug = any($2::text[]))
-      and not r.legacy and (r.state <> all($3::text[]) or r.updated_at >= $4)
+   or ($2::bool or r.project_id = any($3::text[]) or r.project_slug = any($3::text[]))
+      and not r.legacy and (r.state <> all($4::text[]) or r.updated_at >= $5)
 order by r.id
 `
 
 type ListRequestPrintsParams struct {
-	Requests []string
-	Projects []string
-	Ended    []string
-	Since    time.Time
+	Requests     []string
+	EveryProject bool
+	Projects     []string
+	Ended        []string
+	Since        time.Time
 }
 
 type ListRequestPrintsRow struct {
@@ -55,13 +56,14 @@ type ListRequestPrintsRow struct {
 
 // What the live API (internal/feed, qits-5566) compares to see a change.
 // A print of each watched request, and of the open and lately changed ones of
-// each watched project (its id or slug): it differs once something a page shows
+// the watched projects (ids or slugs), or of all with @every_project: it differs once something a page shows
 // of the request was written, by whichever instance. A row's xmin changes with
 // every write of it, one that sets no time too; what a pass writes again
 // unchanged (gates, verdicts, volumes) goes in by its content.
 func (q *Queries) ListRequestPrints(ctx context.Context, arg ListRequestPrintsParams) ([]ListRequestPrintsRow, error) {
 	rows, err := q.db.Query(ctx, listRequestPrints,
 		arg.Requests,
+		arg.EveryProject,
 		arg.Projects,
 		arg.Ended,
 		arg.Since,

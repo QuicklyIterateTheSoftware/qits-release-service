@@ -82,7 +82,8 @@ func (s *Service) Pass(ctx context.Context) error {
 // as the node is back.
 //
 // Only what nodes-control says counts: while it does not answer, no node is away. A node
-// whose step daemon still talks to this process is not away either.
+// where a step daemon still talks to this process, the request's or the preparer's, is not
+// away either.
 func (s *Service) look(ctx context.Context) error {
 	q := s.q()
 	volumes, err := q.ListNodeVolumes(ctx)
@@ -93,7 +94,7 @@ func (s *Service) look(ctx context.Context) error {
 	if len(volumes) == 0 {
 		return nil
 	}
-	resources, err := s.API.Resources(ctx)
+	resources, err := s.nodeResources(ctx, 0)
 	if err != nil {
 		return err
 	}
@@ -128,8 +129,20 @@ func (s *Service) look(ctx context.Context) error {
 			connected[c.VolumeID] = true
 		}
 	}
+	talks := map[string]bool{}
+	if s.Files != nil && s.Connected != nil {
+		preparers, err := s.Files.Preparers(ctx)
+		if err != nil {
+			return err
+		}
+		for _, p := range preparers {
+			if p.ContainerID != "" && s.Connected(p.ContainerID) {
+				talks[p.NodeID] = true
+			}
+		}
+	}
 	for _, v := range volumes {
-		if there[v.NodeID] || connected[v.ID] {
+		if there[v.NodeID] || connected[v.ID] || talks[v.NodeID] {
 			if v.AwaySince != nil {
 				if err := q.SeeNodeBack(ctx, v.ID); err != nil {
 					return err
@@ -140,11 +153,11 @@ func (s *Service) look(ctx context.Context) error {
 		if err := q.SeeNodeAway(ctx, store.SeeNodeAwayParams{Stale: now.Add(-lookGap), Now: now, ID: v.ID}); err != nil {
 			return err
 		}
-		n, err := q.LoseNodeVolume(ctx, store.LoseNodeVolumeParams{Now: now, ID: v.ID, Before: now.Add(-awayFor)})
+		lost, err := q.LoseNodeVolume(ctx, store.LoseNodeVolumeParams{Now: now, ID: v.ID, Before: now.Add(-awayFor)})
 		if err != nil {
 			return err
 		}
-		if n > 0 {
+		if len(lost) > 0 {
 			s.log().Warn("the node of a release request is away for too long; the request goes elsewhere", "work key", v.WorkKey, "node", v.NodeName)
 			s.kick()
 		}

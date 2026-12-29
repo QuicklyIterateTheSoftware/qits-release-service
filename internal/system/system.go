@@ -116,6 +116,9 @@ type Lease struct {
 	// OnNode: the lease is QUEUED because its node refused or failed to
 	// start its command (qits-4386), not for memory, a turn or a target.
 	OnNode bool
+	// RoomMB: the lease is QUEUED until its node has that much memory for it; 0 for any other
+	// wait, and when only Detail says it (qits-5342).
+	RoomMB int
 	// Digest is the image digest built/pushed by an IMAGE_BUILD lease (qits-3379).
 	Digest string
 	// Layout is the OCI image layout on the request's volume that a release

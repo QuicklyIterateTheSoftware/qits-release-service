@@ -130,12 +130,12 @@ func (p *process) runs(lease string, d *daemon, id string) {
 	}
 }
 
-// holds wants the preparer to be exchanged: it is QUEUED, says why, and
+// holds wants the preparer to be exchanged: it is QUEUED, says why, keeps its id, and
 // nothing is offered to d, also to a Run that asked before.
 func (p *process) holds(lease string, d *daemon, id string) {
 	p.t.Helper()
 	c, err := p.dt.Preparer(p.t.Context(), ofLease(lease))
-	if err != nil || c.State != target.Queued || c.ID != "" || c.TargetID != ofLease(lease) || c.Detail != target.ReplacingDetail || c.Root != systemtarget.PreparerRoot {
+	if err != nil || c.State != target.Queued || c.ID != lease || c.TargetID != ofLease(lease) || c.Detail != target.ReplacingDetail || c.Root != systemtarget.PreparerRoot {
 		p.t.Fatalf("%s is %+v %v", lease, c, err)
 	}
 	if _, err := p.dt.Run(p.t.Context(), lease, preparerStep(id)); !errors.Is(err, target.ErrReplacing) || !errors.Is(err, target.ErrNotReady) {

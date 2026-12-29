@@ -40,7 +40,23 @@ func (s *Service) owed(ctx context.Context) (map[string]int, error) {
 	for _, m := range rows {
 		out[m.NodeID] += max(0, wantedMB(m)-max(floor(m.Preparer), int(m.SetMb)))
 	}
+	if err != nil || len(rows) == 0 {
+		return out, err
+	}
+	containers, err := s.q().ListNodeContainers(ctx)
+	for _, c := range containers {
+		out[c.NodeID] += s.roomMB(c)
+	}
 	return out, err
+}
+
+// roomMB is what a container that nodes-control does not have yet waits for, 0 when it waits
+// for no room, or when its step does not ask any more.
+func (s *Service) roomMB(c store.ListNodeContainersRow) int {
+	if c.Generation != nil || c.EndingAt != nil || c.Lost || c.LeftAt != nil || c.RoomMb == nil || c.RoomAt == nil || s.now().Sub(*c.RoomAt) >= roomFor {
+		return 0
+	}
+	return int(*c.RoomMb)
 }
 
 // ask is a container with its memory, as serve looks at it.
@@ -50,10 +66,22 @@ type ask struct {
 	name string
 	// v is nil for a preparer.
 	v *store.ListNodeContainersRow
+	// roomMB is of a container that waits for its place at nodes-control: it has none yet.
+	// containers.go asks for it, in the order that is kept here.
+	roomMB int
 }
 
+// turn says that it waits for the turn of this service at nodes-control, and that no free
+// memory helps.
+func (a ask) turn() bool { return a.roomMB > 0 && a.m.TriedAt != nil && a.m.NeededMb == nil }
+
 // needs is how much more it has to get.
-func (a ask) needs() int { return max(0, wantedMB(a.m)-a.c.MemoryMB) }
+func (a ask) needs() int {
+	if a.roomMB > 0 {
+		return a.roomMB
+	}
+	return max(0, wantedMB(a.m)-a.c.MemoryMB)
+}
 
 // keeps is how much room is kept for what it will ask for later.
 func (a ask) keeps() int {
@@ -80,19 +108,21 @@ func before(a, b ask) int {
 // serve sets the limits on a node: first the lower ones, which are never refused, then the
 // higher ones in their order. One process at a time does it for a node; another one that
 // comes meanwhile leaves it to the loop.
-func (s *Service) serve(ctx context.Context, node string) error {
+//
+// room says that a container which waits for its place would find it now.
+func (s *Service) serve(ctx context.Context, node string) (room bool, err error) {
 	release, ok, err := pglock.For(s.DB).Try(ctx, "release-node-memory:"+node)
 	if err != nil {
-		return err
+		return room, err
 	}
 	if !ok {
 		s.poke()
-		return nil
+		return room, nil
 	}
 	defer release()
 	asks, err := s.asks(ctx, node)
 	if err != nil {
-		return err
+		return room, err
 	}
 	slices.SortStableFunc(asks, before)
 	for i, a := range asks {
@@ -107,7 +137,7 @@ func (s *Service) serve(ctx context.Context, node string) error {
 	if slices.ContainsFunc(asks, func(a ask) bool { return a.needs() > 0 }) {
 		if free, err = s.free(ctx, node); err != nil {
 			s.log().Warn("nodes-control did not say what a node has free; nobody gets more memory there until it does", "node", node, "error", err)
-			return nil
+			return room, nil
 		}
 	}
 	kept := 0
@@ -115,9 +145,19 @@ func (s *Service) serve(ctx context.Context, node string) error {
 	for i := range asks {
 		a := &asks[i]
 		need := a.needs()
+		if a.roomMB > 0 {
+			if a.turn() {
+				// A container that runs may grow whoever's turn it is.
+				room = room || s.mayAsk(a.m, need, nil)
+				continue
+			}
+			room = room || free != nil && int64(need) <= *free-int64(kept)
+			kept += need
+			continue
+		}
 		if need == 0 {
 			if err := s.say(ctx, a.m, "", nil, false); err != nil {
-				return err
+				return room, err
 			}
 			kept += a.keeps()
 			continue
@@ -125,11 +165,11 @@ func (s *Service) serve(ctx context.Context, node string) error {
 		switch {
 		case free != nil && int64(need) > *free-int64(kept) && int64(need) <= *free:
 			if err := s.say(ctx, a.m, fmt.Sprintf("%s has %d MB free, and %d MB of them are kept for release requests before this one", a.name, *free, kept), a.m.NeededMb, false); err != nil {
-				return err
+				return room, err
 			}
 		case free == nil && refused:
 			if err := s.say(ctx, a.m, "a release request before this one waits for memory on "+a.name, a.m.NeededMb, false); err != nil {
-				return err
+				return room, err
 			}
 		case !s.mayAsk(a.m, need, free):
 		default:
@@ -141,13 +181,13 @@ func (s *Service) serve(ctx context.Context, node string) error {
 					*free -= int64(need)
 				}
 				if err := s.say(ctx, a.m, "", nil, true); err != nil {
-					return err
+					return room, err
 				}
 				kept += a.keeps()
 				continue
 			case isRefusal:
 				if err := s.say(ctx, a.m, p.Message, p.FreeMemoryNeededMB, true); err != nil {
-					return err
+					return room, err
 				}
 			default:
 				// It may have been taken: the next look at the container tells.
@@ -158,7 +198,7 @@ func (s *Service) serve(ctx context.Context, node string) error {
 		refused = true
 		kept += need + a.keeps()
 	}
-	return nil
+	return room, nil
 }
 
 // free is what node has free. Without the live stream it is asked for: what is kept for the
@@ -167,7 +207,7 @@ func (s *Service) free(ctx context.Context, node string) (*int64, error) {
 	if free := s.view.free(node); free != nil {
 		return free, nil
 	}
-	all, err := s.API.Resources(ctx)
+	all, err := s.nodeResources(ctx, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +252,7 @@ func (s *Service) say(ctx context.Context, m store.ReleaseNodeMemory, why string
 }
 
 // asks are the containers on node whose memory is set here: those that nodes-control has,
-// and that are not to end. One that cannot be read now is left out.
+// and those that wait for their place there, none that is to end. One that cannot be read now is left out.
 func (s *Service) asks(ctx context.Context, node string) ([]ask, error) {
 	q := s.q()
 	rows, err := q.ListNodeMemory(ctx, node)
@@ -242,10 +282,16 @@ func (s *Service) asks(ctx context.Context, node string) ([]ask, error) {
 			}
 		} else {
 			at := slices.IndexFunc(containers, func(c store.ListNodeContainersRow) bool { return c.ContainerID == m.ContainerID })
-			if at < 0 || containers[at].EndingAt != nil || containers[at].Generation == nil {
+			if at < 0 || containers[at].EndingAt != nil {
 				continue
 			}
 			a.v = &containers[at]
+			if a.v.Generation == nil {
+				if a.roomMB, a.name = s.roomMB(*a.v), a.v.NodeName; a.roomMB > 0 {
+					out = append(out, a)
+				}
+				continue
+			}
 			generation, a.name = *a.v.Generation, a.v.NodeName
 		}
 		c, found, err := s.container(ctx, m.ContainerID, generation, m.Change)
@@ -283,12 +329,13 @@ func (s *Service) resize(ctx context.Context, id, node, name string, preparer bo
 			return err
 		}
 	}
-	return s.serve(ctx, node)
+	_, err := s.serve(ctx, node)
+	return err
 }
 
 // usable is the most that one step can have on a node when nothing else runs there.
 func (s *Service) usable(ctx context.Context, node string) (int, bool) {
-	all, err := s.API.Resources(ctx)
+	all, err := s.nodeResources(ctx, resourcesFor)
 	if err != nil {
 		return 0, false
 	}
@@ -308,7 +355,35 @@ func memoryOf(out *target.Container, m store.ReleaseNodeMemory, c nodescontrol.C
 	out.HeldMB = min(asked, c.MemoryMB)
 	if out.HeldMB < asked {
 		out.Detail = m.Refused
+		if !m.Preparer {
+			out.RoomMB = asked
+		}
 	}
+}
+
+// ahead is what has to stay free on r's node for those before it, and why r has to wait for
+// one of them whatever is free, "" when it has not.
+func (s *Service) ahead(ctx context.Context, r row, spec target.Spec) (kept int, why string, err error) {
+	asks, err := s.asks(ctx, r.NodeID)
+	if err != nil {
+		return 0, "", err
+	}
+	v := store.ListNodeContainersRow(r)
+	v.Priority = int32(spec.Priority)
+	me := ask{v: &v}
+	for _, a := range asks {
+		if a.m.ContainerID == r.ContainerID || before(a, me) >= 0 {
+			continue
+		}
+		if a.turn() {
+			why = "a release request before this one waits for its turn on " + r.NodeName
+			continue
+		}
+		// What a step may need later is not kept from it: it gives most of its memory back
+		// as soon as it is there.
+		kept += a.needs()
+	}
+	return kept, why, nil
 }
 
 // memory is the ask of a container; one that never asked asks for nothing.
@@ -331,7 +406,12 @@ func (s *Service) serveAll(ctx context.Context) error {
 	for _, m := range rows {
 		if !done[m.NodeID] {
 			done[m.NodeID] = true
-			errs = append(errs, s.serve(ctx, m.NodeID))
+			room, err := s.serve(ctx, m.NodeID)
+			if room {
+				// The pass of the steps asks for it.
+				s.kick()
+			}
+			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)

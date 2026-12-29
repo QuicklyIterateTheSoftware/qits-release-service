@@ -1,0 +1,177 @@
+{
+  "request": {
+    "qualifiedId": "sec-rr-1",
+    "projectSlug": "second",
+    "repoName": "second-service",
+    "backingBranch": "rel/sec-rr-1/fold",
+    "sources": [
+      {
+        "kind": "BRANCH",
+        "name": "main",
+        "ref": "refs/heads/main",
+        "implicit": false,
+        "priority": "MEDIUM",
+        "addedBy": "a-person",
+        "addedByAgentId": null,
+        "feature": false,
+        "explicitJoin": false,
+        "headSha": "0000000000000000000000000000000000000001"
+      },
+      {
+        "kind": "BRANCH",
+        "name": "ticket/qits-12",
+        "ref": "refs/heads/ticket/qits-12",
+        "implicit": false,
+        "priority": "MEDIUM",
+        "addedBy": "a-person",
+        "addedByAgentId": null,
+        "feature": true,
+        "explicitJoin": false,
+        "headSha": "0000000000000000000000000000000000000002"
+      }
+    ],
+    "priority": "MEDIUM",
+    "mergedSha": "0000000000000000000000000000000000000003",
+    "state": "FOLDED",
+    "detail": null,
+    "conflict": null,
+    "queuedBehindQualifiedId": null,
+    "queuedNextQualifiedId": null,
+    "featureFreeze": {
+      "features": 1,
+      "threshold": 3,
+      "frozen": false,
+      "source": "PLATFORM"
+    },
+    "participants": [
+      "a-person"
+    ],
+    "participantDetails": [
+      {
+        "name": "a-person",
+        "agentId": null
+      }
+    ],
+    "automatic": false,
+    "sourceMoves": [],
+    "createdAt": "2026-01-01T00:00:00Z",
+    "updatedAt": "2026-01-01T00:00:00Z",
+    "attemptStartedAt": "2026-01-01T00:00:00Z",
+    "attemptFinishedAt": null,
+    "releaseSeconds": null,
+    "p95ReleaseSeconds": null,
+    "timing": {
+      "elapsedSeconds": 0,
+      "activeStartedAt": "2026-01-01T00:00:00Z",
+      "steps": []
+    },
+    "qualityGates": [],
+    "buildVerdict": null,
+    "approvalRequired": false,
+    "approvalState": null,
+    "approvedBy": null,
+    "approvedByAgentId": null,
+    "approvedAt": null,
+    "approvalNote": null,
+    "approvalRequirements": [],
+    "version": null,
+    "releasedSha": null,
+    "mergedToMainAt": null,
+    "retryable": false,
+    "deployHold": false,
+    "deployHoldBy": null,
+    "deployHoldByAgentId": null,
+    "deployHoldAt": null,
+    "deployHoldReason": null,
+    "release": null,
+    "pipeline": {
+      "phases": [
+        {
+          "phase": "QA",
+          "state": "PENDING",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": null
+        },
+        {
+          "phase": "PUBLISH",
+          "state": "PENDING",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": null
+        }
+      ],
+      "gates": []
+    },
+    "queue": {
+      "group": "NEXT",
+      "position": 1,
+      "reason": "build/go test: Waiting: target lab has 4000 of 10000 MB free",
+      "predictedStartAt": null,
+      "predictedFinishAt": null
+    },
+    "placement": {
+      "node": "lab",
+      "volume": null,
+      "containerId": null,
+      "containerState": null,
+      "memoryMb": null,
+      "requestedMb": null,
+      "stepRunId": 342,
+      "phase": "build",
+      "step": "go test",
+      "since": null,
+      "tests": null,
+      "wait": "MEMORY",
+      "waitNode": "lab",
+      "detail": "build/go test: Waiting: target lab has 4000 of 10000 MB free"
+    },
+    "now": "MEMORY on lab: build/go test: Waiting: target lab has 4000 of 10000 MB free"
+  },
+  "checkout": {
+    "volume": null,
+    "worktrees": [
+      {
+        "id": 36,
+        "kind": "FOLD",
+        "name": "rel/sec-rr-1/fold",
+        "path": "/workspace/fold",
+        "branch": "rel/sec-rr-1/fold",
+        "generation": 1,
+        "wantedSha": "0000000000000000000000000000000000000003",
+        "sha": "0000000000000000000000000000000000000003",
+        "state": "BUILD",
+        "detail": null,
+        "updatedAt": "2026-01-01T00:00:00Z"
+      }
+    ],
+    "steps": [
+      {
+        "id": 342,
+        "worktreeId": 36,
+        "generation": 1,
+        "position": 1,
+        "phase": "build",
+        "step": "go test",
+        "owner": "archetype",
+        "sha": "0000000000000000000000000000000000000003",
+        "state": "LEASED",
+        "attempt": 1,
+        "leaseId": "00000000-0000-4000-8000-000000000027",
+        "jobId": 361,
+        "memoryMb": 6000,
+        "targetName": "lab",
+        "exitCode": null,
+        "oomKilled": null,
+        "detail": "Waiting: target lab has 4000 of 10000 MB free",
+        "failures": [],
+        "tests": null,
+        "createdAt": "2026-01-01T00:00:00Z",
+        "startedAt": null,
+        "finishedAt": null
+      }
+    ]
+  }
+}

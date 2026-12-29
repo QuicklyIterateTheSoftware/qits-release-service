@@ -84,6 +84,20 @@ func facts() room.Facts {
 		NodesControl: room.NodesControl{Resources: []nodescontrol.Resources{r}, Memory: []nodescontrol.ServiceMemory{m}}}
 }
 
+// began has requests begin that long ago, seen by figures of that age; -1 when it is not said.
+func began(age int64, ago ...time.Duration) func(f *room.Facts) {
+	return func(f *room.Facts) {
+		f.NodesControl.ReadAt = time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+		if age >= 0 {
+			f.NodesControl.Resources[0].AgeSeconds = &age
+		}
+		f.Placed.Began = map[string][]time.Time{}
+		for _, d := range ago {
+			f.Placed.Began["n1"] = append(f.Placed.Began["n1"], f.NodesControl.ReadAt.Add(-d))
+		}
+	}
+}
+
 // At nodes-control the free memory decides, by a typical request, and there is no
 // fixed number. What is overloaded or not known has no room.
 func TestANodeAtNodesControl(t *testing.T) {
@@ -132,8 +146,17 @@ func TestANodeAtNodesControl(t *testing.T) {
 		{"quarantined", func(f *room.Facts) { f.Targets[0].Quarantined = true }, 0, 0, 0, "QUARANTINED", "quarantined"},
 		{"its runner is not connected", func(f *room.Facts) { f.Targets[0].Connected = false }, 0, 5, 2, "", ""},
 		{"its mirror does not serve", func(f *room.Facts) { f.Placed.Unready = map[string]string{"n1": "its mirror does not serve"} }, 0, 0, 0, "AWAY", "its mirror does not serve"},
-		{"one began just now", func(f *room.Facts) { f.Placed.Began = map[string]int{"n1": 1} }, 0, 5, 1, "", ""},
-		{"as many began as may at once", func(f *room.Facts) { f.Placed.Began = map[string]int{"n1": 2} }, 0, 5, 0, "BUSY", "2 requests began there"},
+		{"one began just now", began(10, 0), 0, 5, 1, "", ""},
+		{"as many began as may at once", began(10, 0, 0), 0, 5, 0, "BUSY", "2 requests began there"},
+		// The figures are 3 to 4 s old, and of up to 5 s before that: 20 s of a request that began 29 s ago are in them.
+		{"the load does not show them yet", began(3, 28*time.Second, 28*time.Second), 0, 5, 0, "BUSY", "its load does not show them yet"},
+		{"it shows them", began(3, 29*time.Second, 29*time.Second), 0, 5, 2, "", ""},
+		{"it shows one of them", began(3, 29*time.Second, 10*time.Second), 0, 5, 1, "", ""},
+		{"it shows them, and the node is busy", func(f *room.Facts) {
+			began(3, time.Minute, time.Minute)(f)
+			f.NodesControl.Resources[0].Load.Busy.Percent = 95
+		}, 0, 5, 0, "BUSY", "CPUs are 95 % busy"},
+		{"figures of an unknown age", began(-1, 80*time.Second, 90*time.Second), 0, 5, 1, "", ""},
 		{"no share of the CPUs", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Busy = nil }, 0, 0, 0, "UNKNOWN", "load"},
 		{"averaged over too short a time", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Seconds = ptr(9) }, 0, 0, 0, "UNKNOWN", "load"},
 		{"an old report", func(f *room.Facts) { f.NodesControl.Resources[0].State = "out-of-date" }, 0, 0, 0, "UNKNOWN", "too old"},

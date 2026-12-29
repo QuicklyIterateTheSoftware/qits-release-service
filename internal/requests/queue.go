@@ -28,11 +28,26 @@ func (s *Service) queueOf() *queue.Reader {
 // QueueReader is the reader of the project-wide step reads.
 func (s *Service) QueueReader() *queue.Reader { return s.queueOf() }
 
-// summaries are the places of rows' requests that have live steps, read
-// per project, so a position is the same in every list. The steps are read
+// oneQueue are the projects (ids or slugs; none is all) whose requests stand in
+// one queue in a list: two of different projects never have the same position.
+type oneQueue struct{ projects []string }
+
+// summaries are the places of rows' requests that have live steps: in over's
+// queue, or, when it is nil, each in the queue of its own project, so a position
+// is the same in every list of it. The steps are read
 // now; the usual run times, which alone make the predictions, are up to a
 // minute old, the same ones that Places uses (qits-5573).
-func (s *Service) summaries(ctx context.Context, q *store.Queries, rows []store.ReleaseRequest) (map[string]queue.Summary, error) {
+func (s *Service) summaries(ctx context.Context, q *store.Queries, rows []store.ReleaseRequest, over *oneQueue) (map[string]queue.Summary, error) {
+	if over != nil {
+		if !slices.ContainsFunc(rows, func(r store.ReleaseRequest) bool { return slices.Contains(ListedOpenStates, r.State) }) {
+			return nil, nil
+		}
+		plan, err := s.queueOf().Plan(ctx, q, over.projects)
+		if err != nil {
+			return nil, err
+		}
+		return plan.Requests(), nil
+	}
 	out := map[string]queue.Summary{}
 	seen := map[string]bool{}
 	for _, r := range rows {
@@ -40,7 +55,7 @@ func (s *Service) summaries(ctx context.Context, q *store.Queries, rows []store.
 			continue
 		}
 		seen[r.ProjectID] = true
-		plan, err := s.queueOf().Plan(ctx, q, r.ProjectID)
+		plan, err := s.queueOf().Plan(ctx, q, []string{r.ProjectID})
 		if err != nil {
 			return nil, err
 		}

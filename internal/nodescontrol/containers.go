@@ -118,6 +118,8 @@ type Restart struct {
 type RegistryLogin struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
+	// TokenID is what the password is deleted by; nodes-control does not hear of it.
+	TokenID string `json:"-"`
 }
 
 func (RegistryLogin) String() string { return "RegistryLogin[...]" }

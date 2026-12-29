@@ -126,7 +126,7 @@ func TestListOfAnAgentInAllProjects(t *testing.T) {
 	takesPart(t, env, there, token)
 	list := func(agent, state string, limit int) []requests.View {
 		t.Helper()
-		views, err := s.ListAgent(ctx, agent, state, limit)
+		views, err := s.ListAcross(ctx, nil, agent, state, limit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -175,9 +175,9 @@ func TestListOfAnAgentInAllProjects(t *testing.T) {
 	if got := list("builder", "all", 0); !slices.Equal(ids(got), []string{here}) {
 		t.Fatalf("a long-running agent of another project: %v", ids(got))
 	}
-	for agent, state := range map[string]string{"": "all", "builder": "nonsense"} {
+	for agent, state := range map[string]string{"": "nonsense", "builder": "nonsense"} {
 		var p *requests.Problem
-		if _, err := s.ListAgent(ctx, agent, state, 0); !errors.As(err, &p) || p.Status != http.StatusBadRequest {
+		if _, err := s.ListAcross(ctx, nil, agent, state, 0); !errors.As(err, &p) || p.Status != http.StatusBadRequest {
 			t.Fatalf("agent %q, state %q: %v", agent, state, err)
 		}
 	}

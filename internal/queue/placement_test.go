@@ -110,6 +110,11 @@ func TestPlacementOfAWaitingRequest(t *testing.T) {
 				f.Builds = []system.Use{{ID: "b1", SlotType: "IMAGE_BUILD", State: system.Queued, Detail: "no builder is free"}}
 			}, kind: apigen.ReleasePlacementDtoWaitBuilder.String()},
 		{name: "its step's lease waits for memory", rows: []queue.Row{next}, kind: apigen.ReleasePlacementDtoWaitMemory.String(), node: true},
+		{name: "its container at nodes-control waits for memory, whoever's turn it is", rows: []queue.Row{func() queue.Row {
+			r := leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1", "Waiting: no space available: 2048 MiB were asked for. It is the turn of dev-qits-image-builder")
+			r.Step.WaitRoomMb = ptr(int32(2048))
+			return r
+		}()}, kind: apigen.ReleasePlacementDtoWaitMemory.String(), node: true},
 		{name: "its step waits for the preparer", rows: []queue.Row{leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",
 			"the preparer runs 2 commands; this one waits for its turn")}, kind: apigen.ReleasePlacementDtoWaitPreparer.String(), node: true},
 		{name: "its step waits for a node to hold its work volume", rows: []queue.Row{leased(row(2, "a", 20, 1, "test", "LEASED", 90), "t1",

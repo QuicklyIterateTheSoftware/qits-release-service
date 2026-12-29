@@ -74,6 +74,7 @@ script:
   status=0
   JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT" \
     -Pqits.domain="$QITS_DOMAIN" -Pqits.versionName=qa -Pqits.versionCode=1 \
+    -Pkotlin.compiler.execution.strategy=in-process \
     lintDebug testDebugUnitTest assembleDebug || status=$?
   # The JUnit XML goes where the report step collects JVM results: the
   # surefire directory a Maven build leaves (target/surefire-reports/TEST-*.xml).
@@ -130,15 +131,33 @@ script:
     [ "$(timeout 10 "$adb" shell echo alive 2>/dev/null | tr -d '\r')" = alive ]
   }
   stop_emulator() {
-    if emulator_runs; then
-      timeout 10 "$adb" -s "$serial" emu kill >/dev/null 2>&1 || true
-      for _ in $(seq 20); do
-        emulator_runs || break
-        sleep 1
-      done
+    if [ -n "$emu_pid" ]; then
       if emulator_runs; then
-        echo "the emulator did not stop within 20 s: killing it"
-        kill -9 "$emu_pid" 2>/dev/null || true
+        timeout 10 "$adb" -s "$serial" emu kill >/dev/null 2>&1 || true
+        for _ in $(seq 20); do
+          emulator_runs || break
+          sleep 1
+        done
+      fi
+      if kill -0 -- -"$emu_pid" 2>/dev/null; then
+        echo "the emulator did not stop within 20 s: sending SIGTERM to process group -$emu_pid"
+        kill -TERM -- -"$emu_pid" 2>/dev/null || true
+        for _ in $(seq 5); do
+          kill -0 -- -"$emu_pid" 2>/dev/null || break
+          sleep 1
+        done
+      fi
+      if kill -0 -- -"$emu_pid" 2>/dev/null; then
+        echo "the emulator process group -$emu_pid did not stop after SIGTERM: sending SIGKILL"
+        kill -KILL -- -"$emu_pid" 2>/dev/null || true
+        for _ in $(seq 5); do
+          kill -0 -- -"$emu_pid" 2>/dev/null || break
+          sleep 1
+        done
+      fi
+      wait "$emu_pid" 2>/dev/null || true
+      if kill -0 -- -"$emu_pid" 2>/dev/null; then
+        echo "emulator process group -$emu_pid still alive after SIGKILL" >&2
       else
         echo "the emulator stopped"
       fi
@@ -176,7 +195,7 @@ script:
   run_gradle assembleDebug assembleDebugAndroidTest
   echo no | JAVA_HOME=/opt/jdk-21 "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
     --name qits --package "$system_image" --force
-  "$ANDROID_HOME/emulator/emulator" -avd qits -port 5554 -memory 2048 -lowram \
+  setsid "$ANDROID_HOME/emulator/emulator" -avd qits -port 5554 -memory 2048 -lowram \
     -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on \
     > "$emu_log" 2>&1 &
   emu_pid=$!
@@ -271,6 +290,7 @@ script:
   esac
   JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT" \
     -Pqits.domain="$QITS_DOMAIN" -Pqits.versionName="$version_name" -Pqits.versionCode="$version_code" \
+    -Pkotlin.compiler.execution.strategy=in-process \
     assembleRelease
   out=app/build/outputs/apk/release
   if [ -f "$out/app-release-unsigned.apk" ]; then

@@ -308,6 +308,45 @@ func TestAProjectsChanges(t *testing.T) {
 	s.quiet(1500 * time.Millisecond)
 }
 
+// One stream follows several projects, or all, as one queue (qits-5892): a
+// request whose place moved because of another project's is named, though its own
+// project's stream has nothing to tell.
+func TestTheChangesOfSeveralProjects(t *testing.T) {
+	w := start(t)
+	a, qa := w.open("qits", "a")
+	b, qb := w.open("nodes", "b")
+	c, qc := w.open("public", "c")
+	for i, id := range []string{a, b, c} {
+		w.worktree(901+i, id)
+		w.exec(insertStep, 11+i, id, 901+i, "LEASED", at)
+		w.exec(`update release_request set attempt_started_at = $2 where id = $1`, id, at.Add(time.Duration(i)*time.Second))
+	}
+	none, two, own := w.follow(""), w.follow("?project=nodes&project=qits&project=nodes"), w.follow("?project=nodes")
+	if len(none.state)+len(two.state) != 0 {
+		t.Fatalf("%+v %+v", none.state, two.state)
+	}
+	// a runs: b is the next one now, and c the one after it.
+	w.written(`update release_step_run set state = 'RUNNING', granted_at = $1 where id = 11`, at)
+	if f := none.next(5 * time.Second); f.Kind != "requests" || !slices.Equal(f.IDs, []string{qa, qb, qc}) {
+		t.Fatalf("all projects: %+v", f)
+	}
+	if f := two.next(5 * time.Second); f.Kind != "requests" || !slices.Equal(f.IDs, []string{qa, qb}) {
+		t.Fatalf("two projects: %+v", f)
+	}
+	own.quiet(1500 * time.Millisecond)
+	// What is told of neither chosen project stays out.
+	w.written(`update release_request set detail = 'x' where id = $1`, c)
+	if f := none.next(5 * time.Second); !slices.Equal(f.IDs, []string{qc}) {
+		t.Fatalf("all projects: %+v", f)
+	}
+	two.quiet(1500 * time.Millisecond)
+	own.quiet(10 * time.Millisecond)
+	// A project that has its first request now is followed too.
+	_, qd := w.open("fresh", "d")
+	none.want("a new project's request", func(f frame) bool { return slices.Contains(f.IDs, qd) })
+	two.quiet(10 * time.Millisecond)
+}
+
 // A reader that was away has everything after it dials again.
 func TestAReconnectLosesNothing(t *testing.T) {
 	w := start(t)
@@ -345,7 +384,13 @@ func TestWhoMayFollowWhat(t *testing.T) {
 		{"?request=" + qid, "none", http.StatusUnauthorized},
 		{"?request=" + qid, w.env.Idp.Mint(t, "qits:desk"), http.StatusForbidden},
 		{"?project=qits", w.env.Idp.Mint(t, "qits:ci-run"), http.StatusForbidden},
-		{"", w.bearer, http.StatusBadRequest},
+		{"", w.bearer, http.StatusOK},
+		{"", w.env.Idp.Mint(t, "qits:ci-run"), http.StatusForbidden},
+		{"?request=", w.bearer, http.StatusBadRequest},
+		{"?project=", w.bearer, http.StatusBadRequest},
+		{"?project=qits&project=", w.bearer, http.StatusBadRequest},
+		{"?project=qits&project=nobody", w.bearer, http.StatusNotFound},
+		{"?project=&request=" + qid, w.bearer, http.StatusOK},
 		{"?project=qits&request=" + qid, w.bearer, http.StatusBadRequest},
 		{"?request=a-rr-99", w.bearer, http.StatusNotFound},
 		{"?request=-", w.bearer, http.StatusNotFound},

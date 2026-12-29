@@ -46,6 +46,9 @@ type Resources struct {
 	Target string `json:"target"`
 	// State is current, out-of-date or missing.
 	State string `json:"state"`
+	// AgeSeconds is how long before the answer all this arrived, in whole seconds. The load
+	// was taken up to about 5 s before that.
+	AgeSeconds *int64 `json:"ageSeconds"`
 	// ContainerMemory and Load are nil while they are not known.
 	ContainerMemory *ContainerMemory `json:"containerMemory"`
 	Load            *Load            `json:"load"`

@@ -49,16 +49,19 @@ with gone as (
 )
 select id from gone;
 
--- name: LoseNodeVolume :execrows
--- The node was away for too long: the place is lost, and its containers are given up.
+-- name: LoseNodeVolume :many
+-- The node was away for too long: the place is lost, and its containers are given up. It
+-- answers the place also when it had no container.
 with lost as (
     update release_node_volume v set lost = true
     where v.id = @id and v.left_at is null and not v.lost and v.away_since is not null and v.away_since <= @before::timestamptz
     returning v.id
+), ended as (
+    update release_node_container set ending_at = coalesce(ending_at, @now::timestamptz),
+        ending_why = case when ending_at is null then 'its node was away for too long' else ending_why end
+    where volume_id in (select id from lost)
 )
-update release_node_container set ending_at = coalesce(ending_at, @now::timestamptz),
-    ending_why = case when ending_at is null then 'its node was away for too long' else ending_why end
-where volume_id in (select id from lost);
+select id from lost;
 
 -- name: SeeNodeAway :exec
 -- Its node is away. A look that is older than @stale says nothing about the time since.
@@ -110,9 +113,23 @@ from release_node_volume v where v.id = c.volume_id and (v.left_at is not null o
 -- Right before nodes-control is asked for it; nothing when it is to end, or was taken.
 update release_node_container set requested_at = @now::timestamptz where container_id = @container_id and ending_at is null and generation is null;
 
--- name: TakeNodeContainer :exec
--- nodes-control has it.
-update release_node_container set generation = @generation::bigint where container_id = @container_id and generation is null;
+-- name: TakeNodeContainer :execrows
+-- nodes-control has it. Nothing when another process wrote that down already.
+update release_node_container set generation = @generation::bigint, unfit_since = null, room_mb = null, room_at = null
+where container_id = @container_id and generation is null;
+
+-- name: HoldNodeContainer :one
+-- nodes-control does not have it, for want of room (@room_mb), as its node is unfit, or for
+-- another reason. No row when it was taken meanwhile: then what was heard is old.
+update release_node_container set room_mb = sqlc.narg('room_mb')::int,
+    room_at = case when sqlc.narg('room_mb')::int is not null then @now::timestamptz end,
+    unfit_since = case when @unfit::boolean then coalesce(unfit_since, @now::timestamptz) end
+where container_id = @container_id and generation is null
+returning unfit_since;
+
+-- name: SeeNodeContainerWait :exec
+-- Its step still waits for room.
+update release_node_container set room_at = @now::timestamptz where container_id = @container_id and generation is null and room_mb is not null;
 
 -- name: EndNodeContainer :execrows
 update release_node_container set ending_at = @now::timestamptz, ending_why = @why where container_id = @container_id and ending_at is null;

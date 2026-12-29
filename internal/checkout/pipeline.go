@@ -651,6 +651,7 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 		}
 		if c.State == target.Queued && c.Detail != target.ReplacingDetail {
 			p.markAsk(c.TargetID, c.ID, true)
+			out.RoomMB = c.RoomMB
 		}
 		return out, nil
 	case target.Starting:
@@ -741,6 +742,9 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 			p.mu.Unlock()
 			if asksMore(c) {
 				p.markAsk(c.TargetID, c.ID, true)
+			}
+			if c.RoomMB > 0 {
+				out.RoomMB = want
 			}
 			out.Detail = fmt.Sprintf("its container waits for %d MB of release memory", want)
 			if d := downloads(c.Detail); d != "" && c.GrantedMB == 0 {
@@ -1377,8 +1381,10 @@ func (p *pipeline) preparerOf(ctx context.Context, targetID, workKey string) (ta
 	return p.t.Preparer(ctx, targetID)
 }
 
-// preparerID is the preparer that runs on targetID, for the request of workKey. While it is exchanged
-// Preparer names none, and what ran in it is still read there.
+// preparerID is the preparer that runs on targetID, for the request of workKey. While one in a
+// lease is exchanged Preparer may name none, and what ran in it is still read there. The other
+// one that the node may have is never meant: it does not know the command, which would run a
+// second time.
 func (p *pipeline) preparerID(ctx context.Context, targetID, workKey string) (string, error) {
 	c, err := p.preparerOf(ctx, targetID, workKey)
 	if err != nil || c.ID != "" {
@@ -1388,9 +1394,9 @@ func (p *pipeline) preparerID(ctx context.Context, targetID, workKey string) (st
 	if err != nil {
 		return "", err
 	}
-	for _, c := range cs {
-		if c.TargetID == targetID {
-			return c.ID, nil
+	for _, o := range cs {
+		if o.TargetID == targetID && o.Home == c.Home {
+			return o.ID, nil
 		}
 	}
 	return "", nil

@@ -42,8 +42,8 @@ type Placed struct {
 	// HeldMB has for every request with a place on a node the memory limit that
 	// its container has there now, also on a node that is not listed any more.
 	HeldMB map[string][]int
-	// Began is how many requests got a place on a node within BeginFor.
-	Began map[string]int
+	// Began is when each request that has a place on a node got it.
+	Began map[string][]time.Time
 	// Unready says why a listed node cannot take a request, whatever is free there:
 	// its mirror or its preparer does not serve.
 	Unready map[string]string
@@ -53,6 +53,8 @@ type Placed struct {
 // be asked: then nothing is known of them, which is no room.
 type NodesControl struct {
 	Resources []nodescontrol.Resources
+	// ReadAt is right before Resources were asked for, by the clock of Placed.Began.
+	ReadAt time.Time
 	// Memory are the rows of this service alone.
 	Memory []nodescontrol.ServiceMemory
 	// Maintenance is what holds now, by node id.
@@ -152,13 +154,38 @@ func atQitsSystem(t system.ReleaseTarget, elsewhere int) apigen.ReleaseNodeDto {
 	return no(t.AtOnce, apigen.ReleaseNodeDtoReasonBusy, "Its memory for releases or its CPUs take no more now, as "+home+" counts them.")
 }
 
-// How many requests may begin on a node at once (qits-5342). The first minutes of a
-// request, its checkout and its dependencies, load a node most, and neither the memory
-// nor the load of the node shows a request that just came.
+// How many requests may have begun on a node without its load showing them (qits-5342). The
+// first minutes of a request, its checkout and its dependencies, load a node most. The load
+// decides whether another one may come, so only that is waited for: figures that are newer
+// than the beginning, by enough for it to be seen in an average over 30 seconds.
 const (
 	BeginAtOnce = 2
-	BeginFor    = 2 * time.Minute
+	// showsAfter is how much of a request the figures have to include.
+	showsAfter = 20 * time.Second
+	// sampledEvery is how old the figures may be when nodes-control gets them, and
+	// currentFor the age from which it does not call them current.
+	sampledEvery = 5 * time.Second
+	currentFor   = time.Minute
 )
+
+// unseen is how many of the requests on a node its load does not show yet.
+func (f Facts) unseen(id string) int {
+	age := currentFor
+	for _, r := range f.NodesControl.Resources {
+		if r.NodeID == id && r.AgeSeconds != nil {
+			// Whole seconds, cut off.
+			age = time.Duration(*r.AgeSeconds+1) * time.Second
+		}
+	}
+	shown := f.NodesControl.ReadAt.Add(-age - sampledEvery - showsAfter)
+	n := 0
+	for _, at := range f.Placed.Began[id] {
+		if at.After(shown) {
+			n++
+		}
+	}
+	return n
+}
 
 // maintained says since when, until when and why a node is in maintenance.
 func maintained(until *time.Time, reason string) string {
@@ -201,10 +228,11 @@ func (f Facts) At(t system.ReleaseTarget) apigen.ReleaseNodeDto {
 	if why := f.Placed.Unready[t.ID]; why != "" {
 		return no(apigen.ReleaseNodeDtoReasonAway, "It is not ready for releases: "+why)
 	}
-	left := BeginAtOnce - f.Placed.Began[t.ID]
+	unseen := f.unseen(t.ID)
+	left := BeginAtOnce - unseen
 	if left <= 0 {
 		return none(t.Name, n.Home, int(n.Running), int(n.AtMost), apigen.ReleaseNodeDtoReasonBusy,
-			fmt.Sprintf("%d requests began there within the last %d minutes, and no more do at once.", f.Placed.Began[t.ID], int(BeginFor.Minutes())))
+			fmt.Sprintf("%d requests began there and its load does not show them yet; the next one waits for newer figures.", unseen))
 	}
 	n.Fits = min(n.Fits, int32(left))
 	return n

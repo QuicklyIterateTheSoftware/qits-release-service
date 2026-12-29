@@ -720,7 +720,7 @@ func (s *Service) asked(ctx context.Context, w *store.ReleaseWorktree, run store
 		if err := s.placed(ctx, &run, got.TargetID); err != nil {
 			return err
 		}
-		run.State, run.LeaseID, run.Detail, run.WaitOn = apigen.ReleaseStepStateLeased.String(), &got.ID, nil, waitOn(got)
+		run.State, run.LeaseID, run.Detail, run.WaitOn, run.WaitRoomMb = apigen.ReleaseStepStateLeased.String(), &got.ID, nil, waitOn(got), waitRoom(got)
 		// The answer is stored as follow stores it (qits-4219): a command
 		// that started at once is RUNNING, and a wait says what it waits
 		// for. Stored as LEASED with no detail, both read "Waiting for a
@@ -747,7 +747,7 @@ func (s *Service) asked(ctx context.Context, w *store.ReleaseWorktree, run store
 			return err
 		}
 		if got.State == system.Queued {
-			return s.queueWait(ctx, run, inQueue(got.Detail))
+			return s.queueWait(ctx, run, got.RoomMB > 0 || inQueue(got.Detail))
 		}
 		return nil
 	case system.Lost(err):
@@ -795,6 +795,17 @@ func waitOn(l system.Lease) *string {
 	}
 	return nil
 }
+
+// waitRoom is the memory that a step whose lease is l waits for on its node (wait_room_mb,
+// qits-5342), nil when it waits for something else or only the words say it.
+func waitRoom(l system.Lease) *int32 {
+	if l.State == system.Queued && l.RoomMB > 0 {
+		return ptr(int32(l.RoomMB))
+	}
+	return nil
+}
+
+func sameMB(a, b *int32) bool { return a == b || a != nil && b != nil && *a == *b }
 
 // commandRan says whether l's command started: it runs, or it ended.
 func commandRan(l system.Lease) bool {
@@ -889,15 +900,15 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 		}
 		// What it waits for is said on the step: a wait no one can read
 		// held three requests for four hours unseen (qits-3876).
-		waits, on := run.Detail, run.WaitOn
+		waits, on, room := run.Detail, run.WaitOn, run.WaitRoomMb
 		if l.Detail != "" {
-			waits, on = ptr(clip("Waiting: "+l.Detail)), waitOn(l)
+			waits, on, room = ptr(clip("Waiting: "+l.Detail)), waitOn(l), waitRoom(l)
 		}
-		if run.State != apigen.ReleaseStepStateLeased.String() || run.GrantedAt != nil || !sameText(run.Detail, waits) || !sameText(run.WaitOn, on) ||
+		if run.State != apigen.ReleaseStepStateLeased.String() || run.GrantedAt != nil || !sameText(run.Detail, waits) || !sameText(run.WaitOn, on) || !sameMB(run.WaitRoomMb, room) ||
 			run.VolumeRefusedAt == nil && volumeRefusal(text(waits)) {
 			run.VolumeRefusedAt = s.volumeRefusedSince(run, waits)
-			run.State, run.GrantedAt, run.Detail, run.WaitOn = apigen.ReleaseStepStateLeased.String(), nil, waits, on
-			if err := s.queueWait(ctx, run, inQueue(l.Detail)); err != nil {
+			run.State, run.GrantedAt, run.Detail, run.WaitOn, run.WaitRoomMb = apigen.ReleaseStepStateLeased.String(), nil, waits, on, room
+			if err := s.queueWait(ctx, run, l.RoomMB > 0 || inQueue(l.Detail)); err != nil {
 				return true, err
 			}
 			return true, s.saveStep(ctx, run)
@@ -1303,6 +1314,9 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 	why, failure := fmt.Sprintf("it exited with %d", *l.ExitCode), FailStep
 	if l.OOMKilled {
 		why, failure = why+": the kernel killed it for its memory", FailMemory
+		if others := OtherProcessesOf(log); others != "" {
+			why += " (other processes in the container: " + others + ")"
+		}
 	}
 	// The log was read above, before the lease ends and its container goes.
 	if logErr != nil {
@@ -1634,7 +1648,7 @@ func (s *Service) saveStep(ctx context.Context, run store.ReleaseStepRun) error 
 	run.UpdatedAt, run.Detail = s.now(), safe(run.Detail)
 	if !waitsForLease(run) {
 		// It waits on its node no more (qits-4386).
-		run.WaitOn = nil
+		run.WaitOn, run.WaitRoomMb = nil, nil
 		// No longer in the queue (qits-3996).
 		if err := s.queueWait(ctx, run, false); err != nil {
 			return err
@@ -1645,7 +1659,7 @@ func (s *Service) saveStep(ctx context.Context, run store.ReleaseStepRun) error 
 		ExitCode: run.ExitCode, OomKilled: run.OomKilled, Detail: run.Detail, StartedAt: run.StartedAt,
 		FinishedAt: run.FinishedAt, UpdatedAt: run.UpdatedAt, GrantedAt: run.GrantedAt, StartTimeouts: run.StartTimeouts,
 		TimeoutSeconds: run.TimeoutSeconds, TokenExpiresAt: run.TokenExpiresAt, TokenRenewals: run.TokenRenewals,
-		ExitedAt: run.ExitedAt, WaitOn: run.WaitOn, VolumeRefusedAt: run.VolumeRefusedAt,
+		ExitedAt: run.ExitedAt, WaitOn: run.WaitOn, WaitRoomMb: run.WaitRoomMb, VolumeRefusedAt: run.VolumeRefusedAt,
 		MemoryRetries: run.MemoryRetries, HeapRetries: run.HeapRetries,
 	}); err != nil {
 		return err

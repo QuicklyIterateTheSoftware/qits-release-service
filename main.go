@@ -316,7 +316,8 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	// to qits-system and asks nodes-control nothing.
 	atNodes := nodescontrol.New(cfg.NodesURL, tokens)
 	home := &nodehome.Service{DB: pool, QitsSystem: sys, Leases: preparerTarget, API: atNodes, Login: imagePullLogin(credentials, "release container"),
-		Subject: subjectOf(tokens), TypicalMB: rr.Queue.TypicalMB, Kick: co.Kick, Logger: log}
+		DropLogin: func(ctx context.Context, id string) { credentials.Delete(ctx, id) },
+		Subject:   subjectOf(tokens), TypicalMB: rr.Queue.TypicalMB, Kick: co.Kick, Logger: log}
 	co.System = home.System()
 	rr.Queue.Leases, rr.Queue.Preparers = home.Reads(), home.Reads()
 	rr.Queue.Containers = &room.Containers{API: atNodes, Service: home.Subject, Placed: home.Placed}
@@ -557,7 +558,7 @@ func imagePullLogin(credentials *idptokens.Client, what string) func(context.Con
 		if err != nil {
 			return nil, err
 		}
-		return &nodescontrol.RegistryLogin{Username: "token", Password: issued.Token}, nil
+		return &nodescontrol.RegistryLogin{Username: "token", Password: issued.Token, TokenID: issued.TokenID}, nil
 	}
 }
 

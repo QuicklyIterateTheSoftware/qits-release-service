@@ -59,6 +59,12 @@ const (
 	underWay = time.Minute
 	// unfitFor is how long a node may be unfit for a container before the step fails.
 	unfitFor = 5 * time.Minute
+	// roomFor is how long a container that waits for room keeps its turn when its step does
+	// not ask any more, as at nodes-control, and roomSeen how often that is written down.
+	roomFor  = 3 * time.Minute
+	roomSeen = 30 * time.Second
+	// resourcesFor is how long the size of the nodes, and whether they are there, is kept.
+	resourcesFor = 10 * time.Second
 )
 
 // API is nodes-control (nodescontrol.Client).
@@ -93,6 +99,9 @@ type Service struct {
 	Files Files
 	// Login is for the pull of a container's image; nil when it needs none.
 	Login func(ctx context.Context, containerID string) (*nodescontrol.RegistryLogin, error)
+	// DropLogin deletes the token of a login that nodes-control did not take; nil: it ends
+	// by itself.
+	DropLogin func(ctx context.Context, tokenID string)
 	// Subject is this service as nodes-control knows it, the subject of its token.
 	Subject func(ctx context.Context) (string, error)
 	// TypicalMB is the memory that a typical request needs.
@@ -110,6 +119,28 @@ type Service struct {
 	mu   sync.Mutex
 	// up is since when each node is seen without a break.
 	up map[string]time.Time
+	// resources is what nodes-control said of the nodes last, at resourcesAt.
+	resources   []nodescontrol.Resources
+	resourcesAt time.Time
+}
+
+// nodeResources is what nodes-control says of its nodes, at most maxAge old.
+func (s *Service) nodeResources(ctx context.Context, maxAge time.Duration) ([]nodescontrol.Resources, error) {
+	s.mu.Lock()
+	rows, at := s.resources, s.resourcesAt
+	s.mu.Unlock()
+	now := s.now()
+	if age := now.Sub(at); !at.IsZero() && age >= 0 && age < maxAge {
+		return rows, nil
+	}
+	rows, err := s.API.Resources(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.resources, s.resourcesAt = rows, now
+	s.mu.Unlock()
+	return rows, nil
 }
 
 func (s *Service) init() { s.once.Do(func() { s.wake = make(chan struct{}, 1) }) }
@@ -270,7 +301,7 @@ func (s *Service) Placed(ctx context.Context) (room.Placed, error) {
 // placed also answers how many places are taken on each node, by which place knows that
 // nobody was faster.
 func (s *Service) placed(ctx context.Context) (room.Placed, map[string]int, error) {
-	p := room.Placed{Listed: map[string]bool{}, HeldMB: map[string][]int{}, Began: map[string]int{}, Unready: map[string]string{}}
+	p := room.Placed{Listed: map[string]bool{}, HeldMB: map[string][]int{}, Began: map[string][]time.Time{}, Unready: map[string]string{}}
 	taken := map[string]int{}
 	q := s.q()
 	// The places first: one that is taken after this is noticed by place.
@@ -314,9 +345,7 @@ func (s *Service) placed(ctx context.Context) (room.Placed, map[string]int, erro
 			continue
 		}
 		p.HeldMB[v.NodeID] = append(p.HeldMB[v.NodeID], max(idleMB, asked[id]))
-		if age < room.BeginFor {
-			p.Began[v.NodeID]++
-		}
+		p.Began[v.NodeID] = append(p.Began[v.NodeID], v.HeldAt)
 	}
 	for _, n := range list {
 		p.Listed[n.NodeID] = true

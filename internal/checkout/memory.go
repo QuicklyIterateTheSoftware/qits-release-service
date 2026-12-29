@@ -458,6 +458,31 @@ var outOfMemory = regexp.MustCompile(`java\.lang\.OutOfMemoryError|fatal error: 
 // second of the kill (qits-5462), and once more when the command ended.
 const OOMKillMarker = "qits-release: the kernel killed a process of the container for its memory"
 
+// OtherProcessesMarker starts the line printed when an OOM kill occurred and
+// non-step processes were holding memory in the container (qits-5884).
+const OtherProcessesMarker = "qits-release: other processes in the container: "
+
+// LingeringMarker starts the line the step daemon prints when it stops
+// processes a step left behind (qits-5884).
+const LingeringMarker = "qits-release: stopped lingering processes: "
+
+// OtherProcessesOf reads the largest non-step processes reported after an OOM
+// kill from log, or "" if none was reported.
+func OtherProcessesOf(log string) string {
+	for log != "" {
+		i := strings.LastIndexByte(log, '\n')
+		line := strings.TrimSpace(log[i+1:])
+		if rest, ok := strings.CutPrefix(line, OtherProcessesMarker); ok {
+			return strings.TrimSpace(rest)
+		}
+		if i < 0 {
+			break
+		}
+		log = log[:i]
+	}
+	return ""
+}
+
 // OutOfMemory says whether an image build's log shows it ran out of memory,
 // node's heap included: a build runs again at its declared figure for that too.
 func OutOfMemory(log string) bool {
@@ -502,16 +527,27 @@ var peakLine = regexp.MustCompile(`(?m)^qits-release: memory peak ([0-9]{1,9}) M
 const PeakMarker = "qits-release: memory peak "
 
 // PeakOf reads the peak Measured printed, from the last line of a
-// command's log.
+// command's log (ignoring known qits-release footer lines appended after it).
 func PeakOf(log string) (int, bool) {
 	log = strings.TrimRight(log, "\n")
-	last := log[strings.LastIndexByte(log, '\n')+1:]
-	m := peakLine.FindStringSubmatch(last)
-	if m == nil {
-		return 0, false
+	for log != "" {
+		i := strings.LastIndexByte(log, '\n')
+		last := log[i+1:]
+		if strings.HasPrefix(last, LingeringMarker) || strings.HasPrefix(last, OtherProcessesMarker) {
+			if i < 0 {
+				return 0, false
+			}
+			log = log[:i]
+			continue
+		}
+		m := peakLine.FindStringSubmatch(last)
+		if m == nil {
+			return 0, false
+		}
+		n, err := strconv.Atoi(m[1])
+		return n, err == nil
 	}
-	n, err := strconv.Atoi(m[1])
-	return n, err == nil
+	return 0, false
 }
 
 // MemoryTagEnv names the variable Measured gives a command's processes: a
@@ -611,6 +647,54 @@ qits_share() {
     fi
   )
 }
+qits_others() {
+  (
+    qits_pg=$(getconf PAGESIZE 2>/dev/null || echo 4096)
+    for qits_e in $(grep -l -s -e "` + MemoryTagEnv + `=" "$qits_proc"/[0-9]*/environ 2>/dev/null); do
+      qits_e=${qits_e%/environ}
+      eval "qits_own_${qits_e##*/}=other"
+    done
+    for qits_e in $(grep -l -s -e "` + MemoryTagEnv + `=$qits_tag" "$qits_proc"/[0-9]*/environ 2>/dev/null); do
+      qits_e=${qits_e%/environ}
+      eval "qits_own_${qits_e##*/}=mine"
+    done
+    eval "qits_own_$qits_self=mine"
+    qits_pids=
+    for qits_e in "$qits_proc"/[0-9]*; do
+      read -r qits_x 2>/dev/null < "$qits_e/stat" || continue
+      set -- ${qits_x##*) }
+      [ $# -ge 22 ] || continue
+      qits_e=${qits_e##*/}
+      qits_pids="$qits_pids $qits_e"
+      eval "qits_up_$qits_e=$2 qits_res_$qits_e=${22}"
+    done
+    for qits_e in $qits_pids; do
+      [ "$qits_e" != 1 ] || continue
+      qits_x=$qits_e qits_v= qits_n=0
+      while [ "${qits_x:-0}" -gt 0 ] && [ "$qits_n" -lt 64 ]; do
+        eval "qits_v=\${qits_own_$qits_x:-}"
+        [ -z "$qits_v" ] || break
+        eval "qits_x=\${qits_up_$qits_x:-0}"
+        qits_n=$((qits_n + 1))
+      done
+      [ "$qits_v" != mine ] || continue
+      eval "qits_r=\$qits_res_$qits_e"
+      qits_mb=$((qits_r * qits_pg / 1048576))
+      [ "$qits_mb" -ge 1 ] || continue
+      read -r qits_x 2>/dev/null < "$qits_proc/$qits_e/stat" || continue
+      qits_nm=${qits_x#*(}
+      qits_nm=${qits_nm%)*}
+      printf '%d\t%s\n' "$qits_mb" "$qits_nm"
+    done
+  ) | sort -rn | head -n 5 | {
+    qits_out=
+    while IFS='	' read -r qits_mb qits_nm; do
+      [ -n "$qits_nm" ] || continue
+      if [ -n "$qits_out" ]; then qits_out="$qits_out, $qits_nm $qits_mb MB"; else qits_out="$qits_nm $qits_mb MB"; fi
+    done
+    printf '%s' "$qits_out"
+  }
+}
 qits_peak() {
   qits_p=0
   [ -f "$qits_m/peak" ] && read -r qits_p < "$qits_m/peak"
@@ -636,7 +720,7 @@ qits_tell() {
 qits_k0=$(qits_kills)
 qits_told=$qits_k0
 qits_self=$$
-( while kill -0 "$qits_self" 2>/dev/null; do qits_peak 3>&-; qits_tell; sleep 1 3>&-; done ) </dev/null 3>&2 >/dev/null 2>&1 &
+( qits_sl=; trap '[ -n "$qits_sl" ] && kill "$qits_sl" 2>/dev/null; wait 2>/dev/null; exit 0' TERM INT; while kill -0 "$qits_self" 2>/dev/null; do qits_peak 3>&-; qits_tell; sleep 1 3>&- & qits_sl=$!; wait "$qits_sl" 2>/dev/null; qits_sl=; done ) </dev/null 3>&2 >/dev/null 2>&1 &
 qits_s=$!
 if command -v bash >/dev/null 2>&1; then ` + MemoryTagEnv + `=$qits_tag bash "$qits_m/step"; else ` + MemoryTagEnv + `=$qits_tag sh "$qits_m/step"; fi
 qits_rc=$?
@@ -644,7 +728,11 @@ kill "$qits_s" 2>/dev/null
 wait "$qits_s" 2>/dev/null
 qits_peak
 qits_k1=$(qits_kills)
-[ "$qits_k1" -gt "$qits_k0" ] 2>/dev/null && echo "` + OOMKillMarker + ` ($((qits_k1 - qits_k0)) OOM kills)" >&2
+if [ "$qits_k1" -gt "$qits_k0" ] 2>/dev/null; then
+  echo "` + OOMKillMarker + ` ($((qits_k1 - qits_k0)) OOM kills)" >&2
+  qits_o=$(qits_others)
+  [ -n "$qits_o" ] && echo "` + OtherProcessesMarker + `$qits_o" >&2
+fi
 if [ -f "$qits_m/peak" ]; then
   read -r qits_p < "$qits_m/peak"
   echo "` + PeakMarker + `$(( (qits_p + 1048575) / 1048576 )) MB" >&2

@@ -119,7 +119,7 @@ func TestSteps(t *testing.T) {
 	f.exec(`update release_step_run set job_id = case id when 1 then 71 else 72 end where id in (1, 3)`)
 	r := &queue.Reader{DB: f.pool, Targets: names{"t1": "workstation"}, Now: func() time.Time { return at(600) }}
 
-	all, err := r.Steps(ctx, "p", queue.Filter{Limit: 10})
+	all, err := r.Steps(ctx, []string{"p"}, queue.Filter{Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestSteps(t *testing.T) {
 	}
 
 	// By the project's slug, a repository's name and the live groups.
-	live, err := r.Steps(ctx, "p-slug", queue.Filter{Repository: "app-two", Groups: []queue.Group{queue.Running, queue.Next, queue.Waiting}, Limit: 10})
+	live, err := r.Steps(ctx, []string{"p-slug"}, queue.Filter{Repository: "app-two", Groups: []queue.Group{queue.Running, queue.Next, queue.Waiting}, Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestSteps(t *testing.T) {
 		t.Errorf("app-two's live steps %v", got)
 	}
 	// A request's qualified id, its ended steps, at most one.
-	ended, err := r.Steps(ctx, "p", queue.Filter{Request: "a", States: []string{"SUCCEEDED"}, Limit: 1})
+	ended, err := r.Steps(ctx, []string{"p"}, queue.Filter{Request: "a", States: []string{"SUCCEEDED"}, Limit: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +203,7 @@ func TestSteps(t *testing.T) {
 	f.exec(`update release_request set detail = 'An automation failed on abc1234: Golden recordings (maven)' where id = 'c'`)
 	f.step(stepRow{id: 8, request: "c", worktree: c, pos: 0, name: "test", state: "QUEUED", detail: ptr("the automations gate: Failed")})
 	f.step(stepRow{id: 9, request: "c", worktree: c, pos: 1, name: "report", state: "QUEUED"})
-	all, err = r.Steps(ctx, "p", queue.Filter{Limit: 10})
+	all, err = r.Steps(ctx, []string{"p"}, queue.Filter{Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,11 +217,11 @@ func TestSteps(t *testing.T) {
 		*s.Queue.Reason != "The request is REJECTED: An automation failed on abc1234: Golden recordings (maven)" {
 		t.Errorf("stopped step %+v %+v", s, s.Queue)
 	}
-	if live, err := r.Steps(ctx, "p", queue.Filter{Groups: []queue.Group{queue.Running, queue.Next, queue.Waiting}, Limit: 10}); err != nil ||
+	if live, err := r.Steps(ctx, []string{"p"}, queue.Filter{Groups: []queue.Group{queue.Running, queue.Next, queue.Waiting}, Limit: 10}); err != nil ||
 		!slices.Equal(stepIDs(live), []int64{3, 6, 4}) {
 		t.Errorf("live steps with a rejected request %v, %v", stepIDs(live), err)
 	}
-	if stopped, err := r.Steps(ctx, "p", queue.Filter{Groups: []queue.Group{queue.Stopped}, Limit: 10}); err != nil ||
+	if stopped, err := r.Steps(ctx, []string{"p"}, queue.Filter{Groups: []queue.Group{queue.Stopped}, Limit: 10}); err != nil ||
 		!slices.Equal(stepIDs(stopped), []int64{8, 9}) || stopped.Counts != (queue.Counts{Stopped: 2}) {
 		t.Errorf("stopped steps %v %+v, %v", stepIDs(stopped), stopped.Counts, err)
 	}
@@ -231,7 +231,7 @@ func TestSteps(t *testing.T) {
 
 	// A target qits-system does not name is answered without a name.
 	blind := &queue.Reader{DB: f.pool, Targets: noNames{}, Now: func() time.Time { return at(600) }}
-	got, err := blind.Steps(ctx, "p", queue.Filter{Limit: 1})
+	got, err := blind.Steps(ctx, []string{"p"}, queue.Filter{Limit: 1})
 	if err != nil || got.Steps[0].TargetName != nil {
 		t.Errorf("without names: %+v, %v", got.Steps[0], err)
 	}

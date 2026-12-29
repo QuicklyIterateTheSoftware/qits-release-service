@@ -22,6 +22,9 @@
 --                 asking for exactly the same again
 --   requested_at  right before it was asked for last
 --   generation    the one nodes-control took; null until then. Another one is not ours
+--   unfit_since   since when nodes-control says that the node is there and cannot run it
+--   room_mb       the memory that it waits for before nodes-control takes it, as last seen
+--                 at room_at; null when it waits for no room
 --   ending_at     to be given up, for ending_why, until nodes-control does not know it
 --
 -- release_node_memory is the memory that is asked for a container, those of the nodes'
@@ -32,7 +35,10 @@
 --   set_mb     the limit that nodes-control took last, and change its number: what is read
 --              with a lower number is from before it
 --
--- New tables only: the previous binary names none of them. It must not come back while
+-- release_step_run.wait_room_mb is the memory that a waiting step needs of its node, null
+-- when it waits for something else, or in a lease, whose words say it.
+--
+-- New tables and a column that may be null: the previous binary names none of them. It must not come back while
 -- a row is in release_node_volume, as it would look for these requests at qits-system.
 set local lock_timeout = '5s';
 
@@ -72,6 +78,9 @@ create table release_node_container (
     created_at   timestamptz   not null,
     requested_at timestamptz,
     generation   bigint,
+    unfit_since  timestamptz,
+    room_mb      integer,
+    room_at      timestamptz,
     ending_at    timestamptz,
     ending_why   varchar(1000) not null default ''
 );
@@ -90,3 +99,5 @@ create table release_node_memory (
     set_mb       integer       not null default 0,
     change       bigint        not null default 0
 );
+
+alter table release_step_run add column wait_room_mb integer;

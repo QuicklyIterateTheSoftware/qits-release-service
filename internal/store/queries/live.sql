@@ -2,7 +2,7 @@
 
 -- name: ListRequestPrints :many
 -- A print of each watched request, and of the open and lately changed ones of
--- each watched project (its id or slug): it differs once something a page shows
+-- the watched projects (ids or slugs), or of all with @every_project: it differs once something a page shows
 -- of the request was written, by whichever instance. A row's xmin changes with
 -- every write of it, one that sets no time too; what a pass writes again
 -- unchanged (gates, verdicts, volumes) goes in by its content.
@@ -25,6 +25,6 @@ select r.id, r.qualified_id, r.repo_id, r.project_id, coalesce(r.project_slug, '
   ))::text as print
 from release_request r
 where r.id = any(@requests::text[])
-   or (r.project_id = any(@projects::text[]) or r.project_slug = any(@projects::text[]))
+   or (@every_project::bool or r.project_id = any(@projects::text[]) or r.project_slug = any(@projects::text[]))
       and not r.legacy and (r.state <> all(@ended::text[]) or r.updated_at >= @since)
 order by r.id;

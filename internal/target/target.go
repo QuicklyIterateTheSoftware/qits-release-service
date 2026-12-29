@@ -126,8 +126,15 @@ type Container struct {
 	// still waits for memory (qits-4219): never start a command by it,
 	// only by GrantedMB (qits-3945).
 	HeldMB int
+	// RoomMB, of a request's container that waits for room on its node, is how much memory
+	// that is; 0 when it does not, or when the target only says it in words (Detail), as
+	// qits-system does (qits-5342).
+	RoomMB int
 	// Detail says why a container is queued or ended, as the target says.
 	Detail string
+	// Home, of a preparer, tells the two apart that a node may have: AtNodesControl, or ""
+	// for the one in a lease (qits-5342).
+	Home string
 	// SpecHash, of a preparer, is qits-system's hash of the preparers' spec
 	// it holds now, which its container may not run yet (qits-5451).
 	SpecHash string
@@ -137,6 +144,9 @@ type Container struct {
 	// are told it, never assume it.
 	Root string
 }
+
+// AtNodesControl is the Home of what is a container of nodes-control.
+const AtNodesControl = "nodes-control"
 
 // PreparerRecord keeps which preparer spec was put last, across processes
 // (qits-5451). qits-system answers no env value, so the spec's mark cannot be

@@ -310,6 +310,9 @@ type ReleaseNodeContainer struct {
 	CreatedAt   time.Time
 	RequestedAt *time.Time
 	Generation  *int64
+	UnfitSince  *time.Time
+	RoomMb      *int32
+	RoomAt      *time.Time
 	EndingAt    *time.Time
 	EndingWhy   string
 }
@@ -679,6 +682,7 @@ type ReleaseStepRun struct {
 	MemoryBrokenAt   *time.Time
 	Usage            []byte
 	HeapRetries      int32
+	WaitRoomMb       *int32
 }
 
 type ReleaseTestFailure struct {

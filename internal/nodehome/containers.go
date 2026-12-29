@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -69,9 +70,10 @@ func (b *Containers) Start(ctx context.Context, spec target.Spec) (target.Contai
 	}
 	got, err := q.GetNodeContainerOf(ctx, spec.OwnerRef)
 	r := row(got)
+	var made *nodescontrol.Request
 	switch {
 	case none(err):
-		if r, err = s.create(ctx, v, spec); err != nil {
+		if r, made, err = s.create(ctx, v, spec); err != nil {
 			return target.Container{}, err
 		}
 	case err != nil:
@@ -83,7 +85,12 @@ func (b *Containers) Start(ctx context.Context, spec target.Spec) (target.Contai
 		}
 	}
 	if r.Generation == nil && r.EndingAt == nil {
-		if r, err = s.request(ctx, r, spec); err != nil {
+		if r.RoomMb != nil && (r.RoomAt == nil || s.now().Sub(*r.RoomAt) >= roomSeen) {
+			if err := q.SeeNodeContainerWait(ctx, store.SeeNodeContainerWaitParams{Now: s.now(), ContainerID: r.ContainerID}); err != nil {
+				return target.Container{}, err
+			}
+		}
+		if r, err = s.request(ctx, r, spec, made); err != nil {
 			return target.Container{}, err
 		}
 	}
@@ -95,8 +102,9 @@ func askOf(v store.ReleaseNodeVolume, id string, spec target.Spec) Ask {
 }
 
 // create writes a new container down. After containers that failed it waits a little, and
-// after a few the step fails: somebody has to look.
-func (s *Service) create(ctx context.Context, v store.ReleaseNodeVolume, spec target.Spec) (row, error) {
+// after a few the step fails: somebody has to look. It also answers what the container is asked
+// for with, unless another process was faster.
+func (s *Service) create(ctx context.Context, v store.ReleaseNodeVolume, spec target.Spec) (row, *nodescontrol.Request, error) {
 	if v.Failures > 0 && v.FailedAt != nil {
 		why := ""
 		if v.FailedWhy != "" {
@@ -105,22 +113,23 @@ func (s *Service) create(ctx context.Context, v store.ReleaseNodeVolume, spec ta
 		if v.Failures >= tooOften {
 			// The next step begins to count anew.
 			if err := s.q().ClearNodeFailures(ctx, v.ID); err != nil {
-				return row{}, err
+				return row{}, nil, err
 			}
-			return row{}, &target.RefusedError{Detail: fmt.Sprintf("%d containers in a row ended on %s before they were of use%s", v.Failures, v.NodeName, why)}
+			return row{}, nil, &target.RefusedError{Detail: fmt.Sprintf("%d containers in a row ended on %s before they were of use%s", v.Failures, v.NodeName, why)}
 		}
 		if at := v.FailedAt.Add(time.Duration(v.Failures-1) * time.Minute); s.now().Before(at) {
-			return row{}, &target.WaitsError{Detail: fmt.Sprintf("its container ended on %s%s; a new one is asked for at %s", v.NodeName, why, at.UTC().Format("15:04:05Z"))}
+			return row{}, nil, &target.WaitsError{Detail: fmt.Sprintf("its container ended on %s%s; a new one is asked for at %s", v.NodeName, why, at.UTC().Format("15:04:05Z"))}
 		}
 	}
 	if s.Files == nil {
-		return row{}, &target.WaitsError{Detail: "this version of qits-release cannot make its container at nodes-control"}
+		return row{}, nil, &target.WaitsError{Detail: "this version of qits-release cannot make its container at nodes-control"}
 	}
 	a := askOf(v, uuid.NewString(), spec)
 	req, err := s.prepared(ctx, a)
 	if err != nil {
-		return row{}, err
+		return row{}, nil, err
 	}
+	made := req
 	req.Node, req.MemoryMB, req.Secrets, req.RegistryLogin = v.NodeID, idleMB, nil, nil
 	for _, t := range req.Tmpfs {
 		// One that is larger than the memory is refused; the limit is lowered right after.
@@ -128,17 +137,20 @@ func (s *Service) create(ctx context.Context, v store.ReleaseNodeVolume, spec ta
 	}
 	stored, err := json.Marshal(req)
 	if err != nil {
-		return row{}, err
+		return row{}, nil, err
 	}
 	if _, err := s.q().AddNodeContainer(ctx, store.AddNodeContainerParams{ContainerID: a.ContainerID, OwnerRef: spec.OwnerRef,
 		Request: stored, CreatedAt: s.now(), VolumeID: v.ID}); err != nil {
-		return row{}, err
+		return row{}, nil, err
 	}
 	got, err := s.q().GetNodeContainerOf(ctx, spec.OwnerRef)
 	if none(err) {
-		return row{}, &target.WaitsError{Detail: "its request leaves " + v.NodeName}
+		return row{}, nil, &target.WaitsError{Detail: "its request leaves " + v.NodeName}
 	}
-	return row(got), err
+	if err != nil || got.ContainerID != a.ContainerID {
+		return row(got), nil, err
+	}
+	return row(got), &made, nil
 }
 
 // prepared makes the directory and answers the request.
@@ -178,8 +190,9 @@ func (s *Service) closed(ctx context.Context, node string) (string, error) {
 	return "", nil
 }
 
-// request asks nodes-control for a container that it is not known to have.
-func (s *Service) request(ctx context.Context, r row, spec target.Spec) (row, error) {
+// request asks nodes-control for a container that it is not known to have. made is what was
+// prepared for it just now, nil when nothing was.
+func (s *Service) request(ctx context.Context, r row, spec target.Spec, made *nodescontrol.Request) (row, error) {
 	if s.Files == nil {
 		return r, &target.WaitsError{Detail: "this version of qits-release cannot make its container at nodes-control"}
 	}
@@ -210,12 +223,18 @@ func (s *Service) request(ctx context.Context, r row, spec target.Spec) (row, er
 	} else if why != "" {
 		return r, &target.WaitsError{Detail: why}
 	}
-	again, err := s.prepared(ctx, Ask{NodeID: r.NodeID, NodeName: r.NodeName, ContainerID: r.ContainerID, WorkKey: r.WorkKey, OwnerRef: r.OwnerRef, Spec: spec})
-	if err != nil {
-		return r, err
+	if waits, err := s.waitsItsTurn(ctx, r, spec, req.MemoryMB); err != nil || waits {
+		return s.again(ctx, r, err)
+	}
+	if made == nil {
+		again, err := s.prepared(ctx, Ask{NodeID: r.NodeID, NodeName: r.NodeName, ContainerID: r.ContainerID, WorkKey: r.WorkKey, OwnerRef: r.OwnerRef, Spec: spec})
+		if err != nil {
+			return r, err
+		}
+		made = &again
 	}
 	// What was stored is asked for, never something newer: that would be another container.
-	req.Secrets = again.Secrets
+	req.Secrets = made.Secrets
 	if s.Login != nil {
 		if req.RegistryLogin, err = s.Login(ctx, r.ContainerID); err != nil {
 			return r, &target.WaitsError{Detail: "the login for the pull of its image could not be had: " + err.Error()}
@@ -227,6 +246,7 @@ func (s *Service) request(ctx context.Context, r row, spec target.Spec) (row, er
 		return r, err
 	}
 	if n == 0 {
+		s.dropLogin(ctx, req.RegistryLogin)
 		// It is to end, or another process has it already.
 		got, err := q.GetNodeContainer(ctx, r.ContainerID)
 		if none(err) {
@@ -244,38 +264,127 @@ func (s *Service) request(ctx context.Context, r row, spec target.Spec) (row, er
 		s.log().Warn("nodes-control did not answer a request for a container; it is looked for", "container", r.ContainerID, "error", err)
 		return r, &target.WaitsError{Detail: "nodes-control did not answer the request for its container; it is looked for"}
 	}
-	switch p.Code {
-	case nodescontrol.CodeEnded:
-		// The id is used up.
-		if err := q.DeleteNodeContainer(ctx, r.ContainerID); err != nil {
-			return r, err
-		}
-		return r, &target.WaitsError{Detail: "its container was given up at nodes-control; a new one is asked for"}
-	case nodescontrol.CodeTooLarge, nodescontrol.CodeInvalidRequest, nodescontrol.CodeDirectoryRefused:
-		if err := q.DeleteNodeContainer(ctx, r.ContainerID); err != nil {
-			return r, err
-		}
-		return r, &target.RefusedError{Detail: "nodes-control refused its container on " + r.NodeName + ": " + p.Message}
-	case nodescontrol.CodeNodeUnfit:
-		// Its agent may just be away; what lasts is somebody's to repair.
-		if now.Sub(r.CreatedAt) >= unfitFor {
-			if err := q.DeleteNodeContainer(ctx, r.ContainerID); err != nil {
-				return r, err
-			}
-			return r, &target.RefusedError{Detail: r.NodeName + " cannot run its container: " + p.Message}
-		}
+	// nodes-control stored nothing of it.
+	s.dropLogin(ctx, req.RegistryLogin)
+	return s.refused(ctx, r, req.MemoryMB, p)
+}
+
+func (s *Service) dropLogin(ctx context.Context, l *nodescontrol.RegistryLogin) {
+	if l != nil && l.TokenID != "" && s.DropLogin != nil {
+		s.DropLogin(ctx, l.TokenID)
 	}
-	if _, err := q.AskNodeMemory(ctx, store.AskNodeMemoryParams{ContainerID: r.ContainerID, NodeID: r.NodeID, Now: now}); err != nil {
+}
+
+// again is r as it is stored now.
+func (s *Service) again(ctx context.Context, r row, err error) (row, error) {
+	if err != nil {
 		return r, err
 	}
-	return r, q.SayNodeMemory(ctx, store.SayNodeMemoryParams{Refused: clip(p.Message, 2000), NeededMb: p.FreeMemoryNeededMB, Tried: true, Now: now, ContainerID: r.ContainerID})
+	got, err := s.q().GetNodeContainer(ctx, r.ContainerID)
+	if none(err) {
+		return r, &target.WaitsError{Detail: "its request leaves " + r.NodeName}
+	}
+	return got, err
+}
+
+// waitsItsTurn says whether a container may not be asked for yet, as the free memory of its
+// node is kept for those before it, and writes that down. One that finds too little memory in
+// any case is asked for: nodes-control says why, and keeps the turn of this service.
+func (s *Service) waitsItsTurn(ctx context.Context, r row, spec target.Spec, mb int) (bool, error) {
+	kept, why, err := s.ahead(ctx, r, spec)
+	if err != nil || kept == 0 && why == "" {
+		return false, err
+	}
+	if why == "" {
+		free, err := s.free(ctx, r.NodeID)
+		if err != nil {
+			return false, &target.WaitsError{Detail: "nodes-control did not say what " + r.NodeName + " has free; it is asked again"}
+		}
+		if free == nil || int64(mb) > *free || int64(mb) <= *free-int64(kept) {
+			return false, nil
+		}
+		why = fmt.Sprintf("%s has %d MB free, and %d MB of them are kept for release requests before this one", r.NodeName, *free, kept)
+	}
+	err = s.tx(ctx, func(q *store.Queries) error {
+		if _, err := q.HoldNodeContainer(ctx, store.HoldNodeContainerParams{RoomMb: new(int32(mb)), Now: s.now(), ContainerID: r.ContainerID}); none(err) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if _, err := q.AskNodeMemory(ctx, store.AskNodeMemoryParams{ContainerID: r.ContainerID, NodeID: r.NodeID, Now: s.now()}); err != nil {
+			return err
+		}
+		return q.SayNodeMemory(ctx, store.SayNodeMemoryParams{Refused: clip(why, 2000), NeededMb: new(int64(mb)), Now: s.now(), ContainerID: r.ContainerID})
+	})
+	return true, err
+}
+
+// refused writes down what nodes-control answered instead of taking a container of mb. When
+// another process had it taken meanwhile, the answer is old and changes nothing: its step may
+// run already.
+func (s *Service) refused(ctx context.Context, r row, mb int, p *nodescontrol.Problem) (row, error) {
+	now := s.now()
+	hold := store.HoldNodeContainerParams{Now: now, ContainerID: r.ContainerID}
+	never := ""
+	switch p.Code {
+	case nodescontrol.CodeNoSpace:
+		if len(p.Maintenance) == 0 {
+			hold.RoomMb = new(int32(mb))
+		}
+	case nodescontrol.CodeNodeUnfit:
+		// While the node is away, look decides what becomes of the request.
+		hold.Unfit = s.there(ctx, r.NodeID)
+	case nodescontrol.CodeTooLarge, nodescontrol.CodeInvalidRequest, nodescontrol.CodeDirectoryRefused:
+		never = "nodes-control refused its container on " + r.NodeName + ": " + p.Message
+	}
+	late := false
+	err := s.tx(ctx, func(q *store.Queries) error {
+		since, err := q.HoldNodeContainer(ctx, hold)
+		if none(err) {
+			late = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if since != nil && now.Sub(*since) >= unfitFor {
+			// Its agent may just be busy; what lasts is somebody's to repair.
+			never = r.NodeName + " cannot run its container: " + p.Message
+		}
+		if never != "" || p.Code == nodescontrol.CodeEnded {
+			return q.DeleteNodeContainer(ctx, r.ContainerID)
+		}
+		if _, err := q.AskNodeMemory(ctx, store.AskNodeMemoryParams{ContainerID: r.ContainerID, NodeID: r.NodeID, Now: now}); err != nil {
+			return err
+		}
+		return q.SayNodeMemory(ctx, store.SayNodeMemoryParams{Refused: clip(p.Message, 2000), NeededMb: p.FreeMemoryNeededMB, Tried: true, Now: now, ContainerID: r.ContainerID})
+	})
+	switch {
+	case err != nil:
+		return r, err
+	case late:
+	case never != "":
+		return r, &target.RefusedError{Detail: never}
+	case p.Code == nodescontrol.CodeEnded:
+		// The id is used up.
+		return r, &target.WaitsError{Detail: "its container was given up at nodes-control; a new one is asked for"}
+	}
+	return s.again(ctx, r, nil)
+}
+
+// there says whether nodes-control hears from a node; false also when it does not answer.
+func (s *Service) there(ctx context.Context, node string) bool {
+	rows, err := s.nodeResources(ctx, resourcesFor)
+	return err == nil && slices.ContainsFunc(rows, func(r nodescontrol.Resources) bool { return r.NodeID == node && r.State == nodescontrol.StateCurrent })
 }
 
 // took writes down that nodes-control has the container. From then on its memory is set by
-// itself: the limit that it was asked for with is given back.
+// itself: the limit that it was asked for with is given back. When another process wrote that
+// down before, a step may have its memory already, and nothing is changed.
 func (s *Service) took(ctx context.Context, r row, c nodescontrol.Container) (row, error) {
 	err := s.tx(ctx, func(q *store.Queries) error {
-		if err := q.TakeNodeContainer(ctx, store.TakeNodeContainerParams{Generation: c.Generation, ContainerID: r.ContainerID}); err != nil {
+		n, err := q.TakeNodeContainer(ctx, store.TakeNodeContainerParams{Generation: c.Generation, ContainerID: r.ContainerID})
+		if err != nil || n == 0 {
 			return err
 		}
 		if _, err := q.AskNodeMemory(ctx, store.AskNodeMemoryParams{ContainerID: r.ContainerID, NodeID: r.NodeID, Now: s.now()}); err != nil {
@@ -290,7 +399,7 @@ func (s *Service) took(ctx context.Context, r row, c nodescontrol.Container) (ro
 		return r, err
 	}
 	s.view.answered(c, s.now())
-	if err := s.serve(ctx, r.NodeID); err != nil {
+	if _, err := s.serve(ctx, r.NodeID); err != nil {
 		s.log().Warn("the memory of a new container is given back later", "container", r.ContainerID, "error", err)
 	}
 	got, err := s.q().GetNodeContainer(ctx, r.ContainerID)
@@ -328,6 +437,9 @@ func (s *Service) get(ctx context.Context, r row) (target.Container, error) {
 	}
 	if r.Generation == nil {
 		out.State, out.Detail = target.Queued, m.Refused
+		if r.RoomMb != nil {
+			out.RoomMB = int(*r.RoomMb)
+		}
 		return out, nil
 	}
 	c, found, err := s.container(ctx, r.ContainerID, *r.Generation, m.Change)
@@ -483,7 +595,7 @@ func (s *Service) preparerWith(ctx context.Context, id string) (Preparer, bool, 
 
 // preparer is a preparer of this home as it is now. One that takes no command waits.
 func (s *Service) preparer(ctx context.Context, p Preparer) (target.Container, error) {
-	out := target.Container{ID: p.ContainerID, TargetID: p.NodeID, Root: workRoot, State: target.Queued, Detail: p.Why}
+	out := target.Container{ID: p.ContainerID, TargetID: p.NodeID, Root: workRoot, State: target.Queued, Detail: p.Why, Home: target.AtNodesControl}
 	if p.ContainerID == "" {
 		return out, nil
 	}
@@ -545,12 +657,7 @@ func (b *Containers) PreparerOf(ctx context.Context, node, workKey string) (targ
 		return target.Container{}, err
 	}
 	p.NodeID = node
-	c, err := s.preparer(ctx, p)
-	if err == nil && c.Detail == target.ReplacingDetail {
-		// As in a lease: what ran in it is found by Preparers.
-		c.ID = ""
-	}
-	return c, err
+	return s.preparer(ctx, p)
 }
 
 // Preparers implements target.Containers. When nodes-control does not answer, its preparers
@@ -575,7 +682,7 @@ func (b *Containers) Preparers(ctx context.Context) ([]target.Container, error) 
 		}
 		c, err := s.preparer(ctx, p)
 		if err != nil {
-			c = target.Container{ID: p.ContainerID, TargetID: p.NodeID, Root: workRoot, State: target.Queued, Detail: "nodes-control does not answer"}
+			c = target.Container{ID: p.ContainerID, TargetID: p.NodeID, Root: workRoot, State: target.Queued, Detail: "nodes-control does not answer", Home: target.AtNodesControl}
 		}
 		out = append(out, c)
 	}

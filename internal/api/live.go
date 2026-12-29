@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,11 +16,11 @@ import (
 )
 
 // StreamReleaseRequests answers GET /release/api/live: every change of one
-// release request, or which ones of a project changed (qits-5566). Both are
-// found as getReleaseRequest and listProjectReleaseRequests find them.
+// release request, or which ones of some projects or all of them changed
+// (qits-5566, qits-5892). They are found as getReleaseRequest and
+// listReleaseRequests find them.
 func (a API) StreamReleaseRequests(w http.ResponseWriter, r *http.Request) {
-	request, project := strings.TrimSpace(r.URL.Query().Get("request")), strings.TrimSpace(r.URL.Query().Get("project"))
-	err := a.stream(w, r, request, project)
+	err := a.stream(w, r)
 	switch {
 	case err == nil:
 	case errors.Is(err, live.ErrTooMany), errors.Is(err, live.ErrClosed):
@@ -29,9 +30,13 @@ func (a API) StreamReleaseRequests(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a API) stream(w http.ResponseWriter, r *http.Request, request, project string) error {
-	if (request == "") == (project == "") {
-		return &requests.Problem{Status: http.StatusBadRequest, Message: "Name one release request (request=<its qualified id>) or one project (project=<its slug>)."}
+func (a API) stream(w http.ResponseWriter, r *http.Request) error {
+	query := r.URL.Query()
+	request, projects := strings.TrimSpace(query.Get("request")), query["project"]
+	named := slices.ContainsFunc(projects, func(p string) bool { return strings.TrimSpace(p) != "" })
+	// A request that is given but blank is a caller's mistake, not every project.
+	if request != "" && named || request == "" && query.Has("request") && !named {
+		return &requests.Problem{Status: http.StatusBadRequest, Message: "Name one release request (request=<its qualified id>), or projects (project=<its slug>, repeatable), or neither for every project."}
 	}
 	if a.Live == nil {
 		return &requests.Problem{Status: http.StatusServiceUnavailable, Message: "The live streams are not served here."}
@@ -40,12 +45,12 @@ func (a API) stream(w http.ResponseWriter, r *http.Request, request, project str
 	if c := auth.ClaimsFrom(r.Context()); c != nil && c.ExpiresAt != nil {
 		until = c.ExpiresAt.Time
 	}
-	if project != "" {
-		id, err := a.Requests.ResolveProject(r.Context(), project)
+	if request == "" {
+		ids, err := a.Requests.ResolveProjects(r.Context(), projects)
 		if err != nil {
 			return err
 		}
-		return a.Live.ServeProject(w, r, id, until)
+		return a.Live.ServeProjects(w, r, ids, until)
 	}
 	repoID, id, err := a.Requests.Resolve(r.Context(), requests.Named{Repository: requests.AnyRepository, Request: request})
 	if err != nil {
