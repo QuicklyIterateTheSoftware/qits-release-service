@@ -432,8 +432,9 @@ func (s *Service) usable(ctx context.Context, node string) (mb, builderMB int, k
 func (s *Service) memoryOf(out *target.Container, m store.ReleaseNodeMemory, c nodescontrol.Container) {
 	asked := int(m.AskedMb)
 	limit := c.LimitMB()
-	if f := c.MemoryInForce; limit == 0 && f != nil && f.Change != nil && c.MemoryWaits != nil && (m.TriedAt == nil || s.now().Sub(*m.TriedAt) >= heardOf) {
-		// The larger limit from before several changes is there, and stays while what is in use
+	if f := c.MemoryInForce; limit == 0 && f != nil && c.MemoryWaits != nil && (m.TriedAt == nil || s.now().Sub(*m.TriedAt) >= heardOf) {
+		// The larger limit from before several changes is there (after a start of the node's agent
+		// nobody knows from which), and stays while what is in use
 		// does not fit in the newest one: nothing else comes, and there is no end to it.
 		limit = min(f.MemoryMB, c.MemoryMB)
 	}

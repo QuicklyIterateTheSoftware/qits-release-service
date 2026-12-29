@@ -33,6 +33,11 @@ func TestAStepAfterALimitThatCannotGoDown(t *testing.T) {
 	if c := e.get(a); !has(c) || c.GrantedMB != 3000 {
 		t.Errorf("the next step waits: %+v", c)
 	}
+	e.api.RestartAgent(n1)
+	e.looks(time.Minute)
+	if c := e.get(a); !has(c) {
+		t.Errorf("after a start of the node's agent: %+v", c)
+	}
 	// Once it fits the memory goes on.
 	e.resize(a, 0)
 	e.resize(b, 7000)

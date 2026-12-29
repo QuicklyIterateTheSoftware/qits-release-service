@@ -298,7 +298,10 @@ func (n *NodesControl) apply(c *container) {
 func (c *container) said() {
 	c.MemoryWaits, c.MemoryInForce = nil, nil
 	if c.inForce != 0 {
-		c.MemoryInForce = &nodescontrol.MemoryInForce{MemoryMB: c.inForceMB, Change: new(c.inForce)}
+		c.MemoryInForce = &nodescontrol.MemoryInForce{MemoryMB: c.inForceMB}
+		if c.inForce > 0 {
+			c.MemoryInForce.Change = new(c.inForce)
+		}
 	}
 	if c.waits() {
 		c.MemoryWaits = &nodescontrol.MemoryWaits{CountedMB: c.inForceMB, Reason: fmt.Sprintf(
@@ -313,6 +316,22 @@ func (n *NodesControl) report() {
 			c.said()
 		}
 	}
+}
+
+// RestartAgent is a new process of a node's agent: it sets every limit again, but for those
+// that wait. Of these it does not know which change they are from.
+func (n *NodesControl) RestartAgent(node string) {
+	n.mu.Lock()
+	for _, c := range n.containers {
+		if c.Node.ID == node && c.State == nodescontrol.StateRunning {
+			if c.waits() {
+				c.inForce = -1
+			}
+			n.apply(c)
+		}
+	}
+	n.mu.Unlock()
+	n.tell()
 }
 
 // Use sets how much a container uses that cannot be taken back.
