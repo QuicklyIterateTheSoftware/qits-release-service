@@ -42,7 +42,7 @@ func NodesAllowed(ctx context.Context) error {
 	if c := CallerFrom(ctx); c.wider() || c.platformDesk() {
 		return nil
 	}
-	return refuse(http.StatusForbidden, "Only a person, an admin agent or the platform's delivery desk changes the image builder of a node.")
+	return refuse(http.StatusForbidden, "Only a person, an admin agent or the platform's delivery desk changes how release requests use a node.")
 }
 
 // platformDesk: the platform's delivery desk, which serves every project. Its

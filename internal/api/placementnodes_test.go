@@ -39,6 +39,10 @@ func TestPlacementNodesDoors(t *testing.T) {
 			t.Errorf("as %s: %d %v", role, code, body)
 		}
 	}
+	other := map[string]any{"context_kind": "desk-delivery", "sub": "desk", "project": "00000000-0000-4000-8000-00000000000f"}
+	if code, body := (client{t, env, env.Idp.MintWith(t, other, "qits:agent", "qits:desk", "qits:desk-admin")}).do("PUT", path, `{"nodes": ["ws-proof"]}`); code != http.StatusForbidden {
+		t.Errorf("as the desk of another project: %d %v", code, body)
+	}
 	for _, bad := range []string{`{"nodes": ["nowhere"]}`, `{"nodes": ["ws-proof", "ws-proof"]}`} {
 		if code, body := admin.do("PUT", path, bad); code != http.StatusBadRequest || body["code"] != "INVALID_PLACEMENT_NODES" {
 			t.Errorf("%s: %d %v", bad, code, body)
