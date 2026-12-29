@@ -321,6 +321,11 @@ func TestTheLinesReadFromABuildsLogStay(t *testing.T) {
 	if code != OwnBuildUnavailable || log != "qits-release: this container has no image builder of its own; this image builds on the node's shared builder\n" {
 		t.Fatalf("exit %d:\n%s", code, log)
 	}
+	// Nobody else takes the build of a container of nodes-control (qits-5342).
+	code, log = runOwnBuild(t, "exit 0", ImageBuilderEnv+"=", NoRunnerBuilderEnv+"=1")
+	if code != 1 || log != "qits-release: this container has no image builder of its own, and this node has no other image builder for it\n" {
+		t.Fatalf("without a runner: exit %d:\n%s", code, log)
+	}
 }
 
 // qits-5447: a build runs on the shared builder where the runner gives its

@@ -1481,7 +1481,9 @@ off finds the running build or push and keeps its token (qits-4733).
 Where the request's container has no builder of its own (the command exits 75), or the Dockerfile has
 `RUN --network=none` or `# syntax=`, which that builder cannot run (74, qits-5760), the build goes to
 the node's shared builder, an `IMAGE_BUILD` lease outside every request's container, with the
-lease's registry auth: it pushes there itself, at the memory it declares, as before qits-3959.
+lease's registry auth: it pushes there itself, at the memory it declares, as before qits-3959. A
+request whose containers are nodes-control's (qits-5342) has no such builder: there both fail, and the
+log says why.
 
 **The context comes from the git host** (qits-3952), on the shared builder. A check and a push
 there build the release commit itself: the lease names the repository, and its spec names the address

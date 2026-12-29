@@ -42,6 +42,7 @@ func (f *Files) Request(_ context.Context, a nodehome.Ask) (nodescontrol.Request
 	}
 	env := maps.Clone(a.Spec.Env)
 	delete(env, "TOKEN")
+	env["QITS_RELEASE_NO_RUNNER_BUILDER"] = "1"
 	return nodescontrol.Request{Consumer: "qits-release", Reference: a.OwnerRef, Image: a.Spec.Image, User: a.Spec.User, Environment: env, Job: true,
 		Secrets: map[string]string{"TOKEN": a.Spec.Env["TOKEN"]}, Tmpfs: []nodescontrol.Tmpfs{{Path: "/tmp", SizeMB: 2048}},
 		Directories: []nodescontrol.Directory{{Source: nodehome.Directory(a.WorkKey), Path: "/work/" + a.WorkKey}}}, nil

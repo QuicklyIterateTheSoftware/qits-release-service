@@ -815,7 +815,7 @@ func (p *pipeline) tryPendingImages(ctx context.Context) error {
 // request's container with the variables above. It never splices a value
 // into its text. It exits OwnBuildUnavailable, having built nothing, when
 // the container has no builder of its own or rootless BuildKit cannot start
-// in it. It holds no credential and pushes nothing (qits-4259): its docker
+// in it; with NoRunnerBuilderEnv it fails instead. It holds no credential and pushes nothing (qits-4259): its docker
 // config is empty, and a release image's build exports the image as an OCI
 // image layout at QITS_IMAGE_BUILD_LAYOUT under the volume's root, after it
 // cleared the layouts of the builds before (.qits-images), and prints
@@ -873,7 +873,14 @@ func (p *pipeline) tryPendingImages(ctx context.Context) error {
 // started per line. QITS_IMAGE_BUILD_QUIET_SECONDS is set by tests alone.
 const OwnBuildScript = `set -euo pipefail
 exec 2>&1
-unavailable() { echo "qits-release: $1; this image builds on the node's shared builder"; exit 75; }
+unavailable() {
+  if [ -n "${QITS_RELEASE_NO_RUNNER_BUILDER:-}" ]; then
+    echo "qits-release: $1, and this node has no other image builder for it"
+    exit 1
+  fi
+  echo "qits-release: $1; this image builds on the node's shared builder"
+  exit 75
+}
 [ "${QITS_RELEASE_IMAGE_BUILDER:-}" = rootless-buildkit ] || unavailable "this container has no image builder of its own"
 for c in buildkitd buildctl rootlesskit newuidmap newgidmap flock timeout; do
   command -v "$c" >/dev/null 2>&1 || unavailable "$c is not in this image"

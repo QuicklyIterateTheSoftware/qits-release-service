@@ -181,7 +181,8 @@ Steps for switching a node on:
   Dockerfile first, sends such a build to the runner's builder, whichever stage has the line, and names the
   line in the log. In a container of nodes-control, which has no runner beside it
   (`QITS_RELEASE_NO_RUNNER_BUILDER`), the build fails with that line and what to do: a check can keep itself
-  offline without `--network=none`, as those of qits-workspace-oci do.
+  offline without `--network=none`, as those of qits-workspace-oci do. So does a build whose container has
+  no working builder, and no build of a request there is ever asked of qits-system.
 - **The runner has to know it:** qits-system-runner-godaemon joins a release container to the network of
   the builder for a build, as long as releases run in leases (qits-5342). It has to be a version that
   makes that network at its start, and does not count this builder as a build in its own.

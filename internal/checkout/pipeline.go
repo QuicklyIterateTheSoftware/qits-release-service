@@ -719,6 +719,8 @@ func (p *pipeline) try(ctx context.Context, l system.StepLease) (system.Lease, e
 			if errors.As(err, &never) && runs == 0 {
 				most, waits := p.besideBuilder(ctx, &l, c, never.MostMB)
 				if waits {
+					// The words let the request move when this takes long (waitsForRoom),
+					// but not at the price of work that passed.
 					out.Detail = "it needs its node's image builder, which takes no builds now"
 					return out, nil
 				}

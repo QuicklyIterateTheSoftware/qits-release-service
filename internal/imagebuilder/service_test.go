@@ -770,6 +770,9 @@ func TestSwitchingOffWaitsForTheBuildsAndFreesTheMemory(t *testing.T) {
 	e.begin("lease-1", "b1", "x")
 	id := e.row().ContainerID
 	e.disable()
+	if e.s.Wanted(t.Context(), node) {
+		t.Error("a builder that is switched off comes back")
+	}
 	if got := e.begin("lease-1", "b2", "x"); got != "tcp://runner:1234" {
 		t.Errorf("a new build gets %q", got)
 	}
@@ -977,6 +980,9 @@ func TestABuildThroughTheSocket(t *testing.T) {
 	e.converge()
 	if !e.s.HasSocket(t.Context(), node) || !slices.Equal(e.nodes.last.SharedVolumes, []nodescontrol.Mount{{Name: "qits-release-builder", Path: "/builder"}}) {
 		t.Fatalf("the builder has no socket: %v", e.nodes.last.SharedVolumes)
+	}
+	if !e.s.Wanted(t.Context(), node) || e.s.Wanted(t.Context(), "elsewhere") {
+		t.Error("only the node that is switched on has a builder that comes back")
 	}
 	none("in a container that does not mount it", "box-2")
 	if got := e.begin("box-1", "b1", "x"); got != "unix:///builder/buildkitd.sock" {

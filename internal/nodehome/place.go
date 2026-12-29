@@ -34,6 +34,20 @@ func (b bothSystems) HoldVolumeOn(ctx context.Context, workKey, targetID string,
 	return b.s.hold(ctx, workKey, targetID, force, requires)
 }
 
+// StartStep hands on a lease for a step, which only an image build still has: the one that
+// goes to the runner's builder, since its request's container cannot build it. A request at
+// nodes-control has nothing on a node of qits-system, so there is nobody to take it.
+func (b bothSystems) StartStep(ctx context.Context, l system.StepLease) (system.Lease, error) {
+	switch v, err := b.s.q().GetNodeVolume(ctx, l.WorkKey); {
+	case err == nil:
+		return system.Lease{}, &leases.Refused{Op: "build an image", Status: 422, Message: "its request has its containers from nodes-control, on " +
+			v.NodeName + ": neither the image builder of that node nor the one of the request could build it, and there is no runner's builder there"}
+	case !none(err):
+		return system.Lease{}, err
+	}
+	return b.System.StartStep(ctx, l)
+}
+
 func (b bothSystems) Room(ctx context.Context, imageBuild bool) ([]system.Room, error) {
 	rooms, _, err := b.s.rooms(ctx, imageBuild)
 	return rooms, err

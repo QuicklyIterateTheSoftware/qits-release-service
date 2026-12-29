@@ -77,7 +77,7 @@ func TestRequestHasWhatALeaseHas(t *testing.T) {
 	want := nodeEnvironment()
 	maps.Copy(want, map[string]string{"QITS_GO_TMP": "/go-tmp", "QITS_LEASE_ID": "c-1", "QITS_TARGET_ID": nodeID, "QITS_NODE_GIT_OBJECTS": "/qits-node-git/project/repo.git/objects",
 		"QITS_RELEASE_STEP": "exec daemon", daemonproto.EnvURL: "wss://door", "QITS_RELEASE_IMAGE_BUILDER": "rootless-buildkit",
-		"QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG": r.Environment["QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG"]})
+		"QITS_RELEASE_NO_RUNNER_BUILDER": "1", "QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG": r.Environment["QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG"]})
 	if !maps.Equal(r.Environment, want) {
 		t.Errorf("the environment is\n%v, want\n%v", r.Environment, want)
 	}

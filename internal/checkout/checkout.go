@@ -150,7 +150,8 @@ type Service struct {
 	// service that takes builds now (internal/imagebuilder, qits-5760); nil: none has.
 	HasImageBuilder func(ctx context.Context, targetID string) bool
 	// ContainerBuilder says whether the container mounts the socket of its node's image
-	// builder, and whether that one takes builds now (qits-5342); nil: none does.
+	// builder while that is switched on, and whether that one takes builds now (qits-5342);
+	// nil: none does.
 	ContainerBuilder func(ctx context.Context, containerID, targetID string) (mounts, ready bool)
 	known            knownNames
 	ends             toldEnds

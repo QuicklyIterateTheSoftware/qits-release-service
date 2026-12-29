@@ -311,3 +311,8 @@ func waits(err error) string {
 	}
 	return w.Detail
 }
+
+func (f *first) StartStep(_ context.Context, l system.StepLease) (system.Lease, error) {
+	f.said("step %s", l.WorkKey)
+	return system.Lease{ID: "lease"}, nil
+}

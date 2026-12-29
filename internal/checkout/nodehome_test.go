@@ -4,8 +4,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -441,40 +443,133 @@ func TestAStepThatDoesNotFitBesideTheImageBuilder(t *testing.T) {
 	})
 }
 
+// imageBuild folds a request with an image build of 10000 MB. has says whether containers
+// have the builder of their node (1), and whether that takes builds (2).
+func (n *atNodesControl) imageBuild(dockerfile string, has func(node string) int) store.ReleaseRequest {
+	n.f.t.Helper()
+	n.f.s.ContainerBuilder = func(_ context.Context, _, node string) (bool, bool) { h := has(node); return h > 0, h > 1 }
+	fakeBuilder(n.f.t, n.boxes, false, 1)
+	n.f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(buildImageSteps, "memory: 4000", "memory: 10000", 1))
+	n.f.repo.Commit("main", "Dockerfile", dockerfile)
+	r, _ := n.f.folded()
+	return r
+}
+
+func (n *atNodesControl) says(id, what string) func() bool {
+	return func() bool {
+		return n.f.stepIs(id, "build image", apigen.ReleaseStepStateLeased.String())() &&
+			strings.Contains(detail(n.f.step(id, apigen.ReleaseWorktreeKindFold.String(), "build image").Detail), what)
+	}
+}
+
 // An image build that has the builder of its node does not need the memory of one of its own: it
 // takes what is left beside it, and waits while the builder is exchanged.
 func TestAnImageBuildBesideTheImageBuilder(t *testing.T) {
-	for _, mounts := range []bool{true, false} {
+	const waits = "takes no builds now"
+	setup := func(t *testing.T, builderOn ...string) (*fixture, *atNodesControl) {
 		f := newFixture(t)
 		n := f.useNodes(20000)
-		n.builders(14000, "target-1", "target-2")
-		ready := false
-		f.s.ContainerBuilder = func(_ context.Context, _, node string) (bool, bool) {
-			return mounts, mounts && ready && node == "target-1"
-		}
-		fakeBuilder(t, n.boxes, false, 1)
-		f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(buildImageSteps, "memory: 4000", "memory: 10000", 1))
-		f.repo.Commit("main", "Dockerfile", "FROM scratch\n")
-		r, _ := f.folded()
-		if !mounts {
-			n.until("it fails", f.stepIs(r.ID, "build image", apigen.ReleaseStepStateFailed.String()))
-			continue
-		}
-		n.until("it waits for the builder", func() bool {
-			return f.stepIs(r.ID, "build image", apigen.ReleaseStepStateLeased.String())() &&
-				strings.Contains(detail(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build image").Detail), "takes no builds now")
-		})
-		ready = true
+		n.builders(14000, builderOn...)
+		return f, n
+	}
+	t.Run("it has it", func(t *testing.T) {
+		f, n := setup(t, "target-1", "target-2")
+		var has atomic.Int32
+		has.Store(1)
+		r := n.imageBuild("FROM scratch\n", func(string) int { return int(has.Load()) })
+		n.until("it waits for the builder", n.says(r.ID, waits))
+		has.Store(2)
 		n.until("the request is ready", f.all(r.ID, checkout.Ready))
-		asked := ""
-		for _, ran := range n.boxes.Ran() {
-			if ran.Env["QITS_IMAGE_BUILD_DOCKERFILE"] != "" {
-				asked = ran.Env["QITS_IMAGE_BUILD_SHARED"]
-			}
-		}
-		if asked == "" {
+		if !slices.ContainsFunc(n.boxes.Ran(), func(e targettest.Ran) bool { return e.Env["QITS_IMAGE_BUILD_SHARED"] != "" }) {
 			t.Error("the build did not ask for the builder")
 		}
+	})
+	t.Run("its container has none", func(t *testing.T) {
+		f, n := setup(t, "target-1", "target-2")
+		r := n.imageBuild("FROM scratch\n", func(string) int { return 0 })
+		n.until("it fails", f.stepIs(r.ID, "build image", apigen.ReleaseStepStateFailed.String()))
+	})
+	// It never comes back, and its memory is free: the build is one with a builder of its own.
+	t.Run("switched off", func(t *testing.T) {
+		f, n := setup(t, "target-1", "target-2")
+		var has atomic.Int32
+		has.Store(1)
+		r := n.imageBuild("FROM scratch\n", func(string) int { return int(has.Load()) })
+		n.until("it waits for the builder", n.says(r.ID, waits))
+		if _, err := f.s.DB.Exec(f.ctx, `update release_image_builder set enabled = false`); err != nil {
+			t.Fatal(err)
+		}
+		has.Store(0)
+		n.until("the request is ready", f.all(r.ID, checkout.Ready))
+	})
+	t.Run("away for long", func(t *testing.T) {
+		f, n := setup(t, "target-1", "target-2")
+		r := n.imageBuild("FROM scratch\n", func(node string) int {
+			if node == "target-1" {
+				return 1
+			}
+			return 0
+		})
+		n.until("it waits for the builder", n.says(r.ID, waits))
+		if _, err := f.s.DB.Exec(f.ctx, `delete from release_image_builder where node_id = 'target-2'`); err != nil {
+			t.Fatal(err)
+		}
+		n.until("it moves", func() bool {
+			if n.nodeOf(r.ID) == "target-2" {
+				return true
+			}
+			n.clock.add(10 * time.Second)
+			return false
+		})
+		n.until("the request is ready", f.all(r.ID, checkout.Ready))
+	})
+}
+
+// What no builder of a node of nodes-control can run fails there, and says which line it is.
+// No lease is asked for: qits-system has nothing of the request.
+func TestAnImageBuildThatNoBuilderCanRun(t *testing.T) {
+	f := newFixture(t)
+	n := f.useNodes(20000)
+	r := n.imageBuild("FROM scratch\nRUN --network=none make\n", func(string) int { return 0 })
+	n.until("it fails", f.stepIs(r.ID, "build image", apigen.ReleaseStepStateFailed.String()))
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build image")
+	p, err := f.s.StepLog(f.ctx, r.ID, s.ID, "")
+	if err != nil || !strings.Contains(p.Text, "line 2 has a step with a network of its own (RUN --network=none), which the image builders of this node cannot run") {
+		t.Errorf("%s\n%s%v", detail(s.Detail), p.Text, err)
+	}
+}
+
+// A release image whose own builds end without a result, three times, fails there too.
+func TestAReleaseImageThatNeverEndsItsOwnBuildFailsAtNodesControl(t *testing.T) {
+	f := newFixture(t)
+	n := f.useNodes(20000)
+	hold := filepath.Join(fakeBuilder(t, n.boxes, false, 0), "hold")
+	if err := os.WriteFile(hold, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(hold) })
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	r, _ := f.folded()
+	n.until("the fold is ready", f.all(r.ID, checkout.Ready))
+	sb, b, lost := ownBuilds(f), ownImage(f, r), map[string]bool{}
+	var st checkout.ImageState
+	n.until("the image fails", func() bool {
+		var err error
+		if st, err = sb.Build(f.ctx, b); err != nil {
+			t.Fatal(err)
+		}
+		for _, run := range ownRuns(n.boxes) {
+			if !lost[run.ExecID] {
+				lost[run.ExecID] = true
+				if err := n.boxes.Cancel(f.ctx, run.ContainerID, run.ExecID); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		return st.State != checkout.ImageBuilding
+	})
+	if st.State != checkout.ImageFailed || !strings.Contains(st.Detail, "there is no runner's builder there") || len(lost) != 3 || len(f.imageLeases()) != 0 {
+		t.Errorf("%+v after %d builds, and %d leases", st, len(lost), len(f.imageLeases()))
 	}
 }
 

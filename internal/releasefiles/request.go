@@ -301,6 +301,8 @@ func RequestOf(a Ask, m nodescontrol.ReportedMirror, registry string, gitObjects
 	if ownBuilder {
 		env[checkout.RegistryConfigEnv] = base64.StdEncoding.EncodeToString([]byte(imagebuilder.RegistryTables(registry, m.Addresses.Images)))
 	}
+	// qits-system takes no image build of a request that is not on one of its nodes.
+	env[checkout.NoRunnerBuilderEnv] = "1"
 	env["QITS_GO_TMP"] = goTmpPath
 	env[daemonproto.EnvTargetID] = a.NodeID
 	if a.ContainerID != "" {

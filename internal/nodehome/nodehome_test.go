@@ -637,3 +637,18 @@ func TestTwoProcessesAtOnce(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 }
+
+// The runner's image builder takes the build of a request only on a node of qits-system.
+func TestNoRunnerBuildsForARequestAtNodesControl(t *testing.T) {
+	e := setup(t)
+	if l, err := e.System().StartStep(t.Context(), system.StepLease{WorkKey: "rel-x"}); err != nil || l.ID != "lease" {
+		t.Errorf("a request of qits-system: %+v %v", l, err)
+	}
+	e.list("ws-proof")
+	e.hold("rel-a")
+	e.first.take()
+	_, err := e.System().StartStep(t.Context(), system.StepLease{WorkKey: "rel-a"})
+	if said := e.first.take(); !system.Permanent(err) || !strings.Contains(err.Error(), "on ws-proof") || !strings.Contains(err.Error(), "there is no runner's builder there") || len(said) != 0 {
+		t.Errorf("%v; qits-system heard %q", err, said)
+	}
+}

@@ -44,6 +44,13 @@ func (s *Service) HasSocket(ctx context.Context, node string) bool {
 	return err == nil && usable(r) && r.Socket
 }
 
+// Wanted says whether the node is switched on: its builder, when it takes no builds now,
+// comes back. Also while that cannot be read.
+func (s *Service) Wanted(ctx context.Context, node string) bool {
+	r, err := s.q().GetImageBuilder(ctx, node)
+	return err == nil && r.Enabled || err != nil && !errors.Is(err, pgx.ErrNoRows)
+}
+
 // place is where a release container is: with qits-system's runner, or with nodes-control.
 type place struct{ ofNodes, socket bool }
 
