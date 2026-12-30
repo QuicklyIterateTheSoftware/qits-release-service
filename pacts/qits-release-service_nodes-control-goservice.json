@@ -5676,7 +5676,7 @@
           "content": {
             "command": [
               "-c",
-              "chown 1001:1001 /caches/go 2>/dev/null || true\ncd /work || exit\nexec 2>&1\nexec bash -c \"$QITS_RELEASE_STEP\"\n"
+              "chmod 0755 /work 2>/dev/null || true\nchown 1001:1001 /caches/go 2>/dev/null || true\ncd /work || exit\nexec 2>&1\nexec bash -c \"$QITS_RELEASE_STEP\"\n"
             ],
             "component": "qits-release",
             "consumer": "qits-release",
