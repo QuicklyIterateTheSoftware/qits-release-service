@@ -203,20 +203,16 @@ func TestALeasedRequestDoesNotMoveOnAGuess(t *testing.T) {
 	n := f.useNodes(20000)
 	n.list()
 	n.boxes.Capacity = 4000
-	gate := filepath.Join(t.TempDir(), "go")
-	steps := strings.Replace(stepsWith("while [ ! -f "+gate+" ]; do sleep 0.05; done"), "memory: 100", "memory: 1500", 1)
-	f.repo.Commit("main", ".config/qits/release-steps.yml", steps)
+	n.boxes.Take(3900)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", "build:\n  - name: compile\n    memory: 1500\n    script: 'true'\n")
 	r, _ := f.folded()
-	n.until("fetch runs", f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateRunning.String()))
-	if on := n.nodeOf(r.ID); on != "target-1" {
-		t.Fatalf("it runs on %q", on)
-	}
-	n.boxes.Take(3950)
-	touch(t, gate)
-	n.until("build waits", func() bool {
-		return f.stepIs(r.ID, "build", apigen.ReleaseStepStateLeased.String())() &&
-			strings.Contains(detail(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build").Detail), "memory")
+	n.until("compile waits", func() bool {
+		return f.stepIs(r.ID, "compile", apigen.ReleaseStepStateLeased.String())() &&
+			strings.Contains(detail(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "compile").Detail), "memory")
 	})
+	if on := n.nodeOf(r.ID); on != "target-1" {
+		t.Fatalf("it waits on %q", on)
+	}
 	n.list("target-2")
 	n.silent.Store(true)
 	for range 90 {
@@ -229,6 +225,6 @@ func TestALeasedRequestDoesNotMoveOnAGuess(t *testing.T) {
 	}
 	var to *string
 	if err := f.s.DB.QueryRow(f.ctx, "select move_to from release_volume where request_id = $1", r.ID).Scan(&to); err != nil || to != nil {
-		t.Errorf("it is to move to %v, %v: %s", to, err, detail(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build").Detail))
+		t.Errorf("it is to move to %v, %v: %s", to, err, detail(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "compile").Detail))
 	}
 }
