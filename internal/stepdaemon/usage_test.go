@@ -1,6 +1,7 @@
 package stepdaemon
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -123,5 +124,73 @@ func TestSamplesWaitForTheConnection(t *testing.T) {
 	v, err := daemonproto.Decode(l.frames[1])
 	if u, ok := v.(*daemonproto.Usage); err != nil || !ok || len(u.Samples) != 2 || u.Samples[1].Cores != 2 {
 		t.Fatalf("frame = %+v, %v", v, err)
+	}
+}
+
+// On non-ZFS nodes, nodes-control measures the 5 s course over time and the
+// step daemon's background measure loop exits immediately without sending
+// TypeUsage frames (qits-5973).
+func TestMeasureSkipsNonZFS(t *testing.T) {
+	d := New("", "")
+	d.Meter = fakeNode(t, node("ext4"))
+	d.SampleEvery = 10 * time.Millisecond
+	l := newLink(nil, d.Log, nil)
+	d.attach(l)
+	before := len(l.frames)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	d.measure(ctx)
+
+	if len(l.frames) != before || len(d.unsent) != 0 {
+		t.Fatalf("expected no usage frames on ext4: frames=%d (before %d), unsent=%d", len(l.frames), before, len(d.unsent))
+	}
+}
+
+// On ZFS nodes, the step daemon runs only lightweight process disk sampling
+// and sends disk-only UsageSamples (DiskEstimated: true, Cores: 0).
+func TestMeasureSendsDiskOnlyOnZFS(t *testing.T) {
+	d := New("", "")
+	d.Meter = fakeNode(t, node("zfs"))
+	d.SampleEvery = 10 * time.Millisecond
+	l := newLink(nil, d.Log, nil)
+	d.attach(l)
+	before := len(l.frames)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d.measure(ctx)
+	}()
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		l.mu.Lock()
+		n := len(l.frames)
+		l.mu.Unlock()
+		if n > before {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.frames) <= before {
+		t.Fatalf("expected at least one usage frame on ZFS, got %d (before %d)", len(l.frames), before)
+	}
+	v, err := daemonproto.Decode(l.frames[before])
+	u, ok := v.(*daemonproto.Usage)
+	if err != nil || !ok || len(u.Samples) != 1 {
+		t.Fatalf("frame = %+v, %v", v, err)
+	}
+	s := u.Samples[0]
+	if !s.DiskEstimated || s.Cores != 0 || s.MemoryBytes != 0 || s.Own.CPUMs != 0 || s.Own.MemoryBytes != 0 ||
+		s.Own.ReadBytes == nil || *s.Own.ReadBytes != 1101 || s.Own.WriteBytes == nil || *s.Own.WriteBytes != 2202 ||
+		s.Node.ReadBytes != nil || s.Node.WriteBytes != nil {
+		t.Fatalf("unexpected ZFS disk-only sample: %+v", s)
 	}
 }

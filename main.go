@@ -293,6 +293,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	// The containers are at nodes-control, on the nodes that are listed (qits-5342). While
 	// none is, every request waits.
 	atNodes := nodescontrol.New(cfg.NodesURL, tokens)
+	co.ContainerUsage = atNodes
 	home := &nodehome.Service{DB: pool, API: atNodes, Login: imagePullLogin(credentials, "release container"),
 		DropLogin: func(ctx context.Context, id string) { credentials.Delete(ctx, id) },
 		Subject:   subjectOf(tokens), TypicalMB: rr.Queue.TypicalMB, Kick: co.Kick, Logger: log}

@@ -1700,7 +1700,11 @@ func (p *pipeline) endContainer(ctx context.Context, containerID, why string) er
 	p.mu.Lock()
 	delete(p.need, containerID)
 	p.mu.Unlock()
-	return p.s.queries().EndContainerByID(ctx, store.EndContainerByIDParams{ContainerID: &containerID, Detail: &why, UpdatedAt: p.s.now()})
+	if err := p.s.queries().EndContainerByID(ctx, store.EndContainerByIDParams{ContainerID: &containerID, Detail: &why, UpdatedAt: p.s.now()}); err != nil {
+		return err
+	}
+	p.s.snapshotUsage(containerID)
+	return nil
 }
 
 // end ends a container for the barrier pass; a failure is logged, and the
@@ -1991,6 +1995,7 @@ func (p *pipeline) barriers(ctx context.Context) error {
 			if err := q.EndContainer(ctx, store.EndContainerParams{ID: row.ID, Detail: ptr("the target ended it"), UpdatedAt: p.s.now()}); err != nil {
 				return err
 			}
+			p.s.snapshotUsage(*row.ContainerID)
 			continue
 		}
 		if err != nil {

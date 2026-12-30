@@ -10,6 +10,18 @@ from release_container c where c.container_id = @lease_id::text
 on conflict (lease_id) do update
 set every_seconds = excluded.every_seconds, points = excluded.points, updated_at = now();
 
+-- name: SnapshotUsage :execrows
+-- Stores a container's snapshotted series with its actual start and end times
+-- so target lookup and neighbour queries match the container's real window.
+insert into release_usage (lease_id, request_id, every_seconds, points, started_at, updated_at)
+select @lease_id::text, c.request_id, @every_seconds::int, @points::jsonb, @started_at::timestamptz, @updated_at::timestamptz
+from release_container c where c.container_id = @lease_id::text
+on conflict (lease_id) do update
+set every_seconds = excluded.every_seconds,
+    points = excluded.points,
+    started_at = least(release_usage.started_at, excluded.started_at),
+    updated_at = greatest(release_usage.updated_at, excluded.updated_at);
+
 -- name: SetStepUsage :exec
 -- Only for a step of the reporting container's own request. A step's lease_id
 -- names its command, never the container.

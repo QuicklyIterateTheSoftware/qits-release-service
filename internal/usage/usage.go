@@ -68,6 +68,62 @@ func (s *Series) put(p daemonproto.UsageSample) {
 	s.Points = append(s.Points, p)
 }
 
+// HasFullSeries says whether samples holds a full usage series (with CPU/cores)
+// rather than ZFS disk-only samples from the step daemon.
+func HasFullSeries(samples []daemonproto.UsageSample) bool {
+	for _, p := range samples {
+		if p.Cores > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// MergeDisk merges the step daemon's ZFS disk-only samples (Own.ReadBytes /
+// Own.WriteBytes) into a nodes-control series by nearest timestamp (qits-5973).
+func MergeDisk(base, disk []daemonproto.UsageSample) []daemonproto.UsageSample {
+	if len(base) == 0 || len(disk) == 0 {
+		return base
+	}
+	withDisk := make([]daemonproto.UsageSample, 0, len(disk))
+	for _, d := range disk {
+		if d.Own.ReadBytes != nil || d.Own.WriteBytes != nil {
+			withDisk = append(withDisk, d)
+		}
+	}
+	if len(withDisk) == 0 {
+		return base
+	}
+	out := make([]daemonproto.UsageSample, len(base))
+	copy(out, base)
+	abs := func(d time.Duration) time.Duration {
+		if d < 0 {
+			return -d
+		}
+		return d
+	}
+	clone := func(p *int64) *int64 {
+		if p == nil {
+			return nil
+		}
+		v := *p
+		return &v
+	}
+	j := 0
+	for i := range out {
+		if out[i].Own.ReadBytes != nil || out[i].Own.WriteBytes != nil {
+			continue
+		}
+		for j+1 < len(withDisk) && abs(withDisk[j+1].At.Sub(out[i].At)) <= abs(withDisk[j].At.Sub(out[i].At)) {
+			j++
+		}
+		out[i].Own.ReadBytes = clone(withDisk[j].Own.ReadBytes)
+		out[i].Own.WriteBytes = clone(withDisk[j].Own.WriteBytes)
+		out[i].DiskEstimated = true
+	}
+	return out
+}
+
 // Store adds samples to a container's points. One connection writes a
 // container's, so its row needs no lock beyond its own statement.
 func Store(ctx context.Context, q *store.Queries, lease string, samples []daemonproto.UsageSample) error {
@@ -86,14 +142,66 @@ func Store(ctx context.Context, q *store.Queries, lease string, samples []daemon
 			return fmt.Errorf("the points of %s: %w", lease, err)
 		}
 	}
+	hasFull := HasFullSeries(s.Points)
+	added := false
 	for _, p := range samples {
+		// Never append a late ZFS disk-only sample onto a snapshotted full series.
+		if hasFull && p.Cores == 0 && p.DiskEstimated {
+			continue
+		}
 		s.Add(p)
+		added = true
+	}
+	if !added || len(s.Points) == 0 {
+		return nil
 	}
 	b, err := json.Marshal(s.Points)
 	if err != nil {
 		return err
 	}
 	_, err = q.SaveUsage(ctx, store.SaveUsageParams{LeaseID: lease, EverySeconds: int32(s.Every), Points: b})
+	return err
+}
+
+// Snapshot writes a container's series from nodes-control into release_usage.
+// When diskEstimated is true (ZFS), any disk-only samples already stored by the
+// step daemon are merged into the series by timestamp before replacing the row.
+func Snapshot(ctx context.Context, q *store.Queries, lease string, samples []daemonproto.UsageSample, everySeconds int, diskEstimated bool) error {
+	if len(samples) == 0 {
+		return nil
+	}
+	if diskEstimated {
+		row, err := q.ReadUsage(ctx, lease)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			return err
+		default:
+			var existing []daemonproto.UsageSample
+			if err := json.Unmarshal(row.Points, &existing); err != nil {
+				return fmt.Errorf("the points of %s: %w", lease, err)
+			}
+			samples = MergeDisk(samples, existing)
+		}
+	}
+	s := Series{Every: everySeconds}
+	for _, p := range samples {
+		s.Add(p)
+	}
+	if len(s.Points) == 0 {
+		return nil
+	}
+	b, err := json.Marshal(s.Points)
+	if err != nil {
+		return err
+	}
+	_, err = q.SnapshotUsage(ctx, store.SnapshotUsageParams{
+		LeaseID:      lease,
+		EverySeconds: int32(s.Every),
+		Points:       b,
+		StartedAt:    s.Points[0].At,
+		UpdatedAt:    s.Points[len(s.Points)-1].At,
+	})
 	return err
 }
 

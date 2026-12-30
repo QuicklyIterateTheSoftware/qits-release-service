@@ -43,6 +43,7 @@
       "healthy-since",
       "image-here",
       "live",
+      "service-directories",
       "service-logs"
     ],
     "unmanaged": [

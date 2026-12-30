@@ -72,6 +72,39 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			},
 		},
+		contracts.GoldenRow{
+			Trigger: contracts.OnOperation("getReleaseRequestUsage"), State: "a container with usage series, asked by an admin", OperationID: "getContainerUsage", Client: client,
+			RequestHeaders: auth,
+			Consumes: []string{"containerId", "node", "cores", "nodeMemoryBytes", "diskMeasured", "endedAt", "everySeconds",
+				"points[].at", "points[].cpuMs", "points[].memoryBytes", "points[].readBytes", "points[].writeBytes",
+				"points[].waitCpuMs", "points[].waitDiskMs", "points[].waitMemoryMs",
+				"points[].nodeCpuMs", "points[].nodeMemoryBytes", "points[].nodeReadBytes", "points[].nodeWriteBytes",
+				"points[].nodeWaitCpuMs", "points[].nodeWaitDiskMs", "points[].nodeWaitMemoryMs"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				got, found, err := on(base, op).ContainerUsage(ctx, op.Params["container"], nil, nil)
+				if err != nil {
+					return err
+				}
+				if !found || got.ContainerID == "" || got.Node == "" || got.Cores == nil || got.EverySeconds < 1 || len(got.Points) == 0 {
+					return fmt.Errorf("the container usage read %v %+v", found, got)
+				}
+				if len(got.Samples()) != len(got.Points) {
+					return fmt.Errorf("mapped %d samples for %d points", len(got.Samples()), len(got.Points))
+				}
+				return nil
+			},
+		},
+		contracts.GoldenRow{
+			Trigger: contracts.OnOperation("getReleaseRequestUsage"), State: "no such container, asked by an admin", OperationID: "getContainerUsage", Client: client,
+			RequestHeaders: auth, Consumes: []string{"code", "message"}, Exact: []string{"code"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				_, found, err := on(base, op).ContainerUsage(ctx, op.Params["container"], nil, nil)
+				if err == nil && found {
+					return fmt.Errorf("unknown container usage was found")
+				}
+				return err
+			},
+		},
 	)...)
 }
 

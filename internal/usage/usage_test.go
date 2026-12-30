@@ -102,3 +102,35 @@ func TestDetailOfAFailedStep(t *testing.T) {
 		t.Fatalf("detail = %q", *d)
 	}
 }
+
+func TestMergeDiskMatchesNearestTimestamp(t *testing.T) {
+	t0 := time.Unix(1000, 0).UTC()
+	base := []daemonproto.UsageSample{
+		{At: t0, Cores: 4, DiskEstimated: true, Own: daemonproto.Counters{CPUMs: 100}},
+		{At: t0.Add(5 * time.Second), Cores: 4, DiskEstimated: true, Own: daemonproto.Counters{CPUMs: 200}},
+		{At: t0.Add(10 * time.Second), Cores: 4, DiskEstimated: true, Own: daemonproto.Counters{CPUMs: 300}},
+	}
+	disk := []daemonproto.UsageSample{
+		{At: t0.Add(1 * time.Second), DiskEstimated: true, Own: daemonproto.Counters{ReadBytes: ptr(int64(100)), WriteBytes: ptr(int64(200))}},
+		{At: t0.Add(6 * time.Second), DiskEstimated: true, Own: daemonproto.Counters{ReadBytes: ptr(int64(400)), WriteBytes: ptr(int64(700))}},
+		{At: t0.Add(12 * time.Second), DiskEstimated: true, Own: daemonproto.Counters{ReadBytes: ptr(int64(900)), WriteBytes: ptr(int64(1500))}},
+	}
+	got := MergeDisk(base, disk)
+	if len(got) != 3 {
+		t.Fatalf("len = %d", len(got))
+	}
+	if *got[0].Own.ReadBytes != 100 || *got[0].Own.WriteBytes != 200 ||
+		*got[1].Own.ReadBytes != 400 || *got[1].Own.WriteBytes != 700 ||
+		*got[2].Own.ReadBytes != 900 || *got[2].Own.WriteBytes != 1500 {
+		t.Fatalf("merged = %+v", got)
+	}
+	if !got[0].DiskEstimated || got[1].Own.CPUMs != 200 {
+		t.Fatalf("preserved fields = %+v", got)
+	}
+	if HasFullSeries(disk) {
+		t.Fatal("disk-only samples should not count as a full series")
+	}
+	if !HasFullSeries(got) {
+		t.Fatal("merged series should count as a full series")
+	}
+}

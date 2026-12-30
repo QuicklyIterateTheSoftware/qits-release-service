@@ -151,8 +151,14 @@ type Service struct {
 	// builder while that is switched on, and whether that one takes builds now (qits-5342);
 	// nil: none does.
 	ContainerBuilder func(ctx context.Context, containerID, targetID string) (mounts, ready bool)
-	known            knownNames
-	ends             toldEnds
+	// ContainerUsage reads container usage series from nodes-control (qits-5973);
+	// nil reads only stored release_usage rows.
+	ContainerUsage ContainerUsage
+	// UsageSnapshotWait is the wait between retries when polling nodes-control for
+	// a container's closing usage record; defaultUsageSnapshotWait when 0.
+	UsageSnapshotWait time.Duration
+	known             knownNames
+	ends              toldEnds
 	// OnChange, when set, is called after each write of a step run, a worktree
 	// or a volume (internal/feed); it must not wait.
 	OnChange func()

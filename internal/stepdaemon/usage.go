@@ -210,15 +210,46 @@ func cpuOf(stat string) (busyMs int64, cores int) {
 	return busyMs, cores
 }
 
-// measure sends a sample every SampleEvery until ctx ends.
+// isZFS says whether Work sits on ZFS, where nodes-control omits per-container
+// disk I/O and the step daemon runs a lightweight process disk sampler instead.
+func (m *Meter) isZFS() bool {
+	if m == nil {
+		return false
+	}
+	_, fs := tmpfsIn(m.read(m.Proc, "mounts"), m.Work)
+	return fs == "zfs"
+}
+
+// ReadDisk reads only the container's process disk totals on ZFS (qits-5973).
+func (m *Meter) ReadDisk() (daemonproto.UsageSample, bool) {
+	if m == nil {
+		return daemonproto.UsageSample{}, false
+	}
+	read, written := m.processes()
+	if read == nil && written == nil {
+		return daemonproto.UsageSample{}, false
+	}
+	return daemonproto.UsageSample{
+		At:            m.Now().UTC(),
+		DiskEstimated: true,
+		Own: daemonproto.Counters{
+			ReadBytes:  read,
+			WriteBytes: written,
+		},
+	}, true
+}
+
+// measure sends a disk-only sample every SampleEvery on ZFS nodes until ctx
+// ends. On non-ZFS nodes, nodes-control measures the 5 s course over time and
+// this loop does not run (qits-5973).
 func (d *Daemon) measure(ctx context.Context) {
-	if d.Meter == nil || d.SampleEvery <= 0 {
+	if d.Meter == nil || d.SampleEvery <= 0 || !d.Meter.isZFS() {
 		return
 	}
 	tick := time.NewTicker(d.SampleEvery)
 	defer tick.Stop()
 	for {
-		if s, ok := d.Meter.Read(); ok {
+		if s, ok := d.Meter.ReadDisk(); ok {
 			d.mu.Lock()
 			if d.link != nil {
 				d.link.send(daemonproto.Usage{Type: daemonproto.TypeUsage, Samples: []daemonproto.UsageSample{s}})

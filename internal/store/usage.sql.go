@@ -166,3 +166,38 @@ func (q *Queries) SetStepUsage(ctx context.Context, arg SetStepUsageParams) erro
 	)
 	return err
 }
+
+const snapshotUsage = `-- name: SnapshotUsage :execrows
+insert into release_usage (lease_id, request_id, every_seconds, points, started_at, updated_at)
+select $1::text, c.request_id, $2::int, $3::jsonb, $4::timestamptz, $5::timestamptz
+from release_container c where c.container_id = $1::text
+on conflict (lease_id) do update
+set every_seconds = excluded.every_seconds,
+    points = excluded.points,
+    started_at = least(release_usage.started_at, excluded.started_at),
+    updated_at = greatest(release_usage.updated_at, excluded.updated_at)
+`
+
+type SnapshotUsageParams struct {
+	LeaseID      string
+	EverySeconds int32
+	Points       []byte
+	StartedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+// Stores a container's snapshotted series with its actual start and end times
+// so target lookup and neighbour queries match the container's real window.
+func (q *Queries) SnapshotUsage(ctx context.Context, arg SnapshotUsageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, snapshotUsage,
+		arg.LeaseID,
+		arg.EverySeconds,
+		arg.Points,
+		arg.StartedAt,
+		arg.UpdatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}

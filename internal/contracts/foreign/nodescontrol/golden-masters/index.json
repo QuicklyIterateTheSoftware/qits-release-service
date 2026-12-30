@@ -702,6 +702,22 @@
           }
         },
         {
+          "operationId": "getNodeDiskHistory",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/disk-history",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/getNodeDiskHistory.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "getNodeCleanup",
           "method": "GET",
           "path": "/nodes/api/nodes/{node}/cleanup",
@@ -1593,6 +1609,24 @@
           }
         },
         {
+          "operationId": "getNodeDiskHistory",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/disk-history",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/getNodeDiskHistory.json",
+          "frozen": {
+            "ids": [
+              "$.nodeId"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "getNodeCleanup",
           "method": "GET",
           "path": "/nodes/api/nodes/{node}/cleanup",
@@ -1756,6 +1790,56 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "putNodeMaintenance",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/maintenance",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "until": "2h",
+            "reason": "kernel upgrade",
+            "containers": "stop"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/putNodeMaintenance.json",
+          "frozen": {
+            "ids": [
+              "$.node.id",
+              "$.window.setBy"
+            ],
+            "instants": [
+              "$.maintenance.since",
+              "$.maintenance.until",
+              "$.window.setAt",
+              "$.window.startsAt",
+              "$.window.until"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "NodeMaintenanceStarted"
+          ],
+          "events": [
+            {
+              "name": "NodeMaintenanceStarted",
+              "file": "nodes-asked-by-an-admin/putNodeMaintenance.NodeMaintenanceStarted.json",
+              "frozen": {
+                "ids": [
+                  "$.nodeId",
+                  "$.startedBy"
+                ],
+                "instants": [
+                  "$.startedAt",
+                  "$.until"
+                ],
+                "strings": []
+              }
+            }
+          ]
         },
         {
           "operationId": "putNodeName",
@@ -2588,6 +2672,19 @@
           }
         },
         {
+          "operationId": "getNodeDiskHistory",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/disk-history",
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/getNodeDiskHistory.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "getNodeCleanup",
           "method": "GET",
           "path": "/nodes/api/nodes/{node}/cleanup",
@@ -3023,6 +3120,19 @@
           "path": "/nodes/api/nodes/{node}/entry",
           "status": 401,
           "file": "nodes-asked-without-a-sign-in/deleteNode.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "streamUse",
+          "method": "GET",
+          "path": "/nodes/api/use/live",
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/streamUse.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -3615,6 +3725,22 @@
           }
         },
         {
+          "operationId": "getNodeDiskHistory",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/disk-history",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "getNodeCleanup",
           "method": "GET",
           "path": "/nodes/api/nodes/{node}/cleanup",
@@ -4138,6 +4264,22 @@
           "operationId": "deleteNode",
           "method": "DELETE",
           "path": "/nodes/api/nodes/{node}/entry",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "streamUse",
+          "method": "GET",
+          "path": "/nodes/api/use/live",
           "headers": {
             "Authorization": "{authorization}"
           },
@@ -4925,6 +5067,22 @@
           }
         },
         {
+          "operationId": "getNodeDiskHistory",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/disk-history?hours=0",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 400,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/getNodeDiskHistory.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "putUsableMemory",
           "method": "PUT",
           "path": "/nodes/api/nodes/{node}/usable-memory",
@@ -5330,6 +5488,22 @@
           },
           "status": 400,
           "file": "nodes-asked-by-an-admin-with-wrong-values/deleteNode.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "streamUse",
+          "method": "GET",
+          "path": "/nodes/api/use/live",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 426,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/streamUse.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -6404,9 +6578,12 @@
       "name": "a join while the service has no database",
       "slug": "a-join-while-the-service-has-no-database",
       "params": {
+        "platform": "linux-amd64",
         "publicKey": "c3BhcmUgICAgICAgICAgICAgICAgICAgICAgICAgICA=",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "signingKey": "hbbeyooSVGSpSqyKD7jaTl9Hzkn3/2eB+KCxbYWEHR8=",
-        "token": "qits_node_AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
+        "token": "qits_node_AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+        "version": "2026.0101.000000"
       },
       "dependsOn": [],
       "operations": [
@@ -6421,6 +6598,38 @@
           },
           "status": 503,
           "file": "a-join-while-the-service-has-no-database/join.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getJoinScriptByHash",
+          "method": "GET",
+          "path": "/join/sh/{sha256}",
+          "status": 503,
+          "responseHeaders": {
+            "Retry-After": "60"
+          },
+          "file": "a-join-while-the-service-has-no-database/getJoinScriptByHash.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getAgentProgramByVersion",
+          "method": "GET",
+          "path": "/join/nodes-agent/{version}/{platform}",
+          "status": 503,
+          "responseHeaders": {
+            "Retry-After": "60"
+          },
+          "file": "a-join-while-the-service-has-no-database/getAgentProgramByVersion.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -6529,7 +6738,9 @@
       "name": "a release of the agent",
       "slug": "a-release-of-the-agent",
       "params": {
-        "platform": "linux-amd64"
+        "platform": "linux-amd64",
+        "sha256": "b54b87187a319e68d4f3bf4878e6732f97bee9283b4e01597824e8017f2a3182",
+        "version": "2026.1224.93000"
       },
       "dependsOn": [],
       "operations": [
@@ -6537,6 +6748,21 @@
           "operationId": "getAgentProgram",
           "method": "GET",
           "path": "/join/nodes-agent/{platform}",
+          "status": 200,
+          "responseHeaders": {
+            "Content-Type": "application/octet-stream"
+          },
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getAgentProgramByVersion",
+          "method": "GET",
+          "path": "/join/nodes-agent/{version}/{platform}",
           "status": 200,
           "responseHeaders": {
             "Content-Type": "application/octet-stream"
@@ -6562,6 +6788,21 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "getJoinScriptByHash",
+          "method": "GET",
+          "path": "/join/sh/{sha256}",
+          "status": 200,
+          "responseHeaders": {
+            "Content-Type": "text/x-shellscript; charset=utf-8"
+          },
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -6569,7 +6810,8 @@
       "name": "a release of the agent, downloaded too often",
       "slug": "a-release-of-the-agent-downloaded-too-often",
       "params": {
-        "platform": "linux-amd64"
+        "platform": "linux-amd64",
+        "version": "2026.1224.93000"
       },
       "dependsOn": [],
       "operations": [
@@ -6588,6 +6830,22 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "getAgentProgramByVersion",
+          "method": "GET",
+          "path": "/join/nodes-agent/{version}/{platform}",
+          "status": 429,
+          "responseHeaders": {
+            "Retry-After": "5"
+          },
+          "file": "a-release-of-the-agent-downloaded-too-often/getAgentProgramByVersion.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -6595,6 +6853,7 @@
       "name": "no release of the agent",
       "slug": "no-release-of-the-agent",
       "params": {
+        "authorization": "Bearer contract-qits-admin",
         "platform": "linux-amd64"
       },
       "dependsOn": [],
@@ -6624,6 +6883,64 @@
             "Retry-After": "60"
           },
           "file": "no-release-of-the-agent/getJoinScript.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "createJoinToken",
+          "method": "POST",
+          "path": "/nodes/api/join-tokens",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "target": "laptop"
+          },
+          "status": 503,
+          "responseHeaders": {
+            "Retry-After": "60"
+          },
+          "file": "no-release-of-the-agent/createJoinToken.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "no such join script or agent version",
+      "slug": "no-such-join-script-or-agent-version",
+      "params": {
+        "platform": "linux-amd64",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "version": "2026.0101.000000"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getJoinScriptByHash",
+          "method": "GET",
+          "path": "/join/sh/{sha256}",
+          "status": 404,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getAgentProgramByVersion",
+          "method": "GET",
+          "path": "/join/nodes-agent/{version}/{platform}",
+          "status": 404,
           "frozen": {
             "ids": [],
             "instants": [],
@@ -7326,7 +7643,26 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "NodeMaintenanceEnded"
+          ],
+          "events": [
+            {
+              "name": "NodeMaintenanceEnded",
+              "file": "a-node-in-maintenance-asked-by-an-admin/endNodeMaintenance.NodeMaintenanceEnded.json",
+              "frozen": {
+                "ids": [
+                  "$.endedBy",
+                  "$.nodeId"
+                ],
+                "instants": [
+                  "$.endedAt"
+                ],
+                "strings": []
+              }
+            }
+          ]
         },
         {
           "operationId": "addMaintenanceSchedule",
@@ -7487,6 +7823,31 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "listNodes",
+          "method": "GET",
+          "path": "/nodes/api/nodes",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-node-in-maintenance-asked-by-an-admin/listNodes.json",
+          "frozen": {
+            "ids": [
+              "$[*].id"
+            ],
+            "instants": [
+              "$[*].capabilities.dockerReportedAt",
+              "$[*].joinedAt",
+              "$[*].lastContactAt",
+              "$[*].maintenance.since",
+              "$[*].maintenance.until",
+              "$[*].report.reportedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -7586,7 +7947,26 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "NodeMaintenanceEnded"
+          ],
+          "events": [
+            {
+              "name": "NodeMaintenanceEnded",
+              "file": "a-node-whose-recurring-maintenance-holds-asked-by-an-admin/endMaintenanceOccurrence.NodeMaintenanceEnded.json",
+              "frozen": {
+                "ids": [
+                  "$.endedBy",
+                  "$.nodeId"
+                ],
+                "instants": [
+                  "$.endedAt"
+                ],
+                "strings": []
+              }
+            }
+          ]
         }
       ]
     },
@@ -7629,7 +8009,26 @@
             ],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "NodeMaintenanceEnded"
+          ],
+          "events": [
+            {
+              "name": "NodeMaintenanceEnded",
+              "file": "a-node-whose-recurring-maintenance-holds-asked-by-an-admin-for-this-occurrence/endMaintenanceOccurrence.NodeMaintenanceEnded.json",
+              "frozen": {
+                "ids": [
+                  "$.endedBy",
+                  "$.nodeId"
+                ],
+                "instants": [
+                  "$.endedAt"
+                ],
+                "strings": []
+              }
+            }
+          ]
         }
       ]
     },
@@ -8478,6 +8877,65 @@
           },
           "status": 504,
           "file": "a-running-container-whose-node-does-not-answer-for-its-logs-asked-by-an-admin/getContainerLogs.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a container with usage series, asked by an admin",
+      "slug": "a-container-with-usage-series-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getContainerUsage",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}/usage",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-container-with-usage-series-asked-by-an-admin/getContainerUsage.json",
+          "frozen": {
+            "ids": [
+              "$.containerId"
+            ],
+            "instants": [
+              "$.endedAt",
+              "$.points[*].at"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a container with usage series, asked by another service",
+      "slug": "a-container-with-usage-series-asked-by-another-service",
+      "params": {
+        "authorization": "Bearer contract-service-of-qits",
+        "container": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getContainerUsage",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}/usage",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": "a-container-with-usage-series-asked-by-another-service/getContainerUsage.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -9811,6 +10269,22 @@
           }
         },
         {
+          "operationId": "getContainerUsage",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}/usage",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-container-asked-by-an-admin/getContainerUsage.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "stopContainer",
           "method": "POST",
           "path": "/nodes/api/containers/{container}/stop",
@@ -10164,6 +10638,25 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "getContainerUsage",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}/usage",
+          "query": {
+            "from": "not-a-time"
+          },
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 400,
+          "file": "containers-asked-by-an-admin-with-wrong-values/getContainerUsage.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -10390,6 +10883,19 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "getContainerUsage",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}/usage",
+          "status": 401,
+          "file": "containers-asked-without-a-sign-in/getContainerUsage.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -10594,6 +11100,22 @@
           "operationId": "getContainerLogs",
           "method": "GET",
           "path": "/nodes/api/containers/{container}/logs",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getContainerUsage",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}/usage",
           "headers": {
             "Authorization": "{authorization}"
           },
@@ -15448,6 +15970,160 @@
           },
           "status": 409,
           "file": "a-swarm-whose-manager-has-an-older-agent-asked-by-an-admin/compareService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putService",
+          "method": "PUT",
+          "path": "/nodes/api/services/{service}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-deployments",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-1",
+            "replicas": 1,
+            "image": "registry.example.org/example:1",
+            "project": "qits",
+            "component": "example",
+            "directories": [
+              {
+                "name": "data",
+                "path": "/srv-data"
+              }
+            ]
+          },
+          "status": 409,
+          "file": "a-swarm-whose-manager-has-an-older-agent-asked-by-an-admin/putService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a service whose directory another one mounts, asked by an admin",
+      "slug": "a-service-whose-directory-another-one-mounts-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop",
+        "service": "00000000-0000-4000-8000-000000000002",
+        "swarm": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putService",
+          "method": "PUT",
+          "path": "/nodes/api/services/{service}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-deployments",
+            "swarm": "{swarm}",
+            "name": "dev-other",
+            "deployment": "deployment-1",
+            "replicas": 1,
+            "image": "registry.example.org/example:1",
+            "project": "qits",
+            "component": "example",
+            "directories": [
+              {
+                "name": "data",
+                "path": "/srv-data"
+              }
+            ]
+          },
+          "status": 409,
+          "file": "a-service-whose-directory-another-one-mounts-asked-by-an-admin/putService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a swarm without services, asked by a service of the project qits for a directory of another project",
+      "slug": "a-swarm-without-services-asked-by-a-service-of-the-project-qits-for-a-directory-of-another-project",
+      "params": {
+        "authorization": "Bearer contract-service-of-qits",
+        "node": "laptop",
+        "service": "00000000-0000-4000-8000-000000000001",
+        "swarm": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putService",
+          "method": "PUT",
+          "path": "/nodes/api/services/{service}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-workspaces",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-1",
+            "replicas": 1,
+            "image": "registry.example.org/example:1",
+            "project": "other",
+            "component": "example",
+            "directories": [
+              {
+                "name": "data",
+                "path": "/srv-data"
+              }
+            ]
+          },
+          "status": 403,
+          "file": "a-swarm-without-services-asked-by-a-service-of-the-project-qits-for-a-directory-of-another-project/putService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "compareService",
+          "method": "POST",
+          "path": "/nodes/api/services/comparison",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-workspaces",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-1",
+            "replicas": 1,
+            "image": "registry.example.org/example:1",
+            "project": "other",
+            "component": "example",
+            "directories": [
+              {
+                "name": "data",
+                "path": "/srv-data"
+              }
+            ]
+          },
+          "status": 403,
+          "file": "a-swarm-without-services-asked-by-a-service-of-the-project-qits-for-a-directory-of-another-project/compareService.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -21172,6 +21848,7 @@
                 "healthy-since",
                 "image-here",
                 "live",
+                "service-directories",
                 "service-logs"
               ]
             },
@@ -21498,6 +22175,7 @@
                 "healthy-since",
                 "image-here",
                 "live",
+                "service-directories",
                 "service-logs"
               ]
             },
@@ -23066,7 +23744,8 @@
       "params": {
         "authorization": "Bearer contract-qits-admin",
         "node": "laptop",
-        "other": "platform"
+        "other": "platform",
+        "trial": "00000000-0000-4000-8000-000000000001"
       },
       "dependsOn": [],
       "operations": [
@@ -23105,7 +23784,8 @@
             "Authorization": "{authorization}"
           },
           "body": {
-            "state": "on"
+            "state": "on",
+            "id": "{trial}"
           },
           "status": 200,
           "file": "a-shared-network-whose-trial-has-passed-asked-by-an-admin/putShareUse.json",
@@ -25232,6 +25912,38 @@
       ]
     },
     {
+      "name": "an entrance for devices whose node joined with new keys, asked by an admin",
+      "slug": "an-entrance-for-devices-whose-node-joined-with-new-keys-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "device": "00000000-0000-4000-8000-000000000001",
+        "node": "laptop",
+        "other": "platform",
+        "owner": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getDeviceEntrance",
+          "method": "GET",
+          "path": "/nodes/api/device-entrance",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "an-entrance-for-devices-whose-node-joined-with-new-keys-asked-by-an-admin/getDeviceEntrance.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.lost.at"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a node that can be the entrance for devices, asked by an admin",
       "slug": "a-node-that-can-be-the-entrance-for-devices-asked-by-an-admin",
       "params": {
@@ -26302,7 +27014,8 @@
           "frozen": {
             "ids": [],
             "instants": [
-              "$.images[*].createdAt"
+              "$.images[*].createdAt",
+              "$.lookedAt"
             ],
             "strings": [],
             "listFilteredTo": null
@@ -26360,6 +27073,55 @@
           },
           "headers": {
             "Authorization": "{authorization}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a removed node whose machine had images, asked by an admin",
+      "slug": "a-removed-node-whose-machine-had-images-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listNodeImages",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/images",
+          "status": 200,
+          "file": "a-removed-node-whose-machine-had-images-asked-by-an-admin/listNodeImages.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.images[*].createdAt",
+              "$.lookedAt",
+              "$.removedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "headers": {
+            "Authorization": "{authorization}"
+          }
+        },
+        {
+          "operationId": "listImagePins",
+          "method": "GET",
+          "path": "/nodes/api/pins/images",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-removed-node-whose-machine-had-images-asked-by-an-admin/listImagePins.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.generatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
           }
         }
       ]
@@ -27182,6 +27944,143 @@
             "instants": [],
             "strings": [],
             "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "the stream of use, asked by a page of another origin",
+      "slug": "the-stream-of-use-asked-by-a-page-of-another-origin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "streamUse",
+          "method": "GET",
+          "path": "/nodes/api/use/live",
+          "headers": {
+            "Authorization": "{authorization}",
+            "Connection": "Upgrade",
+            "Upgrade": "websocket",
+            "Origin": "https://elsewhere.example.org"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "as many streams of use as one caller can have, asked by an admin",
+      "slug": "as-many-streams-of-use-as-one-caller-can-have-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "streamUse",
+          "method": "GET",
+          "path": "/nodes/api/use/live",
+          "headers": {
+            "Authorization": "{authorization}",
+            "Connection": "Upgrade",
+            "Upgrade": "websocket"
+          },
+          "status": 503,
+          "file": "as-many-streams-of-use-as-one-caller-can-have-asked-by-an-admin/streamUse.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "container-oom-killed",
+      "events": [
+        {
+          "name": "NodeContainerOomKilled",
+          "file": "events/container-oom-killed.NodeContainerOomKilled.json",
+          "frozen": {
+            "ids": [
+              "$.containerId",
+              "$.nodeId"
+            ],
+            "instants": [
+              "$.killedAt"
+            ],
+            "strings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "maintenance-over",
+      "events": [
+        {
+          "name": "NodeMaintenanceEnded",
+          "file": "events/maintenance-over.NodeMaintenanceEnded.json",
+          "frozen": {
+            "ids": [
+              "$.nodeId"
+            ],
+            "instants": [
+              "$.endedAt"
+            ],
+            "strings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "node-back",
+      "events": [
+        {
+          "name": "NodeBack",
+          "file": "events/node-back.NodeBack.json",
+          "frozen": {
+            "ids": [
+              "$.nodeId"
+            ],
+            "instants": [
+              "$.backAt",
+              "$.lostSince",
+              "$.maintenance.since",
+              "$.maintenance.until"
+            ],
+            "strings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "node-lost",
+      "events": [
+        {
+          "name": "NodeLost",
+          "file": "events/node-lost.NodeLost.json",
+          "frozen": {
+            "ids": [
+              "$.nodeId"
+            ],
+            "instants": [
+              "$.lastContactAt",
+              "$.maintenance.since",
+              "$.maintenance.until"
+            ],
+            "strings": []
           }
         }
       ]
