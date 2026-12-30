@@ -287,7 +287,11 @@ func (s *Service) keep(ctx context.Context, containerID string, records []Record
 			}
 		}
 	}
-	return Keep(records, pins, current, s.now()), names, "", nil
+	bases := []string{}
+	for _, b := range MergeBases(parseBases(stored[basesSource]), nil, s.now()) {
+		bases = append(bases, b.Image)
+	}
+	return Keep(records, pins, current, s.now(), bases...), names, "", nil
 }
 
 func (s *Service) builds(ctx context.Context, containerID string) ([]Build, error) {
@@ -323,12 +327,14 @@ func (s *Service) note(ctx context.Context, containerID string, records []Record
 	if err != nil {
 		return err
 	}
+	bases := []Base{}
 	for i := range builds {
 		b := &builds[i]
 		if !b.Ended || b.Layers != nil || b.EndedAt.After(asked) {
 			continue
 		}
 		b.Layers = UsedSince(records, b.Started)
+		bases = append(bases, basesOf(records, b.Layers, b.Started)...)
 		// Oldest first: the last one before it with layers.
 		for j := i - 1; j >= 0; j-- {
 			if before := builds[j]; before.step() == b.step() && before.Layers != nil && before.Started.Before(b.Started) {
@@ -350,7 +356,10 @@ func (s *Service) note(ctx context.Context, containerID string, records []Record
 			return err
 		}
 	}
-	return nil
+	if len(bases) == 0 {
+		return nil
+	}
+	return s.changeBases(ctx, func(known []Base) []Base { return MergeBases(known, bases, s.now()) })
 }
 
 // look reads the store of r. The times of its records are of the node's clock, and are
@@ -397,7 +406,11 @@ func (s *Service) look(ctx context.Context, r store.ReleaseImageBuilder) ([]Reco
 // command runs script in the builder and answers what it printed, and when it started
 // in this service's time, to a few seconds. Nothing of it stays there.
 func (s *Service) command(ctx context.Context, containerID, what, script string, env map[string]string) (string, time.Time, error) {
-	ctx, cancel := context.WithTimeout(ctx, commandWait)
+	return s.commandFor(ctx, commandWait, containerID, what, script, env)
+}
+
+func (s *Service) commandFor(ctx context.Context, wait time.Duration, containerID, what, script string, env map[string]string) (string, time.Time, error) {
+	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	key := "image-builder-" + what + "-" + uuid.NewString()
 	before := s.now()

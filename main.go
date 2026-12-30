@@ -336,6 +336,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		builders.Pins = maintenance.New(cfg.MaintenanceURL, tokens)
 	}
 	stepTarget.Builders, co.HasImageBuilder = builders, builders.Ready
+	rr.ImagePublished = builders.Published
 	// What a request's container at nodes-control has: its directory, the caches, and the
 	// preparer of its node. The builder of such a node makes a socket for them: the tools
 	// image has its directory /builder since qits-build-images 2026.1229.104520.

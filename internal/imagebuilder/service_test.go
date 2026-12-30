@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"regexp"
@@ -258,6 +257,11 @@ type daemon struct {
 	away      bool
 	fail      bool
 	forgotten []string
+	// Images that were unpacked ahead of time. With hang one runs until it is cancelled.
+	warmed    []string
+	hang      bool
+	onWarm    func()
+	cancelled int
 }
 
 func (d *daemon) BuilderEnv(_ context.Context, id string) (map[string]string, map[string]string, error) {
@@ -272,7 +276,16 @@ func (d *daemon) Run(_ context.Context, _ string, e target.Exec) (target.ExecSta
 	}
 	code := 0
 	d.scripts = append(d.scripts, e.Script)
-	if ids := strings.Fields(e.Env["QITS_BUILDER_RECORDS"]); len(ids) > 0 {
+	if image := e.Env["QITS_BUILDER_IMAGE"]; image != "" {
+		d.warmed = append(d.warmed, image)
+		if d.onWarm != nil {
+			d.onWarm()
+		}
+		if d.hang {
+			return target.ExecState{ID: e.ID, State: target.ExecRunning}, nil
+		}
+		d.logs[e.ID] = "#5 extracting sha256:aa\n#5 extracting sha256:aa 1.2s done\n#5 extracting sha256:bb 0.1s done\n#5 DONE 1.4s\n"
+	} else if ids := strings.Fields(e.Env["QITS_BUILDER_RECORDS"]); len(ids) > 0 {
 		if d.onPrune != nil {
 			d.onPrune()
 		}
@@ -300,6 +313,11 @@ func (d *daemon) Run(_ context.Context, _ string, e target.Exec) (target.ExecSta
 	return target.ExecState{ID: e.ID, State: target.ExecExited, ExitCode: &code}, nil
 }
 func (d *daemon) State(context.Context, string, string) (target.ExecState, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.hang {
+		return target.ExecState{State: target.ExecRunning}, nil
+	}
 	return target.ExecState{}, target.ErrNotFound
 }
 
@@ -315,7 +333,12 @@ func (d *daemon) Log(_ context.Context, _, id, after string) (target.LogPage, er
 	}
 	return target.LogPage{Text: text}, nil
 }
-func (d *daemon) Cancel(context.Context, string, string) error  { return nil }
+func (d *daemon) Cancel(context.Context, string, string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.cancelled++
+	return nil
+}
 func (d *daemon) ForgetCommand(context.Context, string, string) {}
 func (d *daemon) ForgetBuilder(_ context.Context, id string) error {
 	d.mu.Lock()
@@ -397,6 +420,7 @@ func setup(t *testing.T) *env {
 }
 
 func (e *env) process(pool *db.Pool) *imagebuilder.Service {
+	e.logs = &bytes.Buffer{}
 	return &imagebuilder.Service{DB: pool, Nodes: e.nodes, Daemon: e.daemon, Runner: e.runner, Pins: e.pins,
 		OnRunner: func(n string) bool { return n == "workstation" },
 		Image:    func(context.Context) (string, error) { return e.image, nil },
@@ -406,7 +430,7 @@ func (e *env) process(pool *db.Pool) *imagebuilder.Service {
 		Registry: "registry.qits.example.org", Names: func(context.Context) map[string]string {
 			return map[string]string{node: "ws-proof", other: "workstation"}
 		},
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: e.clock.now, Poll: time.Millisecond}
+		Logger: slog.New(slog.NewTextHandler(e.logs, nil)), Now: e.clock.now, Poll: time.Millisecond}
 }
 
 // secondPool is another process's pool on the same database.

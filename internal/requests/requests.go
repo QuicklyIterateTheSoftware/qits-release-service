@@ -133,8 +133,10 @@ type Service struct {
 	queueOnce     sync.Once
 	fallbackQueue *queue.Reader
 	Githost       Githost
-	Events        *events.Publisher
-	Log           *slog.Logger
+	// ImagePublished, when set, is told of each image that a release published.
+	ImagePublished func(ctx context.Context, name, version string)
+	Events         *events.Publisher
+	Log            *slog.Logger
 	// Lifetime is the process's lifetime; once it ends, a cancelled pass is
 	// the shutdown and is logged at INFO. Nil: never shutting down.
 	Lifetime context.Context

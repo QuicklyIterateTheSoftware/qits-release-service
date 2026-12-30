@@ -160,6 +160,7 @@ func TestReleasePublishAndDeployGates(t *testing.T) {
 	s.Publish = publishing{state: requests.PhasePassed, detail: "published", published: []publish.Published{
 		{ID: "a1", Type: "maven", Name: "eu.wohlben.qits:a", Version: got.Release.Version, Outcome: publish.OutcomePublished},
 		{ID: "a2", Type: "go", Name: "qits-x", Version: "v0.1", Outcome: publish.OutcomeUnchanged, Since: "v0.0"}}}
+	s.ImagePublished = func(_ context.Context, name, _ string) { t.Errorf("%s is no image", name) }
 	gh.SetFile(repo, ".config/qits/deployments.yml", "application: qits-ci\n")
 	forceDue(t, s, v.ID)
 	pass(t, s)
@@ -904,5 +905,23 @@ func TestAdoptedTagHeldBackSurfacesDetailOnReady(t *testing.T) {
 	got := get(t, s, v.ID)
 	if got.State != requests.Finalized || text(got.Version) != cutting.Release.Version || text(got.ReleasedSha) != commit {
 		t.Fatalf("expected FINALIZED adopting %s at %s: %s ver=%v sha=%v", cutting.Release.Version, commit, got.State, got.Version, got.ReleasedSha)
+	}
+}
+
+// The nodes' image builders are told of an image once it is published (qits-5760).
+func TestAPublishedImageIsSaid(t *testing.T) {
+	_, s, gh := releasing(t)
+	gh.SetFile(repo, ".config/qits/release.yml", "artifacts:\n  - { type: docker, name: qits/x }\n")
+	v := toReady(t, s, gh)
+	version := get(t, s, v.ID).Release.Version
+	said := []string{}
+	s.ImagePublished = func(_ context.Context, name, version string) { said = append(said, name+":"+version) }
+	s.Publish = publishing{state: requests.PhasePassed, detail: "published", published: []publish.Published{
+		{ID: "a1", Type: "docker", Name: "qits/x", Version: version, Outcome: publish.OutcomePublished}}}
+	forceDue(t, s, v.ID)
+	pass(t, s)
+	pass(t, s)
+	if len(said) != 1 || said[0] != "qits/x:"+version {
+		t.Errorf("said was %q", said)
 	}
 }

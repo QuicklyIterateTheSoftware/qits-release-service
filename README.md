@@ -192,6 +192,16 @@ Steps for switching a node on:
   build is made once more in the request's own, whose result counts. So is one that the builder lost
   (`no active session for`): with almost no memory left it kills nothing, but gets too slow for its client.
   The first failure stays in the log.
+- **Base images are unpacked ahead of time** (`warm.go`), as a large one takes minutes and a build would wait
+  for it. Which ones: those that builds were made from in the last 7 days on any node, in their newest
+  version. BuildKit names each image it pulled, and the clean-up after a build writes down those that it
+  used, in the row `bases` of `release_image_pins`. So nothing is known before the first build. When: in a
+  builder that does not have them, and after this service published a new version of one. One at a time on a
+  node, only while no build runs there and no clean-up is owed. A build that begins ends it within seconds
+  and takes what is unpacked by then; it goes on afterwards. It runs in the builder that is there, within
+  its memory. The clean-up keeps these images. One that fails is a line in the log and is tried again an
+  hour later. The log says `a base image was unpacked ahead of time` with the image, how long it `took`, and
+  how many `layers` that were (0: it was there, as after each restart of this service).
 - **One per node:** the container's id is stored before it is asked for, and each request repeats it, so
   a lost answer, a crash or a second process of this service never makes a second one. What to do about a
   node is decided under one lock (`internal/pglock`).
