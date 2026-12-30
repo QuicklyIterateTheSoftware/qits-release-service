@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
@@ -100,6 +101,10 @@ func (a ask) needs() int {
 type limits struct {
 	set    time.Time
 	needed []need
+	// words are what waitsFor said last.
+	words   string
+	wordsMB int
+	wordsAt time.Time
 }
 
 // need is what a container asked for until a step ended.
@@ -485,12 +490,13 @@ func (s *Service) asks(ctx context.Context, node string) ([]ask, error) {
 // resize asks for mb of memory for a container of this home. preparer says what it is.
 func (s *Service) resize(ctx context.Context, id, node, name string, preparer bool, mb int, requires []string) error {
 	if mb > 0 {
-		most, builderMB, known, err := s.usable(ctx, node)
-		if err != nil {
-			return err
+		most, r, known := s.usable(ctx, node, resourcesFor)
+		if known && mb > most {
+			// This moves or fails a request, so not by figures from before a change.
+			most, r, known = s.usable(ctx, node, 0)
 		}
 		if known && mb > most {
-			never := &target.NeverFitsError{Detail: neverFits(mb, most, builderMB, name), MostMB: max(0, most)}
+			never := &target.NeverFitsError{Detail: s.neverFits(mb, node, name, r), MostMB: max(1, min(most, r.besideOthers())), Node: name}
 			if anywhere, all := s.largestMB(ctx, requires); all && mb > anywhere {
 				never.Nowhere = true
 				never.Detail = fmt.Sprintf("no node can give one step %d MB; the largest one has %d MB for it (%s)", mb, anywhere, never.Detail)
@@ -558,24 +564,14 @@ func (s standings) of(node string) standing {
 	return standing{mb: standingMB}
 }
 
-// usable is the most that one step can have on a node when nothing runs there but what
-// always does; builderMB is what of that the node's image builder has.
-func (s *Service) usable(ctx context.Context, node string) (mb, builderMB int, known bool, err error) {
-	all, rerr := s.nodeResources(ctx, resourcesFor)
-	if rerr != nil {
-		return 0, 0, false, nil
+// usable is the most that one step can have on a node (most), by figures that are at
+// most maxAge old.
+func (s *Service) usable(ctx context.Context, node string, maxAge time.Duration) (mb int, r holding, known bool) {
+	if _, err := s.nodeResources(ctx, maxAge); err != nil {
+		// Unknown: it is asked for, and waits or not.
+		return 0, holding{}, false
 	}
-	standing, err := s.standing(ctx)
-	if err != nil {
-		return 0, 0, false, err
-	}
-	st := standing.of(node)
-	for _, r := range all {
-		if r.NodeID == node && r.ContainerMemory != nil && r.ContainerMemory.UsableBytes > 0 {
-			return int(r.ContainerMemory.UsableBytes>>20) - st.mb, st.builderMB, true, nil
-		}
-	}
-	return 0, 0, false, nil
+	return s.most(node)
 }
 
 // memoryOf puts the memory of a container into what internal/checkout reads.
@@ -599,6 +595,11 @@ func (s *Service) memoryOf(out *target.Container, m store.ReleaseNodeMemory, c n
 		out.Detail = m.Refused
 		if !m.Preparer {
 			out.RoomMB = asked
+			if words := s.waitsFor(m.ContainerID, m.NodeID, asked); words != "" {
+				out.Detail = strings.TrimPrefix(out.Detail+"; "+words, "; ")
+			}
+			most, _, known := s.most(m.NodeID)
+			out.NeverFits = known && asked > most
 		}
 	}
 }

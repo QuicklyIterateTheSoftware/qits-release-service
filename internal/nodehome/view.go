@@ -92,6 +92,18 @@ func waiting(n nodescontrol.LiveNode) (out []string) {
 	return out
 }
 
+// services are the services but own with containers on a node, as far as the stream says.
+func (v *view) services(node, own string) (out []string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, m := range v.nodes[node].Services {
+		if m.UsedMB > 0 && m.Service != own {
+			out = append(out, m.Service)
+		}
+	}
+	return out
+}
+
 // waits is waiting of a node; nothing while the stream is away.
 func (v *view) waits(node string) []string {
 	v.mu.Lock()

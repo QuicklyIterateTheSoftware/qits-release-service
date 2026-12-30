@@ -74,6 +74,8 @@ type NeverFitsError struct {
 	// MostMB, when known, is the most that one command can have there, beside what always
 	// runs on the node. Only the containers of nodes-control say it.
 	MostMB int
+	// Node is the name of the node, with MostMB.
+	Node string
 }
 
 func (e *NeverFitsError) Error() string { return "target: " + e.Detail }
@@ -137,6 +139,9 @@ type Container struct {
 	// that is; 0 when it does not, or when the target only says it in words (Detail), as
 	// qits-system does (qits-5342).
 	RoomMB int
+	// NeverFits: what it asks for and waits for is more than its node had for one request for a
+	// while, whatever other release requests do: Resize says so, and why (qits-5342).
+	NeverFits bool
 	// Detail says why a container is queued or ended, as the target says.
 	Detail string
 	// Home, of a preparer, tells the two apart that a node may have: AtNodesControl, or ""

@@ -373,6 +373,11 @@ update release_volume set move_asked_at = $2, move_to = $3, move_force = $4 wher
 -- when move_force (qits-4022).
 update release_volume set moved_at = $2, move_to = $3, move_force = $4, move_asked_at = null where request_id = $1;
 
+-- name: LeaveVolumeForRoom :exec
+-- The request leaves a node where a step waited for memory (qits-5342).
+update release_volume set left_for_room = array_append(left_for_room, @node_id::varchar)
+where request_id = @request_id and not (@node_id::varchar = any(left_for_room));
+
 -- name: ClearVolumeMoveTo :exec
 update release_volume set move_to = null, move_force = false where request_id = $1;
 

@@ -229,7 +229,7 @@ func (s *Service) Relocate(ctx context.Context, requestID, target string, force 
 		if err != nil {
 			return Relocation{}, err
 		}
-		best, ok := mostRoomFor(rooms, *v.TargetID, 0, requires, func(id string) bool { return free[id] > 0 })
+		best, ok := mostRoomFor(s.largeEnough(ctx, v.WorkKey, rooms, requires), *v.TargetID, 0, requires, func(id string) bool { return free[id] > 0 })
 		if !ok {
 			return Relocation{}, ErrNoRoom
 		}
@@ -430,7 +430,7 @@ func (s *Service) placeOf(ctx context.Context, w store.ReleaseVolume, rooms []sy
 	if err != nil {
 		return ""
 	}
-	best, _ := mostRoomFor(rooms, own, 0, requires, func(id string) bool { return free[id] > 0 })
+	best, _ := mostRoomFor(s.largeEnough(ctx, w.WorkKey, rooms, requires), own, 0, requires, func(id string) bool { return free[id] > 0 })
 	return best.TargetID
 }
 
@@ -473,7 +473,7 @@ func (s *Service) placeLeft(ctx context.Context, v store.ReleaseVolume, requires
 	if len(waits) == 0 && !slices.ContainsFunc(rooms, func(r system.Room) bool { return r.RequestsFree > 0 && free[r.TargetID] <= 0 }) {
 		return "", false, nil
 	}
-	if best, ok := mostRoomFor(rooms, "", 0, requires, func(id string) bool { return free[id] > 0 }); ok {
+	if best, ok := mostRoomFor(s.largeEnough(ctx, v.WorkKey, rooms, requires), "", 0, requires, func(id string) bool { return free[id] > 0 }); ok {
 		return best.TargetID, false, nil
 	}
 	// With no node that reports what it requires, qits-system says so.
@@ -601,6 +601,20 @@ func mostRoomFor(rooms []system.Room, from string, needMB int, requires []string
 		}
 	}
 	return best, found
+}
+
+// largeEnough leaves out the nodes that are too small for the largest step of the repository of
+// workKey, as its latest requests asked (qits-5342). Only the nodes of nodes-control say it.
+func (s *Service) largeEnough(ctx context.Context, workKey string, rooms []system.Room, requires []string) []system.Room {
+	if !slices.ContainsFunc(rooms, func(r system.Room) bool { return r.FitsMB > 0 }) {
+		return rooms
+	}
+	mb, err := s.queries().LargestStepMemory(ctx, workKey)
+	if err != nil {
+		s.log().Warn("the largest step of a request's repository could not be read; its node is chosen without it", "workKey", workKey, "error", err)
+		return rooms
+	}
+	return system.LargeEnough(rooms, requires, int(mb))
 }
 
 // roomOn is target in rooms, with no room when rooms do not name it.
@@ -801,6 +815,9 @@ func (s *Service) volumesMove(ctx context.Context) error {
 				most := roomOn(r, *v.TargetID).MostMB
 				never = most > 0 && wait.needMB > most
 			}
+			// What only waits for others weighs the same as on a node that is held: the work that
+			// runs again against the wait so far.
+			never = never || waited >= MoveWait+cost.redo+cost.lost
 		}
 		if cost.kept != "" && !wait.node && !never {
 			if s.keeps(v.RequestID) {
@@ -861,7 +878,11 @@ func (s *Service) volumesMove(ctx context.Context) error {
 			// Its plan is not read: no move is made on a guess.
 			continue
 		}
-		best, ok := mostRoomFor(r, *v.TargetID, need, requires, func(id string) bool {
+		best, ok := mostRoomFor(s.largeEnough(ctx, v.WorkKey, r, requires), *v.TargetID, need, requires, func(id string) bool {
+			if !wait.node && slices.Contains(v.LeftForRoom, id) {
+				// Never back to where it waited for the same.
+				return false
+			}
 			return free[id] > 0 && (!wait.imageBuild || roomOn(checkout, id).FreeMB >= cost.needMB)
 		})
 		if !ok {
@@ -869,9 +890,18 @@ func (s *Service) volumesMove(ctx context.Context) error {
 		}
 		why := fmt.Sprintf("%s/%s waited %s for %d MB on its node; %s has %d MB free and takes %d more requests, and no step of the repository's had passed",
 			wait.run.Phase, wait.run.Step, waited.Round(time.Second), wait.needMB, cmpName(best), best.FreeMB, free[best.TargetID])
+		if cost.kept != "" {
+			why = fmt.Sprintf("%s/%s waited %s for %d MB on its node; %s has %d MB free and takes %d more requests, and what it finished (%s) took %s",
+				wait.run.Phase, wait.run.Step, waited.Round(time.Second), wait.needMB, cmpName(best), best.FreeMB, free[best.TargetID], cost.kept, cost.lost.Round(time.Second))
+		}
 		if wait.node {
 			why = fmt.Sprintf("%s/%s cannot start on its node: %s; %s has %d MB free and takes %d more requests, and the move costs about %s",
 				wait.run.Phase, wait.run.Step, own.Detail, cmpName(best), best.FreeMB, free[best.TargetID], (MoveWait + cost.redo + cost.lost).Round(time.Second))
+		}
+		if !wait.node && wait.run.WaitRoomMb != nil {
+			if err := q.LeaveVolumeForRoom(ctx, store.LeaveVolumeForRoomParams{RequestID: v.RequestID, NodeID: *v.TargetID}); err != nil {
+				return err
+			}
 		}
 		if err := s.moveTo(ctx, v, best.TargetID, false, why); err != nil {
 			if err := failed.add(ctx, "the move of request "+v.RequestID, err); err != nil {
@@ -1087,7 +1117,7 @@ func (s *Service) overBound(ctx context.Context, held []store.ReleaseVolume, byR
 		// qits-4173: a plan not read names no node; qits-system places
 		// it by what it requires when it is held again.
 		if requires, err := s.requiresOf(ctx, c.v.RequestID); err == nil {
-			if best, ok := mostRoomFor(rooms, from, 0, requires, func(id string) bool { return free[id] > 0 }); ok {
+			if best, ok := mostRoomFor(s.largeEnough(ctx, c.v.WorkKey, rooms, requires), from, 0, requires, func(id string) bool { return free[id] > 0 }); ok {
 				to = best.TargetID
 			}
 		}

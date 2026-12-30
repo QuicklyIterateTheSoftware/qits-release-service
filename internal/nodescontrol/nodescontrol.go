@@ -68,6 +68,10 @@ type ContainerMemory struct {
 	FreeBytes int64 `json:"freeBytes"`
 	// UsableBytes is what all containers together may have.
 	UsableBytes int64 `json:"usableBytes"`
+	// LimitsBytes are the limits of all containers there, whatever they use, and OthersBytes
+	// what everything uses that is no container of nodes-control.
+	LimitsBytes int64 `json:"limitsBytes"`
+	OthersBytes int64 `json:"othersBytes"`
 }
 
 // Load is how much a machine has to do. Each part is nil while it is not known,

@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/nodehome"
 	"qits.wohlben.eu/qits-release-service/internal/nodehome/nodehometest"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
@@ -24,6 +26,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
+	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
 
 // Releases whose containers are nodes-control's (qits-5342): the pipeline over
@@ -416,6 +419,192 @@ func TestAStepThatFitsOnNoNodeFailsAtOnce(t *testing.T) {
 	if !strings.Contains(detail(s.Detail), "no node can give one step 50000 MB") || s.Attempt != 1 {
 		t.Errorf("attempt %d: %s", s.Attempt, detail(s.Detail))
 	}
+}
+
+// moves waits until the request is on node.
+func (n *atNodesControl) moves(id, node string) {
+	n.f.t.Helper()
+	n.until("it moves to "+node, func() bool {
+		if n.nodeOf(id) == node {
+			return true
+		}
+		n.clock.add(10 * time.Second)
+		return false
+	})
+}
+
+// A step that others leave no room for on its node goes elsewhere, whatever has passed there,
+// and not back (qlana-rr-255).
+func TestAStepThatOthersLeaveNoRoomForMoves(t *testing.T) {
+	f := newFixture(t)
+	n := f.useNodes(20000)
+	gate := filepath.Join(t.TempDir(), "go")
+	steps := strings.Replace(stepsWith("while [ ! -f "+gate+" ]; do sleep 0.05; done"), "memory: 100", "memory: 6000", 1)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", steps)
+	r, _ := f.folded()
+	n.until("fetch runs", f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateRunning.String()))
+	if on := n.nodeOf(r.ID); on != "target-1" {
+		t.Fatalf("it runs on %q", on)
+	}
+	n.api.Others("target-1", 15000)
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n.until("build waits", func() bool {
+		return strings.Contains(detail(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build").Detail), "not from nodes-control use 15000 MB")
+	})
+	n.moves(r.ID, "target-2")
+	var left []string
+	if err := f.s.DB.QueryRow(f.ctx, "select left_for_room from release_volume where request_id = $1", r.ID).Scan(&left); err != nil || !slices.Equal(left, []string{"target-1"}) {
+		t.Errorf("it left %q, %v", left, err)
+	}
+	n.until("the request is ready", f.all(r.ID, checkout.Ready))
+	noExecTwice(t, n.boxes)
+}
+
+// A step that only waits for memory of others goes to a node with room once the wait is longer
+// than what it finished took, and never back to where it waited.
+func TestAStepThatWaitsForOthersMovesOnce(t *testing.T) {
+	f := newFixture(t)
+	n := f.useNodes(20000)
+	gate := filepath.Join(t.TempDir(), "go")
+	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.NewReplacer("memory: 100", "memory: 6000", "timeout: 60", "timeout: 600").Replace(stepsWith("while [ ! -f "+gate+" ]; do sleep 0.05; done")))
+	r, _ := f.folded()
+	n.until("fetch runs", f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateRunning.String()))
+	// It takes three minutes.
+	n.clock.add(3 * time.Minute)
+	other := func(on string, mb int) {
+		t.Helper()
+		if _, err := n.api.Put(f.ctx, "other-"+on, nodescontrol.Request{Node: on, MemoryMB: mb}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other("target-1", 15000)
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waits := func() bool {
+		return f.stepIs(r.ID, "build", apigen.ReleaseStepStateLeased.String())() &&
+			strings.Contains(detail(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build").Detail), "no space available")
+	}
+	n.until("build waits", waits)
+	for range 12 {
+		n.clock.add(10 * time.Second)
+		n.look()
+		f.pass()
+	}
+	if on := n.nodeOf(r.ID); on != "target-1" {
+		t.Errorf("after two minutes it is on %q, for three minutes of work", on)
+	}
+	n.moves(r.ID, "target-2")
+	other("target-2", 15000)
+	if _, err := n.api.GiveUp(f.ctx, "other-target-1"); err != nil {
+		t.Fatal(err)
+	}
+	n.until("build waits again", waits)
+	for range 60 {
+		n.clock.add(20 * time.Second)
+		n.look()
+		f.pass()
+	}
+	if on := n.nodeOf(r.ID); on != "target-2" {
+		t.Errorf("it went back to %q", on)
+	}
+	if _, err := n.api.GiveUp(f.ctx, "other-target-2"); err != nil {
+		t.Fatal(err)
+	}
+	n.until("the request is ready", f.all(r.ID, checkout.Ready))
+}
+
+// A request does not get a place where the largest step of its repository does not fit, also
+// while the node where it does takes nothing.
+func TestAPlaceIsLargeEnoughForTheRepository(t *testing.T) {
+	f := newFixture(t)
+	n := f.useNodes(20000)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(stepsWith("true"), "memory: 100", "memory: 6000", 1))
+	r, _ := f.folded()
+	n.until("the first one is ready", f.all(r.ID, checkout.Ready))
+	n.api.Others("target-1", 14500)
+	n.api.Busy("target-2", 100)
+	f.sys.mu.Lock()
+	f.sys.places = map[string]int{"target-3": 0}
+	f.sys.mu.Unlock()
+	id := f.opened("HIGH")
+	for range 12 {
+		n.clock.add(10 * time.Second)
+		n.look()
+		f.pass()
+	}
+	if on := n.nodeOf(id); on != "" {
+		t.Errorf("it is on %q", on)
+	}
+	n.api.Busy("target-2", 10)
+	n.moves(id, "target-2")
+}
+
+// Two steps of one request that only fit one after the other: the second one waits for the
+// first, and says so. That is no reason to move or to fail.
+func TestAStepWaitsForAnotherOneOfItsRequest(t *testing.T) {
+	f := newFixture(t)
+	n := f.useNodes(13397)
+	n.api.Others("target-1", 1515)
+	n.api.Others("target-2", 1600)
+	gate := filepath.Join(t.TempDir(), "go")
+	f.s.Automations = rules{}
+	gitserver.Git(t, f.repo.Bare(), "config", "http.receivepack", "true")
+	scripts := map[string]automations.Kind{
+		"screenshot-baselines":  {MemoryMB: 7000, Script: "while [ ! -f " + gate + " ]; do sleep 0.05; done\nmkdir -p docs\necho '{}' > docs/entities.json\n"},
+		"golden-recordings-npm": {MemoryMB: 6000, Script: "mkdir -p docs\necho '{}' > docs/entities.json\n"},
+	}
+	f.s.AutomationSteps = func(kind string) ([]dsl.PlanStep, bool) {
+		k := scripts[kind]
+		k.Name, k.TimeoutSeconds = kind, 6000
+		return automations.Steps(k, f.s.ToolsImage), true
+	}
+	r, sha := f.folded()
+	n.until("the build ends", f.all(r.ID, checkout.Ready))
+	begin := func(kind string) {
+		if _, err := f.q.InsertAutomation(f.ctx, store.InsertAutomationParams{ID: kind + sha[:8], RequestID: r.ID, Sha: sha, Kind: kind,
+			State: "RUNNING", Trigger: "FOLD", CreatedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.s.RunAutomation(f.ctx, r.ID, kind, sha); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stepOf := func(name string) (s checkout.StepView) {
+		for _, s := range f.steps(r.ID) {
+			if s.Step == name {
+				return s
+			}
+		}
+		return s
+	}
+	is := func(name string, state apigen.ReleaseStepState) func() bool {
+		return func() bool { return stepOf(name).State.String() == state.String() }
+	}
+	begin("screenshot-baselines")
+	n.until("the first one runs", is("run screenshot-baselines", apigen.ReleaseStepStateRunning))
+	begin("golden-recordings-npm")
+	on := n.nodeOf(r.ID)
+	words := func() string {
+		return detail(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "recordings").Detail)
+	}
+	n.until("the second one waits", func() bool {
+		return strings.Contains(words(), "waits until build baselines has ended: both together need 13000 MB, and "+on+" has at most 11")
+	})
+	for range 30 {
+		n.clock.add(20 * time.Second)
+		n.look()
+		f.pass()
+	}
+	if now := n.nodeOf(r.ID); now != on || !is("run screenshot-baselines", apigen.ReleaseStepStateRunning)() || !is("run golden-recordings-npm", apigen.ReleaseStepStateLeased)() {
+		t.Errorf("on %q, was on %q: %s", now, on, f.describe())
+	}
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n.until("the second one ends", is("run golden-recordings-npm", apigen.ReleaseStepStateSucceeded))
 }
 
 // builders switches the image builders of nodes on, which nodes-control does not have yet.
