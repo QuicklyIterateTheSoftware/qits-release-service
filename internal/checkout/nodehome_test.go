@@ -536,7 +536,11 @@ func TestAStepThatWaitsForOthersMovesOnce(t *testing.T) {
 	if on := n.nodeOf(r.ID); on != "target-1" {
 		t.Errorf("after two minutes it is on %q, for three minutes of work", on)
 	}
+	began := n.clock.now()
 	n.moves(r.ID, "target-2")
+	if took := n.clock.now().Sub(began); took > 10*time.Minute {
+		t.Errorf("it moved only after %s more", took)
+	}
 	other("target-2", 15000)
 	if _, err := n.api.GiveUp(f.ctx, "other-target-1"); err != nil {
 		t.Fatal(err)
