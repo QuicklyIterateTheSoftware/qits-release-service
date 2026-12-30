@@ -341,6 +341,7 @@ func listedRoom(f room.Facts, t system.ReleaseTarget, capabilities []string, owe
 		if res.NodeID == t.ID && res.ContainerMemory != nil {
 			r.TotalMB = int(res.ContainerMemory.UsableBytes >> 20)
 			r.MostMB = max(1, r.TotalMB-standing.mb)
+			r.SizeMB = r.MostMB
 			if r.Away == "" {
 				free := res.ContainerMemory.FreeBytes >> 20
 				for _, m := range f.NodesControl.Memory {
