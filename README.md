@@ -196,7 +196,7 @@ Steps for switching a node on:
   for it. Which ones: those that builds were made from in the last 7 days on any node, in their newest
   version. Each build in a shared builder, also the runner's, says at the end of its log (`QITS_IMAGE_BASE=`), and
   they are kept in the row `bases` of `release_image_pins`. (The builder's store does not name them: the base
-  layers of a build with `--import-cache` are only `imported sha256:…` there.) So nothing is known before the
+  layers of a build with `--import-cache` have the texts of the image's history as their names there.) So nothing is known before the
   first build. When: in a
   builder that does not have them, and after this service published a new version of one. One at a time on a
   node, only while no build runs there and no clean-up is owed. A build that begins ends it within seconds

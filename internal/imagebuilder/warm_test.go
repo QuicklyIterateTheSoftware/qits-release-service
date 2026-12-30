@@ -48,14 +48,14 @@ func (e *env) note(images ...string) {
 }
 
 // built is a node whose builder made one build, from the three images. Its base layers came
-// with the layers of the image before (--import-cache), so they name none of them.
+// with the layers of the image before (--import-cache), so they have the names of its history.
 func (e *env) built() {
 	e.t.Helper()
 	e.request("a1", "lease-1", node)
 	e.up()
 	e.begin("lease-1", "b1", "repo|.|Dockerfile|")
 	at := e.clock.now()
-	e.daemon.records = []imagebuilder.Record{record("layer", "imported sha256:aa", at, at)}
+	e.daemon.records = []imagebuilder.Record{record("layer", "RUN /bin/sh -c apk add curl # buildkit", at, at)}
 	e.clock.pass(time.Minute)
 	e.end("lease-1", "b1")
 	e.note(golang, slot, work)
@@ -186,7 +186,7 @@ func (e *env) warmRecords() {
 	e.daemon.onWarm = func() {
 		n, image, at := len(e.daemon.warmed), e.daemon.warmed[len(e.daemon.warmed)-1], e.clock.now()
 		base := fmt.Sprintf("base%d", n)
-		e.daemon.records = append(e.daemon.records, record(base, "imported sha256:bb", at, at),
+		e.daemon.records = append(e.daemon.records, record(base, "RUN /bin/sh -c apk add curl # buildkit", at, at),
 			record(fmt.Sprintf("step%d", n), "[2/2] COPY Dockerfile /.qits-warm/"+image, at, at, base))
 	}
 }

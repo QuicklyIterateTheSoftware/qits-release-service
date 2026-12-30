@@ -24,7 +24,7 @@ import (
 //
 // Which ones is read off the logs of the builds, which name each image. The store
 // does not say it: the base layers of a build that imports the layers of the image before
-// (--import-cache) have no name of an image there. The newest version of each is stored
+// (--import-cache) are named there by the steps in that image's history. The newest version of each is stored
 // beside the pins, for all nodes together, so that a new builder knows them too.
 
 const (
