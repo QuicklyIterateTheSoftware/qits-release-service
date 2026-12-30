@@ -120,7 +120,11 @@ func (s *Service) savePins(ctx context.Context, source string, pins []string) (c
 }
 
 func (s *Service) storedPins(ctx context.Context) (map[string][]string, error) {
-	rows, err := s.q().ListImagePins(ctx)
+	return readPins(ctx, s.q())
+}
+
+func readPins(ctx context.Context, q *store.Queries) (map[string][]string, error) {
+	rows, err := q.ListImagePins(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -327,14 +331,12 @@ func (s *Service) note(ctx context.Context, containerID string, records []Record
 	if err != nil {
 		return err
 	}
-	bases := []Base{}
 	for i := range builds {
 		b := &builds[i]
 		if !b.Ended || b.Layers != nil || b.EndedAt.After(asked) {
 			continue
 		}
 		b.Layers = UsedSince(records, b.Started)
-		bases = append(bases, basesOf(records, b.Layers, b.Started)...)
 		// Oldest first: the last one before it with layers.
 		for j := i - 1; j >= 0; j-- {
 			if before := builds[j]; before.step() == b.step() && before.Layers != nil && before.Started.Before(b.Started) {
@@ -356,10 +358,7 @@ func (s *Service) note(ctx context.Context, containerID string, records []Record
 			return err
 		}
 	}
-	if len(bases) == 0 {
-		return nil
-	}
-	return s.changeBases(ctx, func(known []Base) []Base { return MergeBases(known, bases, s.now()) })
+	return nil
 }
 
 // look reads the store of r. The times of its records are of the node's clock, and are

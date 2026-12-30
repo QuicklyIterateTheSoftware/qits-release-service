@@ -10,10 +10,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/imagebuilder"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
@@ -328,8 +330,9 @@ func (s *Service) learn(ctx context.Context, r store.ReleaseRequest, run store.R
 func recordPeak(ctx context.Context, q *store.Queries, p store.InsertStepMemoryParams, log string, oomKilled bool) error {
 	if strings.Contains(log, "\nQITS_IMAGE_SHARED_BUILD=1\n") {
 		// It built in the node's shared builder: its container used next to
-		// nothing, which is no figure for a build of its own (qits-5447).
-		return nil
+		// nothing, which is no figure for a build of its own (qits-5447). What it was made
+		// from is unpacked ahead of time in the builders (qits-5760).
+		return imagebuilder.NoteBases(ctx, q, log, time.Now())
 	}
 	peak, ok := PeakOf(log)
 	if !ok && (!oomKilled || p.Raise) {

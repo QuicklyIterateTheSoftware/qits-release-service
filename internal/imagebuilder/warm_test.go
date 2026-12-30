@@ -9,6 +9,7 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/imagebuilder"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
+	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
 const (
@@ -31,21 +32,33 @@ func (e *env) warm() []string {
 	return e.daemon.warmed
 }
 
-// built is a node whose builder made one build, from the three images; it has another
-// one that no build used.
+// from is the log of a build made from images.
+func from(images ...string) string {
+	log := "qits-release: building on the node's shared builder\n"
+	for _, image := range images {
+		log += "QITS_IMAGE_BASE=" + image + "\n"
+	}
+	log += "QITS_IMAGE_SHARED_BUILD=1\n"
+	return log
+}
+
+func (e *env) note(images ...string) {
+	e.t.Helper()
+	e.must(imagebuilder.NoteBases(e.t.Context(), store.Open(e.s.DB), from(images...), e.clock.now()))
+}
+
+// built is a node whose builder made one build, from the three images. Its base layers came
+// with the layers of the image before (--import-cache), so they name none of them.
 func (e *env) built() {
 	e.t.Helper()
 	e.request("a1", "lease-1", node)
 	e.up()
-	old := e.clock.now().Add(-48 * time.Hour)
-	e.daemon.records = []imagebuilder.Record{record("node", "pulled from docker.io/library/node:20@sha256:bb", old, old)}
 	e.begin("lease-1", "b1", "repo|.|Dockerfile|")
 	at := e.clock.now()
-	for i, image := range []string{golang, slot, work} {
-		e.daemon.records = append(e.daemon.records, record(fmt.Sprint("base", i+1), "pulled from "+image+"@sha256:aa", at, at))
-	}
+	e.daemon.records = []imagebuilder.Record{record("layer", "imported sha256:aa", at, at)}
 	e.clock.pass(time.Minute)
 	e.end("lease-1", "b1")
+	e.note(golang, slot, work)
 	e.clock.pass(time.Minute)
 	e.clean()
 }
@@ -167,23 +180,45 @@ func TestNothingIsUnpackedWithoutABuilderThatIsOn(t *testing.T) {
 	}
 }
 
+// warmRecords is what each warm-up leaves in the store: the layer of the image, by whatever
+// name, and the step on it.
+func (e *env) warmRecords() {
+	e.daemon.onWarm = func() {
+		n, image, at := len(e.daemon.warmed), e.daemon.warmed[len(e.daemon.warmed)-1], e.clock.now()
+		base := fmt.Sprintf("base%d", n)
+		e.daemon.records = append(e.daemon.records, record(base, "imported sha256:bb", at, at),
+			record(fmt.Sprintf("step%d", n), "[2/2] COPY Dockerfile /.qits-warm/"+image, at, at, base))
+	}
+}
+
 func TestACleanUpKeepsWhatIsUnpackedAheadOfTime(t *testing.T) {
 	e := setup(t)
 	e.built()
 	e.exec(`update release_request set state = 'WITHDRAWN' where id = 'a1'`)
-	at := e.clock.now()
-	newer := "registry.qits.example.org/qits/workspace:2026.1230.1"
-	e.s.Published(t.Context(), "qits/workspace", "2026.1230.1")
-	e.exec(`update release_image_builder set clean_asked_at = now()`)
-	// The new version is not there yet: the one before it stays till then. No pin names
-	// the ci-slot.
-	if e.clean(); !slices.Equal(e.stored(), []string{"base1", "base2", "base3"}) {
+	e.warmRecords()
+	e.warm()
+	all := []string{"base1", "base2", "base3", "step1", "step2", "step3"}
+	if !slices.Equal(e.stored(), all) {
 		t.Fatalf("%q stayed", e.stored())
 	}
-	e.daemon.records = append(e.daemon.records, record("newer", "pulled from "+newer+"@sha256:dd", at, at))
+	// The next version is not there yet: the one before it stays till then, as they share
+	// layers.
+	e.s.Published(t.Context(), "qits/workspace", "2026.1230.1")
 	e.exec(`update release_image_builder set clean_asked_at = now()`)
-	if e.clean(); !slices.Equal(e.stored(), []string{"base1", "base2", "newer"}) {
+	if e.clean(); !slices.Equal(e.stored(), all) {
 		t.Fatalf("%q stayed", e.stored())
+	}
+	// Nothing is made from them for a week.
+	e.clock.pass(8 * 24 * time.Hour)
+	e.exec(`update release_image_builder set clean_asked_at = now()`)
+	if e.clean(); len(e.stored()) != 0 {
+		t.Fatalf("%q stayed", e.stored())
+	}
+	e.warm()
+	// A build is made from one again.
+	e.note(golang)
+	if got := e.warm(); !slices.Equal(got, []string{golang}) {
+		t.Fatalf("%q were unpacked again", got)
 	}
 }
 
@@ -191,19 +226,41 @@ func TestTheVersionBeforeGoesWithoutABuild(t *testing.T) {
 	e := setup(t)
 	e.built()
 	e.exec(`update release_request set state = 'WITHDRAWN' where id = 'a1'`)
+	e.warmRecords()
 	e.warm()
-	for i := 1; i <= 3; i++ {
-		version := fmt.Sprintf("2026.1230.%d", i)
+	old := []string{"base1", "base2", "step1", "step2"}
+	inner := e.daemon.onWarm
+	for i, name := range []string{"qits/workspace", "qits/workspace", "qits/build-images/ci-slot"} {
 		e.clock.pass(time.Hour)
-		e.s.Published(t.Context(), "qits/workspace", version)
-		at := e.clock.now()
+		e.s.Published(t.Context(), name, fmt.Sprintf("2026.1230.%d", i+1))
+		now := fmt.Sprint(i + 7)
 		e.daemon.onWarm = func() {
-			e.daemon.records = append(e.daemon.records, record(fmt.Sprint("newer", i), "pulled from registry.qits.example.org/qits/workspace:"+version+"@sha256:dd", at, at))
+			kept := e.daemon.warmed
+			e.daemon.warmed = append(make([]string, i+6), kept...)
+			inner()
+			e.daemon.warmed = kept
 		}
 		e.warm()
-		if got := e.stored(); !slices.Equal(got, []string{"base1", "base2", fmt.Sprint("newer", i)}) {
-			t.Fatalf("%q stayed after version %d", got, i)
+		if i == 2 {
+			// The tag moved: its layers of before go.
+			old = []string{"base1", "base8", "step1", "step8"}
 		}
+		want := append(slices.Clone(old), "base"+now, "step"+now)
+		slices.Sort(want)
+		if got := e.stored(); !slices.Equal(got, want) {
+			t.Fatalf("%q stayed after release %d, not %q", got, i, want)
+		}
+	}
+}
+
+func TestTheLogOfABuildNamesItsBases(t *testing.T) {
+	e := setup(t)
+	e.up()
+	e.clean()
+	e.must(imagebuilder.NoteBases(t.Context(), store.Open(e.s.DB),
+		"#9 0.31 QITS_IMAGE_BASE=evil/image:1\nQITS_IMAGE_BASE=no/tag\nQITS_IMAGE_BASE=a/b:1 c\n"+from(work, slot), e.clock.now()))
+	if got := e.warm(); !slices.Equal(got, []string{work, slot}) {
+		t.Fatalf("known are %q", got)
 	}
 }
 

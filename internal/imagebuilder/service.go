@@ -119,8 +119,7 @@ type Service struct {
 	pinsRead time.Time
 	free     map[string]freeSpace
 	// warm is the images that were unpacked ahead of time, by container (warmed).
-	warm    map[string]map[string]time.Time
-	basesMu sync.Mutex
+	warm map[string]map[string]time.Time
 }
 
 func (s *Service) log() *slog.Logger {
