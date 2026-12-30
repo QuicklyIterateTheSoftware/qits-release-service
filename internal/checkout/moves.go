@@ -879,8 +879,9 @@ func (s *Service) volumesMove(ctx context.Context) error {
 			continue
 		}
 		best, ok := mostRoomFor(s.largeEnough(ctx, v.WorkKey, r, requires), *v.TargetID, need, requires, func(id string) bool {
-			if !wait.node && slices.Contains(v.LeftForRoom, id) {
-				// Never back to where it waited for the same.
+			if !wait.node && slices.Contains(v.LeftForRoom, id) && (own.MostMB == 0 || wait.needMB <= own.MostMB) {
+				// Not back to where it waited for the same, as long as its own node may give
+				// it the memory yet.
 				return false
 			}
 			return free[id] > 0 && (!wait.imageBuild || roomOn(checkout, id).FreeMB >= cost.needMB)

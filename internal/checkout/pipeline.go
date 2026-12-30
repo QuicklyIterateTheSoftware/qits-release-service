@@ -758,6 +758,9 @@ func (p *pipeline) tryNow(ctx context.Context, l system.StepLease) (system.Lease
 				return out, nil
 			case errors.As(err, &never):
 				out.Detail = clip(fmt.Sprintf("it needs %d MB of release memory, which never fits: %s", want, never.Detail))
+				if never.Others {
+					out.Detail = clip(fmt.Sprintf("waits for %d MB of release memory, or for another node with room: %s", want, never.Detail))
+				}
 				if never.MostMB > 0 {
 					// The words name the node's image builder, which is not what it waits for.
 					out.RoomMB = commandMB(l.MemoryMB)

@@ -76,6 +76,8 @@ type NeverFitsError struct {
 	MostMB int
 	// Node is the name of the node, with MostMB.
 	Node string
+	// Others: it would fit without what others than release requests use there now.
+	Others bool
 }
 
 func (e *NeverFitsError) Error() string { return "target: " + e.Detail }

@@ -387,11 +387,9 @@ func (s *Service) largestMB(ctx context.Context, requires []string) (mb int, kno
 			if total == 0 {
 				known = false
 			}
-			if most, _, ok := s.most(r.TargetID); ok && total > 0 {
-				total = most
-			} else {
-				total -= standing.of(r.TargetID).mb
-			}
+			// What others use there now comes back: that is a reason to wait or to move, and
+			// never one to fail.
+			total -= standing.of(r.TargetID).mb
 		}
 		mb = max(mb, total)
 	}

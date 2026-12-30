@@ -108,17 +108,25 @@ func TestAStepThatFittedAMomentAgoIsWaitedFor(t *testing.T) {
 	}
 }
 
-// Without any node that has as much, the step fails plainly.
-func TestAStepThatOthersLeaveNoRoomForAnywhere(t *testing.T) {
+// What others use comes back: a step that would fit without them on some node never fails, and
+// one that is larger than every node beside what always runs there does.
+func TestOnlyTheSizeOfTheNodesFailsAStep(t *testing.T) {
 	e := laptop(t)
 	for i := range e.first.rooms {
 		e.first.rooms[i].TotalMB = 5500
 	}
 	a := e.request("rel-a")
 	e.resize(a, 6000)
-	e.looks(2 * time.Minute)
-	if never := e.never(a, 6000); never == nil || !never.Nowhere || !strings.Contains(never.Detail, "no node can give one step 6000 MB") || !strings.Contains(never.Detail, "1515 MB") {
+	e.looks(3 * time.Hour)
+	if never := e.never(a, 6000); never == nil || never.Nowhere || !never.Others || !strings.Contains(never.Detail, "1515 MB") {
 		t.Errorf("%+v", never)
+	}
+	// 13397 - 640 - 6144.
+	if never := e.never(a, 6613); never == nil || never.Nowhere || !never.Others {
+		t.Errorf("the size of the node: %+v", never)
+	}
+	if never := e.never(a, 6614); never == nil || !never.Nowhere || never.Others || !strings.Contains(never.Detail, "no node can give one step 6614 MB") {
+		t.Errorf("more than the node: %+v", never)
 	}
 }
 

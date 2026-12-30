@@ -462,6 +462,46 @@ func TestAStepThatOthersLeaveNoRoomForMoves(t *testing.T) {
 	noExecTwice(t, n.boxes)
 }
 
+// While others leave it no room on any node, a step waits and does not fail, and its ask keeps no
+// memory from anybody. It goes back to a node that it left once its own is too small for it.
+func TestAStepThatOthersLeaveNoRoomForWaitsAndGoesBack(t *testing.T) {
+	f := newFixture(t)
+	n := f.useNodes(20000)
+	f.sys.mu.Lock()
+	f.sys.places = map[string]int{"target-3": 0}
+	f.sys.mu.Unlock()
+	gate := filepath.Join(t.TempDir(), "go")
+	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.NewReplacer("memory: 100", "memory: 6000", "timeout: 60", "timeout: 600").Replace(stepsWith("while [ ! -f "+gate+" ]; do sleep 0.05; done")))
+	r, _ := f.folded()
+	n.until("fetch runs", f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateRunning.String()))
+	n.api.Others("target-1", 15000)
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n.moves(r.ID, "target-2")
+	n.api.Others("target-2", 15000)
+	build := func() string { return detail(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build").Detail) }
+	n.until("build waits on target-2", func() bool {
+		return strings.Contains(build(), "target-2 has at most")
+	})
+	for range 180 {
+		n.clock.add(20 * time.Second)
+		n.look()
+		f.pass()
+	}
+	if on := n.nodeOf(r.ID); on != "target-2" || !f.stepIs(r.ID, "build", apigen.ReleaseStepStateLeased.String())() || strings.Contains(build(), "never fits") ||
+		!strings.Contains(build(), "waits for 6000 MB of release memory, or for another node with room") {
+		t.Fatalf("after an hour on %q: %s", on, build())
+	}
+	var asked int
+	if err := f.s.DB.QueryRow(f.ctx, "select coalesce(max(asked_mb), 0) from release_node_memory where not preparer").Scan(&asked); err != nil || asked != 0 {
+		t.Errorf("its ask of %d MB keeps memory from others, %v", asked, err)
+	}
+	n.api.Others("target-1", 0)
+	n.moves(r.ID, "target-1")
+	n.until("the request is ready", f.all(r.ID, checkout.Ready))
+}
+
 // A step that only waits for memory of others goes to a node with room once the wait is longer
 // than what it finished took, and never back to where it waited.
 func TestAStepThatWaitsForOthersMovesOnce(t *testing.T) {
