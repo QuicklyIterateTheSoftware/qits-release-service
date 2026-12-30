@@ -104,6 +104,8 @@ type LoadAverage struct {
 // LoadBusy is the busy share of the processors' time, in percent.
 type LoadBusy struct {
 	Percent float64 `json:"percent"`
+	// CPUs is of how many processors.
+	CPUs *int `json:"cpus"`
 }
 
 // ServiceMemory is what one service has of the memory of a node, in MiB.

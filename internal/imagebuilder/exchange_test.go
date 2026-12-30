@@ -167,3 +167,63 @@ func TestAnUnpackingThatAnExchangeEndedIsNoFailure(t *testing.T) {
 		t.Errorf("%q were unpacked after the exchange", got)
 	}
 }
+
+// A container keeps the mounts it was requested with, for all its builds.
+func TestAContainerRequestedInAnExchangeGetsTheSocket(t *testing.T) {
+	e := withSocket(t)
+	is := func(when string, socket, ready bool) {
+		t.Helper()
+		if s, r := e.s.HasSocket(t.Context(), node), e.s.SocketReady(t.Context(), node); s != socket || r != ready {
+			t.Errorf("%s: socket %v, ready %v; want %v, %v", when, s, r, socket, ready)
+		}
+	}
+	is("before", true, true)
+	e.exchange("registry/tools@sha256:2")
+	is("in the exchange", true, false)
+	e.nodes.set(nodescontrol.StateRunning)
+	e.converge()
+	is("after it", true, true)
+	e.clock.pass(time.Hour)
+	e.exchange("registry/tools@sha256:3")
+	e.clock.pass(5 * time.Minute)
+	e.nodes.set(nodescontrol.StateFailed)
+	e.converge()
+	is("when it stays away", false, false)
+	e.disable()
+	is("when it is off", false, false)
+}
+
+// The builder is to be exchanged and waits for its last build, which may take long: it has
+// its old address yet. A build does not wait for that, and a container gets the socket. The
+// 5 minutes of a build begin when the builder is really away.
+func TestABuildDoesNotWaitForTheLastBuildsOfABuilder(t *testing.T) {
+	e := withSocket(t)
+	if got := e.asks(e.s, "box-1", "long"); got != imagebuilder.Shared {
+		t.Fatalf("the long build gets %q", got)
+	}
+	e.exec(`insert into release_daemon_step (lease_id, key, state, build_seq, build_begun_at) values ('box-1', 'long', 'RUNNING', 1, now())`)
+	e.image = "registry/tools@sha256:2"
+	e.converge()
+	e.clock.pass(63 * time.Minute)
+	e.converge()
+	e.converge()
+	for range 3 {
+		if got := e.asks(e.s, "box-1", "b1"); got != alone || !e.row().Exchanging || e.nodes.last.Image == e.image {
+			t.Fatalf("while the last build runs another %s", got)
+		}
+		if !e.s.HasSocket(t.Context(), node) || e.s.SocketReady(t.Context(), node) {
+			t.Error("while the last build runs a new container gets no socket, or the builder takes builds")
+		}
+		e.clock.pass(4 * time.Minute)
+		e.converge()
+	}
+	e.must(e.s.EndImageBuild(t.Context(), "box-1", "long"))
+	e.converge()
+	if e.nodes.last.Image != e.image {
+		t.Fatal("the builder was not exchanged after its last build")
+	}
+	e.clock.pass(4 * time.Minute)
+	if got := e.asks(e.s, "box-1", "b2"); got != waits {
+		t.Errorf("4 minutes after the builder went a build %s", got)
+	}
+}

@@ -481,8 +481,12 @@ func (s *Service) placeLeft(ctx context.Context, v store.ReleaseVolume, requires
 	if len(waits) == 0 && !slices.ContainsFunc(rooms, func(r system.Room) bool { return r.RequestsFree > 0 && free[r.TargetID] <= 0 }) {
 		return "", false, nil
 	}
-	if best, ok := mostRoomFor(s.largeEnough(ctx, v.WorkKey, rooms, requires), "", 0, requires, func(id string) bool { return free[id] > 0 }); ok {
-		return best.TargetID, false, nil
+	// The order in which a hold that names no node tries them (nodehome).
+	largest := s.largestStep(ctx, v.WorkKey, rooms)
+	for _, r := range system.ForNew(rooms, requires, largest) {
+		if free[r.TargetID] > 0 {
+			return r.TargetID, false, nil
+		}
 	}
 	// With no node that reports what it requires, qits-system says so.
 	return "", slices.ContainsFunc(rooms, func(r system.Room) bool { return r.Reports(requires) }), nil
@@ -596,15 +600,21 @@ func (s *Service) placeOffers(ctx context.Context, rooms func() ([]system.Room, 
 // (release.yml's requires:, qits-4173) and fits takes; false when none has
 // that much. With needMB 0 a node that grants no memory just now does too,
 // after every one that does: a request waits there for memory, as
-// qits-system would place it (qits-4373).
+// qits-system would place it (qits-4373). What its container begins with on
+// a node (Room.BeginsMB) counts as needed there.
 func mostRoomFor(rooms []system.Room, from string, needMB int, requires []string, fits func(targetID string) bool) (system.Room, bool) {
 	var best system.Room
 	found := false
 	for _, r := range rooms {
-		if r.TargetID == from || r.FreeMB < needMB || !r.Reports(requires) || !fits(r.TargetID) {
+		if r.TargetID == from || needMB > 0 && r.FreeMB < max(needMB, r.BeginsMB) || !r.Reports(requires) || !fits(r.TargetID) {
 			continue
 		}
-		if !found || r.FreeMB > best.FreeMB || r.FreeMB == best.FreeMB && r.Name < best.Name {
+		begins := func(r system.Room) bool { return r.FreeMB >= max(1, r.BeginsMB) }
+		better := r.FreeMB > best.FreeMB || r.FreeMB == best.FreeMB && r.Name < best.Name
+		if begins(r) != begins(best) {
+			better = begins(r)
+		}
+		if !found || better {
 			best, found = r, true
 		}
 	}
@@ -612,17 +622,23 @@ func mostRoomFor(rooms []system.Room, from string, needMB int, requires []string
 }
 
 // largeEnough leaves out the nodes that are too small for the largest step of the repository of
-// workKey, as its latest requests asked (qits-5342). Only the nodes of nodes-control say it.
+// workKey, as its latest requests asked (qits-5342).
 func (s *Service) largeEnough(ctx context.Context, workKey string, rooms []system.Room, requires []string) []system.Room {
-	if !slices.ContainsFunc(rooms, func(r system.Room) bool { return r.FitsMB > 0 }) {
-		return rooms
+	return system.LargeEnough(rooms, requires, s.largestStep(ctx, workKey, rooms))
+}
+
+// largestStep is the most memory, in MB, that a step of the request is expected to need; 0
+// when it is not known, or when no node says how much one step can have there.
+func (s *Service) largestStep(ctx context.Context, workKey string, rooms []system.Room) int {
+	if !slices.ContainsFunc(rooms, func(r system.Room) bool { return r.FitsMB > 0 || r.TotalMB > 0 }) {
+		return 0
 	}
 	mb, err := s.queries().LargestStepMemory(ctx, workKey)
 	if err != nil {
 		s.log().Warn("the largest step of a request's repository could not be read; its node is chosen without it", "workKey", workKey, "error", err)
-		return rooms
+		return 0
 	}
-	return system.LargeEnough(rooms, requires, int(mb))
+	return int(mb)
 }
 
 // roomOn is target in rooms, with no room when rooms do not name it.
@@ -926,7 +942,7 @@ func (s *Service) volumesMove(ctx context.Context) error {
 			continue
 		}
 		free[best.TargetID]--
-		takeRoom(r, best.TargetID, need)
+		takeRoom(r, best.TargetID, max(need, best.BeginsMB))
 		if wait.imageBuild {
 			takeRoom(checkout, best.TargetID, cost.needMB)
 		}

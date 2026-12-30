@@ -295,3 +295,45 @@ func TestContainersRead(t *testing.T) {
 }
 
 func subject(context.Context) (string, error) { return "dev-qits-release", nil }
+
+// How much a node has to do (qits-5342): its requests, or its load when that is more.
+func TestWork(t *testing.T) {
+	load := func(f *room.Facts) *nodescontrol.Load { return f.NodesControl.Resources[0].Load }
+	busy := func(percent float64) func(f *room.Facts) {
+		return func(f *room.Facts) { load(f).Busy.Percent = percent }
+	}
+	both := func(all ...func(f *room.Facts)) func(f *room.Facts) {
+		return func(f *room.Facts) {
+			for _, change := range all {
+				change(f)
+			}
+		}
+	}
+	for _, c := range []struct {
+		name       string
+		change     func(f *room.Facts)
+		requests   int
+		work, cpus int
+	}{
+		{"nothing", busy(3), 0, 0, 24},
+		{"a small difference is none", busy(8), 0, 0, 24},
+		{"requests whose load is low now", busy(3), 4, 4, 24},
+		{"the load of others", busy(70), 1, 4, 24},
+		{"all waits for the disk", both(busy(35), func(f *room.Facts) { load(f).Waiting = &nodescontrol.LoadWaiting{AllIOPercent: ptr(35.0)} }), 1, 4, 24},
+		{"requests that the load of others does not show yet", both(busy(70), began(3, 10*time.Second, 15*time.Second)), 2, 6, 24},
+		{"the load average does not count", both(busy(3), func(f *room.Facts) { load(f).Average.OneMinute = 61 }), 0, 0, 24},
+		{"no load", func(f *room.Facts) { f.NodesControl.Resources[0].Load = nil }, 2, 0, 0},
+		{"no CPUs", func(f *room.Facts) { load(f).Busy.CPUs = nil }, 2, 0, 0},
+		{"averaged over too little", func(f *room.Facts) { load(f).Seconds = ptr(5) }, 2, 0, 0},
+		{"an old report", func(f *room.Facts) { f.NodesControl.Resources[0].State = "out-of-date" }, 2, 0, 0},
+		{"no node", func(f *room.Facts) { f.NodesControl.Resources = nil }, 2, 0, 0},
+		{"no nodes-control", func(f *room.Facts) { f.NodesControl.Err = errors.New("down") }, 2, 0, 0},
+	} {
+		f := facts()
+		load(&f).Busy.CPUs = ptr(24)
+		c.change(&f)
+		if work, cpus := f.Work("n1", c.requests); work != c.work || cpus != c.cpus {
+			t.Errorf("%s: %d on %d CPUs, want %d on %d", c.name, work, cpus, c.work, c.cpus)
+		}
+	}
+}

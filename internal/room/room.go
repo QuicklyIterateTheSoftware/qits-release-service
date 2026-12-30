@@ -192,6 +192,36 @@ func (f Facts) unseen(id string) int {
 	return n
 }
 
+// cpusPerRequest is how many CPUs one release request counts for: as at qits-system
+// (release.cores-per-build).
+const cpusPerRequest = 4
+
+// Work is how much a node of either home has to do, counted in release requests, and its
+// CPUs: what a new request is placed by (system.ForNew). It is the requests there, or the
+// load when that is more, with the requests that the load does not show yet. The load is the
+// share of time in which its CPUs were busy or all its work waited for the disk, in whole
+// requests, so that small differences decide nothing. cpus is 0 when the load is not known.
+func (f Facts) Work(id string, requests int) (work, cpus int) {
+	if f.NodesControl.Err != nil {
+		return 0, 0
+	}
+	at := slices.IndexFunc(f.NodesControl.Resources, func(r nodescontrol.Resources) bool { return r.NodeID == id })
+	if at < 0 || f.NodesControl.Resources[at].State != nodescontrol.StateCurrent {
+		return 0, 0
+	}
+	l := f.NodesControl.Resources[at].Load
+	if _, known := overloaded(l); !known || l.Busy == nil || l.Busy.CPUs == nil || *l.Busy.CPUs <= 0 {
+		return 0, 0
+	}
+	cpus = *l.Busy.CPUs
+	percent := l.Busy.Percent
+	if w := l.Waiting; w != nil && w.AllIOPercent != nil {
+		percent += *w.AllIOPercent
+	}
+	load := int(math.Round(min(percent, 100) / 100 * float64(cpus) / cpusPerRequest))
+	return max(requests, load+f.unseen(id)), cpus
+}
+
 // maintained says since when, until when and why a node is in maintenance.
 func maintained(until *time.Time, reason string) string {
 	out := "It is in maintenance"
@@ -356,7 +386,12 @@ const (
 	// asks for by itself (checkout.DefaultImageBuildMB).
 	UnknownMB = 4000
 	// IdleMB is what a container holds that does nothing.
-	IdleMB         = 128
+	IdleMB = 128
+	// BeginMB is what a request's container at nodes-control is asked for with, however little
+	// its first step needs: nodes-control refuses one with less memory than its /go-tmp may
+	// have. The limit is lowered once it is there. A node with less free cannot begin one. The
+	// largest build measured used 0.85 GB of /go-tmp (qits-5474).
+	BeginMB        = 2048
 	typicalPercent = 75
 )
 

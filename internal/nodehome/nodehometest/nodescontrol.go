@@ -61,12 +61,14 @@ type NodesControl struct {
 }
 
 type machine struct {
-	id, name    string
-	usable      int
-	others      int
-	away        bool
-	kvm         bool
-	busy        float64
+	id, name string
+	usable   int
+	others   int
+	away     bool
+	kvm      bool
+	busy     float64
+	// cpus is 0 while it is not known.
+	cpus        int
 	maintenance *nodescontrol.Maintenance
 	health      *nodescontrol.Health
 }
@@ -116,10 +118,15 @@ func (n *NodesControl) change(id string, f func(m *machine)) {
 // Others sets what everything uses on a node that is no container of nodes-control.
 func (n *NodesControl) Others(id string, mb int) { n.change(id, func(m *machine) { m.others = mb }) }
 
-// Busy sets the busy share of a node's CPUs, and KVM says that it has /dev/kvm.
+// Busy sets the busy share of a node's CPUs.
 func (n *NodesControl) Busy(id string, percent float64) {
 	n.change(id, func(m *machine) { m.busy = percent })
 }
+
+// CPUs says how many a node has; without it its load is of an unknown number of them.
+func (n *NodesControl) CPUs(id string, cpus int) { n.change(id, func(m *machine) { m.cpus = cpus }) }
+
+// KVM says that a node has /dev/kvm.
 func (n *NodesControl) KVM(id string) { n.change(id, func(m *machine) { m.kvm = true }) }
 
 // Maintain begins a maintenance of a node, or ends it (nil).
@@ -499,6 +506,9 @@ func (n *NodesControl) Resources(context.Context) (out []nodescontrol.Resources,
 			ContainerMemory: &nodescontrol.ContainerMemory{FreeBytes: int64(max(0, n.free(m.id))) << 20, UsableBytes: int64(m.usable) << 20,
 				LimitsBytes: int64(n.held(m.id)) << 20, OthersBytes: int64(m.others) << 20},
 			Load: &nodescontrol.Load{Seconds: new(30), Busy: &nodescontrol.LoadBusy{Percent: m.busy}}}
+		if m.cpus > 0 {
+			r.Load.Busy.CPUs = &m.cpus
+		}
 		if m.away {
 			r.State = "out-of-date"
 		}

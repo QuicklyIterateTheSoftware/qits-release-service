@@ -102,11 +102,22 @@ every call reaches qits-system as before and nodes-control is asked nothing abou
   version without `internal/nodehome`, clear the list and wait until `release_node_volume`,
   `release_node_directory` and `release_node_standing` are empty:** such a version does not know these
   containers and gives none of them up, nor does it delete their directories.
-- **Placement** (`place.go`, `internal/room`). The node with the most free memory that has what the request
-  requires, among those of both homes. A node takes none while its CPUs are 90 % busy or all its work waits
-  for the disk half of the time, while it is in maintenance or quarantined in either home (the windows of
-  qits-system are not known to nodes-control), while its health check at nodes-control fails (`health`, which counts as a quarantine: what runs goes on), and when two requests began there that its load does not show yet:
-  the figures have to be newer than their beginning by about 20 seconds.
+- **Placement** (`place.go`, `internal/room`). A new request goes to the node with the least work per CPU, the
+  new one included, among those of both homes that have what it requires and now have the memory for its
+  largest step; with as much work, to the one with the most free memory (`system.ForNew`). The work is counted
+  in requests of 4 CPUs: the requests there, or the node's load when that is more (CPUs busy and all work
+  waiting for the disk, rounded to whole requests, with the requests that began and do not show in it yet). So
+  an idle node of 24 CPUs gets two requests before an idle one of 12 gets its first. A node whose load is not
+  known comes after those where it is; when none has the memory now, the most free memory decides. A node that
+  never has the memory for the largest step is left out while another has it. A request's container is asked
+  for with 2048 MB, the size of its `/go-tmp`, whatever its first step needs (`room.BeginMB`): a new request
+  gets no node without that much free, one that waits for memory does not move there, and when no node can
+  ever have it, its step fails and says so. The moves of requests that have a place already still go by free
+  memory, and while the list is empty qits-system chooses. A node takes none while its CPUs are 90 % busy or
+  all its work waits for the disk half of the time, while it is in maintenance or quarantined in either home
+  (the windows of qits-system are not known to nodes-control), while its health check at nodes-control fails
+  (`health`, which counts as a quarantine: what runs goes on), and when two requests began there that its load
+  does not show yet: the figures have to be newer than their beginning by about 20 seconds.
 - **A container** (`containers.go`) is written down with its id before it is asked for, so that one whose
   answer was lost is found. One that is gone, or was started anew, is asked for again under a new id with
   the same files. Three that fail in a row fail the step.
@@ -261,7 +272,7 @@ qits-system's runner has. While no node is on the list it asks nobody for anythi
   uses, and the next request of the repository begins with links to it (qits-5495); a store that nobody handed on for a day
   goes. Of the Go cache, a day goes 3 hours after it ended, and compiled results that nobody used for 3 hours (qits-5474).
 - **The node's image builder** is reached through a socket in the volume `qits-release-builder`, which such a container
-  mounts read-only at `/builder`: it is on no network with the builder. All steps of all projects there see it, so it only
+  mounts read-only at `/builder`: it is on no network with the builder (also one that is requested while the builder is exchanged). All steps of all projects there see it, so it only
   leads to the builder's port with TLS (`internal/imagebuilder/socket.go`): who comes through it needs the certificate that
   each build gets, as on the network. It needs a tools image that has `/builder` and a binary with the command
   `builder-socket`. Without that command there is no socket, and a build in such a container says that the shared builder does not answer, after
@@ -1192,7 +1203,9 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   (one query per read); qits-system's leases (`GET /leases`, this service's own) are read once for
   every request of a read and kept 5 s, its targets' names a minute. When qits-system does not
   answer, the container's state is null and the rest stands. An ended request's fields are all
-  null.
+  null. After a call that got no answer in time, further calls to qits-system fail at once
+  until it answers a read that is tried every 10 s (`internal/system/silence.go`, qits-5960): what
+  it did not answer is unknown, never gone. One that refuses connections is asked each time.
 - **Release time (qits-3996).** Every request answer carries `releaseSeconds`: how long its latest
   attempt took, null while it runs. Each trigger starts it again: a fold that landed a commit, a
   QA, PUBLISH or DEPLOY rerun, a retry (`release_rerun`). It ends when main took the release, or

@@ -872,6 +872,9 @@ type SeeImageBuilderParams struct {
 
 // What nodes-control says of the container now. Without an address it keeps the one it has.
 // While it waits after a refusal, the refusal is the problem.
+// exchanging_since ends with any address, on purpose also with the old one of a builder that
+// is to be exchanged and waits for its last builds. That can take an hour, and no build is to
+// wait for it: the time counts from when the container is really away (AcceptImageBuilder).
 func (q *Queries) SeeImageBuilder(ctx context.Context, arg SeeImageBuilderParams) error {
 	_, err := q.db.Exec(ctx, seeImageBuilder,
 		arg.State,

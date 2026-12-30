@@ -163,33 +163,44 @@ func (s *Service) holders(node string, r holding) string {
 	return fmt.Sprintf("of its %d MB %s", r.usable, strings.Join(out, ", "))
 }
 
-// waitsFor is what a step that waits for mb is told, the same for a while: the figures move all
-// the time, and each new word is written down and sent to every page.
+// waitsFor is what a step that waits for mb is told.
 func (s *Service) waitsFor(id, node string, mb int) string {
+	return s.same(id, node, mb, func(r holding) string {
+		return fmt.Sprintf("%s has at most %d MB for one step, and it needs %d MB; %s; release requests hold %d MB there now",
+			r.name, max(0, r.besideOthers()), mb, s.holders(node, r), r.releases)
+	})
+}
+
+// neverFits is what a step is told that needs more than its node can give it.
+func (s *Service) neverFits(id string, want int, node, name string) string {
+	return s.same(id, node, -want, func(r holding) string {
+		beside := ""
+		if r.standing.builderMB > 0 {
+			beside = fmt.Sprintf(" beside its image builder, which has %d MB", r.standing.builderMB)
+		}
+		return fmt.Sprintf("%s has at most %d MB for one step%s, and it needs %d MB; %s", name, max(0, r.besideOthers()), beside, want, s.holders(node, r))
+	})
+}
+
+// same is what words say of a container, the same for a while: the figures move all the time,
+// and each new word is written down and sent to every page. about is what they are about, the
+// memory or, for neverFits, less than 0. It is "" when nothing is known of the node.
+func (s *Service) same(id, node string, about int, words func(r holding) string) string {
 	s.mu.Lock()
 	l := s.limits[id]
 	s.mu.Unlock()
-	if l.words != "" && l.wordsMB == mb && s.now().Sub(l.wordsAt) < sayAgain {
+	if l.words != "" && l.wordsMB == about && s.now().Sub(l.wordsAt) < sayAgain {
 		return l.words
 	}
 	_, r, known := s.most(node)
 	if !known {
 		return ""
 	}
-	words := fmt.Sprintf("%s has at most %d MB for one step, and it needs %d MB; %s; release requests hold %d MB there now",
-		r.name, max(0, r.besideOthers()), mb, s.holders(node, r), r.releases)
+	said := words(r)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	l = s.limits[id]
-	l.words, l.wordsMB, l.wordsAt = words, mb, s.now()
+	l.words, l.wordsMB, l.wordsAt = said, about, s.now()
 	s.putLimits(id, l)
-	return words
-}
-
-func (s *Service) neverFits(want int, node, name string, r holding) string {
-	beside := ""
-	if r.standing.builderMB > 0 {
-		beside = fmt.Sprintf(" beside its image builder, which has %d MB", r.standing.builderMB)
-	}
-	return fmt.Sprintf("%s has at most %d MB for one step%s, and it needs %d MB; %s", name, max(0, r.besideOthers()), beside, want, s.holders(node, r))
+	return said
 }
