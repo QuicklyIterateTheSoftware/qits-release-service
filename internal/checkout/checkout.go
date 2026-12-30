@@ -577,8 +577,10 @@ func (s *Service) volumes(ctx context.Context) error {
 		}
 		return a.CreatedAt.Compare(b.CreatedAt)
 	})
-	// waits is what each request that found no place this pass requires.
+	// waits is what each request that found no place this pass requires, and why the detail
+	// of the one that all behind it wait for.
 	var waits [][]string
+	var why *string
 	for _, v := range due {
 		switch v.State {
 		case apigen.ReleaseVolumeStateCommissioning.String():
@@ -587,7 +589,10 @@ func (s *Service) volumes(ctx context.Context) error {
 				// this queued request is waiting for a place too (qits-4151).
 				// A volume it gives back goes all the same (qits-4373).
 				if err = s.volumeQueueWait(ctx, v.RequestID, true); err == nil {
-					_, err = s.purgeOld(ctx, &v)
+					var done bool
+					if done, err = s.purgeOld(ctx, &v); err == nil && done && why != nil && !sameText(v.Detail, why) {
+						err = s.setVolume(ctx, v, v.State, why, v.Attempts, v.DueAt)
+					}
 				}
 				break
 			}
@@ -601,6 +606,11 @@ func (s *Service) volumes(ctx context.Context) error {
 				// more, the request holds up every other one.
 				requires, _ := s.requiresOf(ctx, v.RequestID)
 				waits = append(waits, requires)
+				if why == nil && len(requires) == 0 {
+					if now, err := q.GetVolume(ctx, v.RequestID); err == nil {
+						why = now.Detail
+					}
+				}
 			}
 		case apigen.ReleaseVolumeStateReleasing.String():
 			err = s.release(ctx, v)
@@ -634,11 +644,16 @@ func waitsBehind(waits [][]string, requires []string) bool {
 }
 
 // targetsBusy is the detail of a volume that waits for a place on a
-// release target (qits-3950), one that reports requires (qits-4378).
-func targetsBusy(requires []string) string {
+// release target (qits-3950), one that reports requires (qits-4378). busy says what each
+// node has to do, when that is known (system.Busy).
+func targetsBusy(requires []string, busy error) string {
 	which := ""
 	if len(requires) > 0 {
 		which = " that reports " + strings.Join(requires, ", ")
+	}
+	var nodes *system.Busy
+	if errors.As(busy, &nodes) {
+		return "No node" + which + " takes a request now; this one waits for a place. " + nodes.Nodes
 	}
 	return "Every release target" + which + " runs as many requests as it can at once; this one waits for a place."
 }
@@ -784,7 +799,7 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume, waits [][]str
 		if qerr := s.volumeQueueWait(ctx, v.RequestID, true); qerr != nil {
 			return true, qerr
 		}
-		detail := clip(targetsBusy(requires))
+		detail := clip(targetsBusy(requires, err))
 		return true, s.setVolume(ctx, v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, 0, s.now())
 	}
 	if errors.Is(err, system.ErrNoNodes) {

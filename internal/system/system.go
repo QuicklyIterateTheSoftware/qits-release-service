@@ -301,6 +301,12 @@ var ErrNoNodes = errors.New("no node is on the list of nodes for releases")
 // unprovisioned and asks again soon (qits-3950).
 var ErrTargetsBusy = errors.New("every release target holds as many requests as it runs at once")
 
+// Busy is an ErrTargetsBusy that says what each node has to do (qits-5342).
+type Busy struct{ Nodes string }
+
+func (b *Busy) Error() string { return ErrTargetsBusy.Error() + ": " + b.Nodes }
+func (b *Busy) Unwrap() error { return ErrTargetsBusy }
+
 // ErrCapabilityUnavailable is HoldVolume's answer when no connected release
 // target reports a capability the request's release.yml requires, or the
 // target a hold named does not (qits-4173): the request waits

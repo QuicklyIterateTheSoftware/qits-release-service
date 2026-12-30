@@ -576,7 +576,7 @@ func TestAPlaceIsLargeEnoughForTheRepository(t *testing.T) {
 	r, _ := f.folded()
 	n.until("the first one is ready", f.all(r.ID, checkout.Ready))
 	n.api.Others("target-1", 14500)
-	n.api.Busy("target-2", 100)
+	n.api.Maintain("target-2", &nodescontrol.Maintenance{})
 	f.sys.mu.Lock()
 	f.sys.places = map[string]int{"target-3": 0}
 	f.sys.mu.Unlock()
@@ -589,8 +589,55 @@ func TestAPlaceIsLargeEnoughForTheRepository(t *testing.T) {
 	if on := n.nodeOf(id); on != "" {
 		t.Errorf("it is on %q", on)
 	}
-	n.api.Busy("target-2", 10)
+	n.api.Maintain("target-2", nil)
 	n.moves(id, "target-2")
+}
+
+// While every node is busy with releases, new requests wait and say so, those behind the first
+// one too; what runs goes on where it is. The one with the higher priority is next (qits-5342).
+func TestNewRequestsWaitWhileTheNodesAreBusy(t *testing.T) {
+	f := newFixture(t)
+	n := f.useNodes(20000)
+	n.list("target-1")
+	gate := filepath.Join(t.TempDir(), "go")
+	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(stepsWith("while [ ! -f "+gate+" ]; do sleep 0.05; done"), "memory: 1\n    timeout: 60", "memory: 1000\n    timeout: 6000", 1))
+	running, _ := f.folded()
+	n.until("its step runs", func() bool {
+		return slices.ContainsFunc(f.steps(running.ID), func(s checkout.StepView) bool {
+			return s.State == apigen.ReleaseStepStateRunning && s.MemoryMb != nil && *s.MemoryMb == 1000
+		})
+	})
+	n.api.Waits("target-1", 43, 33)
+	f.sys.mu.Lock()
+	f.sys.places = map[string]int{"target-2": 0, "target-3": 0}
+	f.sys.mu.Unlock()
+	low, high := f.opened("LOW"), f.opened("HIGH")
+	for range 12 {
+		n.clock.add(20 * time.Second)
+		n.look()
+		f.pass()
+	}
+	for _, id := range []string{low, high} {
+		v := f.view(id).Volume
+		if n.nodeOf(id) != "" || !strings.Contains(detail(v.Detail), "target-1: It is busy: its work waits for a CPU 43 % of the time") {
+			t.Errorf("on %q: %s", n.nodeOf(id), detail(v.Detail))
+		}
+	}
+	if on := n.nodeOf(running.ID); on != "target-1" {
+		t.Errorf("the one that runs is on %q", on)
+	}
+	n.api.Waits("target-1", 1, 1)
+	n.look()
+	f.pass()
+	if n.nodeOf(high) != "target-1" {
+		t.Errorf("the one with the higher priority is on %q: %s", n.nodeOf(high), detail(f.view(high).Volume.Detail))
+	}
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n.until("all are ready", func() bool {
+		return f.all(running.ID, checkout.Ready)() && f.all(high, checkout.Ready)() && f.all(low, checkout.Ready)()
+	})
 }
 
 // Two steps of one request that only fit one after the other: the second one waits for the

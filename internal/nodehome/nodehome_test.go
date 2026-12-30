@@ -197,12 +197,12 @@ func TestPlacement(t *testing.T) {
 		err      error
 	}{
 		{"the most free memory", func(e *env) {}, nil, n1, nil},
-		{"busy CPUs", func(e *env) { e.api.Busy(n1, 90) }, nil, n2, nil},
-		{"just not busy", func(e *env) { e.api.Busy(n1, 89) }, nil, n1, nil},
-		{"every node busy or full", func(e *env) { e.api.Busy(n1, 95); e.api.Busy(n2, 95) }, nil, "", system.ErrTargetsBusy},
+		{"busy CPUs", func(e *env) { e.busy(n1, 90) }, nil, n2, nil},
+		{"just not busy", func(e *env) { e.busy(n1, 89) }, nil, n1, nil},
+		{"every node busy or full", func(e *env) { e.busy(n1, 95); e.busy(n2, 95) }, nil, "", system.ErrTargetsBusy},
 		{"it needs kvm", func(e *env) { e.api.KVM(n2) }, kvm, n2, nil},
 		{"nobody has kvm", func(e *env) {}, kvm, "", system.ErrCapabilityUnavailable},
-		{"the one with kvm is busy", func(e *env) { e.api.KVM(n2); e.api.Busy(n2, 95) }, kvm, "", system.ErrTargetsBusy},
+		{"the one with kvm is busy", func(e *env) { e.api.KVM(n2); e.busy(n2, 95) }, kvm, "", system.ErrTargetsBusy},
 		{"a maintenance at nodes-control", func(e *env) { e.api.Maintain(n1, &nodescontrol.Maintenance{}) }, nil, n2, nil},
 		{"the node is away", func(e *env) { e.api.Away(n1, true) }, nil, n2, nil},
 	} {
@@ -229,7 +229,7 @@ func TestPlacement(t *testing.T) {
 	// By name: a person's move goes to a full node too, and never to one that is closed.
 	e := setup(t)
 	e.list("ws-proof")
-	e.api.Busy(n1, 95)
+	e.busy(n1, 95)
 	hold := func(force bool, requires []string) error {
 		_, err := e.Places().HoldVolumeOn(t.Context(), "rel-b", n1, force, requires)
 		return err
@@ -292,8 +292,8 @@ func TestFewBeginAtOnce(t *testing.T) {
 	}
 }
 
-// A wave begins two by two, each pair as soon as the load of the node shows the one before: at
-// most one report of the agent later than that takes. Once it is busy, nobody else begins.
+// A wave begins two by two, each pair as soon as the load of the node shows the builds of the one
+// before: at most one report of the agent later than that takes. Once it is busy, nobody else begins.
 func TestAWaveBeginsAsFastAsTheLoadIsKnown(t *testing.T) {
 	e := setup(t)
 	e.api.Node(n1, "", 200000)
@@ -310,7 +310,7 @@ func TestAWaveBeginsAsFastAsTheLoadIsKnown(t *testing.T) {
 		}
 		n := 0
 		for _, b := range at {
-			if e.now().Sub(b) < 20*time.Second {
+			if e.now().Sub(b) < 90*time.Second {
 				n++
 			}
 		}
@@ -320,14 +320,73 @@ func TestAWaveBeginsAsFastAsTheLoadIsKnown(t *testing.T) {
 	}
 	took := at[len(at)-1].Sub(began)
 	t.Logf("36 requests began within %s", took)
-	if placed != 36 || took > 10*time.Minute || unseen > 2 {
-		t.Errorf("%d began within %s, up to %d within 20 seconds", placed, took, unseen)
+	if placed != 36 || took > 40*time.Minute || unseen > 2 {
+		t.Errorf("%d began within %s, up to %d within 90 seconds", placed, took, unseen)
 	}
-	e.pass(time.Minute)
-	e.api.Busy(n1, 90)
+	e.pass(3 * time.Minute)
+	e.busy(n1, 90)
 	if _, err := e.Places().HoldVolume(t.Context(), "rel-more", nil); !errors.Is(err, system.ErrTargetsBusy) {
 		t.Errorf("on a busy node: %v", err)
 	}
+}
+
+// The morning of 2026-12-30: requests that begin within a minute go to all three nodes by their
+// size, and those for which none is left wait and say what each node has to do. No request is
+// refused for the work of others while none of its own is there.
+func TestRequestsThatBeginTogetherAreSpread(t *testing.T) {
+	e := setup(t)
+	for id, cpus := range map[string]int{n1: 12, n2: 24, n3: 12} {
+		e.api.Node(id, map[string]string{n1: "ws-proof", n2: "workstation", n3: "laptop"}[id], 45000)
+		e.api.CPUs(id, cpus)
+		e.api.Busy(id, 3)
+	}
+	e.list("ws-proof", "workstation", "laptop")
+	on := map[string]int{}
+	var refused error
+	var containers []string
+	for i := range 7 {
+		if v, err := e.Places().HoldVolume(t.Context(), fmt.Sprintf("rel-%d", i), nil); err != nil {
+			refused = err
+		} else {
+			on[v.TargetID]++
+			c := e.start(v.WorkKey, 1)
+			e.resize(c.ID, 4000)
+			containers = append(containers, c.ID)
+		}
+		e.pass(8 * time.Second)
+	}
+	if on[n2] != 2 || on[n1] != 1 || on[n3] != 1 {
+		t.Errorf("they went to %v", on)
+	}
+	busy, _ := errors.AsType[*system.Busy](refused)
+	if !errors.Is(refused, system.ErrTargetsBusy) || busy == nil {
+		t.Fatalf("the others: %v", refused)
+	}
+	for _, name := range []string{"ws-proof", "workstation", "laptop"} {
+		if !strings.Contains(busy.Nodes, name+": It is busy: ") {
+			t.Errorf("nothing of %s in %q", name, busy.Nodes)
+		}
+	}
+
+	// Their builds show, and work waits everywhere: nobody else begins, and all keep their place.
+	e.pass(3 * time.Minute)
+	for _, id := range []string{n1, n2, n3} {
+		e.api.Waits(id, 43, 33)
+	}
+	_, err := e.Places().HoldVolume(t.Context(), "rel-later", nil)
+	if busy, _ := errors.AsType[*system.Busy](err); busy == nil || !strings.Contains(busy.Nodes, "workstation: It is busy: its work waits for a CPU 43 % of the time, its work waits for the disk 33 % of the time.") {
+		t.Errorf("a later one: %v", err)
+	}
+	p, err := e.Placed(t.Context())
+	e.ok(err)
+	if len(p.HeldMB[n1]) != 1 || len(p.HeldMB[n2]) != 2 || len(p.HeldMB[n3]) != 1 {
+		t.Errorf("they lost their place: %v", p.HeldMB)
+	}
+	// They do nothing any more, and others keep the nodes as busy: the next one begins at once.
+	for _, id := range containers {
+		e.resize(id, 0)
+	}
+	e.hold("rel-later")
 }
 
 // One placement reads the rooms once.

@@ -113,11 +113,15 @@ nodes-control that is on this service's list. qits-system is asked nothing.
   for with 2048 MB, the size of its `/go-tmp`, whatever its first step needs (`room.BeginMB`): a new request
   gets no node without that much free, one that waits for memory does not move there, and when no node can
   ever have it, its step fails and says so. The moves of requests that have a place already still go by free
-  memory. A node takes none while its CPUs are 90 % busy or
-  all its work waits for the disk half of the time, while it is in maintenance at nodes-control
-  (windows and quarantines set in qits-system do not count here), while its health check at nodes-control fails
-  (`health`, which counts as a quarantine: what runs goes on), and when two requests began there that its load
-  does not show yet: the figures have to be newer than their beginning by about 20 seconds.
+  memory. A node takes none while it is busy: its
+  CPUs are 90 % busy, or its work waits for a CPU 20 % or for the disk 25 % of the time (all of it half of the
+  time), over 30 seconds. That holds only while a request of releases does something there or began just now: a
+  node that is busy with the work of others takes one more. Nor does it take any while it is in
+  maintenance at nodes-control (windows and quarantines set in qits-system do not count here), while
+  its health check at nodes-control fails (`health`, which counts as a quarantine: what runs goes on), and when
+  as many requests began there as may before its load shows them: two with 24 CPUs or more, else one, for about 100
+  seconds, as four of five builds begin within 95. When no node takes one, the requests wait by priority and then
+  by age, and the detail of their volume says what each node has to do. A request that has a place keeps it.
 - **A container** (`containers.go`) is written down with its id before it is asked for, so that one whose
   answer was lost is found. One that is gone, or was started anew, is asked for again under a new id with
   the same files. Three that fail in a row fail the step.
@@ -262,7 +266,8 @@ Steps for switching a node on:
   whose next image cannot be pulled, and the preparer waits for no pull that way.
 - **The caches:** the pnpm store of an ended request becomes its repository's (`.pnpm/<prefix>`), without the files nobody
   uses, and the next request of the repository begins with links to it (qits-5495); a store that nobody handed on for a day
-  goes. Of the Go cache, a day goes 3 hours after it ended, and compiled results that nobody used for 3 hours (qits-5474).
+  goes. A request's directory is put together in `.making` and appears whole, with these links: the preparer takes the first
+  step as soon as it is there, and a store that came after that step was lost (qits-5342). Linking gets 30 seconds at most. Of the Go cache, a day goes 3 hours after it ended, and compiled results that nobody used for 3 hours (qits-5474).
 - **The node's image builder** is reached through a socket in the volume `qits-release-builder`, which such a container
   mounts read-only at `/builder`: it is on no network with the builder (also one that is requested while the builder is exchanged). All steps of all projects there see it, so it only
   leads to the builder's port with TLS (`internal/imagebuilder/socket.go`): who comes through it needs the certificate that
@@ -1134,8 +1139,9 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
     always `NODES_CONTROL`; its other value stays in the document for the readers of older answers.
   - No fixed number. The free
     memory is the smaller of what the service's allotment (`newJobMb`) and the node (`freeBytes`)
-    leave, less what the requests there are still expected to take (one that waits holds 128 MB); a typical request's memory fits into it `fits` times. None fits at 90 %
-    busy CPUs or a load average as high as the number of CPUs. The memory of a typical request is
+    leave, less what the requests there are still expected to take (one that waits holds 128 MB); a
+    typical request's memory fits into it `fits` times. None fits while
+    the node is busy (Placement, above), and at most two begin at once. The memory of a typical request is
     the 75th percentile of the newest 20 ended ones.
   - A figure that is not known is no room, with the reason `UNKNOWN`: a report older than 60 s, no
     load, one averaged over less than 10 s, nodes-control away. The other nodes are still answered.

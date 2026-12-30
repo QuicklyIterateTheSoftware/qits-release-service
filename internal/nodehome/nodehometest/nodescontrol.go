@@ -67,6 +67,7 @@ type machine struct {
 	away     bool
 	kvm      bool
 	busy     float64
+	waits    *nodescontrol.LoadWaiting
 	// cpus is 0 while it is not known.
 	cpus        int
 	maintenance *nodescontrol.Maintenance
@@ -121,6 +122,11 @@ func (n *NodesControl) Others(id string, mb int) { n.change(id, func(m *machine)
 // Busy sets the busy share of a node's CPUs.
 func (n *NodesControl) Busy(id string, percent float64) {
 	n.change(id, func(m *machine) { m.busy = percent })
+}
+
+// Waits sets how long work on a node waits for a CPU and for the disk, in percent.
+func (n *NodesControl) Waits(id string, cpu, disk float64) {
+	n.change(id, func(m *machine) { m.waits = &nodescontrol.LoadWaiting{CPUPercent: &cpu, IOPercent: &disk} })
 }
 
 // CPUs says how many a node has; without it its load is of an unknown number of them.
@@ -505,7 +511,7 @@ func (n *NodesControl) Resources(context.Context) (out []nodescontrol.Resources,
 			AgeSeconds: new(n.Now().Unix() % 15),
 			ContainerMemory: &nodescontrol.ContainerMemory{FreeBytes: int64(max(0, n.free(m.id))) << 20, UsableBytes: int64(m.usable) << 20,
 				LimitsBytes: int64(n.held(m.id)) << 20, OthersBytes: int64(m.others) << 20},
-			Load: &nodescontrol.Load{Seconds: new(30), Busy: &nodescontrol.LoadBusy{Percent: m.busy}}}
+			Load: &nodescontrol.Load{Seconds: new(30), Busy: &nodescontrol.LoadBusy{Percent: m.busy}, Waiting: m.waits}}
 		if m.cpus > 0 {
 			r.Load.Busy.CPUs = &m.cpus
 		}

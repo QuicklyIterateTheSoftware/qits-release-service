@@ -867,8 +867,9 @@ func (e *ReleaseNodeDtoHome) UnmarshalText(text []byte) (err error) {
 // ReleaseNodeDtoReason: Why it takes none; null while it takes one. AWAY: it is not there, or
 // takes no container now. NOT_OFFERED: it is not on the list of nodes for releases, or has no
 // memory for them. FULL: its requests, or its memory, leave no room. BUSY: its CPUs or its
-// disk are overloaded. UNKNOWN: a figure that decides it is not known or too old, which never
-// counts as room.
+// disk are overloaded or its work waits for them, while release requests are at work there,
+// or its load does not show yet those that began just now. UNKNOWN: a figure that decides it
+// is not known or too old, which never counts as room.
 type ReleaseNodeDtoReason struct{ isReleaseNodeDtoReason string }
 
 // The values of ReleaseNodeDtoReason. There are no others: the zero ReleaseNodeDtoReason is no value, and is not written.
@@ -935,9 +936,10 @@ type ReleaseNodeDto struct {
 	TakesRequests bool `json:"takesRequests"`
 	// Why it takes none; null while it takes one. AWAY: it is not there, or takes no container
 	// now. NOT_OFFERED: it is not on the list of nodes for releases, or has no memory for them.
-	// FULL: its requests, or its memory, leave no room. BUSY: its CPUs or its disk are
-	// overloaded. UNKNOWN: a figure that decides it is not known or too old, which never counts
-	// as room.
+	// FULL: its requests, or its memory, leave no room. BUSY: its CPUs or its disk are overloaded
+	// or its work waits for them, while release requests are at work there, or its load does not
+	// show yet those that began just now. UNKNOWN: a figure that decides it is not known or too
+	// old, which never counts as room.
 	Reason *ReleaseNodeDtoReason `json:"reason"`
 	// The reason in words.
 	Detail *string `json:"detail"`
