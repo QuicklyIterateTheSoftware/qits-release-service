@@ -54,7 +54,7 @@ const Kind = "release-daemon"
 const Binary = "/usr/local/bin/qits-release-service"
 
 // StepEnv is the variable the runner runs as a release container's first
-// process (qits-system-golib protocol.EnvReleaseStep).
+// process.
 const StepEnv = "QITS_RELEASE_STEP"
 
 // StepCommand is what a container runs first: the daemon, exec'd, so the
