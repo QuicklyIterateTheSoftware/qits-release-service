@@ -104,7 +104,9 @@ func (r *Reader) uses(ctx context.Context) []system.Use {
 		return r.usesRead
 	}
 	got, err := r.Leases.Uses(ctx)
-	if err != nil {
+	if system.IsPartial(err) {
+		r.log().Warn("the leases could not be read from qits-system; only the containers of nodes-control show a state", "error", err)
+	} else if err != nil {
 		r.log().Warn("the leases could not be read from qits-system; the requests show no container state", "error", err)
 		return r.usesRead
 	}

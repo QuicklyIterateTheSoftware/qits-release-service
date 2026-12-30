@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -49,6 +50,7 @@ func (b bothSystems) StartStep(ctx context.Context, l system.StepLease) (system.
 }
 
 func (b bothSystems) Room(ctx context.Context, imageBuild bool) ([]system.Room, error) {
+	// A system.Partial has the listed nodes without the others.
 	rooms, _, err := b.s.rooms(ctx, imageBuild)
 	return rooms, err
 }
@@ -62,7 +64,19 @@ func (b bothSystems) ReleaseVolume(ctx context.Context, workKey string) error {
 	if len(left) > 0 {
 		b.s.poke()
 	}
-	return b.System.ReleaseVolume(ctx, workKey)
+	was, err := b.s.q().HeldReleaseVolume(ctx, workKey)
+	if err != nil && !none(err) {
+		return err
+	}
+	if len(left) == 0 && !strings.HasPrefix(text(was), "/") {
+		return b.System.ReleaseVolume(ctx, workKey)
+	}
+	// It is at nodes-control, and qits-system has nothing of it but what an answer that was
+	// lost may have left there.
+	if err := b.s.ofFirst(ctx, func(ctx context.Context) error { return b.System.ReleaseVolume(ctx, workKey) }); err != nil {
+		b.s.log().Info("qits-system could not be told that a request which is not there has ended", "work key", workKey, "error", err)
+	}
+	return nil
 }
 
 func lost(op string) error { return system.Refusal(op, 409, system.CodeVolumeLost) }
@@ -106,10 +120,18 @@ func (s *Service) hold(ctx context.Context, workKey, targetID string, force bool
 
 	// qits-system does not know of the other home, so it is always told a node.
 	rooms, f, err := s.rooms(ctx, false)
+	unknown := error(nil)
+	if system.IsPartial(err) {
+		unknown, err = err, nil
+	}
 	if err != nil {
 		return system.Volume{}, err
 	}
 	if !slices.ContainsFunc(rooms, func(r system.Room) bool { return (r.Away == "" || r.Held) && r.Reports(requires) }) && len(requires) > 0 {
+		if unknown != nil {
+			// One of the others may have it.
+			return system.Volume{}, unknown
+		}
 		return system.Volume{}, &system.CapabilityError{Requires: requires}
 	}
 	reasons := why(rooms, requires)
@@ -156,7 +178,7 @@ func (s *Service) place(ctx context.Context, workKey, nodeID string, force bool,
 	for range 3 {
 		if read == nil {
 			rooms, f, err := s.rooms(ctx, false)
-			if err != nil {
+			if err != nil && !system.IsPartial(err) {
 				return system.Volume{}, err
 			}
 			read = &reading{rooms, f}
@@ -220,20 +242,33 @@ type reading struct {
 }
 
 // rooms is the room of every node: qits-system's answer, and for the listed nodes what
-// internal/room says of them.
+// internal/room says of them. With a system.Partial it is only the listed nodes.
 func (s *Service) rooms(ctx context.Context, imageBuild bool) ([]system.Room, facts, error) {
 	placed, taken, err := s.placed(ctx)
 	if err != nil {
 		return nil, facts{}, err
 	}
-	rooms, err := s.QitsSystem.Room(ctx, imageBuild)
-	if err != nil || len(placed.Listed) == 0 && len(placed.HeldMB) == 0 {
-		return rooms, facts{}, err
+	var rooms []system.Room
+	var unknown error
+	if len(placed.Listed) == 0 {
+		rooms, err = s.QitsSystem.Room(ctx, imageBuild)
+		if err != nil || len(placed.HeldMB) == 0 {
+			return rooms, facts{}, err
+		}
+	} else if err := s.ofFirst(ctx, func(ctx context.Context) (err error) {
+		rooms, err = s.QitsSystem.Room(ctx, imageBuild)
+		return err
+	}); err != nil {
+		rooms, unknown = nil, &system.Partial{Err: err}
 	}
 	out := facts{taken: taken}
 	f := room.Facts{Placed: placed}
 	if len(placed.Listed) > 0 {
-		if f.Targets, err = s.QitsSystem.ReleaseTargets(ctx); err != nil {
+		listed, err := s.Listed(ctx)
+		if err != nil {
+			return nil, facts{}, err
+		}
+		if f.Targets, err = s.targets(ctx, listed); err != nil && !system.IsPartial(err) {
 			return nil, facts{}, err
 		}
 		read := room.Containers{API: s.API, Service: s.Subject, Now: s.now, Placed: func(context.Context) (room.Placed, error) { return placed, nil }}
@@ -291,7 +326,7 @@ func (s *Service) rooms(ctx context.Context, imageBuild bool) ([]system.Room, fa
 		}
 		rooms[at] = r
 	}
-	return rooms, out, nil
+	return rooms, out, unknown
 }
 
 // withSpare counts what the containers there give back at once (Service.spare) as free.

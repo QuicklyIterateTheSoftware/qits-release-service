@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/daemonhost"
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 )
 
@@ -142,7 +144,8 @@ func (t *Target) mayStart(ctx context.Context, conn *daemonhost.Conn, containerI
 	if !speaks(row, t.heldHash()) {
 		// The remembered hash may be from before the put: asked now, after the
 		// row was read, it is not.
-		if _, err := t.Preparers(ctx); err != nil {
+		cs, err := t.Preparers(ctx)
+		if err != nil && !(system.IsPartial(err) && slices.ContainsFunc(cs, func(c target.Container) bool { return c.ID == containerID })) {
 			return err
 		}
 	}

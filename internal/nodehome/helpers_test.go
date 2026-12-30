@@ -35,7 +35,9 @@ type first struct {
 	targets []system.ReleaseTarget
 	rooms   []system.Room
 	refuse  map[string]error
-	online  map[string]time.Time
+	// down is why qits-system answers nothing.
+	down   error
+	online map[string]time.Time
 }
 
 func (f *first) said(format string, a ...any) {
@@ -59,27 +61,32 @@ func (f *first) HoldVolumeOn(_ context.Context, key, node string, force bool, re
 
 func (f *first) Room(_ context.Context, image bool) ([]system.Room, error) {
 	f.said("room %v", image)
-	return slices.Clone(f.rooms), nil
+	return slices.Clone(f.rooms), f.down
 }
 
 func (f *first) ReleaseVolume(_ context.Context, key string) error {
 	f.said("release %s", key)
-	return nil
+	return f.down
 }
 
 func (f *first) ReleaseTargets(context.Context) ([]system.ReleaseTarget, error) {
 	f.said("targets")
-	return slices.Clone(f.targets), nil
+	return slices.Clone(f.targets), f.down
 }
 
 func (f *first) Uses(context.Context) ([]system.Use, error) {
 	f.said("uses")
-	return []system.Use{{ID: "lease"}}, nil
+	return []system.Use{{ID: "lease"}}, f.down
 }
 
 func (f *first) Preparers(context.Context) ([]system.Preparer, error) {
 	f.said("preparer leases")
-	return []system.Preparer{{LeaseID: "lease-preparer"}}, nil
+	return []system.Preparer{{LeaseID: "lease-preparer"}}, f.down
+}
+
+func (f *first) TargetNames(context.Context) (map[string]string, error) {
+	f.said("names")
+	return map[string]string{n1: "ws-proof", n3: "laptop"}, f.down
 }
 
 // leases is the container part of the first home.
@@ -92,7 +99,7 @@ func (l leases) Preparer(_ context.Context, node string) (target.Container, erro
 
 func (l leases) Preparers(context.Context) ([]target.Container, error) {
 	l.f.said("preparers")
-	return []target.Container{{ID: "lease-preparer", TargetID: n1, State: target.Running}}, nil
+	return []target.Container{{ID: "lease-preparer", TargetID: n1, State: target.Running}}, l.f.down
 }
 
 func (l leases) Start(_ context.Context, s target.Spec) (target.Container, error) {
@@ -133,7 +140,7 @@ func (l leases) Online(context.Context) (map[string]time.Time, error) {
 	for id, at := range l.f.online {
 		out[id] = at
 	}
-	return out, nil
+	return out, l.f.down
 }
 
 func (l leases) BeginImageBuild(_ context.Context, id, build, image string) (string, string, error) {

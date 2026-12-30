@@ -59,6 +59,8 @@ type atNodesControl struct {
 	clock *clock
 	mu    sync.Mutex
 	box   map[string]string
+	// silent: qits-system answers nothing (without_test.go).
+	silent atomic.Bool
 	// real is internal/releasefiles in the place of files (bothparts_test.go).
 	real *releasefiles.Service
 }
@@ -77,7 +79,7 @@ func (f *fixture) useNodes(usableMB int) *atNodesControl {
 			f.t.Fatal(err)
 		}
 	}
-	n.home = &nodehome.Service{DB: f.s.DB, QitsSystem: firstHome{f.sys}, Leases: boxes, API: n.api, Files: n.files, Logger: f.s.Log, Now: n.clock.now,
+	n.home = &nodehome.Service{DB: f.s.DB, QitsSystem: maybeSilent{firstHome{f.sys}, n}, Leases: silentLeases{boxes, n}, API: n.api, Files: n.files, Logger: f.s.Log, Now: n.clock.now,
 		Subject:   func(context.Context) (string, error) { return nodehometest.Service, nil },
 		TypicalMB: func(context.Context) (int, error) { return 2000, nil }}
 	n.Containers = n.home.Containers()
@@ -435,9 +437,15 @@ func (n *atNodesControl) moves(id, node string) {
 
 // A step that others leave no room for on its node goes elsewhere, also after a step that
 // passed there, and not back (qlana-rr-255).
-func TestAStepThatOthersLeaveNoRoomForMoves(t *testing.T) {
+func TestAStepThatOthersLeaveNoRoomForMoves(t *testing.T) { movesForOthers(t, false) }
+
+// The same while qits-system answers nothing (qits-5960).
+func TestAStepMovesWithoutQitsSystem(t *testing.T) { movesForOthers(t, true) }
+
+func movesForOthers(t *testing.T, silent bool) {
 	f := newFixture(t)
 	n := f.useNodes(20000)
+	n.silent.Store(silent)
 	gate := filepath.Join(t.TempDir(), "go")
 	steps := strings.Replace(stepsWith("while [ ! -f "+gate+" ]; do sleep 0.05; done"), "memory: 100", "memory: 6000", 1)
 	f.repo.Commit("main", ".config/qits/release-steps.yml", steps)

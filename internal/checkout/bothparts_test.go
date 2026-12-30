@@ -261,10 +261,17 @@ const buildAndTest = `build:
 // A release goes from its checkout over build and test to what it publishes, all of it at
 // nodes-control. The process ends while a step runs and once more while it publishes: the
 // next one goes on, and nothing runs or is published twice.
-func TestAReleaseThroughBothParts(t *testing.T) {
+func TestAReleaseThroughBothParts(t *testing.T) { releaseThroughBothParts(t, false) }
+
+// The same while qits-system answers nothing, from before the request to after its end
+// (qits-5960).
+func TestAReleaseWithoutQitsSystem(t *testing.T) { releaseThroughBothParts(t, true) }
+
+func releaseThroughBothParts(t *testing.T, silent bool) {
 	f := newFixture(t)
 	begun, gate := f.publishing()
 	n, d := f.bothParts()
+	n.silent.Store(silent)
 	n.use("target-1")
 	ran := filepath.Join(t.TempDir(), "ran")
 	f.repo.Commit("main", ".config/qits/release-steps.yml", fmt.Sprintf(buildAndTest, ran))

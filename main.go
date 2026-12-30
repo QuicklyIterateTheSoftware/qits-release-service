@@ -320,6 +320,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		Subject:   subjectOf(tokens), TypicalMB: rr.Queue.TypicalMB, Kick: co.Kick, Logger: log}
 	co.System = home.System()
 	rr.Queue.Leases, rr.Queue.Preparers = home.Reads(), home.Reads()
+	rr.Queue.Targets, rr.Queue.Nodes = home.Targets(), home.Targets()
 	rr.Queue.Containers = &room.Containers{API: atNodes, Service: home.Subject, Placed: home.Placed}
 	daemons := &daemonhost.Hub{DB: pool, Preparers: home.Containers().Preparers, Log: log, Lifetime: ctx, OnConnected: co.Kick}
 	stepTarget := &daemontarget.Target{Inner: home.Containers(), Hub: daemons, DB: pool, Tokens: credentials, Logger: log,

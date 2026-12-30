@@ -21,6 +21,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/target/daemontarget"
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
@@ -897,5 +898,39 @@ func TestTheDoorRefuses(t *testing.T) {
 	d.ack(daemonproto.TypeStarted, "step-1-1")
 	if got := <-ch; got.err != nil {
 		t.Fatal(got)
+	}
+}
+
+// The daemon of a preparer at nodes-control is let in while qits-system does not answer for the
+// others (qits-5960); one that nobody can name now comes again later.
+func TestAPreparersDaemonWithoutQitsSystem(t *testing.T) {
+	e := setup(t)
+	if _, err := e.dt.Preparer(t.Context(), "target-1"); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := e.fake.Preparers(t.Context())
+	e.hub.Preparers = func(ctx context.Context) ([]target.Container, error) {
+		got, _ := e.fake.Preparers(ctx)
+		return got, &system.Partial{Err: errors.New("qits-system is down")}
+	}
+	token := e.token(daemonhost.PreparerOwnerRef).Token
+	d, _, err := e.dial(token, daemonproto.Hello{LeaseID: list[0].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, ok := d.next().(*daemonproto.Ack); !ok || !a.Hello {
+		t.Fatal(a)
+	}
+	d, _, err = e.dial(token, daemonproto.Hello{LeaseID: "ctr-99"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-d.closed:
+		if code := websocket.CloseStatus(err); code != websocket.StatusTryAgainLater {
+			t.Errorf("an unknown one: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("an unknown one is let in")
 	}
 }

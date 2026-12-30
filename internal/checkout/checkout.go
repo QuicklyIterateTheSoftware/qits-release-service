@@ -831,9 +831,10 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume, waits [][]str
 // that a node is offline, quarantined or in maintenance; only its room tells
 // (Room.Away). A room not read is no reason to give up the node.
 func (s *Service) moveWaits(ctx context.Context, v store.ReleaseVolume) bool {
-	if rooms, err := s.System.Room(ctx, false); err == nil {
+	named := func(r system.Room) bool { return r.TargetID == *v.MoveTo }
+	if rooms, err := s.System.Room(ctx, false); err == nil || system.IsPartial(err) && slices.ContainsFunc(rooms, named) {
 		s.transient.ok(transientNodesRoom)
-		if !slices.ContainsFunc(rooms, func(r system.Room) bool { return r.TargetID == *v.MoveTo && r.Away == "" }) {
+		if !slices.ContainsFunc(rooms, func(r system.Room) bool { return named(r) && r.Away == "" }) {
 			return false
 		}
 	}
@@ -895,7 +896,7 @@ func (s *Service) release(ctx context.Context, v store.ReleaseVolume) error {
 			return s.setVolume(ctx, v, apigen.ReleaseVolumeStateReleasing.String(), &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 		}
 	}
-	if !s.endVolumeLeases(ctx, v.WorkKey) {
+	if !atNodes(v) && !s.endVolumeLeases(ctx, v.WorkKey) {
 		detail := "Waiting to end the request's leases before the volume goes; they are ended again."
 		return s.setVolume(ctx, v, apigen.ReleaseVolumeStateReleasing.String(), &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}

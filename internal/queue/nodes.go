@@ -36,7 +36,8 @@ const (
 )
 
 // ReadNodes answers every node by name; ErrNoNodes when one of the homes' own
-// lists cannot be read. An older answer never stands in for a failed read.
+// lists cannot be read. While nodes are listed, qits-system's silence leaves out the other
+// nodes, which take nothing then (qits-5960). An older answer never stands in for a failed read.
 func (r *Reader) ReadNodes(ctx context.Context) (apigen.ReleaseNodesDto, error) {
 	// A lock of its own: whoever waits here for qits-system holds up no other read.
 	r.nodesMu.Lock()
@@ -50,7 +51,9 @@ func (r *Reader) ReadNodes(ctx context.Context) (apigen.ReleaseNodesDto, error) 
 	}
 	var f room.Facts
 	var err error
-	if f.Targets, err = r.Nodes.ReleaseTargets(ctx); err != nil {
+	if f.Targets, err = r.Nodes.ReleaseTargets(ctx); system.IsPartial(err) {
+		r.log().Warn("qits-system could not be read; only the listed nodes are answered", "error", err)
+	} else if err != nil {
 		return none, fmt.Errorf("%w: %w", ErrNoNodes, err)
 	}
 	q := store.Open(r.DB)

@@ -200,7 +200,7 @@ func (s *Service) Relocate(ctx context.Context, requestID, target string, force 
 			return Relocation{}, err
 		}
 		if s.System != nil && (!force || len(requires) > 0) {
-			rooms, free, err := s.roomsAndPlaces(ctx, requestID)
+			rooms, free, err := s.roomsAndPlaces(ctx, requestID, to)
 			if err != nil {
 				return Relocation{}, err
 			}
@@ -221,7 +221,7 @@ func (s *Service) Relocate(ctx context.Context, requestID, target string, force 
 		if s.System == nil {
 			return Relocation{}, ErrNoRoom
 		}
-		rooms, free, err := s.roomsAndPlaces(ctx, requestID)
+		rooms, free, err := s.roomsAndPlaces(ctx, requestID, *v.TargetID)
 		if err != nil {
 			return Relocation{}, err
 		}
@@ -340,15 +340,23 @@ func waitsForRoom(live []store.ReleaseStepRun) (roomWait, bool) {
 
 // roomsAndPlaces reads each node's room for a command, and how many more
 // requests it takes now (placesFree). except is a request whose own move
-// on its way is not counted.
-func (s *Service) roomsAndPlaces(ctx context.Context, except string) ([]system.Room, map[string]int, error) {
+// on its way is not counted. While qits-system is silent they are the listed nodes alone, and
+// about node, when it is another one ("" for none), nothing is said on a guess.
+func (s *Service) roomsAndPlaces(ctx context.Context, except, node string) ([]system.Room, map[string]int, error) {
 	rooms, err := s.System.Room(ctx, false)
-	if err != nil {
+	if err != nil && !(system.IsPartial(err) && (node == "" || roomRead(rooms, node))) {
 		return nil, nil, err
 	}
-	s.transient.ok(transientNodesRoom)
+	if err == nil {
+		s.transient.ok(transientNodesRoom)
+	}
 	free, err := s.placesFree(ctx, rooms, except)
 	return rooms, free, err
+}
+
+// roomRead says whether the answer rooms has the node.
+func roomRead(rooms []system.Room, node string) bool {
+	return slices.ContainsFunc(rooms, func(r system.Room) bool { return r.TargetID == node })
 }
 
 // placesFree is how many more requests each node takes now (qits-4022):
@@ -406,7 +414,7 @@ func moveBegan(v store.ReleaseVolume) *time.Time {
 // placesFor is what each node has free for v (qits-4373): placesFree, less
 // one place for each request that waits ahead of v (waitAhead).
 func (s *Service) placesFor(ctx context.Context, v store.ReleaseVolume, ahead []store.ReleaseVolume) ([]system.Room, map[string]int, error) {
-	rooms, free, err := s.roomsAndPlaces(ctx, v.RequestID)
+	rooms, free, err := s.roomsAndPlaces(ctx, v.RequestID, text(v.TargetID))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -744,15 +752,18 @@ func (s *Service) volumesMove(ctx context.Context) error {
 		byRequest[run.RequestID] = append(byRequest[run.RequestID], run)
 	}
 	rooms := map[bool][]system.Room{}
+	partial := false
 	room := func(imageBuild bool) ([]system.Room, error) {
 		if r, ok := rooms[imageBuild]; ok {
 			return r, nil
 		}
 		r, err := s.System.Room(ctx, imageBuild)
-		if err != nil {
+		if err != nil && !system.IsPartial(err) {
 			return nil, err
 		}
-		s.transient.ok(transientNodesRoom)
+		if partial = partial || err != nil; !partial {
+			s.transient.ok(transientNodesRoom)
+		}
 		rooms[imageBuild] = r
 		return r, nil
 	}
@@ -839,6 +850,10 @@ func (s *Service) volumesMove(ctx context.Context) error {
 				"the nodes' room has not been readable from qits-system; check qits-system health",
 				"error", err)
 			break
+		}
+		if partial && !roomRead(r, *v.TargetID) {
+			// qits-system does not answer for its node: no move is made on a guess.
+			continue
 		}
 		own := roomOn(r, *v.TargetID)
 		if wait.node {

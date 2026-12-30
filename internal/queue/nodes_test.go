@@ -178,3 +178,28 @@ func TestReadNodesWithTheSecondHome(t *testing.T) {
 }
 
 func subject(context.Context) (string, error) { return "dev-qits-release", nil }
+
+// An answer without qits-system's part is one for what it names (qits-5960).
+func TestReadsWithoutQitsSystem(t *testing.T) {
+	f, ctx := &fixture{t: t, pool: testkit.Database(t)}, t.Context()
+	partial := &system.Partial{Err: errors.New("qits-system is down")}
+	r := &queue.Reader{DB: f.pool, Now: func() time.Time { return at(0) },
+		Nodes:     &fakeNodes{got: []system.ReleaseTarget{{ID: "t1", Name: "laptop", Connected: true, AtOnce: 3, Free: 3}}, err: partial},
+		Preparers: &fakePreparers{got: []system.Preparer{{LeaseID: "p1", TargetID: "t1"}}, err: partial},
+		Leases:    &partUses{err: partial}}
+	if v, err := r.ReadNodes(ctx); err != nil || nodesInShort(v) != "0; laptop QITS_SYSTEM 0/3 +3 w0" {
+		t.Errorf("the nodes: %s, %v", nodesInShort(v), err)
+	}
+	if v, err := r.ReadPreparers(ctx); err != nil || len(v.Preparers) != 1 {
+		t.Errorf("the preparers: %+v, %v", v, err)
+	}
+	if got := queue.UsesOf(r); len(got) != 1 {
+		t.Errorf("the uses: %v", got)
+	}
+}
+
+type partUses struct{ err error }
+
+func (u *partUses) Uses(context.Context) ([]system.Use, error) {
+	return []system.Use{{ID: "c1", WorkKey: "rel-a", State: system.Running}}, u.err
+}

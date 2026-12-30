@@ -135,6 +135,40 @@ func (q *Queries) ClearNodeFailures(ctx context.Context, id int64) error {
 	return err
 }
 
+const countLeaseHomeRequests = `-- name: CountLeaseHomeRequests :many
+select v.target_id::text as target_id, count(distinct v.request_id)::int as requests
+from release_container c join release_volume v on v.request_id = c.request_id
+where c.state = 'LIVE' and c.container_id is not null and v.target_id is not null
+  and not exists (select 1 from release_node_container n where n.container_id = c.container_id)
+group by v.target_id
+`
+
+type CountLeaseHomeRequestsRow struct {
+	TargetID string
+	Requests int32
+}
+
+// How many requests still have a container in a lease, by node.
+func (q *Queries) CountLeaseHomeRequests(ctx context.Context) ([]CountLeaseHomeRequestsRow, error) {
+	rows, err := q.db.Query(ctx, countLeaseHomeRequests)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountLeaseHomeRequestsRow
+	for rows.Next() {
+		var i CountLeaseHomeRequestsRow
+		if err := rows.Scan(&i.TargetID, &i.Requests); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countNodeFailure = `-- name: CountNodeFailure :exec
 update release_node_volume set failures = failures + 1, failed_at = $1::timestamptz, failed_why = $2 where id = $3
 `
@@ -445,6 +479,18 @@ func (q *Queries) HasReleaseVolumeAt(ctx context.Context, workKey string) (HasRe
 	var i HasReleaseVolumeAtRow
 	err := row.Scan(&i.VolumeName, &i.TargetID)
 	return i, err
+}
+
+const heldReleaseVolume = `-- name: HeldReleaseVolume :one
+select volume_name from release_volume where work_key = $1
+`
+
+// The name of the volume that the request has or gives back (HasReleaseVolumeAt says the rest).
+func (q *Queries) HeldReleaseVolume(ctx context.Context, workKey string) (*string, error) {
+	row := q.db.QueryRow(ctx, heldReleaseVolume, workKey)
+	var volume_name *string
+	err := row.Scan(&volume_name)
+	return volume_name, err
 }
 
 const holdNodeContainer = `-- name: HoldNodeContainer :one
