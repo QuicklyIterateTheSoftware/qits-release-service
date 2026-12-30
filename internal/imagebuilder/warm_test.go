@@ -17,6 +17,7 @@ const (
 	work   = "registry.qits.example.org/qits/workspace:2026.1229.10"
 )
 
+// warm unpacks what is lacking, with the clean-up that follows each image.
 func (e *env) warm() []string {
 	e.t.Helper()
 	e.daemon.warmed = nil
@@ -25,6 +26,7 @@ func (e *env) warm() []string {
 		if e.must(e.s.WarmUp(e.t.Context())); len(e.daemon.warmed) == n {
 			break
 		}
+		e.clean()
 	}
 	return e.daemon.warmed
 }
@@ -182,6 +184,26 @@ func TestACleanUpKeepsWhatIsUnpackedAheadOfTime(t *testing.T) {
 	e.exec(`update release_image_builder set clean_asked_at = now()`)
 	if e.clean(); !slices.Equal(e.stored(), []string{"base1", "base2", "newer"}) {
 		t.Fatalf("%q stayed", e.stored())
+	}
+}
+
+func TestTheVersionBeforeGoesWithoutABuild(t *testing.T) {
+	e := setup(t)
+	e.built()
+	e.exec(`update release_request set state = 'WITHDRAWN' where id = 'a1'`)
+	e.warm()
+	for i := 1; i <= 3; i++ {
+		version := fmt.Sprintf("2026.1230.%d", i)
+		e.clock.pass(time.Hour)
+		e.s.Published(t.Context(), "qits/workspace", version)
+		at := e.clock.now()
+		e.daemon.onWarm = func() {
+			e.daemon.records = append(e.daemon.records, record(fmt.Sprint("newer", i), "pulled from registry.qits.example.org/qits/workspace:"+version+"@sha256:dd", at, at))
+		}
+		e.warm()
+		if got := e.stored(); !slices.Equal(got, []string{"base1", "base2", fmt.Sprint("newer", i)}) {
+			t.Fatalf("%q stayed after version %d", got, i)
+		}
 	}
 }
 

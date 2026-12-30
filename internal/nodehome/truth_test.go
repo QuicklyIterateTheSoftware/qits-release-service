@@ -216,18 +216,22 @@ func TestNothingIsKeptWhileAnotherServiceWaits(t *testing.T) {
 		}
 		t.Fatalf("%s: %d MB", what, e.api.MemoryMB(a))
 	}
-	e.resize(a, 4000)
+	// asks is a step that begins: like one, it goes on once it has its memory. An ask that
+	// comes while the loop serves the node is left to the loop, and is not answered at once.
+	asks := func(what string, mb int) {
+		t.Helper()
+		e.resize(a, mb)
+		soon(what, mb)
+	}
+	asks("a step", 4000)
 	e.resize(a, 0)
 	e.api.Refuse(nodehometest.Service)
 	time.Sleep(500 * time.Millisecond)
 	soon("kept", 4000)
 	e.api.Refuse("dev-qits-workspaces-goservice", nodehometest.Service)
 	soon("another one waits", 128)
-	if c := e.resize(a, 3000); c.HeldMB != 3000 {
-		t.Errorf("a step while it waits: %+v", c)
-	}
-	e.resize(a, 1000)
-	soon("after that step", 1000)
+	asks("a step while it waits", 3000)
+	asks("after that step", 1000)
 }
 
 // What a container still has is not asked for again: only what is more has to be free.

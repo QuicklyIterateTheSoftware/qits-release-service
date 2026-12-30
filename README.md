@@ -199,7 +199,8 @@ Steps for switching a node on:
   builder that does not have them, and after this service published a new version of one. One at a time on a
   node, only while no build runs there and no clean-up is owed. A build that begins ends it within seconds
   and takes what is unpacked by then; it goes on afterwards. It runs in the builder that is there, within
-  its memory. The clean-up keeps these images. One that fails is a line in the log and is tried again an
+  its memory. The clean-up keeps these images, and one follows each that was unpacked, so that the version
+  before it goes. One that fails is a line in the log and is tried again an
   hour later. The log says `a base image was unpacked ahead of time` with the image, how long it `took`, and
   how many `layers` that were (0: it was there, as after each restart of this service).
 - **One per node:** the container's id is stored before it is asked for, and each request repeats it, so
