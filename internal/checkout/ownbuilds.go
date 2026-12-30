@@ -1244,7 +1244,12 @@ if [ -n "$shared" ]; then
   fi
 fi
 # Its memory is the builder's, not this container's: it teaches nothing (recordPeak).
-if [ -n "$shared" ]; then echo "QITS_IMAGE_SHARED_BUILD=1"; fi
+# The images it was made from are said again at the end, where a long log is still read:
+# the builders unpack them ahead of time (imagebuilder.NoteBases).
+if [ -n "$shared" ]; then
+  LC_ALL=C sed -nE 's/^#[0-9]+ \[[^]]+\] FROM ([A-Za-z0-9][A-Za-z0-9._:\/-]*)@sha256:[0-9a-f]{64}$/QITS_IMAGE_BASE=\1/p' "$run/build.log" 2>/dev/null | sort -u || true
+  echo "QITS_IMAGE_SHARED_BUILD=1"
+fi
 if [ -z "$shared" ]; then
   echo "qits-release: building in this request's own BuildKit"
   rc=0

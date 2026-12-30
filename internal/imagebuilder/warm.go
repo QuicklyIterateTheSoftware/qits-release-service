@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -20,8 +22,9 @@ import (
 // builds were lately made from are unpacked ahead of time: in a builder whose store does
 // not have them, and after a new version of one was published.
 //
-// Which ones is read off the stores: BuildKit names each image it pulled, and a clean-up
-// writes down those that the builds before it used. The newest version of each is stored
+// Which ones is read off the logs of the builds, which name each image. The store
+// does not say it: the base layers of a build that imports the layers of the image before
+// (--import-cache) are named there by the steps in that image's history. The newest version of each is stored
 // beside the pins, for all nodes together, so that a new builder knows them too.
 
 const (
@@ -38,13 +41,21 @@ const (
 )
 
 // warmScript has BuildKit pull and unpack QITS_BUILDER_IMAGE: a step on it needs its
-// files. What it did is on its output, and the step itself goes with the next clean-up.
+// files. The name of that step says for which image it was, and Keep holds on to it
+// (warmStep). What it did is on its output.
 const warmScript = `set -uo pipefail
 for i in $(seq 60); do buildctl debug workers > /dev/null 2>&1 && break; sleep 1; done
 mkdir -p /tmp/qits-warm && cd /tmp/qits-warm || exit 1
-printf 'FROM %s\nCOPY Dockerfile /.qits-warm\n' "$QITS_BUILDER_IMAGE" > Dockerfile
+printf 'FROM %s\nCOPY Dockerfile /.qits-warm/%s\n' "$QITS_BUILDER_IMAGE" "$QITS_BUILDER_IMAGE" > Dockerfile
 exec buildctl build --progress plain --frontend dockerfile.v0 --local context=. --local dockerfile=. 2>&1
 `
+
+const warmStep = "COPY Dockerfile /.qits-warm/"
+
+// baseLine is how the script of a build names a base image at the end of its log.
+var baseLine = regexp.MustCompile(`(?m)^QITS_IMAGE_BASE=([A-Za-z0-9][A-Za-z0-9._:/-]*)$`)
+
+var basesMu sync.Mutex
 
 // Base is an image that builds are made from.
 type Base struct {
@@ -78,28 +89,63 @@ func MergeBases(known, used []Base, now time.Time) []Base {
 	return out
 }
 
-// basesOf is the images among records that the layers were pulled for.
-func basesOf(records []Record, layers []string, at time.Time) []Base {
-	used := map[string]bool{}
-	for _, id := range layers {
-		used[id] = true
-	}
-	seen, out := map[string]bool{}, []Base{}
-	for _, r := range records {
-		if image, _, ok := pulled(r.Description); ok && used[r.ID] && !seen[image] {
-			if _, tag := splitTag(image); tag != "" {
-				seen[image] = true
-				out = append(out, Base{Image: image, Used: at})
-			}
+// NoteBases stores the images that the build with this log was made from.
+func NoteBases(ctx context.Context, q *store.Queries, log string, now time.Time) error {
+	used := []Base{}
+	for _, m := range baseLine.FindAllStringSubmatch(log, -1) {
+		if _, tag := splitTag(m[1]); tag != "" {
+			used = append(used, Base{Image: m[1], Used: now})
 		}
+	}
+	if len(used) == 0 {
+		return nil
+	}
+	return changeBases(ctx, q, now, func(known []Base) []Base { return MergeBases(known, used, now) })
+}
+
+// family is what of an image stays the same in all its releases.
+func family(image string) string {
+	if name, tag := splitTag(image); calver(tag) != nil {
+		return name
+	}
+	return image
+}
+
+// warmSteps is the records of the images that were unpacked ahead of time and are among
+// bases, of each the newest that is there: its next release may not be yet.
+func warmSteps(records []Record, bases []string) []string {
+	wanted := map[string]bool{}
+	for _, b := range bases {
+		wanted[family(b)] = true
+	}
+	type step struct {
+		release []int
+		r       Record
+	}
+	newest := map[string]step{}
+	for _, r := range records {
+		_, image, ok := strings.Cut(r.Description, warmStep)
+		if !ok || !wanted[family(image)] {
+			continue
+		}
+		_, tag := splitTag(image)
+		n := step{calver(tag), r}
+		old, had := newest[family(image)]
+		if by := slices.Compare(n.release, old.release); !had || by > 0 || by == 0 && r.CreatedAt.After(old.r.CreatedAt) {
+			newest[family(image)] = n
+		}
+	}
+	out := []string{}
+	for _, s := range newest {
+		out = append(out, s.r.ID)
 	}
 	return out
 }
 
 // bases is the stored ones. A pin is a text, and so is each of them there, as an older
 // version of this service reads the same rows.
-func (s *Service) bases(ctx context.Context) ([]Base, error) {
-	stored, err := s.storedPins(ctx)
+func readBases(ctx context.Context, q *store.Queries) ([]Base, error) {
+	stored, err := readPins(ctx, q)
 	if err != nil {
 		return nil, err
 	}
@@ -117,24 +163,24 @@ func parseBases(stored []string) []Base {
 	return out
 }
 
-func (s *Service) changeBases(ctx context.Context, change func(known []Base) []Base) error {
+func changeBases(ctx context.Context, q *store.Queries, now time.Time, change func(known []Base) []Base) error {
 	// Another process may write between the two: then a build or a release is missing
 	// until the next one.
-	s.basesMu.Lock()
-	defer s.basesMu.Unlock()
-	known, err := s.bases(ctx)
+	basesMu.Lock()
+	defer basesMu.Unlock()
+	known, err := readBases(ctx, q)
 	if err != nil {
 		return err
 	}
 	texts := []string{}
-	for _, b := range MergeBases(change(known), nil, s.now()) {
+	for _, b := range MergeBases(change(known), nil, now) {
 		texts = append(texts, b.Image+" "+b.Used.UTC().Format(time.RFC3339))
 	}
 	raw, err := json.Marshal(texts)
 	if err != nil {
 		return err
 	}
-	return s.q().SaveImagePins(ctx, store.SaveImagePinsParams{Source: basesSource, Pins: raw, ReadAt: s.now()})
+	return q.SaveImagePins(ctx, store.SaveImagePinsParams{Source: basesSource, Pins: raw, ReadAt: now})
 }
 
 // Published says that a version of an image was published. Where builds were made from
@@ -146,7 +192,7 @@ func (s *Service) Published(ctx context.Context, name, version string) {
 	}
 	again := []string{}
 	if err == nil {
-		err = s.changeBases(ctx, func(known []Base) []Base {
+		err = changeBases(ctx, s.q(), s.now(), func(known []Base) []Base {
 			for i, b := range known {
 				of, tag := splitTag(b.Image)
 				if !sameImage(of, name) {
@@ -182,7 +228,7 @@ func (s *Service) WarmUp(ctx context.Context) error {
 	if err != nil || len(rows) == 0 {
 		return err
 	}
-	bases, err := s.bases(ctx)
+	bases, err := readBases(ctx, s.q())
 	if err != nil {
 		return err
 	}
@@ -208,6 +254,10 @@ func (s *Service) lacks(containerID string, bases []Base) (string, bool) {
 	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// One that no build used for baseAge went, and is unpacked again once one does.
+	maps.DeleteFunc(s.warm[containerID], func(image string, _ time.Time) bool {
+		return !slices.ContainsFunc(bases, func(b Base) bool { return b.Image == image && now.Sub(b.Used) <= baseAge })
+	})
 	for _, b := range bases {
 		if until, had := s.warm[containerID][b.Image]; now.Sub(b.Used) <= baseAge && (!had || !until.IsZero() && !until.After(now)) {
 			return b.Image, true

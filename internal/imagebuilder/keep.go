@@ -16,8 +16,9 @@ import (
 // (qits-system-runner-godaemon, internal/buildplane/keep.go), which goes once
 // releases have left the leases (qits-5342). A layer stays when
 //
-//   - a pin names the base image it was pulled for, or builds were lately made
-//     from it (warm.go),
+//   - a pin names the base image it was pulled for,
+//   - it was unpacked ahead of time for an image that builds were lately made from
+//     (warm.go),
 //   - it is of the newest release of an image that was pulled, and no pin
 //     names a newer one,
 //   - a build of an open release request used it,
@@ -221,9 +222,8 @@ func CurrentBuilds(builds []Build, pins []string) []Build {
 	return out
 }
 
-// Keep is the ids of the records that stay at now. bases are images that stay as those
-// that a pin names do, but say nothing about which release is the latest: one of them
-// may not be there yet.
+// Keep is the ids of the records that stay at now. bases are the images that
+// builds were lately made from: what was unpacked of them ahead of time stays.
 func Keep(records []Record, pins []string, builds []Build, now time.Time, bases ...string) map[string]bool {
 	byID := make(map[string]Record, len(records))
 	for _, r := range records {
@@ -241,11 +241,14 @@ func Keep(records []Record, pins []string, builds []Build, now time.Time, bases 
 			add(p)
 		}
 	}
-	current := currentBases(records, pins, bases)
+	current := currentBases(records, pins)
 	for _, r := range records {
 		if image, digest, ok := pulled(r.Description); r.InUse || ok && current[image+"@"+digest] {
 			add(r.ID)
 		}
+	}
+	for _, id := range warmSteps(records, bases) {
+		add(id)
 	}
 	// A reused step stays only on a base image that is current itself, so what
 	// a Dockerfile no longer has goes with the next version of its base.
@@ -287,7 +290,7 @@ func Keep(records []Record, pins []string, builds []Build, now time.Time, bases 
 // currentBases is the pulled images that stay, as name:tag@digest: those a pin
 // names, and the newest release of each unless a pin names a newer one: then it
 // is neither in use nor the latest. A tag that moved keeps its latest digest.
-func currentBases(records []Record, pins, bases []string) map[string]bool {
+func currentBases(records []Record, pins []string) map[string]bool {
 	type base struct {
 		digest string
 		used   time.Time
@@ -310,7 +313,7 @@ func currentBases(records []Record, pins, bases []string) map[string]bool {
 	for image, b := range seen {
 		name, tag := splitTag(image)
 		if newest[name] == tag && tag != "" && !slices.ContainsFunc(pins, func(pin string) bool { return newerRelease(name, tag, pin) }) ||
-			slices.ContainsFunc(slices.Concat(pins, bases), func(pin string) bool { return sameImage(image, pin) }) {
+			slices.ContainsFunc(pins, func(pin string) bool { return sameImage(image, pin) }) {
 			out[image+"@"+b.digest] = true
 		}
 	}
