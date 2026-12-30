@@ -8,6 +8,11 @@
 // timeout, lease and memory resolved. Nothing here runs a step.
 package dsl
 
+import (
+	"path"
+	"strings"
+)
+
 // Phase is one part of a release. The phases run in the order of Phases.
 type Phase string
 
@@ -106,6 +111,50 @@ type Step struct {
 	// the plan at all (the android-app emulator tests need kvm). Empty: the
 	// step is always in it.
 	Requires []string
+	// OnlyWhenDeclared (only-when-declared:, an archetype's steps only,
+	// qits-5801): the step is in the plan only when release.yml declares an
+	// artifact of a type its Makes names.
+	OnlyWhenDeclared bool
+	// Makes (makes:, an archetype's publish steps only, qits-5801) says which
+	// of the files the release stages the step leaves in the worktree.
+	Makes []Makes
+	// Writes (writes:, a repository's publish steps only, qits-5801) are the
+	// files and directories the step leaves for the release to stage. A
+	// release's version is written VersionMark.
+	Writes []string
+}
+
+// VersionMark stands for the release's version in a path of writes:, which is
+// not known before the release.
+const VersionMark = "<version>"
+
+// MakesDeclared is a Makes' File or Sbom that is written where release.yml's
+// artifact says.
+const MakesDeclared = "declared"
+
+// Makes is what a step makes of the artifacts of one type.
+type Makes struct {
+	// Type is the artifact's type in release.yml.
+	Type string
+	// File is the artifact's file or directory: MakesDeclared where the
+	// release stages it from, or the one path the step writes, a directory
+	// with all that is in it; "" for none.
+	File string
+	// Sbom is its SBOM: MakesDeclared, or a path in which {path} stands for
+	// the artifact's path; "" for none.
+	Sbom string
+}
+
+// SbomPath is where a step writes the SBOM of an artifact at dir whose
+// release.yml declares it at declared; "" when it writes none.
+func (m Makes) SbomPath(dir, declared string) string {
+	if m.Sbom == MakesDeclared {
+		return declared
+	}
+	if m.Sbom == "" {
+		return ""
+	}
+	return path.Clean(strings.ReplaceAll(m.Sbom, "{path}", dir))
 }
 
 // Defaults are a file's step defaults.

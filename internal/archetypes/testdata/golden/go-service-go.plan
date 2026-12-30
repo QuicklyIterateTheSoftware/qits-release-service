@@ -1,0 +1,713 @@
+# plan of archetype "go-service"
+
+## phase checkout (4 steps)
+
+### checkout 1: checkout
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 900s
+lease: 0 MB, limit 1000 MB
+script: platform/checkout.sh
+
+### checkout 2: check lockfile origins
+owner: platform
+builtin: check-lockfile-origins, brought by qits-3376
+
+### checkout 3: check migration versions
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/migration-versions.sh
+
+### checkout 4: check go module origins
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/go-origins.sh
+
+## phase dependencies (3 steps)
+
+### dependencies 1: fetch deployed pacts
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/deployed-pacts.sh
+
+### dependencies 2: frontend packages
+owner: archetype (qits-release-service/internal/archetypes/files/go-service.yml)
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 3000 MB, limit 3000 MB
+key: **/package-lock.json
+script:
+  # The frontend submodules: every .gitmodules path that holds a package.json.
+  webui_dirs=""
+  if [ -f .gitmodules ]; then
+    for key in $(git config -f .gitmodules --name-only --get-regexp '^submodule\..*\.path$'); do
+      path=$(git config -f .gitmodules --get "$key")
+      if [ -f "$path/package.json" ]; then
+        webui_dirs="$webui_dirs $path"
+      fi
+    done
+  fi
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  npm_hosted_origin="https://registry.qits.$qits_domain"
+  npm_proxy_origin="https://registry.qits.$qits_domain"
+  npm_hosted_path=/artifacts/npm/npm/
+  npm_lock_registry="${QITS_NPM_PROXY_URL:-$npm_proxy_origin/artifacts/npm/npmjs/}"
+  case "$npm_lock_registry" in
+    "$npm_proxy_origin"/*)
+      npm_replace_host=npmjs
+      # Told another module prefix, the lockfiles may name the sources' registry (qits-4826): each
+      # tarball is fetched from the platform's instead. Its root is the registry of this install,
+      # because npm puts a replaced url's path under the registry's own.
+      if [ -n "${QITS_GO_MODULE_PREFIX:-}" ]; then
+        npm_replace_host=always
+        npm_lock_registry="$npm_proxy_origin/"
+      fi ;;
+    *) npm_replace_host=always ;;
+  esac
+  for dir in $webui_dirs; do
+    (
+      cd "$dir"
+      env npm_config_registry="$npm_lock_registry" \
+          "npm_config_@qits:registry=${QITS_NPM_REGISTRY_URL:-$npm_hosted_origin$npm_hosted_path}" \
+          npm_config_replace_registry_host="$npm_replace_host" \
+          npm ci --ignore-scripts --no-audit --no-fund
+    )
+  done
+
+### dependencies 3: go modules
+owner: archetype (qits-release-service/internal/archetypes/files/go-service.yml)
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 0 MB, limit 1000 MB
+key: **/go.mod, **/go.sum
+script:
+  # Fills the shared Go module cache on the volume for every module here.
+  modules=$(find . \( -name .git -o -name node_modules -o -name target -o -name vendor \
+    -o -name testdata \) -prune -o -type f -name go.mod -print | sed 's#/go\.mod$##' | sort)
+  : "${modules:?this repository has no go.mod, and a Go recipe builds Go modules}"
+  for dir in $modules; do
+    echo "go mod download in $dir"
+    (cd "$dir" && go mod download)
+  done
+
+## phase build (8 steps)
+
+### build 1: check application consistency
+owner: platform
+builtin: check-consistency, brought by qits-3377
+
+### build 2: check pact parity
+owner: platform
+builtin: check-pact-parity, brought by qits-3377
+
+### build 3: build webui
+owner: archetype (qits-release-service/internal/archetypes/files/go-service.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 2500 MB, limit 2500 MB
+script:
+  webui_dirs=""
+  if [ -f .gitmodules ]; then
+    for key in $(git config -f .gitmodules --name-only --get-regexp '^submodule\..*\.path$'); do
+      path=$(git config -f .gitmodules --get "$key")
+      if [ -f "$path/package.json" ]; then
+        webui_dirs="$webui_dirs $path"
+      fi
+    done
+  fi
+  for dir in $webui_dirs; do
+    (cd "$dir" && npm run build)
+  done
+
+### build 4: build image
+owner: archetype (qits-release-service/internal/archetypes/files/go-service.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 3600s
+lease: 4000 MB, limit 4000 MB
+buildkit: true
+script:
+  echo "verifying $QITS_CI_BRANCH at $QITS_CI_SHA"
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  buildctl build --frontend dockerfile.v0 \
+    --local context=. --local dockerfile=docker \
+    --opt build-arg:QITS_DOMAIN="$qits_domain" \
+    --opt build-arg:GOPROXY="${GOPROXY:-}" \
+    --opt build-arg:GONOSUMDB="${GONOSUMDB:-}" \
+    --secret id=qits-client-id,src=/tmp/qits-client-id \
+    --secret id=qits-client-secret,src=/tmp/qits-client-secret
+
+### build 5: build and test
+owner: archetype (qits-release-service/internal/archetypes/files/go-service.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 2400s
+lease: 6000 MB, limit 6000 MB
+script:
+  export CGO_ENABLED=1
+  reports="$PWD/.qits-reports"
+  mkdir -p "$reports/pact-verification"
+  export QITS_PACT_VERIFICATION_DIR="$reports/pact-verification"
+
+  modules=$(find . \( -name .git -o -name node_modules -o -name target -o -name vendor \
+    -o -name testdata \) -prune -o -type f -name go.mod -print | sed 's#/go\.mod$##' | sort)
+  : "${modules:?this repository has no go.mod, and a Go recipe builds Go modules}"
+
+  repo=${QITS_CI_REPO_NAME:?this step was told no QITS_CI_REPO_NAME}
+  contracts_provider=$(awk '/^contracts:/{in_c=1;next} in_c && /^[^ ]/{in_c=0} in_c && /^[[:space:]]+provider:[[:space:]]*/{sub(/^[[:space:]]+provider:[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$/, ""); print; exit}' .config/qits/release.yml 2>/dev/null || true)
+  provider=${contracts_provider:-$repo}
+  declared_consumers=""
+  for dir in $modules; do
+    found=$(sed -n "s|.*qits\.[^/[:space:]]*/\([A-Za-z0-9._-]*\)-pacts-$provider[[:space:]].*|\1|p" \
+      "$dir/go.mod") || {
+      echo "deployed pacts: could not read $dir/go.mod to tell whether $provider is a pact provider" >&2
+      exit 1
+    }
+    declared_consumers="$declared_consumers $found"
+  done
+  declared_consumers=" $(printf '%s' "$declared_consumers" | tr '\n' ' ') "
+  need_deployed_pacts=0
+  case "$declared_consumers" in
+    *[!\ ]*) need_deployed_pacts=1 ;;
+  esac
+  if [ -n "$contracts_provider" ]; then
+    need_deployed_pacts=1
+  fi
+  deployed_pacts_dir=/tmp/qits-deployed-pacts
+  rm -rf "$deployed_pacts_dir"
+  mkdir -p "$deployed_pacts_dir"
+  # The dependencies phase fetched them (the platform step "fetch deployed pacts", with a
+  # token this step does not get); they are data, copied here and never run. Exported for
+  # every go-service (even with no pinned -pacts- module in go.mod), because contracts.Verify
+  # reads QITS_DEPLOYED_PACTS_DIR directly and cannot shell out to qits without a token.
+  fetched=$QITS_RELEASE_ROOT/state/deployed-pacts/${QITS_CI_SHA:?this step was told no QITS_CI_SHA}
+  if [ -d "$fetched" ] && [ ! -L "$fetched" ]; then
+    echo "deployed pacts: $provider verified against deployed consumer pacts from $fetched"
+    # Not cp: it can wait for all the node's disks (it asks ZFS for holes, qits-5574).
+    (set -o pipefail && tar -C "$fetched" -cf - . | tar -C "$deployed_pacts_dir" --no-same-owner -xmf -)
+    case "$declared_consumers" in
+      *[!\ ]*)
+        for consumer_dir in "$deployed_pacts_dir"/*/; do
+          [ -d "$consumer_dir" ] || continue
+          consumer=$(basename "$consumer_dir")
+          case "$declared_consumers" in
+            *" $consumer "*) ;;
+            *)
+              rm -rf "$consumer_dir"
+              echo "deployed pacts: $consumer is not a consumer this repository pins; not verified" ;;
+          esac
+        done ;;
+    esac
+    export QITS_DEPLOYED_PACTS_DIR="$deployed_pacts_dir"
+  elif [ "$need_deployed_pacts" = 1 ]; then
+    echo "deployed pacts: the dependencies phase fetched no deployed pacts for $QITS_CI_SHA, so" \
+      "this gate cannot verify them" >&2
+    exit 1
+  fi
+  # On a new platform no deployed consumer has a pact yet, so a provider has none to verify until
+  # this platform once had one for it (qits-4846). qits-release says from its database whether it
+  # had. From then on an empty list may be a fault of qits-maintenance: TestConsumerPacts runs and
+  # fails on it. A failed fetch leaves no directory and ends above.
+  skip='^TestOwnPacts$'
+  if [ "$need_deployed_pacts" = 1 ] && [ "${QITS_HAD_DEPLOYED_PACTS:-}" = false ] \
+    && listed=$(ls -A "$fetched") && [ -z "$listed" ]; then
+    skip='^(TestOwnPacts|TestConsumerPacts)$'
+    echo "deployed pacts: NO CONTRACT WAS VERIFIED: no deployed consumer has a pact for $provider," \
+      "and this platform never had one for $repo; TestConsumerPacts is left out"
+  fi
+
+  status=0
+
+  sqlc_configs=$(find . \( -name .git -o -name node_modules -o -name target -o -name vendor \
+    -o -name testdata \) -prune -o -type f \( -name sqlc.yaml -o -name sqlc.yml \
+    -o -name sqlc.json \) -print | sort)
+  if [ -n "$sqlc_configs" ] && ! command -v sqlc >/dev/null 2>&1; then
+    echo "sqlc: this repository has sqlc configs and this step has no sqlc (the ci-slot image" \
+      "carries it from qits-3131 on)" >&2
+    status=1
+    sqlc_configs=
+  fi
+  for config in $sqlc_configs; do
+    echo "sqlc diff and sqlc vet for $config"
+    if ! (cd "${config%/*}" && sqlc diff -f "${config##*/}"); then
+      echo "sqlc: the code generated from $config is stale — run sqlc generate and commit" \
+        "the result" >&2
+      status=1
+    fi
+    if ! (cd "${config%/*}" && sqlc vet -f "${config##*/}"); then
+      echo "sqlc: sqlc vet refused $config" >&2
+      status=1
+    fi
+  done
+
+  # The HTTP API is the generated code of docs/openapi.yml, and nothing beside it (qits-4859).
+  # The list of the repositories left out is read before anything of the library runs: what it
+  # names may pin a version without openapigen.
+  left_out=$(mktemp)
+  cat > "$left_out" <<'QITS_LEFT_OUT'
+  qits-gateway-service: serves only health probes; its go.mod may require none of our modules
+  qits-network-access-goservice: the old network stays as it is until qits-4989
+  qits-public-service: the old network stays as it is until qits-4989
+  QITS_LEFT_OUT
+  openapigen=${QITS_GO_MODULE_PREFIX:-qits.${QITS_DOMAIN:-}}/qits-integrations-golib/openapigen
+  if reason=$(grep -- "^$repo: " "$left_out"); then
+    echo "openapigen: not checked: $reason"
+  elif [ ! -f go.mod ]; then
+    echo "openapigen: no root go.mod, nothing to check"
+  elif ! found=$(go list -deps "$openapigen" 2>&1); then
+    if [ -f docs/openapi.yml ]; then
+      printf '%s\n' "$found" >&2
+      echo "openapigen: docs/openapi.yml needs the openapigen of qits-integrations-golib, and" \
+        "go.mod does not give it (qits-4859)" >&2
+      status=1
+    else
+      echo "openapigen: no docs/openapi.yml, and go.mod has no openapigen: nothing to check"
+    fi
+  elif ! go run "$openapigen" check -left-out "$left_out"; then
+    status=1
+  fi
+
+  # qits-5228: prints how many tests of go test ended so far, for the count of the running step
+  # (qits-release's internal/testcount). $1 is the events gotestsum writes, $2 the module's name.
+  # It runs beside the tests: every 10 s it reads what is new of the events, and prints a line when
+  # the count changed. The file "$1.end" ends it, with a last count; so does the end of this script.
+  # TERM only cuts its sleep short, and is sent only once "$1.ready" says that the trap is set: before,
+  # it would end the counter without its last count, or be dropped while the shell starts, and the step
+  # would wait for ever. Nothing depends on it: whatever fails here ends it alone, silently.
+  count_go_tests() {
+    set +e
+    stop='' last='' nap='' file='' state=''
+    trap 'stop=1; kill "$nap" 2>/dev/null' TERM
+    : > "$1.ready"
+    # An end that comes during a count is followed by one more: that count may have read too early.
+    while [ -z "$last" ] && kill -0 "$$" 2>/dev/null; do
+      [ ! -e "$1.end" ] || stop=1
+      if [ -z "$stop" ]; then
+        sleep 10 &
+        nap=$!
+        [ -z "$stop" ] || kill "$nap"
+        wait "$nap"
+      fi
+      last=$stop
+      if [ -z "$file" ]; then
+        [ -f "$1" ] || continue
+        exec 3< "$1"
+        file=open
+      fi
+      # The open file keeps its place: each awk reads on from where the last one ended. state is the
+      # numbers so far, how many failed tests were named, and the packages with one.
+      out=$(LC_ALL=C QITS_TESTS="$state" awk -v module="$2" '
+        function field(key) {
+          if (!match($0, "\"" key "\":\"([^\"\\\\]|\\\\.)*\"")) return ""
+          return substr($0, RSTART + length(key) + 4, RLENGTH - length(key) - 5)
+        }
+        function fails(name) {
+          failed++; run++
+          if (named++ < 20) lines = lines "\nqits-release-tests: " module " failed " package " " substr(name, 1, 300)
+        }
+        BEGIN {
+          n = split(ENVIRON["QITS_TESTS"], old, " ")
+          run = old[1] + 0; failed = old[2] + 0; skipped = old[3] + 0; named = old[4] + 0
+          for (i = 5; i <= n; i++) bad[old[i]] = 1
+        }
+        !/"Action":"(pass|fail|skip)"/ { next }
+        { package = field("Package"); test = field("Test") }
+        test != "" && /"Action":"fail"/ { fails(test); bad[package] = 1; next }
+        test != "" { run++; if ($0 ~ /"Action":"skip"/) skipped++; next }
+        # A package that failed with no failed test did not build, or its TestMain failed.
+        /"Action":"fail"/ && !(package in bad) { fails("TestMain") }
+        { delete bad[package] }
+        END {
+          printf "%d %d %d %d", run, failed, skipped, named
+          for (package in bad) printf " %s", package
+          printf "%s", lines
+          if (run != old[1] + 0)
+            printf "\nqits-release-tests: %s %d run, %d failed, %d skipped", module, run, failed, skipped
+        }' <&3) || return 0
+      lines=${out#*"
+  "}
+      [ "$lines" = "$out" ] || printf '%s\n' "$lines"
+      state=${out%%"
+  "*}
+    done
+  }
+  # qits-5594: prints the lines of the failed assertions of go test, for the errors of the failed step
+  # (qits-release's internal/failures). $1 is the events gotestsum wrote. go test marks them from Go
+  # 1.27 on ("OutputType":"error" and "error-continue"); an older one marks none, and nothing is
+  # printed. go test splits a line of more than about 1 KiB into several events, between which those of
+  # other packages may stand. They are printed as one, for half a token is not recognised as one, here
+  # or in any reader of the log. Of a line longer than 4 KiB the start is printed, up to a character
+  # that is in no token.
+  # With parallel tests only "error", the start of a message, is right (qits-5630): "error-continue" is
+  # also on lines of other tests, and lines of the message come without it. testing indents a new
+  # message by 4 spaces and its further lines by 8. So those of 8 belong to the message, marked or not,
+  # and any other is left out: stdout or stderr, which may stand inside it. What is printed without a
+  # mark gets "error-continue".
+  # A message ends in the last marked event before one of its package without a mark: only the end of a
+  # message takes the marks away. Where the next message, of another test, hides that, it ends at the
+  # test's next log line. That one has its call site behind the indent, and may stand behind output
+  # without a line end. ReadGoErrors (internal/failures) has the same rule for the marked lines.
+  # At most 64 KiB, and 10 lines of one test, so that a long diff leaves room for the others.
+  # Nothing depends on it: whatever fails here is silent, and it never changes the step's status.
+  print_go_errors() {
+    LC_ALL=C awk '
+      function show(test,    line) {
+        line = text[test]
+        if (length(line) > 4096) {
+          line = substr(line, 1, 4096)
+          sub(/[^ ",:;(){}|]*$/, "", line)
+          line = line "…\\n"
+        }
+        line = "qits-release-go-error: " head[test] line tail[test]
+        delete open[test]
+        if (test in ending) close_message(test)
+        if (lines[test] > 10) return
+        size += length(line) + 1
+        if (size > 65536) { full = 1; exit }
+        print line
+      }
+      function close_message(test) {
+        if (test in message) { delete message[test]; messages-- }
+        delete other[test]; delete ending[test]
+      }
+      { begins = /","OutputType":"error"/ }
+      # Most lines of a large file end here: no message is open.
+      !begins && !messages { next }
+      /","OutputType":"frame"/ { next }
+      { from = index($0, "\"Package\":") }
+      !from { next }
+      !/"Action":"output"/ {
+        # The end of a test ends its message.
+        if (/"Action":"fail"/ && (end = index($0, "\"Elapsed\":")) > from) {
+          test = substr($0, from, end - from)
+          if (test in open) show(test)
+          close_message(test)
+        }
+        next
+      }
+      {
+        at = index($0, "\"Output\":\"") + 10
+        end = index($0, "\",\"OutputType\":\"error")
+        if (!end) end = length($0) - 1
+        if (at < from || end < at) next
+        test = substr($0, from, at - 10 - from)
+        named = index(test, "\",\"Test\":\"")
+        package = named ? substr(test, 1, named - 1) : substr(test, 1, length(test) - 2)
+        if (end < length($0) - 1) last[package] = test
+        else if (package in last) {
+          # Of a line in pieces the line end may still come.
+          if (last[package] in open) ending[last[package]] = 1
+          else close_message(last[package])
+          delete last[package]
+        }
+        if (!begins && !(test in message)) next
+        piece = substr($0, at, end - at)
+        # An odd number of backslashes before the n: a line end, not a backslash and an n.
+        ended = piece ~ /(^|[^\\])(\\\\)*\\n$/
+        if (begins) {
+          # "error" starts a message, so what is open is whole: only its line end came without a mark.
+          if (test in open) show(test)
+          if (!(test in message)) { message[test] = 1; messages++ }
+          delete other[test]; delete ending[test]
+        } else if (test in other) {
+          # The rest of a line of stdout or stderr, whatever it starts with.
+          if (ended) delete other[test]
+          next
+        } else if (!(test in open) && piece !~ /^        /) {
+          if (piece ~ /(^|[^ ])     ? ? ?[^ :]+\.go:[0-9]+: /) close_message(test)
+          else if (!ended) other[test] = 1
+          next
+        }
+        if (!(test in open)) {
+          open[test] = 1; lines[test]++
+          head[test] = substr($0, 1, at - 1); text[test] = ""
+          tail[test] = begins ? substr($0, end) : "\",\"OutputType\":\"error-continue\"}"
+        }
+        if (length(text[test]) <= 4096) text[test] = text[test] piece
+        if (ended) show(test)
+      }
+      END { if (!full) for (test in open) show(test) }' "$1" 2>/dev/null || :
+  }
+  # qits-5474: go test runs with -coverpkg=./..., so a package gets its coverage counters once and not
+  # once more, with all that imports it, for every package's tests. In return each test program names
+  # every line of the module: 38 packages made 44 MB of 1 MB. This keeps each block once, hit when any
+  # test hit it. The first argument is go's profile, in memory where the container has room for it, the
+  # second the report. When it fails, the report is the profile as go wrote it (by cat: cp can wait for
+  # all the node's disks, qits-5574).
+  merge_go_cover() {
+    [ -f "$1" ] || return 0
+    LC_ALL=C awk '
+      NR == 1 { print; next }
+      { block = $1 " " $2 }
+      !(block in hits) { order[++n] = block; hits[block] = 0 }
+      $3 + 0 > hits[block] { hits[block] = $3 + 0 }
+      END { for (i = 1; i <= n; i++) print order[i], hits[order[i]] }' "$1" > "$2.merged" && mv -f "$2.merged" "$2" || {
+      rm -f "$2.merged"
+      [ "$1" = "$2" ] || cat < "$1" > "$2"
+    }
+    [ "$1" = "$2" ] || rm -f "$1"
+  }
+  for dir in $modules; do
+    if [ "$dir" = . ]; then
+      tag=root
+      cover=go-cover.out
+    else
+      tag=$(printf '%s' "${dir#./}" | tr -c 'A-Za-z0-9._-' '-')
+      cover=go-cover-$tag.out
+    fi
+    echo "go vet and go test in $dir"
+    # go test runs all of go vet too (qits-5474): alone, go vet compiles the module once more,
+    # without the coverage counters.
+    raw="${qits_go_tmp:-$reports}/$cover"
+    # -timeout: go test's own default is 10m per package, which a database-heavy package
+    # (qits-release-service's internal/checkout, about 8m30s) overran on a slow node
+    # (qits-4044). 30m leaves headroom and still ends inside this step's 2400s.
+    rm -f "$reports/go-$tag.json" "$reports/go-$tag.json.end" "$reports/go-$tag.json.ready" || :
+    count_go_tests "$reports/go-$tag.json" "$tag" 2>/dev/null &
+    counter=$!
+    (cd "$dir" && gotestsum --junitfile "$reports/go-$tag.xml" \
+      --jsonfile "$reports/go-$tag.json" -- \
+      -timeout 30m -skip "$skip" -vet=all -coverpkg=./... -coverprofile="$raw" ./...) || status=1
+    merge_go_cover "$raw" "$reports/$cover"
+    : > "$reports/go-$tag.json.end" || :
+    [ ! -e "$reports/go-$tag.json.ready" ] || kill "$counter" 2>/dev/null || :
+    wait "$counter" 2>/dev/null || :
+    rm -f "$reports/go-$tag.json.end" "$reports/go-$tag.json.ready" || :
+    print_go_errors "$reports/go-$tag.json"
+  done
+  # Not a bare exit: the pacts-go check (check-outputs) runs after this script, on green only.
+  [ "$status" = 0 ] || exit "$status"
+
+### build 6: check pacts-go
+owner: platform
+builtin: check-outputs, brought by qits-3378
+kind: pacts-go
+
+### build 7: check golden-master coverage
+owner: platform
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script:
+  # qits-release: every operation in docs/openapi.yml has a golden master (qits-1940).
+  rm -f .qits-reports/uncovered-operations.tsv || :
+  if [ ! -f docs/openapi.yml ]; then
+    echo "qits-release: golden-master coverage not applicable: no golden masters declared and no exported OpenAPI at docs/openapi.yml" >&2
+    exit 0
+  fi
+  echo "qits-release: checking golden-master coverage" >&2
+  coverage_exit=0
+  QITS_COVERAGE_GOLDEN_MASTERS='' qits-release-service check-golden-master-coverage || coverage_exit=$?
+  case "$coverage_exit" in
+    0) exit 0 ;;
+    3) why="some operations have no golden master (the uncovered: lines above)" ;;
+    1) why="the exported OpenAPI or the golden-master index is missing or malformed, or the tools image's qits-release lacks this check" ;;
+    2) why="the check was told a wrong environment" ;;
+    *) why="the check could not run (exit $coverage_exit)" ;;
+  esac
+  echo "qits-release: golden-master coverage failed: $why" >&2
+  exit 1
+
+### build 8: submit reports
+owner: platform
+builtin: submit-reports, brought by qits-3377
+always: true
+
+## phase publish (5 steps)
+
+### publish 1: build webui
+owner: archetype (qits-release-service/internal/archetypes/files/go-service.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 2500 MB, limit 2500 MB
+script:
+  webui_dirs=""
+  if [ -f .gitmodules ]; then
+    for key in $(git config -f .gitmodules --name-only --get-regexp '^submodule\..*\.path$'); do
+      path=$(git config -f .gitmodules --get "$key")
+      if [ -f "$path/package.json" ]; then
+        webui_dirs="$webui_dirs $path"
+      fi
+    done
+  fi
+  for dir in $webui_dirs; do
+    (cd "$dir" && npm run build)
+  done
+
+### publish 2: publish image
+owner: archetype (qits-release-service/internal/archetypes/files/go-service.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 3600s
+lease: 6000 MB, limit 6000 MB
+buildkit: true
+script:
+  line=$(sed -n \
+    '/^[[:space:]]*-[[:space:]]*{[[:space:]]*type:[[:space:]]*docker[[:space:]]*,/p' \
+    .config/qits/release.yml)
+  count=$(printf '%s' "$line" | grep -c . || true)
+  if [ "$count" != 1 ]; then
+    echo "release.yml declares $count docker artifacts and go-service pushes exactly one." >&2
+    echo "Spell it as one flow line — '- { type: docker, name: qits/x, sbom: .sbom/sbom.json }'" >&2
+    echo "— or declare this repository's own 'release:' steps." >&2
+    exit 1
+  fi
+  declared=$(printf '%s' "$line" \
+    | sed -n 's/.*[{,][[:space:]]*name:[[:space:]]*\([^,}[:space:]]*\).*/\1/p')
+  sbom=$(printf '%s' "$line" \
+    | sed -n 's/.*[{,][[:space:]]*sbom:[[:space:]]*\([^,}[:space:]]*\).*/\1/p')
+  case "$declared" in
+    '' | *[!A-Za-z0-9._:/@+-]*)
+      echo "release.yml's docker artifact name is not a coordinate: $declared" >&2
+      exit 1 ;;
+  esac
+  case "$sbom" in
+    '' | /* | *..* | *[!A-Za-z0-9._/-]*)
+      echo "release.yml's docker artifact sbom is not a path in this tree: $sbom" >&2
+      exit 1 ;;
+  esac
+  image=${declared#*/}
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  ref="registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/$image:$QITS_VERSION"
+  echo "releasing $ref"
+  buildctl build --frontend dockerfile.v0 \
+    --local context=. --local dockerfile=docker \
+    --opt build-arg:QITS_DOMAIN="$qits_domain" \
+    --opt build-arg:GOPROXY="${GOPROXY:-}" \
+    --opt build-arg:GONOSUMDB="${GONOSUMDB:-}" \
+    --secret id=qits-client-id,src=/tmp/qits-client-id \
+    --secret id=qits-client-secret,src=/tmp/qits-client-secret \
+    --opt build-arg:SOURCE_DATE_EPOCH=0 \
+    --output "type=image,name=$ref,push=true,rewrite-timestamp=true"
+
+  year=${QITS_VERSION%%.*}
+  month_day=${QITS_VERSION#*.}
+  time=${month_day#*.}
+  month_day=${month_day%%.*}
+  case "$month_day" in ???) month_day=0$month_day ;; esac
+  go_version=v0.$year$month_day.$time
+  case "$go_version" in
+    v0.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].[0-9]*) ;;
+    *)
+      echo "release $QITS_VERSION makes no Go version (v0.YYYYMMDD.HMMSS): $go_version" >&2
+      exit 1 ;;
+  esac
+  tree=$(pwd -P)
+  sbom_tree=$(mktemp -d)/tree
+  git -c advice.detachedHead=false clone --quiet --no-tags --depth 1 \
+    --branch "$QITS_VERSION" "file://$tree" "$sbom_tree"
+  git -C "$sbom_tree" tag "$go_version"
+
+  root=$(pwd -P)
+  mains=""
+  for dir in $(go list -f '{{if eq .Name "main"}}{{.Dir}}{{end}}' ./...); do
+    mains="$mains .${dir#"$root"}"
+  done
+  set -- $mains
+  if [ "$#" != 1 ]; then
+    echo "go-service writes the image's SBOM from the root module's one main package, and" \
+      "this module has $#:$mains — declare this repository's own 'release:' steps." >&2
+    exit 1
+  fi
+  mkdir -p "$(dirname "$sbom")"
+  cyclonedx-gomod app -json -output "$tree/$sbom" -main "$1" "$sbom_tree"
+  echo "wrote $sbom for $1 at $go_version"
+
+### publish 3: SBOMs of the Go modules
+owner: archetype (qits-release-service/internal/archetypes/files/go-service.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 1000 MB, limit 1000 MB
+script:
+  qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+  module_prefix=${QITS_GO_MODULE_PREFIX:-qits.$qits_domain}
+  declared_go=$(sed -e 's/#.*//' .config/qits/release.yml \
+    | grep -E 'type:[[:space:]]*"?go"?[[:space:]]*(,|}|$)' || true)
+  flow=$(printf '%s\n' "$declared_go" \
+    | grep -E '^[[:space:]]*-[[:space:]]*\{[[:space:]]*type:[[:space:]]*go[[:space:]]*,.*\}[[:space:]]*$' || true)
+  count=$(printf '%s' "$declared_go" | grep -c . || true)
+  readable=$(printf '%s' "$flow" | grep -c . || true)
+  if [ "$count" != "$readable" ]; then
+    echo "release.yml declares $count go artifact(s) and only $readable is spelled as one flow line." >&2
+    echo "Spell each as '- { type: go, name: <module>, path: <dir>, sbom: <dir>/.sbom/sbom.json }'." >&2
+    exit 1
+  fi
+  year=${QITS_VERSION%%.*}
+  month_day=${QITS_VERSION#*.}
+  time=${month_day#*.}
+  month_day=${month_day%%.*}
+  case "$month_day" in ???) month_day=0$month_day ;; esac
+  go_version=v0.$year$month_day.$time
+  case "$go_version" in
+    v0.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].[0-9]*) ;;
+    *)
+      echo "release $QITS_VERSION makes no Go version (v0.YYYYMMDD.HMMSS): $go_version" >&2
+      exit 1 ;;
+  esac
+  tree=$(pwd -P)
+  sbom_tree=$(mktemp -d)/tree
+  # The release worktree stands at the release commit; its clone is
+  # tagged with the Go version so the SBOM names it.
+  git -c advice.detachedHead=false clone --quiet --no-tags --depth 1 \
+    "file://$tree" "$sbom_tree"
+  git -C "$sbom_tree" tag "$go_version"
+  printf '%s\n' "$flow" | while IFS= read -r entry; do
+    [ -n "$entry" ] || continue
+    name=$(printf '%s' "$entry" | sed -n 's/.*[{,][[:space:]]*name:[[:space:]]*"\{0,1\}\([^",}[:space:]]*\).*/\1/p')
+    path=$(printf '%s' "$entry" | sed -n 's/.*[{,][[:space:]]*path:[[:space:]]*\([^,}[:space:]]*\).*/\1/p')
+    module_sbom=$(printf '%s' "$entry" | sed -n 's/.*[{,][[:space:]]*sbom:[[:space:]]*\([^,}[:space:]]*\).*/\1/p')
+    path=${path:-.}
+    for value in "$path" "$module_sbom"; do
+      case "$value" in
+        '' | /* | *..* | *[!A-Za-z0-9._/-]*)
+          echo "release.yml's go artifact $name names a path outside this tree: '$value'" >&2
+          exit 1 ;;
+      esac
+    done
+    module=$(sed -n 's/^module[[:space:]]\{1,\}"\{0,1\}\([^"[:space:]]*\).*/\1/p' "$path/go.mod")
+    if [ "$module" != "$module_prefix/$name" ]; then
+      echo "release.yml's go artifact $name is published as $module_prefix/$name, and" \
+        "$path/go.mod names module '$module'" >&2
+      exit 1
+    fi
+    mkdir -p "$(dirname "$module_sbom")"
+    cyclonedx-gomod mod -json -output "$tree/$module_sbom" "$sbom_tree/$path"
+    echo "wrote $module_sbom for $module at $go_version"
+  done
+
+### publish 4: stage artifacts
+owner: platform
+builtin: stage-artifacts, brought by qits-3379
+
+### publish 5: publish artifacts
+owner: platform
+builtin: publish-artifacts, brought by qits-3379

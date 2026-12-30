@@ -88,6 +88,55 @@ func StageMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// packageFile is the file or directory of the worktree stage reads a's package
+// from; "" for a Go module, whose files are a.Files.
+func packageFile(a Artifact, version string) string {
+	switch a.Type {
+	case TypeMaven:
+		_, artifact, _ := strings.Cut(a.Name, ":")
+		suffix := ".jar"
+		if a.Packaging == PackagingAar {
+			suffix = ".aar"
+		}
+		return path.Join(a.Path, "target", artifact+"-"+version+suffix)
+	case TypeNpm:
+		return path.Join(a.Path, strings.ReplaceAll(strings.TrimPrefix(a.Name, "@"), "/", "-")+"-"+version+".tgz")
+	case TypeDaemon:
+		return path.Join(a.Path, "out")
+	case TypeDocs, TypeApk:
+		return a.Path
+	}
+	return ""
+}
+
+// Need is one file stage reads from the worktree, or a directory of files.
+type Need struct {
+	Path      string
+	Dir, Sbom bool
+}
+
+// Needs are the files stage reads for a in a release of version: what the
+// tag's tree holds or a publish step makes (qits-5801). None for what comes
+// from contracts:, whose files DeclareWithRepo took from the tree: the
+// contract packages, and the @routes site, whose files may be references
+// (refsOf).
+func Needs(a Artifact, version string) []Need {
+	if a.ContractKind != "" || a.isRoutes() {
+		return nil
+	}
+	var out []Need
+	for _, f := range a.Files {
+		out = append(out, Need{Path: path.Join(a.Path, f)})
+	}
+	if p := packageFile(a, version); p != "" {
+		out = append(out, Need{Path: p, Dir: a.Type == TypeDaemon || a.Type == TypeDocs && a.DocsKind == DocsKindDir})
+	}
+	if a.Sbom != "" {
+		out = append(out, Need{Path: a.Sbom, Sbom: true})
+	}
+	return out
+}
+
 // stage builds the release's files, by name. A docs site in refs (refsOf)
 // has none: ci-baselines holds its files.
 func stage(wt *os.Root, m Manifest, refs map[string][]docsFile, now time.Time) (map[string][]byte, error) {
@@ -104,16 +153,15 @@ func stage(wt *os.Root, m Manifest, refs map[string][]docsFile, now time.Time) (
 		case TypeGo:
 			err = stageGo(wt, a, m.GoVersion, now, out)
 		case TypeMaven:
-			_, artifact, _ := strings.Cut(a.Name, ":")
 			if a.Packaging == PackagingAar {
 				// The android-library's .aar (qits-4185), beside the pom
 				// the service made.
-				if out[a.ID+".aar"], err = readRegular(wt, path.Join(a.Path, "target", artifact+"-"+m.Version+".aar"), capOf(".aar")); err == nil {
+				if out[a.ID+".aar"], err = readRegular(wt, packageFile(a, m.Version), capOf(".aar")); err == nil {
 					out[a.ID+".pom"] = a.Pom
 				}
 				break
 			}
-			if out[a.ID+".jar"], err = readRegular(wt, path.Join(a.Path, "target", artifact+"-"+m.Version+".jar"), capOf(".jar")); err == nil {
+			if out[a.ID+".jar"], err = readRegular(wt, packageFile(a, m.Version), capOf(".jar")); err == nil {
 				if len(a.Pom) > 0 {
 					out[a.ID+".pom"] = a.Pom
 				} else {
@@ -126,8 +174,7 @@ func stage(wt *os.Root, m Manifest, refs map[string][]docsFile, now time.Time) (
 				}
 			}
 		case TypeNpm:
-			flat := strings.ReplaceAll(strings.TrimPrefix(a.Name, "@"), "/", "-")
-			out[a.ID+".tgz"], err = readRegular(wt, path.Join(a.Path, flat+"-"+m.Version+".tgz"), capOf(".tgz"))
+			out[a.ID+".tgz"], err = readRegular(wt, packageFile(a, m.Version), capOf(".tgz"))
 		case TypeDaemon:
 			out[a.ID+".bin"], err = stageDaemon(wt, a)
 		case TypeDocs:
@@ -136,7 +183,7 @@ func stage(wt *os.Root, m Manifest, refs map[string][]docsFile, now time.Time) (
 			}
 			out[a.ID+".tgz"], err = stageDocs(wt, a)
 		case TypeApk:
-			out[a.ID+".apk"], err = readRegular(wt, a.Path, capOf(".apk"))
+			out[a.ID+".apk"], err = readRegular(wt, packageFile(a, m.Version), capOf(".apk"))
 		}
 		if err == nil && a.Sbom != "" {
 			out[a.ID+".sbom.json"], err = readRegular(wt, a.Sbom, capOf(".sbom.json"))

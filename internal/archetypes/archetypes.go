@@ -53,6 +53,30 @@ var mergeGoCover string
 // mergeMark is the line of a script the function stands in for.
 const mergeMark = "@merge-go-cover@\n"
 
+// goModulesDeclared reads the go artifacts of release.yml: flow are their lines,
+// count how many there are.
+//
+//go:embed go-modules-declared.sh
+var goModulesDeclared string
+
+// declaredMark is the line of a script it stands in for.
+const declaredMark = "@go-modules-declared@\n"
+
+// goModuleSboms writes the SBOM of each go artifact goModulesDeclared read, and
+// builds each module first (qits-5801).
+//
+//go:embed go-module-sboms.sh
+var goModuleSboms string
+
+// builtSbomsMark is the line of a script goModuleSboms stands in for, and
+// sbomsMark the line it stands in for without goBuildLine: cyclonedx-gomod reads
+// the module's files and the module cache, and needs no build.
+const (
+	builtSbomsMark = "@go-module-sboms-built@\n"
+	sbomsMark      = "@go-module-sboms@\n"
+	goBuildLine    = "  (cd \"$path\" && go build ./...)\n"
+)
+
 // Names lists the archetypes, sorted.
 func Names() []string {
 	entries, err := fs.ReadDir(files, "files")
@@ -80,8 +104,12 @@ func Load(name string) (dsl.Archetype, error) {
 		return dsl.Archetype{}, fmt.Errorf("no archetype %q; the archetypes are %s", name, strings.Join(Names(), ", "))
 	}
 	a, err := dsl.ParseArchetype(Source(name), name, b)
-	for i, s := range a.Steps[dsl.Build] {
-		a.Steps[dsl.Build][i].Script = strings.NewReplacer(leftOutMark, openapigenLeftOut, countMark, countGoTests, errorsMark, printGoErrors, mergeMark, mergeGoCover).Replace(s.Script)
+	parts := strings.NewReplacer(leftOutMark, openapigenLeftOut, countMark, countGoTests, errorsMark, printGoErrors, mergeMark, mergeGoCover,
+		declaredMark, goModulesDeclared, builtSbomsMark, goModuleSboms, sbomsMark, strings.Replace(goModuleSboms, goBuildLine, "", 1))
+	for _, phase := range []dsl.Phase{dsl.Build, dsl.Publish} {
+		for i, s := range a.Steps[phase] {
+			a.Steps[phase][i].Script = parts.Replace(s.Script)
+		}
 	}
 	return a, err
 }
@@ -114,6 +142,6 @@ func Plan(release, overrides []byte, coverageGate bool) (dsl.Plan, error) {
 		GoldenMasters: facts.GoldenMasters, GoldenMastersFrom: facts.GoldenMastersFrom, CoverageGate: coverageGate,
 		HasSourcemaps: facts.HasSourcemaps, HasDaemon: facts.HasDaemon, HasDaemonSbom: facts.HasDaemonSbom,
 		DaemonSbomDir: facts.DaemonSbomDir, HasOciMaven: facts.HasOciMaven, MemoryProbe: facts.MemoryProbe,
-		Requires: facts.Requires, AndroidLibrary: facts.AndroidLibrary,
+		Requires: facts.Requires, AndroidLibrary: facts.AndroidLibrary, ArtifactTypes: facts.ArtifactTypes,
 	})
 }

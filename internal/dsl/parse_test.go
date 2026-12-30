@@ -217,7 +217,7 @@ func TestReadRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(f, ReleaseFacts{Archetype: "java-service", Provider: "qits-x-service", GoldenMasters: true, GoldenMastersFrom: "gm/"}) {
+	if !reflect.DeepEqual(f, ReleaseFacts{Archetype: "java-service", Provider: "qits-x-service", GoldenMasters: true, GoldenMastersFrom: "gm/", ArtifactTypes: []string{"docker"}}) {
 		t.Errorf("facts = %+v", f)
 	}
 	if f, _ := ReadRelease([]byte("archetype: oci\n")); f.GoldenMasters {
@@ -372,5 +372,75 @@ func TestAStepRequiresIsRead(t *testing.T) {
 	over := "build:\n  - name: e\n    requires: [kvm]\n    memory: 100\n    script: make e\n"
 	if _, err := ParseOverrides(OverridesPath, []byte(over)); err == nil || !strings.Contains(err.Error(), `release-steps.yml:3: unknown key "requires"`) {
 		t.Errorf("an override's requires: = %v", err)
+	}
+}
+
+// qits-5801: a recipe's publish step says what it makes of which type, and a
+// repository's step which files it writes; each key is refused in the other
+// file, in another phase, and with a value that names no file of the worktree.
+func TestWhatAStepMakesIsRead(t *testing.T) {
+	recipe := func(phase, keys string) (Step, error) {
+		src := minimal
+		if phase != "build" {
+			src += phase + ":\n"
+		}
+		a, err := ParseArchetype("x.yml", "x", []byte(src+"  - name: e\n    memory: 100\n    "+keys+"\n    script: make e\n"))
+		if err != nil {
+			return Step{}, err
+		}
+		return a.Steps[Phase(phase)][len(a.Steps[Phase(phase)])-1], nil
+	}
+	s, err := recipe("publish", `only-when-declared: true
+    makes: [{ type: maven, file: declared, sbom: "{path}/target/sbom.json" }, { type: go, sbom: declared }]`)
+	if want := []Makes{{"maven", "declared", "{path}/target/sbom.json"}, {"go", "", "declared"}}; err != nil || !s.OnlyWhenDeclared || !reflect.DeepEqual(s.Makes, want) {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if got := s.Makes[0].SbomPath(".", "x.json") + " " + s.Makes[0].SbomPath("a", "x.json") + " " + s.Makes[1].SbomPath("a", "x.json") + (Makes{File: "f"}).SbomPath("a", "x.json"); got != "target/sbom.json a/target/sbom.json x.json" {
+		t.Errorf("SBOM paths %q", got)
+	}
+	for _, r := range []struct{ phase, keys, want string }{
+		{"build", "makes: [{ type: go, sbom: declared }]", "makes: is for publish steps only"},
+		{"publish", "makes: declared", "makes: is a list"},
+		{"publish", "makes: []", "makes: is a list"},
+		{"publish", "makes: [go]", "makes: is a list"},
+		{"publish", "makes: [{ type: docker, sbom: declared }]", `"docker" is no type`},
+		{"publish", "makes: [{ type: go }]", "needs type: and file: or sbom:"},
+		{"publish", "makes: [{ sbom: declared }]", "needs type: and file: or sbom:"},
+		{"publish", "makes: [{ type: go, sbom: ../x.json }]", "clean path"},
+		{"publish", `makes: [{ type: go, sbom: "{path}/../x.json" }]`, "clean path"},
+		{"publish", "makes: [{ type: go, path: x }]", `unknown key "path"`},
+		{"publish", "only-when-declared: true", "needs makes:"},
+		{"publish", "only-when-declared: 1", "is true or false"},
+		{"publish", "writes: [x.json]", `unknown key "writes"`},
+	} {
+		if _, err := recipe(r.phase, r.keys); err == nil || !strings.Contains(err.Error(), r.want) {
+			t.Errorf("%s: want %q, got %v", r.keys, r.want, err)
+		}
+	}
+	own := func(phase, keys string) (Step, error) {
+		o, err := ParseOverrides(OverridesPath, []byte(phase+":\n  - name: e\n    memory: 100\n    "+keys+"\n    script: make e\n"))
+		if err != nil {
+			return Step{}, err
+		}
+		return o.Steps[Phase(phase)][0], nil
+	}
+	if s, err := own("publish", "writes: [golib/.sbom/sbom.json, dist/x/qits-x-<version>.tgz]"); err != nil || !reflect.DeepEqual(s.Writes, []string{"golib/.sbom/sbom.json", "dist/x/qits-x-<version>.tgz"}) {
+		t.Fatalf("%+v %v", s, err)
+	}
+	for _, r := range []struct{ phase, keys, want string }{
+		{"build", "writes: [x.json]", "writes: is for publish steps only"},
+		{"publish", "writes: x.json", "writes: is a list"},
+		{"publish", "writes: []", "writes: is a list"},
+		{"publish", "writes: [/x.json]", "no clean path"},
+		{"publish", "writes: [a/../x.json]", "no clean path"},
+		{"publish", "writes: [.]", "no clean path"},
+		{"publish", "writes: [x-<other>.json]", "no clean path"},
+		{"publish", "writes: [x.json, x.json]", "twice"},
+		{"publish", "makes: [{ type: go, sbom: declared }]", `unknown key "makes"`},
+		{"publish", "only-when-declared: true", `unknown key "only-when-declared"`},
+	} {
+		if _, err := own(r.phase, r.keys); err == nil || !strings.Contains(err.Error(), r.want) {
+			t.Errorf("%s: want %q, got %v", r.keys, r.want, err)
+		}
 	}
 }

@@ -508,6 +508,13 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	} else if refusal != "" {
 		return s.fail(ctx, w, run, FailStep, clip(refusal))
 	}
+	if refusal, err := s.stagingRefusal(ctx, r, run, step); errors.Is(err, errUnreachable) {
+		return s.wait(ctx, run, clip("Waiting to read whether the release would have every file of its artifacts: "+err.Error()))
+	} else if err != nil {
+		return err
+	} else if refusal != "" {
+		return s.fail(ctx, w, run, FailStep, clip(refusal))
+	}
 	extra, err := s.toolEnv(ctx, r, run, step)
 	if err == nil {
 		for _, of := range []func(context.Context, store.ReleaseRequest, store.ReleaseStepRun, dsl.PlanStep) (map[string]string, error){

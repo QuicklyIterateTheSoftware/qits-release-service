@@ -95,6 +95,7 @@ publish:
   - name: publish jars
     memory: 6000
     timeout: 1800
+    makes: [{ type: maven, file: declared, sbom: "{path}/target/sbom.json" }]
     script: |
       qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
       export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"

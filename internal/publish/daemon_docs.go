@@ -104,10 +104,7 @@ func DocsHash(entries []entry) (string, error) {
 // stageDaemon reads the single exported daemon binary from out/ (or <path>/out)
 // excluding sbom.json.
 func stageDaemon(wt *os.Root, a Artifact) ([]byte, error) {
-	dirName := "out"
-	if a.Path != "" && a.Path != "." {
-		dirName = path.Join(a.Path, "out")
-	}
+	dirName := packageFile(a, "")
 	d, err := tool.OpenDir(wt, dirName)
 	if err != nil {
 		return nil, fmt.Errorf("daemon output directory %s cannot be opened: %v", dirName, err)

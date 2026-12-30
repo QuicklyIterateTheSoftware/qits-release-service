@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -565,5 +566,36 @@ func TestComposeLeavesOutAStepWhoseCapabilityIsNotRequired(t *testing.T) {
 	}
 	if got, i := stepNames(with, Build), slices.Index(stepNames(with, Build), "b"); i < 0 || i+1 >= len(got) || got[i+1] != "emulator" {
 		t.Errorf("with requires: [kvm] the build is %v", got)
+	}
+}
+
+// qits-5801: a step with only-when-declared: is in the plan only for a type it
+// makes. A repository's step that replaces one takes nothing over of what it
+// made, and the plan keeps what that was.
+func TestComposeKeepsWhatAStepMakes(t *testing.T) {
+	arch := mustArchetype(t, strings.Replace(minimal, "archetype: x", "archetype: java-service", 1)+"publish:\n  - name: sboms\n    memory: 100\n    only-when-declared: true\n    makes: [{ type: go, sbom: declared }]\n    script: make s\n")
+	compose := func(over *Overrides, types ...string) Plan {
+		p, err := Compose(arch, over, Inputs{ArtifactTypes: types})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	for _, types := range [][]string{nil, {"docker", "npm"}} {
+		if got := stepNames(compose(nil, types...), Publish); slices.Contains(got, "sboms") {
+			t.Errorf("declared %v: %v", types, got)
+		}
+	}
+	made := []Makes{{Type: "go", Sbom: MakesDeclared}}
+	if s := step(t, compose(nil, "docker", "go"), Publish, "sboms"); !reflect.DeepEqual(s.Makes, made) || s.Replaced != nil {
+		t.Errorf("%+v", s)
+	}
+	over := mustOverrides(t, "publish:\n  - name: sboms\n    writes: [a.json]\n    script: mine\n  - name: other\n    memory: 100\n    script: mine\n")
+	p := compose(over, "go")
+	if s := step(t, p, Publish, "sboms"); s.Makes != nil || !reflect.DeepEqual(s.Replaced, made) || !reflect.DeepEqual(s.Writes, []string{"a.json"}) || s.MemoryMB != 100 {
+		t.Errorf("%+v", s)
+	}
+	if s := step(t, p, Publish, "other"); s.Makes != nil || s.Replaced != nil || s.Writes != nil {
+		t.Errorf("%+v", s)
 	}
 }

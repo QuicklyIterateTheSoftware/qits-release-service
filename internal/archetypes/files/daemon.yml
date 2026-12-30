@@ -278,6 +278,7 @@ publish:
   - name: publish jars
     memory: 6000
     timeout: 1800
+    makes: [{ type: maven, file: declared, sbom: "{path}/target/sbom.json" }]
     script: |
       declared=$(sed -e 's/#.*//' .config/qits/release.yml \
         | grep -E 'type:[[:space:]]*"?maven"?[[:space:]]*(,|}|$)' || true)

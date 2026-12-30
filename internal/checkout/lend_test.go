@@ -780,8 +780,8 @@ func TestAWaitingLentReleaseMovesToAnotherNode(t *testing.T) {
 // name rel/<version>.
 func TestPackagesAreStagedFromTheLentDirectory(t *testing.T) {
 	parallel(t)
-	steps := func(build string) string {
-		return strings.Replace(lendSteps, "&& cat VERSION", "&& "+build, 1)
+	steps := func(build, writes string) string {
+		return strings.Replace(lendSteps, "&& cat VERSION", "&& "+build, 1) + "    writes: [" + writes + "]\n"
 	}
 	for _, c := range []struct {
 		name, staged string
@@ -789,12 +789,12 @@ func TestPackagesAreStagedFromTheLentDirectory(t *testing.T) {
 	}{
 		{"npm", "a1.tgz", map[string]string{
 			".config/qits/release.yml":       "artifacts:\n  - { type: npm, name: \"@qits/ui\", path: dist }\n",
-			".config/qits/release-steps.yml": steps("mkdir -p dist && echo tarball > dist/qits-ui-$QITS_VERSION.tgz"),
+			".config/qits/release-steps.yml": steps("mkdir -p dist && echo tarball > dist/qits-ui-$QITS_VERSION.tgz", "dist/qits-ui-<version>.tgz"),
 			"package.json":                   `{"name":"@qits/ui","version":"1.0.0"}`,
 		}},
 		{"maven", "a1.jar", map[string]string{
 			".config/qits/release.yml":       "artifacts:\n  - { type: maven, name: \"eu.wohlben.qits:lib\", path: lib }\n",
-			".config/qits/release-steps.yml": steps("mkdir -p lib/target && echo jar > lib/target/lib-$QITS_VERSION.jar"),
+			".config/qits/release-steps.yml": steps("mkdir -p lib/target && echo jar > lib/target/lib-$QITS_VERSION.jar", "lib/target/lib-<version>.jar"),
 			"lib/pom.xml": "<project><modelVersion>4.0.0</modelVersion><groupId>eu.wohlben.qits</groupId>" +
 				"<artifactId>lib</artifactId><version>" + relVersion + "</version></project>\n",
 		}},

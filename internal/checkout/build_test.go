@@ -1032,3 +1032,37 @@ func TestTheHostCheckRefusesAHostAnotherApplicationHolds(t *testing.T) {
 	f.pass()
 	f.started(r.ID, buildChecks[0])
 }
+
+// qits-5801: a declared artifact whose file no step of the release makes fails
+// the build's first step before it runs, and nothing after it runs. While the
+// githost does not answer, the step waits and says for what.
+func TestTheBuildRefusesAReleaseThatWouldMissAFile(t *testing.T) {
+	const npm = "artifacts:\n  - { type: npm, name: \"@qits/x\", path: dist/x, sbom: sbom.json }\n"
+	f := newFixture(t)
+	f.s.Releases = tagReads{gitGithost: f.gh}
+	f.repo.Commit("main", ".config/qits/release.yml", npm)
+	r, sha := f.prepared()
+	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), buildChecks[0])
+	if s.State.String() != apigen.ReleaseStepStateFailed.String() || s.LeaseID != nil ||
+		!strings.Contains(detail(s.Detail), "release.yml's npm artifact @qits/x needs dist/x/qits-x-<version>.tgz") || !strings.Contains(detail(s.Detail), "sbom.json") {
+		t.Fatalf("%+v", s)
+	}
+	if b := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build"); b.State.String() != apigen.ReleaseStepStateSkipped.String() || b.LeaseID != nil {
+		t.Fatalf("%+v", b)
+	}
+	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed || *v.Reason != checkout.FailStep {
+		t.Fatalf("%+v", v)
+	}
+
+	f = newFixture(t)
+	f.s.Releases = tagReads{gitGithost: f.gh, treeErr: errors.New("githost answered 503")}
+	r, _ = f.prepared()
+	s = f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), buildChecks[0])
+	if s.State.String() != apigen.ReleaseStepStateQueued.String() || s.LeaseID != nil ||
+		!strings.Contains(detail(s.Detail), "Waiting to read whether the release would have every file") || !strings.Contains(detail(s.Detail), "githost answered 503") {
+		t.Fatalf("%+v", s)
+	}
+	f.s.Releases = tagReads{gitGithost: f.gh}
+	f.pass()
+	f.started(r.ID, buildChecks[0])
+}
