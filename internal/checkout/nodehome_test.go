@@ -435,8 +435,8 @@ func (n *atNodesControl) moves(id, node string) {
 	})
 }
 
-// A step that others leave no room for on its node goes elsewhere, whatever has passed there,
-// and not back (qlana-rr-255).
+// A step that others leave no room for on its node goes elsewhere, also after a step that
+// passed there, and not back (qlana-rr-255).
 func TestAStepThatOthersLeaveNoRoomForMoves(t *testing.T) {
 	f := newFixture(t)
 	n := f.useNodes(20000)
@@ -462,6 +462,31 @@ func TestAStepThatOthersLeaveNoRoomForMoves(t *testing.T) {
 	}
 	n.until("the request is ready", f.all(r.ID, checkout.Ready))
 	noExecTwice(t, n.boxes)
+}
+
+// Another program that takes the memory of a node throws away no long work: the request moves
+// once it waited for longer than what it finished took.
+func TestFinishedWorkIsWeighedAgainstTheMemoryOfOthers(t *testing.T) {
+	f := newFixture(t)
+	n := f.useNodes(20000)
+	gate := filepath.Join(t.TempDir(), "go")
+	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.NewReplacer("memory: 100", "memory: 6000", "timeout: 60", "timeout: 6000").Replace(stepsWith("while [ ! -f "+gate+" ]; do sleep 0.05; done")))
+	r, _ := f.folded()
+	n.until("fetch runs", f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateRunning.String()))
+	n.clock.add(40 * time.Minute)
+	n.api.Others("target-1", 15000)
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n.until("build waits", func() bool {
+		return strings.Contains(detail(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build").Detail), "not from nodes-control use 15000 MB")
+	})
+	began := n.clock.now()
+	n.moves(r.ID, "target-2")
+	if took := n.clock.now().Sub(began); took < 40*time.Minute || took > 50*time.Minute {
+		t.Errorf("40 minutes of work were given up after %s", took)
+	}
+	n.until("the request is ready", f.all(r.ID, checkout.Ready))
 }
 
 // While others leave it no room on any node, a step waits and does not fail, and its ask keeps no

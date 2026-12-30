@@ -823,10 +823,10 @@ func (s *Service) volumesMove(ctx context.Context) error {
 		if cost.kept != "" && !wait.node && wait.run.WaitRoomMb != nil {
 			// A step that never fits there never runs, whatever is kept (qits-5342).
 			if r, err := room(wait.imageBuild); err == nil {
-				most := roomOn(r, *v.TargetID).MostMB
-				never = most > 0 && wait.needMB > most
+				size := roomOn(r, *v.TargetID).SizeMB
+				never = size > 0 && wait.needMB > size
 			}
-			// What only waits for others weighs the same as on a node that is held: the work that
+			// What others use there comes back. What only waits for others weighs the same as on a node that is held: the work that
 			// runs again against the wait so far.
 			never = never || waited >= MoveWait+cost.redo+cost.lost
 		}
