@@ -213,12 +213,13 @@ func (f Facts) beginAtOnce(id string) int {
 	return BeginAtOnce
 }
 
-// waitingMB is the limit of a request's container in which nothing runs.
+// waitingMB is what a request has asked for while nothing of it runs.
 const waitingMB = 128
 
 // atWork says whether a release request on the node does something, or began just now. One that
-// waits, for memory or for another release, does not count: a node that is busy with the work of
-// others would be waited for in vain, and a request could wait for one that waits for it.
+// waits for another release does not count: a node that is busy with the work of others would be
+// waited for in vain, and a request could wait for one that waits for it. One that waits for memory
+// counts, by what it asked for: that much of the node is kept for it anyway.
 func (f Facts) atWork(id string, leased int) bool {
 	return leased > 0 || f.unseen(id) > 0 || slices.ContainsFunc(f.Placed.HeldMB[id], func(mb int) bool { return mb > waitingMB })
 }
