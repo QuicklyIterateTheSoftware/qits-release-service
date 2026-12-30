@@ -1,6 +1,7 @@
 package nodehome_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -34,10 +35,13 @@ func TestANodeWhoseHealthCheckFails(t *testing.T) {
 	if c := e.resize(a, 3000); c.State != target.Running || !has(c) {
 		t.Errorf("the one that runs: %+v", c)
 	}
+	// Its directory cannot be made there either, which must not hide the reason.
+	e.Files = unmade{e.files, "rel-b"}
 	for range 5 {
-		c, err := e.Containers().Start(t.Context(), spec("rel-b", 1))
-		if err != nil || c.State != target.Queued || c.RoomMB != 0 || !strings.Contains(c.Detail, "3 GiB free") || !strings.HasSuffix(c.Detail, "the node ws-proof is quarantined") {
-			t.Fatalf("one that has its place there: %+v, %v", c, err)
+		_, err := e.Containers().Start(t.Context(), spec("rel-b", 1))
+		var waits *target.WaitsError
+		if !errors.As(err, &waits) || !strings.Contains(waits.Detail, "3 GiB free") || !strings.HasSuffix(waits.Detail, "the node ws-proof is quarantined") {
+			t.Fatalf("one that has its place there: %v", err)
 		}
 		e.looks(3 * time.Minute)
 	}
@@ -45,6 +49,7 @@ func TestANodeWhoseHealthCheckFails(t *testing.T) {
 		t.Errorf("its place: %+v", v)
 	}
 
+	e.Files = e.files
 	e.api.Unwell(n1, "")
 	e.looks(time.Minute)
 	if c := e.start("rel-b", 1); c.State != target.Running {

@@ -101,6 +101,10 @@ func askOf(v store.ReleaseNodeVolume, id string, spec target.Spec) Ask {
 // after a few the step fails: somebody has to look. It also answers what the container is asked
 // for with, unless another process was faster.
 func (s *Service) create(ctx context.Context, v store.ReleaseNodeVolume, spec target.Spec) (row, *nodescontrol.Request, error) {
+	// First, as such a node may not even get its directory ready: the request says why it waits, and can move.
+	if err := s.open(ctx, v.NodeID, v.NodeName); err != nil {
+		return row{}, nil, err
+	}
 	if v.Failures > 0 && v.FailedAt != nil {
 		why := ""
 		if v.FailedWhy != "" {
@@ -165,6 +169,30 @@ func (s *Service) prepared(ctx context.Context, a Ask) (nodescontrol.Request, er
 	return req, err
 }
 
+// open is a target.WaitsError when a node takes no new containers now, by qits-system or by
+// its health check at nodes-control.
+func (s *Service) open(ctx context.Context, node, name string) error {
+	why, err := s.closed(ctx, node)
+	if err != nil {
+		return err
+	}
+	if why == "" {
+		if ill := s.unwell(ctx, node); ill != "" {
+			why = illness(ill, name)
+		}
+	}
+	if why != "" {
+		return &target.WaitsError{Detail: why}
+	}
+	return nil
+}
+
+// illness is what a request says that waits for a node whose health check fails.
+// internal/checkout knows it by the last words (nodeHeld).
+func illness(why, name string) string {
+	return "its health check at nodes-control fails: " + clip(why, 300) + "; the node " + name + " is quarantined"
+}
+
 // closed says why qits-system keeps new containers off a node, "" when it does not.
 // nodes-control does not know of its windows, and refuses for its own ones itself. While
 // qits-system is silent, what it said last holds.
@@ -224,10 +252,8 @@ func (s *Service) request(ctx context.Context, r row, spec target.Spec, made *no
 		// be made is not, and does not hold up those behind it.
 		return r, nil
 	}
-	if why, err := s.closed(ctx, r.NodeID); err != nil {
+	if err := s.open(ctx, r.NodeID, r.NodeName); err != nil {
 		return r, err
-	} else if why != "" {
-		return r, &target.WaitsError{Detail: why}
 	}
 	if waits, err := s.waitsItsTurn(ctx, r, spec, req.MemoryMB); err != nil || waits {
 		return s.again(ctx, r, err)
@@ -340,8 +366,7 @@ func (s *Service) refused(ctx context.Context, r row, mb int, p *nodescontrol.Pr
 	case nodescontrol.CodeNodeUnfit:
 		if why := s.unwell(ctx, r.NodeID); why != "" {
 			// It is waited for as a maintenance is, and moved off in time: the step does not fail.
-			// internal/checkout knows it by the last words (nodeHeld).
-			p.Message = "its health check at nodes-control fails: " + clip(why, 300) + "; the node " + r.NodeName + " is quarantined"
+			p.Message = illness(why, r.NodeName)
 			break
 		}
 		// While the node is away, look decides what becomes of the request.
