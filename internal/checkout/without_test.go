@@ -203,7 +203,7 @@ func TestALeasedRequestDoesNotMoveOnAGuess(t *testing.T) {
 	n := f.useNodes(20000)
 	n.list()
 	n.boxes.Capacity = 4000
-	n.boxes.Take(3900)
+	n.boxes.Take(2800)
 	f.repo.Commit("main", ".config/qits/release-steps.yml", "build:\n  - name: compile\n    memory: 1500\n    script: 'true'\n")
 	r, _ := f.folded()
 	n.until("compile waits", func() bool {
