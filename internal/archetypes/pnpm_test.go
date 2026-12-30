@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -79,9 +78,6 @@ func pnpmTree(t *testing.T) string {
 // second worktree of the request fetches nothing. Whether pnpm links or clones
 // from the store is the filesystem's: on ZFS it clones.
 func TestAPnpmAppInstallsThroughTheRequestsStore(t *testing.T) {
-	if _, err := exec.LookPath("pnpm"); err != nil {
-		t.Fatal("pnpm is not on PATH; the ci-slot image has it")
-	}
 	noStepRegistries(t)
 	n := newNpmNet(t)
 	bin, ci := npmBin(t, true)
