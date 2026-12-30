@@ -38,6 +38,9 @@ type world struct {
 	disk *disk
 	logs *bytes.Buffer
 
+	wg   sync.WaitGroup
+	done chan struct{}
+
 	mu         sync.Mutex
 	at         time.Time
 	listed     []Node
@@ -67,7 +70,7 @@ type world struct {
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	w := &world{t: t, disk: newDisk(t), logs: &bytes.Buffer{}, at: time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC), listed: []Node{{ID: nodeID, Name: "laptop"}},
+	w := &world{t: t, disk: newDisk(t), logs: &bytes.Buffer{}, done: make(chan struct{}), at: time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC), listed: []Node{{ID: nodeID, Name: "laptop"}},
 		containers: map[string]*nodescontrol.Container{}, requests: map[string]nodescontrol.Request{}, marks: map[string]string{}, refuse: map[string]error{},
 		image: image1, bad: map[string]bool{}, states: map[string]target.ExecState{}, texts: map[string]string{}, forgot: map[string]target.ExecState{}}
 	w.mirrors = []nodescontrol.Mirror{mirror()}
@@ -75,6 +78,10 @@ func newWorld(t *testing.T) *world {
 		Image:       func(context.Context) (string, error) { return w.image, w.call("image") },
 		Environment: registries(), Registry: "registry.example.test", Logger: slog.New(slog.NewTextHandler(w.logs, nil)),
 		Now: func() time.Time { w.mu.Lock(); defer w.mu.Unlock(); return w.at }}
+	t.Cleanup(func() {
+		close(w.done)
+		w.wg.Wait()
+	})
 	return w
 }
 
@@ -234,10 +241,21 @@ func (w *world) Run(_ context.Context, id string, e target.Exec) (target.ExecSta
 	}
 	if slow := w.slow; slow != nil && strings.HasPrefix(e.ID, "files-") && !strings.HasPrefix(e.ID, "files-objects") {
 		w.states[e.ID] = target.ExecState{ID: e.ID, State: target.ExecRunning}
+		w.wg.Add(1)
 		go func() {
-			<-slow
+			defer w.wg.Done()
+			select {
+			case <-slow:
+			case <-w.done:
+				return
+			}
 			w.mu.Lock()
 			defer w.mu.Unlock()
+			select {
+			case <-w.done:
+				return
+			default:
+			}
 			w.states[e.ID] = run()
 		}()
 		return w.states[e.ID], nil
