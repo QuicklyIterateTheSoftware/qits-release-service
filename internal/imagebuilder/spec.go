@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 
 	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
@@ -13,22 +14,23 @@ import (
 
 const (
 	// Consumer and Reference are how a builder shows in `qits nodes containers list`.
-	Consumer  = "qits-release"
-	Reference = "shared image builder"
+	PlatformProject = "qits"
+	Consumer        = "qits-release"
+	Reference       = "shared image builder"
 	// User runs everything in a builder: the build user of the tools image, by
 	// number. nodes-control refuses imageBuilds for user 0.
 	User = "1001"
 	// Port is where a builder listens on its network.
 	Port = "1234"
-	// StoreName and StorePath are the builder's own volume. It stays for every later
-	// generation of the container (contract, 14.7), so an update keeps the store.
-	StoreName, StorePath = "store", "/workspace"
-	// SocketVolume and SocketPath are the shared volume in which a builder also makes
-	// its socket, for containers of other networks (qits-5342).
-	SocketVolume, SocketPath = "qits-release-builder", "/builder"
+	// StoreName is the legacy Docker volume name (kept for dropStore cleanup of pre-migration builders).
+	// StoreDir and StorePath are the builder's managed cache directory under /srv/qits/qits-release.
+	StoreName, StoreDir, StorePath = "store", "image-builder-store", "/workspace"
+	// SocketDir and SocketPath are the managed cache directory in which a builder also makes
+	// its socket, for containers of other networks (qits-5342, qits-5999).
+	SocketDir, SocketPath = "image-builder-socket", "/builder"
 	// Local is the builder's address in its own container.
 	Local = "unix:///tmp/qits-buildkit/buildkitd.sock"
-	// Shared is its address in a container that mounts SocketVolume (socket.go).
+	// Shared is its address in a container that mounts SocketDir (socket.go).
 	Shared = "unix://" + SocketPath + "/buildkitd.sock"
 )
 
@@ -135,24 +137,29 @@ func (s Spec) Request() nodescontrol.Request {
 		env[k] = v
 	}
 	r := nodescontrol.Request{
-		Consumer: Consumer, Reference: Reference, MemoryMB: s.MemoryMB, Node: s.Node, Image: s.Image,
+		Consumer: Consumer, Project: PlatformProject, Component: Consumer, Reference: Reference, MemoryMB: s.MemoryMB, Node: s.Node, Image: s.Image,
 		Entrypoint: []string{"/bin/bash", "-c"}, Command: []string{Script}, User: User,
 		Environment: env, Secrets: s.Secrets, Network: s.Network,
 		Restart: &nodescontrol.Restart{Policy: "unless-stopped"}, Init: true, StopTimeoutSeconds: 30,
 		DropCapabilities: true, ImageBuilds: true, ProcessSandbox: true,
-		Volumes: []nodescontrol.Mount{{Name: StoreName, Path: StorePath}},
+		Directories: []nodescontrol.Directory{{Name: StoreDir, Path: StorePath, Cache: true}},
 	}
 	if s.Network != "" {
 		env[envListen] = "tcp://0.0.0.0:" + Port
 	}
 	if s.Socket {
-		r.SharedVolumes = []nodescontrol.Mount{{Name: SocketVolume, Path: SocketPath}}
+		r.Directories = append(r.Directories, nodescontrol.Directory{Name: SocketDir, Path: SocketPath, Cache: true})
 		env[envSocket] = "1"
 		if s.Network == "" {
 			env[envListen] = "tcp://127.0.0.1:" + Port
 		}
 	}
 	return r
+}
+
+// HasSocketMount reports whether r mounts the shared image builder socket directory.
+func HasSocketMount(r nodescontrol.Request) bool {
+	return slices.ContainsFunc(r.Directories, func(d nodescontrol.Directory) bool { return d.Path == SocketPath })
 }
 
 // hash names a request without what changes nothing in the container: its memory,

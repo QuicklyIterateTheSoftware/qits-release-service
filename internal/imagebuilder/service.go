@@ -369,7 +369,7 @@ func (s *Service) put(ctx context.Context, r store.ReleaseImageBuilder, req node
 	}
 	s.log().Info("an image builder was requested", "node", r.NodeName, "container", r.ContainerID, "generation", c.Generation, "memory_mb", req.MemoryMB)
 	if err := q.AcceptImageBuilder(ctx, store.AcceptImageBuilderParams{Now: s.now(), NodeID: r.NodeID, ContainerID: r.ContainerID, RequestHash: hash(req),
-		Socket: len(req.SharedVolumes) > 0, State: c.State, Problem: clip(deref(c.Problem))}); err != nil {
+		Socket: HasSocketMount(req), State: c.State, Problem: clip(deref(c.Problem))}); err != nil {
 		return err
 	}
 	if start {

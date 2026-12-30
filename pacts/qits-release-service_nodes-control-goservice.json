@@ -1585,7 +1585,15 @@
             "command": [
               "set -u\nexport HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/qits-buildkit DOCKER_CONFIG=/tmp/home\nrm -rf /tmp/qits-buildkit\nmkdir -p \"$HOME\" \"$XDG_RUNTIME_DIR\" \"$QITS_BUILDER_STORE\" || exit 1\necho '{}' > \"$HOME/config.json\"\ndns=$(sed -n 's/^nameserver \\([0-9.]*\\)$/\"\\1\"/p' /etc/resolv.conf | paste -sd,)\n{\n  printf '[frontend.\"gateway.v0\"]\\n  allowedRepositories = [\"docker/dockerfile\"]\\n'\n  printf '[worker.oci]\\n  networkMode = \"host\"\\n  gc = false\\n  max-parallelism = %s\\n[dns]\\n  nameservers = [%s]\\n' \"$(nproc)\" \"$dns\"\n  printf '%s' \"$QITS_BUILDER_REGISTRIES\"\n} > \"$XDG_RUNTIME_DIR/buildkitd.toml\"\nlisten=(--addr \"$BUILDKIT_HOST\")\nif [ -n \"${QITS_BUILDER_LISTEN:-}\" ]; then\n  tls=\"$XDG_RUNTIME_DIR/tls\"\n  (umask 077; mkdir \"$tls\"\n  printf '%s' \"${QITS_BUILDER_TLS_CA:-}\" | base64 -d > \"$tls/ca.pem\"\n  printf '%s' \"${QITS_BUILDER_TLS_CERT:-}\" | base64 -d > \"$tls/cert.pem\"\n  printf '%s' \"${QITS_BUILDER_TLS_PRIVATE_KEY:-}\" | base64 -d > \"$tls/key.pem\")\n  if [ ! -s \"$tls/ca.pem\" ] || [ ! -s \"$tls/cert.pem\" ] || [ ! -s \"$tls/key.pem\" ]; then\n    echo 'qits-release: without its keys the builder would let everybody in'; exit 1\n  fi\n  listen+=(--addr \"$QITS_BUILDER_LISTEN\" --tlscacert \"$tls/ca.pem\" --tlscert \"$tls/cert.pem\" --tlskey \"$tls/key.pem\")\nfi\nunset QITS_BUILDER_TLS_CA QITS_BUILDER_TLS_CERT QITS_BUILDER_TLS_PRIVATE_KEY\nenv -u QITS_RELEASE_DAEMON_TOKEN -u QITS_RELEASE_DAEMON_URL rootlesskit --state-dir=\"$XDG_RUNTIME_DIR/rk\" --net=host --copy-up=/etc --copy-up=/run \\\n  buildkitd --config \"$XDG_RUNTIME_DIR/buildkitd.toml\" --root \"$QITS_BUILDER_STORE\" \"${listen[@]}\" &\nbuildkit=$!\ntrap 'kill \"$buildkit\" 2>/dev/null' TERM INT\n( trap 'kill \"$steps\" 2>/dev/null; exit' TERM; while :; do /usr/local/bin/qits-release-service step-daemon & steps=$!; wait \"$steps\"; sleep 2; done ) &\ndaemon=$!\nsocket=''\nif [ -n \"${QITS_BUILDER_SOCKET:-}\" ] && ! grep -qa builder-socket /usr/local/bin/qits-release-service; then\n  # A command that it does not know would start the service itself.\n  echo 'qits-release: the binary of this tools image makes no socket; containers of nodes-control build in their own builder'\nelif [ -n \"${QITS_BUILDER_SOCKET:-}\" ]; then\n  ( trap 'kill \"$relay\" 2>/dev/null; exit' TERM; while :; do env -u QITS_RELEASE_DAEMON_TOKEN -u QITS_RELEASE_DAEMON_URL /usr/local/bin/qits-release-service builder-socket & relay=$!; wait \"$relay\"; sleep 2; done ) &\n  socket=$!\nfi\nwhile kill -0 \"$buildkit\" 2>/dev/null; do wait \"$buildkit\"; done\nkill \"$daemon\" $socket 2>/dev/null\necho 'qits-release: buildkitd ended'\nexit 1\n"
             ],
+            "component": "qits-release",
             "consumer": "qits-release",
+            "directories": [
+              {
+                "cache": true,
+                "name": "image-builder-store",
+                "path": "/workspace"
+              }
+            ],
             "dropCapabilities": true,
             "entrypoint": [
               "/bin/bash",
@@ -1605,6 +1613,7 @@
             "network": "qits-system-runner-shared-00000000",
             "node": "laptop",
             "processSandbox": true,
+            "project": "qits",
             "reference": "shared image builder",
             "registryLogin": {
               "password": "qits_tok_contract",
@@ -1617,13 +1626,7 @@
               "QITS_RELEASE_DAEMON_TOKEN": "qits_tok_contract"
             },
             "stopTimeoutSeconds": 30,
-            "user": "1001",
-            "volumes": [
-              {
-                "name": "store",
-                "path": "/workspace"
-              }
-            ]
+            "user": "1001"
           },
           "contentType": "application/json",
           "encoded": false
@@ -1744,7 +1747,15 @@
             "command": [
               "set -u\nexport HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/qits-buildkit DOCKER_CONFIG=/tmp/home\nrm -rf /tmp/qits-buildkit\nmkdir -p \"$HOME\" \"$XDG_RUNTIME_DIR\" \"$QITS_BUILDER_STORE\" || exit 1\necho '{}' > \"$HOME/config.json\"\ndns=$(sed -n 's/^nameserver \\([0-9.]*\\)$/\"\\1\"/p' /etc/resolv.conf | paste -sd,)\n{\n  printf '[frontend.\"gateway.v0\"]\\n  allowedRepositories = [\"docker/dockerfile\"]\\n'\n  printf '[worker.oci]\\n  networkMode = \"host\"\\n  gc = false\\n  max-parallelism = %s\\n[dns]\\n  nameservers = [%s]\\n' \"$(nproc)\" \"$dns\"\n  printf '%s' \"$QITS_BUILDER_REGISTRIES\"\n} > \"$XDG_RUNTIME_DIR/buildkitd.toml\"\nlisten=(--addr \"$BUILDKIT_HOST\")\nif [ -n \"${QITS_BUILDER_LISTEN:-}\" ]; then\n  tls=\"$XDG_RUNTIME_DIR/tls\"\n  (umask 077; mkdir \"$tls\"\n  printf '%s' \"${QITS_BUILDER_TLS_CA:-}\" | base64 -d > \"$tls/ca.pem\"\n  printf '%s' \"${QITS_BUILDER_TLS_CERT:-}\" | base64 -d > \"$tls/cert.pem\"\n  printf '%s' \"${QITS_BUILDER_TLS_PRIVATE_KEY:-}\" | base64 -d > \"$tls/key.pem\")\n  if [ ! -s \"$tls/ca.pem\" ] || [ ! -s \"$tls/cert.pem\" ] || [ ! -s \"$tls/key.pem\" ]; then\n    echo 'qits-release: without its keys the builder would let everybody in'; exit 1\n  fi\n  listen+=(--addr \"$QITS_BUILDER_LISTEN\" --tlscacert \"$tls/ca.pem\" --tlscert \"$tls/cert.pem\" --tlskey \"$tls/key.pem\")\nfi\nunset QITS_BUILDER_TLS_CA QITS_BUILDER_TLS_CERT QITS_BUILDER_TLS_PRIVATE_KEY\nenv -u QITS_RELEASE_DAEMON_TOKEN -u QITS_RELEASE_DAEMON_URL rootlesskit --state-dir=\"$XDG_RUNTIME_DIR/rk\" --net=host --copy-up=/etc --copy-up=/run \\\n  buildkitd --config \"$XDG_RUNTIME_DIR/buildkitd.toml\" --root \"$QITS_BUILDER_STORE\" \"${listen[@]}\" &\nbuildkit=$!\ntrap 'kill \"$buildkit\" 2>/dev/null' TERM INT\n( trap 'kill \"$steps\" 2>/dev/null; exit' TERM; while :; do /usr/local/bin/qits-release-service step-daemon & steps=$!; wait \"$steps\"; sleep 2; done ) &\ndaemon=$!\nsocket=''\nif [ -n \"${QITS_BUILDER_SOCKET:-}\" ] && ! grep -qa builder-socket /usr/local/bin/qits-release-service; then\n  # A command that it does not know would start the service itself.\n  echo 'qits-release: the binary of this tools image makes no socket; containers of nodes-control build in their own builder'\nelif [ -n \"${QITS_BUILDER_SOCKET:-}\" ]; then\n  ( trap 'kill \"$relay\" 2>/dev/null; exit' TERM; while :; do env -u QITS_RELEASE_DAEMON_TOKEN -u QITS_RELEASE_DAEMON_URL /usr/local/bin/qits-release-service builder-socket & relay=$!; wait \"$relay\"; sleep 2; done ) &\n  socket=$!\nfi\nwhile kill -0 \"$buildkit\" 2>/dev/null; do wait \"$buildkit\"; done\nkill \"$daemon\" $socket 2>/dev/null\necho 'qits-release: buildkitd ended'\nexit 1\n"
             ],
+            "component": "qits-release",
             "consumer": "qits-release",
+            "directories": [
+              {
+                "cache": true,
+                "name": "image-builder-store",
+                "path": "/workspace"
+              }
+            ],
             "dropCapabilities": true,
             "entrypoint": [
               "/bin/bash",
@@ -1764,6 +1775,7 @@
             "network": "qits-system-runner-shared-00000000",
             "node": "laptop",
             "processSandbox": true,
+            "project": "qits",
             "reference": "shared image builder",
             "registryLogin": {
               "password": "qits_tok_contract",
@@ -1776,13 +1788,7 @@
               "QITS_RELEASE_DAEMON_TOKEN": "qits_tok_contract"
             },
             "stopTimeoutSeconds": 30,
-            "user": "1001",
-            "volumes": [
-              {
-                "name": "store",
-                "path": "/workspace"
-              }
-            ]
+            "user": "1001"
           },
           "contentType": "application/json",
           "encoded": false
@@ -1933,7 +1939,15 @@
             "command": [
               "set -u\nexport HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/qits-buildkit DOCKER_CONFIG=/tmp/home\nrm -rf /tmp/qits-buildkit\nmkdir -p \"$HOME\" \"$XDG_RUNTIME_DIR\" \"$QITS_BUILDER_STORE\" || exit 1\necho '{}' > \"$HOME/config.json\"\ndns=$(sed -n 's/^nameserver \\([0-9.]*\\)$/\"\\1\"/p' /etc/resolv.conf | paste -sd,)\n{\n  printf '[frontend.\"gateway.v0\"]\\n  allowedRepositories = [\"docker/dockerfile\"]\\n'\n  printf '[worker.oci]\\n  networkMode = \"host\"\\n  gc = false\\n  max-parallelism = %s\\n[dns]\\n  nameservers = [%s]\\n' \"$(nproc)\" \"$dns\"\n  printf '%s' \"$QITS_BUILDER_REGISTRIES\"\n} > \"$XDG_RUNTIME_DIR/buildkitd.toml\"\nlisten=(--addr \"$BUILDKIT_HOST\")\nif [ -n \"${QITS_BUILDER_LISTEN:-}\" ]; then\n  tls=\"$XDG_RUNTIME_DIR/tls\"\n  (umask 077; mkdir \"$tls\"\n  printf '%s' \"${QITS_BUILDER_TLS_CA:-}\" | base64 -d > \"$tls/ca.pem\"\n  printf '%s' \"${QITS_BUILDER_TLS_CERT:-}\" | base64 -d > \"$tls/cert.pem\"\n  printf '%s' \"${QITS_BUILDER_TLS_PRIVATE_KEY:-}\" | base64 -d > \"$tls/key.pem\")\n  if [ ! -s \"$tls/ca.pem\" ] || [ ! -s \"$tls/cert.pem\" ] || [ ! -s \"$tls/key.pem\" ]; then\n    echo 'qits-release: without its keys the builder would let everybody in'; exit 1\n  fi\n  listen+=(--addr \"$QITS_BUILDER_LISTEN\" --tlscacert \"$tls/ca.pem\" --tlscert \"$tls/cert.pem\" --tlskey \"$tls/key.pem\")\nfi\nunset QITS_BUILDER_TLS_CA QITS_BUILDER_TLS_CERT QITS_BUILDER_TLS_PRIVATE_KEY\nenv -u QITS_RELEASE_DAEMON_TOKEN -u QITS_RELEASE_DAEMON_URL rootlesskit --state-dir=\"$XDG_RUNTIME_DIR/rk\" --net=host --copy-up=/etc --copy-up=/run \\\n  buildkitd --config \"$XDG_RUNTIME_DIR/buildkitd.toml\" --root \"$QITS_BUILDER_STORE\" \"${listen[@]}\" &\nbuildkit=$!\ntrap 'kill \"$buildkit\" 2>/dev/null' TERM INT\n( trap 'kill \"$steps\" 2>/dev/null; exit' TERM; while :; do /usr/local/bin/qits-release-service step-daemon & steps=$!; wait \"$steps\"; sleep 2; done ) &\ndaemon=$!\nsocket=''\nif [ -n \"${QITS_BUILDER_SOCKET:-}\" ] && ! grep -qa builder-socket /usr/local/bin/qits-release-service; then\n  # A command that it does not know would start the service itself.\n  echo 'qits-release: the binary of this tools image makes no socket; containers of nodes-control build in their own builder'\nelif [ -n \"${QITS_BUILDER_SOCKET:-}\" ]; then\n  ( trap 'kill \"$relay\" 2>/dev/null; exit' TERM; while :; do env -u QITS_RELEASE_DAEMON_TOKEN -u QITS_RELEASE_DAEMON_URL /usr/local/bin/qits-release-service builder-socket & relay=$!; wait \"$relay\"; sleep 2; done ) &\n  socket=$!\nfi\nwhile kill -0 \"$buildkit\" 2>/dev/null; do wait \"$buildkit\"; done\nkill \"$daemon\" $socket 2>/dev/null\necho 'qits-release: buildkitd ended'\nexit 1\n"
             ],
+            "component": "qits-release",
             "consumer": "qits-release",
+            "directories": [
+              {
+                "cache": true,
+                "name": "image-builder-store",
+                "path": "/workspace"
+              }
+            ],
             "dropCapabilities": true,
             "entrypoint": [
               "/bin/bash",
@@ -1953,6 +1967,7 @@
             "network": "qits-system-runner-shared-00000000",
             "node": "laptop",
             "processSandbox": true,
+            "project": "qits",
             "reference": "shared image builder",
             "registryLogin": {
               "password": "qits_tok_contract",
@@ -1965,13 +1980,7 @@
               "QITS_RELEASE_DAEMON_TOKEN": "qits_tok_contract"
             },
             "stopTimeoutSeconds": 30,
-            "user": "1001",
-            "volumes": [
-              {
-                "name": "store",
-                "path": "/workspace"
-              }
-            ]
+            "user": "1001"
           },
           "contentType": "application/json",
           "encoded": false
@@ -5463,30 +5472,49 @@
               "-c",
               "cd /workspace || exit\nexec 2>&1\nexec bash -c \"$QITS_RELEASE_STEP\"\n"
             ],
+            "component": "qits-release",
             "consumer": "qits-release",
             "directories": [
               {
                 "path": "/workspace",
-                "source": "/srv/qits/releases/rel-qrels-rr-12"
+                "source": "/srv/qits/qits-release/releases/rel-qrels-rr-12"
               },
               {
                 "path": "/work/rel-qrels-rr-12",
-                "source": "/srv/qits/releases/rel-qrels-rr-12"
+                "source": "/srv/qits/qits-release/releases/rel-qrels-rr-12"
+              },
+              {
+                "cache": true,
+                "name": "go-cache",
+                "path": "/caches/go"
+              },
+              {
+                "cache": true,
+                "create": true,
+                "path": "/run/qits-node-mirror",
+                "readOnly": true,
+                "source": "/srv/qits/qits-mirror/node-git"
               },
               {
                 "path": "/workspace/git",
                 "readOnly": true,
-                "source": "/srv/qits/releases/rel-qrels-rr-12/git"
+                "source": "/srv/qits/qits-release/releases/rel-qrels-rr-12/git"
               },
               {
                 "path": "/work/rel-qrels-rr-12/git",
                 "readOnly": true,
-                "source": "/srv/qits/releases/rel-qrels-rr-12/git"
+                "source": "/srv/qits/qits-release/releases/rel-qrels-rr-12/git"
               },
               {
                 "path": "/qits-node-git/0198c0de-0000-4000-8000-000000000001/repo.git/objects",
                 "readOnly": true,
-                "source": "/srv/qits/mirror/githost/0198c0de-0000-4000-8000-000000000001/repo.git/objects"
+                "source": "/srv/qits/qits-workspaces/node-work/mirror/githost/0198c0de-0000-4000-8000-000000000001/repo.git/objects"
+              },
+              {
+                "cache": true,
+                "name": "image-builder-socket",
+                "path": "/builder",
+                "readOnly": true
               }
             ],
             "dropCapabilities": true,
@@ -5510,6 +5538,7 @@
             "job": true,
             "memoryMb": 2048,
             "node": "laptop",
+            "project": "qits",
             "reference": "rel-qrels-rr-12-c1",
             "registryLogin": {
               "password": "qits_tok_contract",
@@ -5519,22 +5548,6 @@
               "QITS_RELEASE_DAEMON_TOKEN": "qits_tok_contract"
             },
             "sharedMemoryMb": 1024,
-            "sharedVolumes": [
-              {
-                "name": "qits-system-runner-go-0198c0de",
-                "path": "/caches/go"
-              },
-              {
-                "name": "qits-system-runner-node-git-0198c0de",
-                "path": "/run/qits-node-mirror",
-                "readOnly": true
-              },
-              {
-                "name": "qits-release-builder",
-                "path": "/builder",
-                "readOnly": true
-              }
-            ],
             "swapMb": 4096,
             "tmpfs": [
               {
@@ -5673,14 +5686,27 @@
           "content": {
             "command": [
               "-c",
-              "cd /work || exit\nexec 2>&1\nexec bash -c \"$QITS_RELEASE_STEP\"\n"
+              "chown 1001:1001 /caches/go 2>/dev/null || true\ncd /work || exit\nexec 2>&1\nexec bash -c \"$QITS_RELEASE_STEP\"\n"
             ],
+            "component": "qits-release",
             "consumer": "qits-release",
             "directories": [
               {
+                "cache": true,
+                "name": "releases",
+                "path": "/work"
+              },
+              {
+                "cache": true,
+                "name": "go-cache",
+                "path": "/caches/go"
+              },
+              {
+                "cache": true,
                 "create": true,
-                "path": "/work",
-                "source": "/srv/qits/releases"
+                "path": "/run/qits-node-mirror",
+                "readOnly": true,
+                "source": "/srv/qits/qits-mirror/node-git"
               }
             ],
             "entrypoint": [
@@ -5691,6 +5717,7 @@
             "memoryMb": 128,
             "noNewPrivileges": true,
             "node": "laptop",
+            "project": "qits",
             "reference": "keeper of the release directories",
             "registryLogin": {
               "password": "qits_tok_contract",
@@ -5702,17 +5729,6 @@
             "secrets": {
               "QITS_RELEASE_DAEMON_TOKEN": "qits_tok_contract"
             },
-            "sharedVolumes": [
-              {
-                "name": "qits-system-runner-go-0198c0de",
-                "path": "/caches/go"
-              },
-              {
-                "name": "qits-system-runner-node-git-0198c0de",
-                "path": "/run/qits-node-mirror",
-                "readOnly": true
-              }
-            ],
             "user": "0"
           },
           "contentType": "application/json",
@@ -5846,16 +5862,29 @@
               "-c",
               "cd /work || exit\nexec 2>&1\nexec bash -c \"$QITS_RELEASE_STEP\"\n"
             ],
+            "component": "qits-release",
             "consumer": "qits-release",
             "directories": [
               {
                 "path": "/work",
-                "source": "/srv/qits/releases"
+                "source": "/srv/qits/qits-release/releases"
               },
               {
                 "path": "/qits-node-git",
                 "readOnly": true,
-                "source": "/srv/qits/mirror/githost"
+                "source": "/srv/qits/qits-workspaces/node-work/mirror/githost"
+              },
+              {
+                "cache": true,
+                "name": "go-cache",
+                "path": "/caches/go"
+              },
+              {
+                "cache": true,
+                "create": true,
+                "path": "/run/qits-node-mirror",
+                "readOnly": true,
+                "source": "/srv/qits/qits-mirror/node-git"
               }
             ],
             "dropCapabilities": true,
@@ -5875,6 +5904,7 @@
             "memoryMb": 512,
             "noNewPrivileges": true,
             "node": "laptop",
+            "project": "qits",
             "reference": "preparer",
             "registryLogin": {
               "password": "qits_tok_contract",
@@ -5886,17 +5916,6 @@
             "secrets": {
               "QITS_RELEASE_DAEMON_TOKEN": "qits_tok_contract"
             },
-            "sharedVolumes": [
-              {
-                "name": "qits-system-runner-go-0198c0de",
-                "path": "/caches/go"
-              },
-              {
-                "name": "qits-system-runner-node-git-0198c0de",
-                "path": "/run/qits-node-mirror",
-                "readOnly": true
-              }
-            ],
             "swapMb": 4096,
             "user": "1001"
           },
