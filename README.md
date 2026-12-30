@@ -155,6 +155,9 @@ Steps for switching a node on:
 - **On:** the builder is requested within 15 seconds, and builds go to it once it runs. Until then, and
   whenever it is not usable (it is exchanged, stopped, or its node is away), a build goes where it went
   before: to the runner's builder on a node of `QITS_RELEASE_SHARED_BUILDERS`, else to its request's own.
+  Only a build in a container with the builder's socket waits while the builder is exchanged, up to 5 minutes
+  from the start of the exchange: its own builder has an empty store. Its step has not started then, so its time does not run.
+  An exchange comes with every new tools image, once no build runs, and keeps the store.
 - **Off:** new builds go back at once, those in the builder end there, then it is given up and
   its store is removed. Where nodes-control does not take the removal, the store stays on the node for a
   week as an orphan volume. Once it is being given up that is done to the end: a
@@ -200,7 +203,7 @@ Steps for switching a node on:
   first build. When: in a
   builder that does not have them, and after this service published a new version of one. One at a time on a
   node, only while no build runs there and no clean-up is owed. A build that begins ends it within seconds
-  and takes what is unpacked by then; it goes on afterwards. It runs in the builder that is there, within
+  and takes what is unpacked by then; it goes on afterwards. So does an exchange of the builder, as soon as it is due. It runs in the builder that is there, within
   its memory. The clean-up keeps these images, and one follows each that was unpacked, so that the version
   before it goes. One that fails is a line in the log and is tried again an
   hour later. The log says `a base image was unpacked ahead of time` with the image, how long it `took`, and
@@ -258,7 +261,7 @@ qits-system's runner has. While no node is on the list it asks nobody for anythi
   uses, and the next request of the repository begins with links to it (qits-5495); a store that nobody handed on for a day
   goes. Of the Go cache, a day goes 3 hours after it ended, and compiled results that nobody used for 3 hours (qits-5474).
 - **The node's image builder** is reached through a socket in the volume `qits-release-builder`, which such a container
-  mounts read-only at `/builder`: it is on no network with the builder. All steps of all projects there see it, so it only
+  mounts read-only at `/builder`: it is on no network with the builder (also one that is requested while the builder is exchanged). All steps of all projects there see it, so it only
   leads to the builder's port with TLS (`internal/imagebuilder/socket.go`): who comes through it needs the certificate that
   each build gets, as on the network. It needs a tools image that has `/builder` and a binary with the command
   `builder-socket`. Without that command there is no socket, and a build in such a container says that the shared builder does not answer, after
@@ -1189,7 +1192,9 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   (one query per read); qits-system's leases (`GET /leases`, this service's own) are read once for
   every request of a read and kept 5 s, its targets' names a minute. When qits-system does not
   answer, the container's state is null and the rest stands. An ended request's fields are all
-  null.
+  null. After a call that got no answer in time, further calls to qits-system fail at once
+  until it answers a read that is tried every 10 s (`internal/system/silence.go`, qits-5960): what
+  it did not answer is unknown, never gone. One that refuses connections is asked each time.
 - **Release time (qits-3996).** Every request answer carries `releaseSeconds`: how long its latest
   attempt took, null while it runs. Each trigger starts it again: a fold that landed a commit, a
   QA, PUBLISH or DEPLOY rerun, a retry (`release_rerun`). It ends when main took the release, or

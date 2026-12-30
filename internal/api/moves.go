@@ -11,6 +11,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/system"
 )
 
 // A request's move to another node on command (qits-3964): `qits
@@ -54,6 +55,8 @@ func (a API) relocateReleaseRequest(ctx context.Context, call apigen.RelocateRel
 		return none, refused("NO_ROOM", "no other node has room or a free place for it now")
 	case errors.Is(err, checkout.ErrTargetFull):
 		return none, refused("NO_ROOM", why(err, checkout.ErrTargetFull)+" holds as many requests as it builds at once; ask with force to move it there anyway")
+	case system.NoAnswer(err):
+		return none, &requests.Problem{Status: http.StatusServiceUnavailable, Code: "NODES_UNAVAILABLE", Message: "The nodes could not be read from qits-system; ask again shortly."}
 	case err != nil:
 		return none, err
 	}

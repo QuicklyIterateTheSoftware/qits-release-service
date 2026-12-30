@@ -15,6 +15,7 @@ const (
 	transientNodesRoom    = "nodes-room"
 	transientPreparers    = "preparers"
 	transientOwnLeases    = "own-leases"
+	transientPreparerSync = "preparer-sync"
 	transientContainer    = "container-read:"
 	transientContainerMem = "container-memory:"
 	transientStepLease    = "step-lease-read:"
@@ -55,6 +56,14 @@ func (t *transientTracker) fail(key string, now time.Time, grace time.Duration) 
 		return true
 	}
 	return false
+}
+
+// has says whether key failed last.
+func (t *transientTracker) has(key string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_, ok := t.entries[key]
+	return ok
 }
 
 // ok clears any recorded outage for key so a future outage gets a fresh grace

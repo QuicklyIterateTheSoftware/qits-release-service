@@ -47,7 +47,9 @@ update release_image_builder set image_cache = @image_cache where node_id = @nod
 select * from release_image_builder where node_id = $1 for update;
 
 -- name: SetImageBuilderExchanging :exec
-update release_image_builder set exchanging = @exchanging where node_id = @node_id and container_id = @container_id;
+update release_image_builder
+set exchanging = @exchanging::boolean, exchanging_since = case when @exchanging::boolean then coalesce(exchanging_since, @now::timestamptz) end
+where node_id = @node_id and container_id = @container_id;
 
 -- name: EndImageBuilder :exec
 -- It is about to be given up: no build starts in it any more, whatever the setting says.
@@ -80,9 +82,10 @@ select count(*) from release_shared_build where container_id = $1 and ended_at i
 update release_image_builder set requested_at = @requested_at::timestamptz where node_id = @node_id and container_id = @container_id and enabled;
 
 -- name: AcceptImageBuilder :exec
--- nodes-control took the request.
+-- nodes-control took the request. The container has no address until it runs.
 update release_image_builder
-set request_hash = @request_hash::text, socket = @socket, exchanging = false, state = @state, problem = @problem, address = '', retry_at = null
+set request_hash = @request_hash::text, socket = @socket, exchanging = false, state = @state, problem = @problem, address = '', retry_at = null,
+    exchanging_since = coalesce(exchanging_since, @now::timestamptz)
 where node_id = @node_id and container_id = @container_id;
 
 -- name: RefuseImageBuilder :exec
@@ -93,8 +96,12 @@ where node_id = @node_id and container_id = @container_id;
 -- name: SeeImageBuilder :exec
 -- What nodes-control says of the container now. Without an address it keeps the one it has.
 -- While it waits after a refusal, the refusal is the problem.
+-- exchanging_since ends with any address, on purpose also with the old one of a builder that
+-- is to be exchanged and waits for its last builds. That can take an hour, and no build is to
+-- wait for it: the time counts from when the container is really away (AcceptImageBuilder).
 update release_image_builder
-set state = @state, address = coalesce(sqlc.narg('address')::text, address), problem = case when retry_at > @now::timestamptz then problem else @problem::text end
+set state = @state, address = coalesce(sqlc.narg('address')::text, address), problem = case when retry_at > @now::timestamptz then problem else @problem::text end,
+    exchanging_since = case when coalesce(sqlc.narg('address')::text, address) = '' then exchanging_since end
 where node_id = @node_id and container_id = @container_id;
 
 -- name: RenewImageBuilder :execrows

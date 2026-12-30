@@ -79,7 +79,8 @@ type Daemon interface {
 
 // Builder is the shared image builder of a node (imagebuilder.Service).
 type Builder interface {
-	// HasSocket says whether the builder of the node has a socket for containers.
+	// HasSocket says whether the builder of the node has a socket for containers, also
+	// while it is exchanged.
 	HasSocket(ctx context.Context, nodeID string) bool
 }
 

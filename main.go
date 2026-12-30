@@ -349,7 +349,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	co.ContainerBuilder = func(ctx context.Context, containerID, targetID string) (mounts, ready bool) {
 		_, mounts, err := files.Socket(ctx, containerID)
 		mounts = mounts && err == nil && builders.Wanted(ctx, targetID)
-		return mounts, mounts && builders.HasSocket(ctx, targetID)
+		return mounts, mounts && builders.SocketReady(ctx, targetID)
 	}
 	go builders.Run(ctx)
 	go files.Run(ctx)
