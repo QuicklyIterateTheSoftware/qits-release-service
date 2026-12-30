@@ -47,6 +47,16 @@ func nodeHomeRows(client string, auth map[string]string, on func(string, contrac
 				return err
 			}}
 	}
+	// Such a node gets no new release (nodes-145); of a well one health is null.
+	unwell := contracts.GoldenRow{Trigger: pass, State: "a node whose health check fails, asked by an admin", OperationID: "listNodes", Client: client, RequestHeaders: auth,
+		Consumes: []string{"$[*].id", "$[*].health.reason"}, KeepsElements: []string{"$"},
+		Call: func(ctx context.Context, base string, op contracts.Operation) error {
+			got, err := on(base, op).Nodes(ctx)
+			if err == nil && (len(got) < 2 || got[0].Health == nil || got[0].Health.Reason == "" || got[1].Health != nil) {
+				err = fmt.Errorf("the nodes read %+v", got)
+			}
+			return err
+		}}
 	raw, _ := json.Marshal(map[string]int{"memoryMb": 4096})
 	raise := func(state string, consumes, exact []string, right func(c nodescontrol.Container, err error) bool) contracts.GoldenRow {
 		return contracts.GoldenRow{Trigger: pass, State: state, OperationID: "putContainerMemory", Client: client, Variant: "a release request's", RequestHeaders: auth,
@@ -60,7 +70,7 @@ func nodeHomeRows(client string, auth map[string]string, on func(string, contrac
 	}
 	inForce := []string{"memoryInForce.memoryMb", "memoryInForce.change"}
 	return []contracts.GoldenRow{
-		nodes(pass), nodes(listed),
+		nodes(pass), nodes(listed), unwell,
 		get(admins, inForce, func(c nodescontrol.Container) bool { return c.LimitMB() == 2048 }),
 		get(lowered, append([]string{"memoryWaits.reason"}, inForce...), func(c nodescontrol.Container) bool {
 			return c.MemoryMB == 128 && c.MemoryInForce != nil && c.MemoryInForce.MemoryMB == 2048 && c.MemoryWaits != nil

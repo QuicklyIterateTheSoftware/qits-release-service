@@ -10,5 +10,7 @@
   "usedMb": 0,
   "newPermanentMb": 3686,
   "newJobMb": 6144,
-  "waits": false
+  "waits": false,
+  "servicesMb": 0,
+  "servicesWithoutLimit": 0
 }
