@@ -184,8 +184,7 @@ func (s *states) queueStates() map[string]func() params {
 			nodes := nodehometest.New()
 			nodes.Node(targetID, targetName, 3000)
 			nodes.Node(otherTargetID, "laptop", 8000)
-			nodes.Node(goneTargetID, "spare", 12000)
-			nodes.Away(goneTargetID, true)
+			// nodes-control does not have the spare one.
 			s.takes(nodes, func(context.Context) (room.Placed, error) {
 				return room.Placed{Listed: map[string]bool{targetID: true, otherTargetID: true, goneTargetID: true},
 					HeldMB: map[string][]int{targetID: {4000, 4000}, otherTargetID: {4000}}}, nil

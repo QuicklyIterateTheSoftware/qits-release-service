@@ -3,7 +3,7 @@
   "nodes": [
     {
       "node": "lab",
-      "home": "QITS_SYSTEM",
+      "home": "NODES_CONTROL",
       "takesRequests": true,
       "reason": null,
       "detail": null,

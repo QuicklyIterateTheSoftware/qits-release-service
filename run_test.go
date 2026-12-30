@@ -201,7 +201,7 @@ func TestRunWithoutTelemetry(t *testing.T) {
 }
 
 // The whole service with releases at nodes-control (qits-5342). With an empty list it asks
-// nodes-control nothing. A list with a node is taken, and the next process begins with that
+// nodes-control for the names of the nodes only. A list with a node is taken, and the next process begins with that
 // node: it looks for the standing containers of the node, and reads the live stream.
 func TestRunWithNodesOfNodesControl(t *testing.T) {
 	idp, _ := environment(t)
@@ -247,6 +247,7 @@ func TestRunWithNodesOfNodesControl(t *testing.T) {
 	url, stop := serve(t)
 	time.Sleep(time.Second) // each loop looks once at the start
 	mu.Lock()
+	delete(asked, "GET /nodes/api/resources") // the names of the nodes
 	if len(asked) != 0 {
 		t.Errorf("with an empty list nodes-control was asked %v", asked)
 	}

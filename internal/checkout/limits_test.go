@@ -399,7 +399,7 @@ func TestTheLogIsReadBeforeTheLeaseEnds(t *testing.T) {
 	f.sys.logErr = system.Unreachable("read the step log")
 	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout", 1, false)
 	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); s.State.String() == apigen.ReleaseStepStateFailed.String() ||
-		!strings.Contains(detail(s.Detail), "its log is read again before its lease ends") {
+		!strings.Contains(detail(s.Detail), "its log is read again before its container ends") {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 	if n := f.sys.endCount(*s.LeaseID); n != 0 {
@@ -460,7 +460,7 @@ func TestASucceededStepsUnreadLogIsReadAgain(t *testing.T) {
 	f.sys.logErr = system.Unreachable("read the step log")
 	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 0, false)
 	s = f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
-	if s.State.String() == apigen.ReleaseStepStateSucceeded.String() || !strings.Contains(detail(s.Detail), "its log is read again before its lease ends") {
+	if s.State.String() == apigen.ReleaseStepStateSucceeded.String() || !strings.Contains(detail(s.Detail), "its log is read again before its container ends") {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 	if n := f.sys.endCount(lease); n != 0 {

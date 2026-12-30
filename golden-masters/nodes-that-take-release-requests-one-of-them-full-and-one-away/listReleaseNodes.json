@@ -3,10 +3,10 @@
   "nodes": [
     {
       "node": "lab",
-      "home": "QITS_SYSTEM",
+      "home": "NODES_CONTROL",
       "takesRequests": false,
       "reason": "FULL",
-      "detail": "It has 2 release requests and is given 2 at once.",
+      "detail": "3000 MB are free for releases, the 2 requests there are expected to take 0 MB more, and a typical one needs 4000 MB.",
       "running": 2,
       "waiting": 1,
       "atMost": 2,
@@ -14,7 +14,7 @@
     },
     {
       "node": "laptop",
-      "home": "QITS_SYSTEM",
+      "home": "NODES_CONTROL",
       "takesRequests": true,
       "reason": null,
       "detail": null,
@@ -25,10 +25,10 @@
     },
     {
       "node": "spare",
-      "home": "QITS_SYSTEM",
+      "home": "NODES_CONTROL",
       "takesRequests": false,
       "reason": "AWAY",
-      "detail": "It is not connected to qits-system.",
+      "detail": "nodes-control does not have it.",
       "running": 0,
       "waiting": 0,
       "atMost": 0,
