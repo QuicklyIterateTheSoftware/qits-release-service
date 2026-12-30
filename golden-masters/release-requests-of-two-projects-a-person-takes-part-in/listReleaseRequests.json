@@ -45,16 +45,16 @@
         "source": "PLATFORM"
       },
       "participants": [
-        "00000000-0000-4000-8000-0000000000aa",
-        "a-person"
+        "a-person",
+        "another-person"
       ],
       "participantDetails": [
         {
-          "name": "00000000-0000-4000-8000-0000000000aa",
+          "name": "a-person",
           "agentId": null
         },
         {
-          "name": "a-person",
+          "name": "another-person",
           "agentId": null
         }
       ],
@@ -161,16 +161,16 @@
         "source": "PLATFORM"
       },
       "participants": [
-        "00000000-0000-4000-8000-0000000000aa",
-        "a-person"
+        "a-person",
+        "another-person"
       ],
       "participantDetails": [
         {
-          "name": "00000000-0000-4000-8000-0000000000aa",
+          "name": "a-person",
           "agentId": null
         },
         {
-          "name": "a-person",
+          "name": "another-person",
           "agentId": null
         }
       ],

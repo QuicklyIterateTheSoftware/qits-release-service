@@ -747,7 +747,7 @@
       "name": "release requests of two projects a person takes part in",
       "slug": "release-requests-of-two-projects-a-person-takes-part-in",
       "params": {
-        "participant": "00000000-0000-4000-8000-0000000000aa"
+        "participant": "another-person"
       },
       "dependsOn": [],
       "operations": [

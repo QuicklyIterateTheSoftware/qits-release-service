@@ -179,14 +179,14 @@ func (s *states) handlers() map[string]func() params {
 			return params{"agentId": agentID}
 		},
 		stateParticipantAcross: func() params {
-			const personID = "00000000-0000-4000-8000-0000000000aa"
+			const otherPerson = "another-person"
 			s.finalized()
 			other := repoRow{id: "00000000-0000-4000-8000-000000000022", name: "second-service", slug: "sec"}
 			s.insertRequestOf(other, request{id: otherRequestID, qualifiedID: "sec-rr-1", number: 1, state: requests.Withdrawn, created: at, updated: at})
 			s.exec(`update release_request set project_id = $2, project_slug = 'second' where id = $1`, otherRequestID, "00000000-0000-4000-8000-000000000021")
 			s.exec(`insert into release_request_participant (request_id, principal, agent_id) values ($1, $3, null), ($2, $3, null)`,
-				openRequestID, otherRequestID, personID)
-			return params{"participant": personID}
+				openRequestID, otherRequestID, otherPerson)
+			return params{"participant": otherPerson}
 		},
 		stateHeld: func() params {
 			s.held()
