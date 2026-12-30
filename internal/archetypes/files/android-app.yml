@@ -259,6 +259,7 @@ publish:
   - name: assemble release
     memory: 6000
     timeout: 3600
+    makes: [{ type: apk, file: declared }]
     script: |
       : "${QITS_GRADLE_INIT:?the prologue wrote no Gradle init script}"
       version_name=${QITS_VERSION:?this step was told no QITS_VERSION}

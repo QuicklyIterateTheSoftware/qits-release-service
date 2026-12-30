@@ -65,6 +65,9 @@ publish:      [ <step>, … ]
 | `buildkit` | build and publish | The step builds images through BuildKit. It is OWED: qits-system and the runner refuse a release lease that carries `BUILDKIT_HOST` (see "Image builds"). |
 | `check-outputs` | build | Outputs checked after the step: `entity-diagram`, `screenshot-baselines`, `cli-tapes`, `pacts-go`. |
 | `requires` | an archetype's steps only | A list of capabilities (`leases.Capabilities`, today only `kvm`). The step is in the plan only when `release.yml`'s `requires:` lists every one; otherwise the plan is exactly the one without it (qits-4188: android-app's `emulator tests`). A value qits-system does not know, one named twice, or anything but a non-empty list of names is refused naming the file and the line. `release-steps.yml` has no such key: a repository that wants a step just declares it. |
+| `makes` | an archetype's publish steps only | What the step makes of the artifacts of `release.yml`, by type (qits-5801): `[{ type: npm, file: declared, sbom: sbom.json }]`. `file:` is the package's file or directory and `sbom:` its SBOM; at least one is there. `declared` is where the release stages it from; else it is the one path the step writes, a directory with all in it, and `{path}` at the start of `sbom:` is the artifact's `path:`. The build checks it ("The files of a release" below). |
+| `only-when-declared` | an archetype's steps only | `true`: the step is in the plan only when `release.yml` declares an artifact of a type its `makes:` names (go-service's `SBOMs of the Go modules`). |
+| `writes` | publish steps of `release-steps.yml` only | The files the step leaves in the worktree for the release to stage, as clean paths in it: `[golib/.sbom/sbom.json]`. A directory stands for all in it. The release's version is written `<version>`. A step that replaces the archetype's takes nothing over from its `makes:`, so it says here what it writes. |
 | `before`, `after` | `release-steps.yml` only | Where a new step goes. Default: the end of its phase. A step that replaces the archetype's step of its name keeps that step's place; it may still say `before:`/`after:` when that place already satisfies it (a repository's `build and test` with `before: build daemon` once the daemon archetype has one), and any other anchor is refused. |
 
 Every parse error names the file, the line and what to write instead.
@@ -709,6 +712,25 @@ unchecked. A fold with no `deployments.yml` is not asked about. The project only
 that another project holds too (qits-4995): when the check refuses, it is asked again without the
 project, and the step fails only when that refuses as well.
 
+#### The files of a release
+
+Then this service checks that a release of the fold would find every file it stages (qits-5801,
+`internal/checkout/staging.go`). Without it a missing SBOM showed only at `stage artifacts`, after
+the version was cut and approved. It runs nothing and takes no lease: it reads `release.yml`,
+`release-steps.yml` and the file tree at the githost, once per fold. Each of these fails the step:
+
+- an artifact this service does not publish, or one `release.yml` declares wrongly;
+- a file or an SBOM that is not in the tree and that no publish step says it makes (`makes:`,
+  `writes:`). A publish step with `buildkit: true` that is not the platform's does not count: a
+  release leaves it out, since the platform builds the images itself;
+- a Go module whose `go.mod` names another module than the one it is published as.
+
+The message names the artifact, the file, the reason, and what to write in
+`.config/qits/release-steps.yml`. Not checked are images, whose SBOM the platform makes, and all that
+comes from `contracts:`. Files in a submodule count as there: the tree does not list them. When the
+githost does not answer, the step waits and says so. A step is taken at its word: one that runs and
+does not write what it says is still found only at the release.
+
 ### The pact parity check
 
 `check pact parity` (qits-2465, `internal/parity`) is qits-ci's `CiPactParity` and
@@ -1014,7 +1036,8 @@ prepared by the plan's checkout and dependency phases (not the deployed pacts). 
 The release then runs:
 
 1. **The archetype's publish steps**, with no token: they build the packages into the worktree
-   (go-library writes the SBOMs, maven-library runs `package` and the CycloneDX plugin,
+   (go-library writes the SBOMs, and so does go-service in `SBOMs of the Go modules` when
+   `release.yml` declares a `type: go` artifact; maven-library runs `package` and the CycloneDX plugin,
    android-library runs `gomobile bind` into its maven artifact's `target/`,
    npm-library runs `npm pack` into its dist directory; java-service and daemon run `publish
    jars`, which packages each `type: maven` module release.yml declares with the CycloneDX plugin

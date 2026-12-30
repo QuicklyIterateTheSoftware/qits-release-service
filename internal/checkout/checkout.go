@@ -247,6 +247,8 @@ type Service struct {
 	reportsPruned time.Time
 	pipe          *pipeline
 	plans         map[string]cachedPlan
+	// staging is stagingRefusal by "<repository id>@<commit>".
+	staging map[string]string
 	// manifests are the bound manifests of release commits (manifest).
 	manifests map[string]cachedManifest
 	// pins are the digests of a request's step images, by request id and

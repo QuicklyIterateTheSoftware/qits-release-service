@@ -2,6 +2,7 @@ package dsl
 
 import (
 	"embed"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -349,6 +350,10 @@ func coverageStep(in Inputs) PlanStep {
 	return platformStep(Build, "check golden-master coverage", b.String(), checkTimeout)
 }
 
+// sourcemapsMade is what the step that writes the source maps leaves, for a
+// release.yml that declares them (HasSourcemaps).
+var sourcemapsMade = []Makes{{Type: "docs", File: ".qits-sourcemaps"}}
+
 // wrap adds the platform's steps around the declared steps of a phase.
 func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs) []PlanStep {
 	var out []PlanStep
@@ -388,12 +393,14 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs) []PlanS
 		out = append(out, declared...)
 		if in.HasSourcemaps {
 			s := platformStep(Publish, ExportSourcemapsStep, "", 1800)
+			s.Makes = sourcemapsMade
 			s.Buildkit = true
 			s.MemoryMB, s.LimitMB = SourcemapsMB, SourcemapsMB
 			out = append(out, s)
 		}
 		if in.HasDaemon {
 			s := platformStep(Publish, ExportDaemonStep, "", 5400)
+			s.Makes = []Makes{{Type: "daemon", File: "out"}}
 			s.Buildkit = true
 			s.MemoryMB, s.LimitMB = NativeImageBuildMB, NativeImageBuildMB
 			out = append(out, s)
@@ -402,6 +409,7 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs) []PlanS
 			s := platformStep(Publish, ExportDaemonSbomStep, "", 5400)
 			s.Buildkit = true
 			s.OutputDir = in.DaemonSbomDir
+			s.Makes = []Makes{{Type: "daemon", Sbom: path.Join(in.DaemonSbomDir, "sbom.json")}}
 			s.MemoryMB, s.LimitMB = NativeImageBuildMB, NativeImageBuildMB
 			out = append(out, s)
 		}
@@ -423,6 +431,7 @@ func wrap(phase Phase, declared []PlanStep, archetype string, in Inputs) []PlanS
 				"  -DoutputFormat=json -DoutputName=sbom -DschemaVersion=1.6 \\\n" +
 				"  -Dqits.maven.repository.url=\"$QITS_MAVEN_REPOSITORY_URL\"\n"
 			s := platformStep(Publish, PublishOciMavenStep, script, 1800)
+			s.Makes = []Makes{{Type: "maven", File: MakesDeclared, Sbom: "{path}/target/sbom.json"}}
 			s.MemoryMB, s.LimitMB = 2000, 2000
 			out = append(out, s)
 		}

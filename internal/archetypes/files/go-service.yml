@@ -313,7 +313,6 @@ publish:
       esac
       image=${declared#*/}
       qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
-      module_prefix=${QITS_GO_MODULE_PREFIX:-qits.$qits_domain}
       ref="registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/$image:$QITS_VERSION"
       echo "releasing $ref"
       buildctl build --frontend dockerfile.v0 \
@@ -359,37 +358,15 @@ publish:
       cyclonedx-gomod app -json -output "$tree/$sbom" -main "$1" "$sbom_tree"
       echo "wrote $sbom for $1 at $go_version"
 
-      declared_go=$(sed -e 's/#.*//' .config/qits/release.yml \
-        | grep -E 'type:[[:space:]]*"?go"?[[:space:]]*(,|}|$)' || true)
-      flow=$(printf '%s\n' "$declared_go" \
-        | grep -E '^[[:space:]]*-[[:space:]]*\{[[:space:]]*type:[[:space:]]*go[[:space:]]*,.*\}[[:space:]]*$' || true)
-      count=$(printf '%s' "$declared_go" | grep -c . || true)
-      readable=$(printf '%s' "$flow" | grep -c . || true)
-      if [ "$count" != "$readable" ]; then
-        echo "release.yml declares $count go artifact(s) and only $readable is spelled as one flow line." >&2
-        echo "Spell each as '- { type: go, name: <module>, path: <dir>, sbom: <dir>/.sbom/sbom.json }'." >&2
-        exit 1
-      fi
-      printf '%s\n' "$flow" | while IFS= read -r entry; do
-        [ -n "$entry" ] || continue
-        name=$(printf '%s' "$entry" | sed -n 's/.*[{,][[:space:]]*name:[[:space:]]*"\{0,1\}\([^",}[:space:]]*\).*/\1/p')
-        path=$(printf '%s' "$entry" | sed -n 's/.*[{,][[:space:]]*path:[[:space:]]*\([^,}[:space:]]*\).*/\1/p')
-        module_sbom=$(printf '%s' "$entry" | sed -n 's/.*[{,][[:space:]]*sbom:[[:space:]]*\([^,}[:space:]]*\).*/\1/p')
-        path=${path:-.}
-        for value in "$path" "$module_sbom"; do
-          case "$value" in
-            '' | /* | *..* | *[!A-Za-z0-9._/-]*)
-              echo "release.yml's go artifact $name names a path outside this tree: '$value'" >&2
-              exit 1 ;;
-          esac
-        done
-        module=$(sed -n 's/^module[[:space:]]\{1,\}"\{0,1\}\([^"[:space:]]*\).*/\1/p' "$path/go.mod")
-        if [ "$module" != "$module_prefix/$name" ]; then
-          echo "release.yml's go artifact $name is published as $module_prefix/$name, and" \
-            "$path/go.mod names module '$module'" >&2
-          exit 1
-        fi
-        mkdir -p "$(dirname "$module_sbom")"
-        cyclonedx-gomod mod -json -output "$tree/$module_sbom" "$sbom_tree/$path"
-        echo "wrote $module_sbom for $module at $go_version"
-      done
+  # 1000 MB: the same work of nodes-control-goservice's own step peaked at 89 MB (ncons-rr-109). It is
+  # no part of `publish image`: a release leaves that out, the platform builds the image (qits-5801).
+  - name: SBOMs of the Go modules
+    memory: 1000
+    timeout: 1800
+    only-when-declared: true
+    makes: [{ type: go, sbom: declared }]
+    script: |
+      qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
+      module_prefix=${QITS_GO_MODULE_PREFIX:-qits.$qits_domain}
+      @go-modules-declared@
+      @go-module-sboms@

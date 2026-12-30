@@ -451,7 +451,7 @@ func checkGo(a Artifact, goVersion string, zip, mod, info, sbom []byte) (string,
 	if !slices.Equal(names, a.Files) {
 		return "", fmt.Errorf("the module zip holds %d file(s) and the module has %d at the tag; they differ", len(names), len(a.Files))
 	}
-	if module := modulePath(goMod); module != a.Module {
+	if module := ModulePath(goMod); module != a.Module {
 		return "", fmt.Errorf("the module zip's go.mod declares %q, and the release is %s", module, a.Module)
 	}
 	if !bytes.Equal(goMod, mod) {
@@ -470,8 +470,8 @@ func checkGo(a Artifact, goVersion string, zip, mod, info, sbom []byte) (string,
 	return GoHash(entries, sbom)
 }
 
-// modulePath is the module directive of a go.mod, unquoted; "" for none.
-func modulePath(goMod []byte) string {
+// ModulePath is the module directive of a go.mod, unquoted; "" for none.
+func ModulePath(goMod []byte) string {
 	for _, line := range strings.Split(string(goMod), "\n") {
 		line = strings.TrimSpace(line)
 		if rest, ok := strings.CutPrefix(line, "module"); ok && (rest == "" || rest[0] == ' ' || rest[0] == '\t') {
