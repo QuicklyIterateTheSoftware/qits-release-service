@@ -5508,7 +5508,7 @@
               {
                 "path": "/qits-node-git/0198c0de-0000-4000-8000-000000000001/repo.git/objects",
                 "readOnly": true,
-                "source": "/srv/qits/qits-workspaces/node-work/mirror/githost/0198c0de-0000-4000-8000-000000000001/repo.git/objects"
+                "source": "/srv/qits/mirror/githost/0198c0de-0000-4000-8000-000000000001/repo.git/objects"
               },
               {
                 "cache": true,
@@ -5872,7 +5872,7 @@
               {
                 "path": "/qits-node-git",
                 "readOnly": true,
-                "source": "/srv/qits/qits-workspaces/node-work/mirror/githost"
+                "source": "/srv/qits/mirror/githost"
               },
               {
                 "cache": true,

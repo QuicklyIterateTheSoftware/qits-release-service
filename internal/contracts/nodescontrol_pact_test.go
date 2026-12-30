@@ -122,7 +122,7 @@ func releaseFileRows(t *testing.T, client string, auth map[string]string, on fun
 	pinned := image + "@sha256:" + strings.Repeat("a", 64)
 	var m nodescontrol.ReportedMirror
 	if err := json.Unmarshal([]byte(`{"manager":"agent","addresses":{"git":"http://172.20.0.1:47380/git/","packages":"http://172.20.0.1:47380/artifacts/registry/","images":"http://172.21.0.1:47381"},
-		"statusVolume":"qits-system-runner-node-git-0198c0de","directory":"/srv/qits/qits-workspaces/node-work/mirror/githost"}`), &m); err != nil {
+		"statusVolume":"qits-system-runner-node-git-0198c0de","directory":"/srv/qits/mirror/githost"}`), &m); err != nil {
 		t.Fatal(err)
 	}
 	put := func(variant string, r nodescontrol.Request) contracts.GoldenRow {
