@@ -17,6 +17,8 @@
     "memoryLimitMb": 128,
     "usableMemoryMb": null,
     "allotmentsApply": false,
+    "maintenance": null,
+    "health": null,
     "proxy": false,
     "report": null,
     "capabilities": {

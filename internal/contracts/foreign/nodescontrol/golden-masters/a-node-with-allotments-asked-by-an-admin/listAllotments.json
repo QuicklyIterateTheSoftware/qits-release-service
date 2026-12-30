@@ -11,7 +11,9 @@
     "usedMb": 0,
     "newPermanentMb": 3276,
     "newJobMb": 6144,
-    "waits": false
+    "waits": false,
+    "servicesMb": 0,
+    "servicesWithoutLimit": 0
   },
   {
     "node": {
@@ -25,6 +27,8 @@
     "usedMb": 2048,
     "newPermanentMb": 2457,
     "newJobMb": 6144,
-    "waits": false
+    "waits": false,
+    "servicesMb": 0,
+    "servicesWithoutLimit": 0
   }
 ]
