@@ -131,20 +131,18 @@ func (s *Service) Pending(ctx context.Context, nodeID string) bool {
 	return err == nil && r.Exchanging
 }
 
-// Sync exchanges the preparers that wait for it and in which nothing runs. busy says what
-// the caller knows of a node beside the commands in the store, such as one whose result
-// was not read yet; it may be nil.
-func (s *Service) Sync(ctx context.Context, busy func(nodeID string) bool) error {
+// Sync exchanges the preparers that wait for it and in which nothing runs, at once.
+func (s *Service) Sync(ctx context.Context) error {
 	rows, err := s.q().ListNodeStandings(ctx)
 	if err != nil || !slices.ContainsFunc(rows, func(r store.ReleaseNodeStanding) bool { return r.Kind == PreparerKind && r.Exchanging }) {
 		return err
 	}
-	return s.Converge(ctx, busy)
+	return s.Converge(ctx)
 }
 
 // Converge brings the standing containers of every node closer to what is wanted, side
 // by side: a node that does not answer holds up no other.
-func (s *Service) Converge(ctx context.Context, busy func(nodeID string) bool) error {
+func (s *Service) Converge(ctx context.Context) error {
 	wanted := map[string]Node{}
 	for _, list := range []func(context.Context) ([]Node, error){s.Nodes.Listed, s.Nodes.Kept} {
 		nodes, err := list(ctx)
@@ -185,7 +183,7 @@ func (s *Service) Converge(ctx context.Context, busy func(nodeID string) bool) e
 	for _, n := range nodes {
 		_, used := wanted[n.ID]
 		wg.Go(func() {
-			if err := s.converge(ctx, n, image, used, slices.Contains(owed, n.ID), busy); err != nil && ctx.Err() == nil {
+			if err := s.converge(ctx, n, image, used, slices.Contains(owed, n.ID)); err != nil && ctx.Err() == nil {
 				s.log().Warn("the standing containers of a node could not be brought to what is wanted; it is tried again", "node", n.Name, "error", err)
 			}
 		})
@@ -196,7 +194,7 @@ func (s *Service) Converge(ctx context.Context, busy func(nodeID string) bool) e
 
 // converge: the preparer is there while requests use the node, and the keeper also while
 // a directory has to be deleted there.
-func (s *Service) converge(ctx context.Context, n Node, image string, used, owed bool, busy func(string) bool) error {
+func (s *Service) converge(ctx context.Context, n Node, image string, used, owed bool) error {
 	release, ok, err := pglock.For(s.DB).Try(ctx, "release-node:"+n.ID)
 	if err != nil || !ok {
 		return err
@@ -207,7 +205,7 @@ func (s *Service) converge(ctx context.Context, n Node, image string, used, owed
 		return err
 	}
 	if keeper != nil && (used || owed) {
-		if err := s.keep(ctx, *keeper, image, busy); err != nil {
+		if err := s.keep(ctx, *keeper, image); err != nil {
 			return err
 		}
 		if keeper, err = s.row(ctx, n, Keeper, true); err != nil {
@@ -225,11 +223,11 @@ func (s *Service) converge(ctx context.Context, n Node, image string, used, owed
 		if keeper.ProvenImage == "" && preparer.Image == "" {
 			return nil
 		}
-		return s.keep(ctx, *preparer, keeper.ProvenImage, busy)
+		return s.keep(ctx, *preparer, keeper.ProvenImage)
 	case preparer != nil:
-		return s.end(ctx, *preparer, busy)
+		return s.end(ctx, *preparer)
 	case keeper != nil && !used && !owed:
-		return s.end(ctx, *keeper, nil)
+		return s.end(ctx, *keeper)
 	}
 	return nil
 }
@@ -268,7 +266,7 @@ func (s *Service) problem(ctx context.Context, r store.ReleaseNodeStanding, why 
 }
 
 // keep brings a standing container to image and to the request of today.
-func (s *Service) keep(ctx context.Context, r store.ReleaseNodeStanding, image string, busy func(string) bool) error {
+func (s *Service) keep(ctx context.Context, r store.ReleaseNodeStanding, image string) error {
 	q := s.q()
 	c, found, err := s.Containers.Container(ctx, r.ContainerID)
 	if err != nil {
@@ -332,7 +330,7 @@ func (s *Service) keep(ctx context.Context, r store.ReleaseNodeStanding, image s
 			return nil
 		}
 		if r.Kind == PreparerKind {
-			idle, err := s.idle(ctx, r, busy)
+			idle, err := s.idle(ctx, r)
 			if err != nil || !idle {
 				return err
 			}
@@ -371,7 +369,7 @@ func (s *Service) request(ctx context.Context, r store.ReleaseNodeStanding, imag
 // idle lets no command start in the container any more, and then says whether one runs.
 // A command is stored before the mark is looked at (daemontarget), and here it is the
 // other way round: so one of the two sees the other, whichever replica it is in.
-func (s *Service) idle(ctx context.Context, r store.ReleaseNodeStanding, busy func(string) bool) (bool, error) {
+func (s *Service) idle(ctx context.Context, r store.ReleaseNodeStanding) (bool, error) {
 	q := s.q()
 	if !r.Exchanging {
 		if err := q.SetNodeStandingExchanging(ctx, store.SetNodeStandingExchangingParams{ContainerID: r.ContainerID, Exchanging: true}); err != nil {
@@ -383,7 +381,7 @@ func (s *Service) idle(ctx context.Context, r store.ReleaseNodeStanding, busy fu
 	if err != nil || n > 0 {
 		return false, err
 	}
-	return busy == nil || !busy(r.NodeID), nil
+	return true, nil
 }
 
 // put requests the container. start: it ended, and has to be started as well when the
@@ -459,9 +457,9 @@ func (s *Service) forgetContainer(ctx context.Context, id string) error {
 }
 
 // end gives a container up that nothing needs any more, once no command runs in it.
-func (s *Service) end(ctx context.Context, r store.ReleaseNodeStanding, busy func(string) bool) error {
+func (s *Service) end(ctx context.Context, r store.ReleaseNodeStanding) error {
 	if r.Kind == PreparerKind {
-		idle, err := s.idle(ctx, r, busy)
+		idle, err := s.idle(ctx, r)
 		if err != nil || !idle {
 			return err
 		}
@@ -482,14 +480,14 @@ func (s *Service) end(ctx context.Context, r store.ReleaseNodeStanding, busy fun
 	return s.q().DeleteNodeStanding(ctx, r.ContainerID)
 }
 
-// Socket says whether nodes-control has a release container, and whether it mounts the
+// Socket says whether a release container mounts the
 // socket of its node's image builder (imagebuilder.Service.InRelease).
-func (s *Service) Socket(ctx context.Context, containerID string) (ofNodes, socket bool, err error) {
-	socket, err = s.q().NodeContainerSocket(ctx, containerID)
+func (s *Service) Socket(ctx context.Context, containerID string) (bool, error) {
+	socket, err := s.q().NodeContainerSocket(ctx, containerID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, false, nil
+		return false, nil
 	}
-	return err == nil, socket, err
+	return socket, err
 }
 
 // Used says whether releases run on a node (imagebuilder.Service.WithSocket).

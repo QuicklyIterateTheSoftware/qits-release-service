@@ -18,18 +18,19 @@ func TestANodeWhoseHealthCheckFails(t *testing.T) {
 	e.list("ws-proof")
 	a := e.request("rel-a")
 	e.hold("rel-b")
+	e.list("ws-proof", "workstation")
 	e.api.Unwell(n1, "the disk has 3 GiB free. "+strings.Repeat("More of it. ", 300))
 	e.looks(time.Minute)
 
-	rooms, err := e.System().Room(t.Context(), false)
+	rooms, err := e.Places().Room(t.Context())
 	e.ok(err)
 	if r := rooms[0]; r.TargetID != n1 || !r.Held || !strings.Contains(r.Away, "3 GiB free") {
 		t.Errorf("%+v", r)
 	}
-	if v, err := e.System().HoldVolume(t.Context(), "rel-c", nil); err != nil || v.TargetID == n1 {
+	if v, err := e.Places().HoldVolume(t.Context(), "rel-c", nil); err != nil || v.TargetID == n1 {
 		t.Errorf("a new request: %+v, %v", v, err)
 	}
-	if _, err := e.System().HoldVolumeOn(t.Context(), "rel-d", n1, true, nil); !system.Unavailable(err) {
+	if _, err := e.Places().HoldVolumeOn(t.Context(), "rel-d", n1, true, nil); !system.Unavailable(err) {
 		t.Errorf("a new request by name: %v", err)
 	}
 	if c := e.resize(a, 3000); c.State != target.Running || !has(c) {
@@ -55,7 +56,7 @@ func TestANodeWhoseHealthCheckFails(t *testing.T) {
 	if c := e.start("rel-b", 1); c.State != target.Running {
 		t.Errorf("when it is well again: %+v", c)
 	}
-	if rooms, err := e.System().Room(t.Context(), false); err != nil || rooms[0].Away != "" {
+	if rooms, err := e.Places().Room(t.Context()); err != nil || rooms[0].Away != "" {
 		t.Errorf("%+v, %v", rooms[0], err)
 	}
 }

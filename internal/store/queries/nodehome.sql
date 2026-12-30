@@ -93,14 +93,9 @@ update release_node_volume set priority = @priority where id = (select volume_id
 delete from release_node_volume v where v.id = @id and v.left_at is not null
   and not exists (select 1 from release_node_container c where c.volume_id = v.id);
 
--- name: HasReleaseVolumeAt :one
--- Whether the request holds a volume now, and its name: a directory's of the nodes
--- begins with a slash.
-select volume_name, target_id from release_volume where work_key = $1 and volume_name is not null and state = 'HELD';
-
--- name: HeldReleaseVolume :one
--- The name of the volume that the request has or gives back (HasReleaseVolumeAt says the rest).
-select volume_name from release_volume where work_key = $1;
+-- name: HasReleaseVolume :one
+-- Whether the request holds a volume now.
+select exists (select 1 from release_volume where work_key = $1 and volume_name is not null and state = 'HELD');
 
 -- name: ListNodeContainers :many
 select c.*, v.work_key, v.node_id, v.node_name, v.requires, v.held_at, v.priority, v.peak_mb, v.failures, v.failed_at, v.lost, v.left_at
@@ -192,20 +187,6 @@ where container_id = @container_id;
 -- name: DeleteStrayNodeMemory :exec
 -- Of preparers that are none any more.
 delete from release_node_memory where preparer and node_id = @node_id and not (container_id = any(@keep::text[]));
-
--- name: ListLeaseHomeTargets :many
--- The nodes where a request still has a container in a lease.
-select distinct v.target_id::text as target_id from release_container c join release_volume v on v.request_id = c.request_id
-where c.state = 'LIVE' and c.container_id is not null and v.target_id is not null
-  and not exists (select 1 from release_node_container n where n.container_id = c.container_id);
-
--- name: CountLeaseHomeRequests :many
--- How many requests still have a container in a lease, by node.
-select v.target_id::text as target_id, count(distinct v.request_id)::int as requests
-from release_container c join release_volume v on v.request_id = c.request_id
-where c.state = 'LIVE' and c.container_id is not null and v.target_id is not null
-  and not exists (select 1 from release_node_container n where n.container_id = c.container_id)
-group by v.target_id;
 
 -- name: ListAllNodeMemory :many
 select * from release_node_memory;

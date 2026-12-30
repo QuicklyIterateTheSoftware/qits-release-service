@@ -294,7 +294,7 @@ func (w *world) ForgetCommand(_ context.Context, _, key string) {
 
 func (w *world) converge() {
 	w.t.Helper()
-	if err := w.s.Converge(w.t.Context(), nil); err != nil {
+	if err := w.s.Converge(w.t.Context()); err != nil {
 		w.t.Fatal(err)
 	}
 	w.agents()
@@ -351,7 +351,7 @@ func TestNoNode(t *testing.T) {
 	if err := w.s.startCleaning(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.s.Sync(t.Context(), nil); err != nil {
+	if err := w.s.Sync(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if len(w.calls) != 0 || len(w.ran) != 0 {
@@ -451,10 +451,7 @@ func TestExchangeWaitsForCommands(t *testing.T) {
 	waits(t, w.s.Prepare(t.Context(), ask()), target.ReplacingDetail)
 
 	w.exec(`update release_daemon_step set ended_at = now(), state = 'EXITED'`)
-	if err := w.s.Sync(t.Context(), func(node string) bool { return node == nodeID }); err != nil || w.requests[id].Image != image1 {
-		t.Fatalf("while the caller is busy there: %v, image %s", err, w.requests[id].Image)
-	}
-	if err := w.s.Sync(t.Context(), func(string) bool { return false }); err != nil || w.requests[id].Image != image2 {
+	if err := w.s.Sync(t.Context()); err != nil || w.requests[id].Image != image2 {
 		t.Fatalf("after the command: %v, image %s", err, w.requests[id].Image)
 	}
 	// The old container runs on, with its daemon, until the new one is made.
@@ -766,8 +763,8 @@ func TestCachesAreSweptOnceAnHour(t *testing.T) {
 	w.disk.wants(false, w.disk.go_+"/20261229")
 }
 
-// The image builder asks this for each build: a container of qits-system is none of
-// ours, and one of nodes-control has the socket or not, also while its last build is ended.
+// The image builder asks this for each build: a container has the socket or not, also
+// while its last build is ended.
 func TestSocketOfAContainer(t *testing.T) {
 	w := newWorld(t)
 	w.up()
@@ -779,26 +776,26 @@ func TestSocketOfAContainer(t *testing.T) {
 	w.exec(`insert into release_volume (request_id, work_key, state, target_id, due_at, created_at, updated_at) values ('r1', 'rel-a-rr-1', 'HELD', $1, now(), now(), now())`, nodeID)
 	w.exec(`insert into release_container (request_id, owner_ref, container_id, image, fold_generation, state, created_at, updated_at)
 		values ('r1', 'rel-a-rr-1-c1', 'c-1', 'i', 1, 'LIVE', now(), now())`)
-	is := func(when string, ofNodes, socket bool) {
+	is := func(when string, socket bool) {
 		t.Helper()
-		if o, s, err := w.s.Socket(t.Context(), "c-1"); err != nil || o != ofNodes || s != socket {
-			t.Errorf("%s: of nodes-control %v, socket %v, %v; want %v, %v", when, o, s, err, ofNodes, socket)
+		if s, err := w.s.Socket(t.Context(), "c-1"); err != nil || s != socket {
+			t.Errorf("%s: socket %v, %v; want %v", when, s, err, socket)
 		}
 	}
-	is("a lease of qits-system", false, false)
+	is("one that has no directory here", false)
 	if err := w.s.Prepare(t.Context(), ask()); err != nil {
 		t.Fatal(err)
 	}
-	is("without a builder", true, false)
+	is("without a builder", false)
 	w.builder = true
 	if err := w.s.Prepare(t.Context(), ask()); err != nil {
 		t.Fatal(err)
 	}
-	is("with a builder", true, true)
+	is("with a builder", true)
 	if err := w.s.Delete(t.Context(), nodeID, "rel-a-rr-1"); err != nil {
 		t.Fatal(err)
 	}
-	is("after its end", true, true)
+	is("after its end", true)
 }
 
 func (w *world) clean() {

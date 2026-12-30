@@ -135,40 +135,6 @@ func (q *Queries) ClearNodeFailures(ctx context.Context, id int64) error {
 	return err
 }
 
-const countLeaseHomeRequests = `-- name: CountLeaseHomeRequests :many
-select v.target_id::text as target_id, count(distinct v.request_id)::int as requests
-from release_container c join release_volume v on v.request_id = c.request_id
-where c.state = 'LIVE' and c.container_id is not null and v.target_id is not null
-  and not exists (select 1 from release_node_container n where n.container_id = c.container_id)
-group by v.target_id
-`
-
-type CountLeaseHomeRequestsRow struct {
-	TargetID string
-	Requests int32
-}
-
-// How many requests still have a container in a lease, by node.
-func (q *Queries) CountLeaseHomeRequests(ctx context.Context) ([]CountLeaseHomeRequestsRow, error) {
-	rows, err := q.db.Query(ctx, countLeaseHomeRequests)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CountLeaseHomeRequestsRow
-	for rows.Next() {
-		var i CountLeaseHomeRequestsRow
-		if err := rows.Scan(&i.TargetID, &i.Requests); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const countNodeFailure = `-- name: CountNodeFailure :exec
 update release_node_volume set failures = failures + 1, failed_at = $1::timestamptz, failed_why = $2 where id = $3
 `
@@ -463,34 +429,16 @@ func (q *Queries) GetNodeVolume(ctx context.Context, workKey string) (ReleaseNod
 	return i, err
 }
 
-const hasReleaseVolumeAt = `-- name: HasReleaseVolumeAt :one
-select volume_name, target_id from release_volume where work_key = $1 and volume_name is not null and state = 'HELD'
+const hasReleaseVolume = `-- name: HasReleaseVolume :one
+select exists (select 1 from release_volume where work_key = $1 and volume_name is not null and state = 'HELD')
 `
 
-type HasReleaseVolumeAtRow struct {
-	VolumeName *string
-	TargetID   *string
-}
-
-// Whether the request holds a volume now, and its name: a directory's of the nodes
-// begins with a slash.
-func (q *Queries) HasReleaseVolumeAt(ctx context.Context, workKey string) (HasReleaseVolumeAtRow, error) {
-	row := q.db.QueryRow(ctx, hasReleaseVolumeAt, workKey)
-	var i HasReleaseVolumeAtRow
-	err := row.Scan(&i.VolumeName, &i.TargetID)
-	return i, err
-}
-
-const heldReleaseVolume = `-- name: HeldReleaseVolume :one
-select volume_name from release_volume where work_key = $1
-`
-
-// The name of the volume that the request has or gives back (HasReleaseVolumeAt says the rest).
-func (q *Queries) HeldReleaseVolume(ctx context.Context, workKey string) (*string, error) {
-	row := q.db.QueryRow(ctx, heldReleaseVolume, workKey)
-	var volume_name *string
-	err := row.Scan(&volume_name)
-	return volume_name, err
+// Whether the request holds a volume now.
+func (q *Queries) HasReleaseVolume(ctx context.Context, workKey string) (bool, error) {
+	row := q.db.QueryRow(ctx, hasReleaseVolume, workKey)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const holdNodeContainer = `-- name: HoldNodeContainer :one
@@ -587,33 +535,6 @@ func (q *Queries) ListAllNodeMemory(ctx context.Context) ([]ReleaseNodeMemory, e
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listLeaseHomeTargets = `-- name: ListLeaseHomeTargets :many
-select distinct v.target_id::text as target_id from release_container c join release_volume v on v.request_id = c.request_id
-where c.state = 'LIVE' and c.container_id is not null and v.target_id is not null
-  and not exists (select 1 from release_node_container n where n.container_id = c.container_id)
-`
-
-// The nodes where a request still has a container in a lease.
-func (q *Queries) ListLeaseHomeTargets(ctx context.Context) ([]string, error) {
-	rows, err := q.db.Query(ctx, listLeaseHomeTargets)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var target_id string
-		if err := rows.Scan(&target_id); err != nil {
-			return nil, err
-		}
-		items = append(items, target_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

@@ -7,20 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 )
 
 // A request's move on command (qits-3964), through the served API: one
-// whose volume no node holds yet does not move, nor to a node qits-system
-// does not know, nor where no other node has room.
-// noRooms is a qits-system that does not answer.
-type noRooms struct{ system.System }
-
-func (noRooms) Room(context.Context, bool) ([]system.Room, error) {
-	return nil, system.Unreachable("room")
-}
-
+// whose volume no node holds yet does not move, nor to a node that
+// is not known, nor where no other node has room.
 func TestRelocateAPI(t *testing.T) {
 	env := testkit.Start(t)
 	env.Githost.AddRepository(testkit.Repo{ID: "r1", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-ci-service", ShortSlug: "ci"})
@@ -45,14 +37,10 @@ func TestRelocateAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	if code, body = sys.do("POST", path, `{"target":"laptop"}`); code != http.StatusBadRequest || body["code"] != "NO_SUCH_NODE" {
-		t.Fatalf("a node qits-system does not know: %d %v", code, body)
+		t.Fatalf("an unknown node: %d %v", code, body)
 	}
 	if code, body = sys.do("POST", path, `{"force":true}`); code != http.StatusConflict || body["code"] != "NO_ROOM" {
 		t.Fatalf("no room elsewhere: %d %v", code, body)
-	}
-	env.Deps.Checkout.System = noRooms{}
-	if code, body = sys.do("POST", path, ""); code != http.StatusServiceUnavailable || body["code"] != "NODES_UNAVAILABLE" {
-		t.Fatalf("while qits-system does not answer: %d %v", code, body)
 	}
 	agent := client{t, env, env.Idp.MintWith(t, map[string]any{"project": "p2"}, "qits:agent")}
 	if code, body = agent.do("POST", path, ""); code != http.StatusForbidden {

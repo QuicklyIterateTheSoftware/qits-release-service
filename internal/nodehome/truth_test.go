@@ -167,7 +167,7 @@ func TestKeptMemoryHoldsUpNobody(t *testing.T) {
 	e.resize(a, 8500)
 	e.resize(a, 0)
 	free := func() int {
-		rooms, err := e.System().Room(t.Context(), false)
+		rooms, err := e.Places().Room(t.Context())
 		e.ok(err)
 		return rooms[0].FreeMB
 	}
@@ -345,7 +345,7 @@ func TestAnEndTakesAWhile(t *testing.T) {
 	e.resize(a, 9000)
 	e.resize(b, 7000)
 	e.api.Linger = true
-	e.ok(e.System().ReleaseVolume(t.Context(), "rel-a"))
+	e.ok(e.Places().ReleaseVolume(t.Context(), "rel-a"))
 	e.looks(time.Minute)
 	if c := e.get(b); has(c) || c.Detail == "" {
 		t.Errorf("before the first one ended: %+v", c)
@@ -372,20 +372,17 @@ func TestTheLogSaysWhatWaits(t *testing.T) {
 		defer out.Reset()
 		return out.String()
 	}
-	for i := range e.first.rooms {
-		e.first.rooms[i].RequestsFree = 0
-	}
 	e.list("ws-proof")
 	e.request("rel-a")
 	e.request("rel-c")
 	place := func() {
-		if _, err := e.System().HoldVolume(t.Context(), "rel-b", nil); err == nil {
+		if _, err := e.Places().HoldVolume(t.Context(), "rel-b", nil); err == nil {
 			t.Fatal("it got a place")
 		}
 	}
 	e.api.Node(n1, "", 700)
 	e.api.Linger, e.files.DeleteWaits = true, "the keeper is away"
-	e.ok(e.System().ReleaseVolume(t.Context(), "rel-a"))
+	e.ok(e.Places().ReleaseVolume(t.Context(), "rel-a"))
 	place()
 	e.look()
 	if s := take(); s != "" {

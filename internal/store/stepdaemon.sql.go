@@ -10,28 +10,6 @@ import (
 	"time"
 )
 
-const acceptPreparerSpec = `-- name: AcceptPreparerSpec :exec
-update release_preparer_spec
-set spec_hash = $1::text,
-    put_at = coalesce($2::timestamptz,
-        case when prior_hash = $1::text then prior_put_at end, put_at),
-    prior_hash = null, prior_put_at = null
-where id = 1 and mark = $3
-`
-
-type AcceptPreparerSpecParams struct {
-	SpecHash  string
-	ChangedAt *time.Time
-	Mark      string
-}
-
-// qits-system took the spec of mark. changed_at is the time right before that
-// put, null when it held the spec already.
-func (q *Queries) AcceptPreparerSpec(ctx context.Context, arg AcceptPreparerSpecParams) error {
-	_, err := q.db.Exec(ctx, acceptPreparerSpec, arg.SpecHash, arg.ChangedAt, arg.Mark)
-	return err
-}
-
 const answerDaemonBuild = `-- name: AnswerDaemonBuild :one
 update release_daemon_step set build_offered = true, build_ended_at = null, build_end_tries = 0, build_end_after = null
 where lease_id = $1 and key = $2 and build_seq = $3
@@ -481,24 +459,6 @@ func (q *Queries) GetDaemonTokenBySubject(ctx context.Context, subject string) (
 	return i, err
 }
 
-const getPreparerSpec = `-- name: GetPreparerSpec :one
-select id, mark, spec_hash, put_at, prior_hash, prior_put_at from release_preparer_spec where id = 1
-`
-
-func (q *Queries) GetPreparerSpec(ctx context.Context) (ReleasePreparerSpec, error) {
-	row := q.db.QueryRow(ctx, getPreparerSpec)
-	var i ReleasePreparerSpec
-	err := row.Scan(
-		&i.ID,
-		&i.Mark,
-		&i.SpecHash,
-		&i.PutAt,
-		&i.PriorHash,
-		&i.PriorPutAt,
-	)
-	return i, err
-}
-
 const giveUpContainer = `-- name: GiveUpContainer :exec
 update release_container set daemon_given_up_at = $1::timestamptz, updated_at = $1 where id = $2
 `
@@ -867,23 +827,6 @@ func (q *Queries) OfferDaemonStep(ctx context.Context, arg OfferDaemonStepParams
 	return i, err
 }
 
-const preparerCommandJustStarted = `-- name: PreparerCommandJustStarted :one
-select exists (
-    select 1 from release_daemon_step s
-    where s.state in ('OFFERED', 'RUNNING') and coalesce(s.offered_at, s.created_at) > clock_timestamp() - interval '30 seconds'
-      and not exists (select 1 from release_daemon_token t where t.lease_id = s.lease_id)
-)
-`
-
-// Whether a preparer's daemon was offered a command, or started one, within
-// the last 30 seconds. A lease with a token of its own is a request's.
-func (q *Queries) PreparerCommandJustStarted(ctx context.Context) (bool, error) {
-	row := q.db.QueryRow(ctx, preparerCommandJustStarted)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const reviveDaemonStep = `-- name: ReviveDaemonStep :exec
 update release_daemon_step set cancel_requested_at = null
 where lease_id = $1 and key = $2 and state = 'OFFERED' and unheld_at is not null and cancel_requested_at = $3::timestamptz
@@ -989,42 +932,4 @@ type UnholdDaemonStepParams struct {
 func (q *Queries) UnholdDaemonStep(ctx context.Context, arg UnholdDaemonStepParams) error {
 	_, err := q.db.Exec(ctx, unholdDaemonStep, arg.LeaseID, arg.Key, arg.Offer)
 	return err
-}
-
-const writePreparerSpec = `-- name: WritePreparerSpec :one
-insert into release_preparer_spec as r (id, mark, put_at)
-values (1, $1, $2)
-on conflict (id) do update
-set mark = excluded.mark,
-    spec_hash = case when r.mark = excluded.mark and r.spec_hash = $3::text then r.spec_hash end,
-    put_at = case when r.mark = excluded.mark and (r.spec_hash is null or r.spec_hash = $3::text)
-        then r.put_at else excluded.put_at end,
-    prior_hash = case when r.spec_hash is null then r.prior_hash
-        when r.mark <> excluded.mark and r.spec_hash = $3::text then r.spec_hash end,
-    prior_put_at = case when r.spec_hash is null then r.prior_put_at
-        when r.mark <> excluded.mark and r.spec_hash = $3::text then r.put_at end
-returning id, mark, spec_hash, put_at, prior_hash, prior_put_at
-`
-
-type WritePreparerSpecParams struct {
-	Mark  string
-	PutAt time.Time
-	Held  string
-}
-
-// The spec that is about to be put (qits-5451); held is the hash qits-system
-// holds now. The row stays as it is when it says that spec already: accepted
-// and still held, or not accepted yet.
-func (q *Queries) WritePreparerSpec(ctx context.Context, arg WritePreparerSpecParams) (ReleasePreparerSpec, error) {
-	row := q.db.QueryRow(ctx, writePreparerSpec, arg.Mark, arg.PutAt, arg.Held)
-	var i ReleasePreparerSpec
-	err := row.Scan(
-		&i.ID,
-		&i.Mark,
-		&i.SpecHash,
-		&i.PutAt,
-		&i.PriorHash,
-		&i.PriorPutAt,
-	)
-	return i, err
 }

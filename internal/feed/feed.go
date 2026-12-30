@@ -63,7 +63,7 @@ const (
 	// lookTimeout bounds such a look.
 	lookTimeout = 30 * time.Second
 	// rereadEvery is how often the rows of a watched open request are read
-	// though its print is the same: what qits-system and qits-deployments say of
+	// though its print is the same: what internal/nodehome and qits-deployments say of
 	// it is in no table here.
 	rereadEvery = 30 * time.Second
 	// endedFor is how long a stream of projects still tells changes of a request

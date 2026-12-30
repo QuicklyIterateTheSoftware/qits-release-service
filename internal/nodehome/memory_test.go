@@ -19,9 +19,6 @@ import (
 func small(t *testing.T, usableMB int) *env {
 	e := setup(t)
 	e.api.Node(n1, "", usableMB)
-	for i := range e.first.rooms {
-		e.first.rooms[i].RequestsFree = 0
-	}
 	e.list("ws-proof")
 	return e
 }
@@ -182,7 +179,7 @@ func TestAnAllotmentLimitsReleases(t *testing.T) {
 	}
 	// A new request does not begin on what is used up.
 	e.api.Allotment = 8100
-	if _, err := e.System().HoldVolume(t.Context(), "rel-c", nil); err == nil {
+	if _, err := e.Places().HoldVolume(t.Context(), "rel-c", nil); err == nil {
 		t.Error("a request began without room in the allotment")
 	}
 }
@@ -191,6 +188,8 @@ func TestAnAllotmentLimitsReleases(t *testing.T) {
 func TestAStepThatNeverFits(t *testing.T) {
 	e := small(t, 10000)
 	a := e.request("rel-a")
+	e.api.Node(n2, "workstation", 14000)
+	e.list("ws-proof", "workstation")
 	for _, c := range []struct {
 		mb      int
 		nowhere bool
@@ -205,7 +204,8 @@ func TestAStepThatNeverFits(t *testing.T) {
 		t.Errorf("the most that fits: %+v", c)
 	}
 	// Nor does a node of which nobody knows how large it is.
-	e.first.rooms[2].TotalMB, e.first.rooms[2].Away = 0, "it is not connected"
+	e.api.Node(n3, "laptop", 0)
+	e.list("ws-proof", "laptop")
 	_, err := e.Containers().Resize(t.Context(), a, 25000)
 	if never, _ := errors.AsType[*target.NeverFitsError](err); never == nil || never.Nowhere {
 		t.Errorf("a node of unknown size: %+v, %v", never, err)
@@ -229,9 +229,11 @@ func TestAStepBesideTheImageBuilder(t *testing.T) {
 	for _, accepted := range []bool{true, false} {
 		e := small(t, 13396)
 		a := e.request("rel-a")
+		e.api.Node(n2, "workstation", 12900)
+		e.list("ws-proof", "workstation")
 		e.resize(a, 0)
 		free := func() int {
-			rooms, err := e.System().Room(t.Context(), false)
+			rooms, err := e.Places().Room(t.Context())
 			e.ok(err)
 			if rooms[0].TargetID != n1 {
 				t.Fatalf("%+v", rooms)
@@ -276,7 +278,7 @@ func TestAStepBesideTheImageBuilder(t *testing.T) {
 func TestARequestLeavesRoomForTheImageBuilder(t *testing.T) {
 	e := small(t, 9000)
 	e.builder(6144, false)
-	if _, err := e.System().HoldVolume(t.Context(), "rel-a", nil); !errors.Is(err, system.ErrTargetsBusy) {
+	if _, err := e.Places().HoldVolume(t.Context(), "rel-a", nil); !errors.Is(err, system.ErrTargetsBusy) {
 		t.Errorf("a typical one needs 4000 MB, and 2856 are left: %v", err)
 	}
 	e.exec(`update release_image_builder set enabled = false`)
@@ -440,7 +442,7 @@ func TestTheTurnOfAnotherService(t *testing.T) {
 	e.api.Turn = "dev-qits-image-builder"
 	// As the node is, no request can begin there, whatever is free: whoever waits may go
 	// elsewhere (moves.go).
-	rooms, err := e.System().Room(t.Context(), false)
+	rooms, err := e.Places().Room(t.Context())
 	e.ok(err)
 	if rooms[0].TargetID != n1 || rooms[0].FreeMB != 0 {
 		t.Errorf("%+v", rooms[0])

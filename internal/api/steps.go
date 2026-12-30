@@ -83,13 +83,13 @@ func noStep(ctx context.Context) error {
 }
 
 // getReleasePreparers answers the targets' release preparers and what each runs. When
-// qits-system cannot be read it is 503, never an empty list, which would say
+// they cannot be read it is 503, never an empty list, which would say
 // that there are none.
 func (a API) getReleasePreparers(ctx context.Context, _ apigen.GetReleasePreparersCall) (none apigen.GetReleasePreparersAnswer, _ error) {
 	v, err := a.Requests.QueueReader().ReadPreparers(ctx)
 	if errors.Is(err, queue.ErrNoPreparers) {
 		a.Log.Info("the release preparers could not be read", "error", err)
-		return none, &requests.Problem{Status: http.StatusServiceUnavailable, Code: "PREPARERS_UNAVAILABLE", Message: "The release preparers could not be read from qits-system; ask again shortly."}
+		return none, &requests.Problem{Status: http.StatusServiceUnavailable, Code: "PREPARERS_UNAVAILABLE", Message: "The release preparers could not be read; ask again shortly."}
 	}
 	if err != nil {
 		return none, err
@@ -97,7 +97,7 @@ func (a API) getReleasePreparers(ctx context.Context, _ apigen.GetReleasePrepare
 	return apigen.GetReleasePreparers200(v), nil
 }
 
-// listReleaseNodes answers which nodes take release requests now. When qits-system
+// listReleaseNodes answers which nodes take release requests now. When the nodes
 // cannot be read it is 503, never an empty list or an older answer: whoever asks
 // opens requests by it (qits-5764).
 func (a API) listReleaseNodes(ctx context.Context, _ apigen.ListReleaseNodesCall) (none apigen.ListReleaseNodesAnswer, _ error) {

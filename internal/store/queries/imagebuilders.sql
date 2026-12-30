@@ -131,9 +131,6 @@ select * from release_shared_build where lease_id = @lease_id and build_id = @bu
 insert into release_shared_build (lease_id, build_id, container_id, request_id, image, started_at)
 values (@lease_id, @build_id, @container_id, @request_id, @image, @started_at);
 
--- name: ForgetSharedBuild :exec
-delete from release_shared_build where lease_id = @lease_id and build_id = @build_id and ended_at is null;
-
 -- name: EndSharedBuild :many
 -- Answers the builder whose clean-up is owed now; nothing for a build that ended
 -- already or never ran in one.

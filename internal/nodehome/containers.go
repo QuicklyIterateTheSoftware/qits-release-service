@@ -18,22 +18,20 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/target"
 )
 
-// The containers of both homes as one target.Containers.
+// The containers of the requests, and the preparers, as a target.Containers.
 
-// workRoot is where a request's directory is in its container and in a preparer, as in
-// the leases (systemtarget.PreparerRoot).
+// workRoot is where a request's directory is in its container and in a preparer.
 const workRoot = "/work"
 
-// Containers is the containers of a release target, in either home.
+// Containers is the containers of a release target.
 type Containers struct{ s *Service }
 
-// Containers answers the containers of both homes.
+// Containers answers the containers.
 func (s *Service) Containers() *Containers { return &Containers{s} }
 
 var (
-	_ target.Containers    = (*Containers)(nil)
-	_ target.Ranker        = (*Containers)(nil)
-	_ target.SharedBuilder = (*Containers)(nil)
+	_ target.Containers = (*Containers)(nil)
+	_ target.Ranker     = (*Containers)(nil)
 )
 
 // stateOf is a container's state in the words of internal/target.
@@ -52,7 +50,7 @@ func stateOf(c nodescontrol.Container) string {
 	return target.Ended
 }
 
-// row is a container of this home.
+// row is a request's container.
 type row = store.GetNodeContainerRow
 
 // Start implements target.Containers. The container is written down with its id before it
@@ -61,13 +59,10 @@ func (b *Containers) Start(ctx context.Context, spec target.Spec) (target.Contai
 	s := b.s
 	q := s.q()
 	v, err := q.GetNodeVolume(ctx, spec.WorkKey)
-	if none(err) {
-		return s.Leases.Start(ctx, spec)
-	}
-	if err != nil {
+	if err != nil && !none(err) {
 		return target.Container{}, err
 	}
-	if v.Lost {
+	if err != nil || v.Lost {
 		return target.Container{}, lost("startContainer")
 	}
 	got, err := q.GetNodeContainerOf(ctx, spec.OwnerRef)
@@ -170,20 +165,26 @@ func (s *Service) prepared(ctx context.Context, a Ask) (nodescontrol.Request, er
 	return req, err
 }
 
-// open is a target.WaitsError when a node takes no new containers now, by qits-system or by
-// its health check at nodes-control.
+// open is a target.WaitsError when a node takes no new containers now: it is in maintenance, or
+// its health check fails. When nodes-control does not say, it is asked for the container itself.
 func (s *Service) open(ctx context.Context, node, name string) error {
-	why, err := s.closed(ctx, node)
+	nodes, err := s.API.Nodes(ctx)
 	if err != nil {
-		return err
+		return ctx.Err()
 	}
-	if why == "" {
-		if ill := s.unwell(ctx, node); ill != "" {
-			why = illness(ill, name)
+	for _, n := range nodes {
+		switch {
+		case n.ID != node:
+		case n.Maintenance != nil:
+			// internal/checkout moves a request off by these words (nodeHeld).
+			until := "until a person ends it"
+			if n.Maintenance.Until != nil {
+				until = "until " + n.Maintenance.Until.UTC().Format("2006-01-02 15:04Z")
+			}
+			return &target.WaitsError{Detail: "the node " + name + " is in maintenance " + until}
+		case n.Health != nil:
+			return &target.WaitsError{Detail: illness(cmp.Or(n.Health.Reason, "it does not say why"), name)}
 		}
-	}
-	if why != "" {
-		return &target.WaitsError{Detail: why}
 	}
 	return nil
 }
@@ -192,35 +193,6 @@ func (s *Service) open(ctx context.Context, node, name string) error {
 // internal/checkout knows it by the last words (nodeHeld).
 func illness(why, name string) string {
 	return "its health check at nodes-control fails: " + clip(why, 300) + "; the node " + name + " is quarantined"
-}
-
-// closed says why qits-system keeps new containers off a node, "" when it does not.
-// nodes-control does not know of its windows, and refuses for its own ones itself. While
-// qits-system is silent, what it said last holds.
-func (s *Service) closed(ctx context.Context, node string) (string, error) {
-	nodes, err := s.nodes(ctx)
-	if err != nil {
-		return "", err
-	}
-	list, err := s.targets(ctx, nodes)
-	if err != nil && !system.IsPartial(err) {
-		return "", err
-	}
-	for _, t := range list {
-		switch {
-		case t.ID != node:
-		case t.Quarantined:
-			// internal/checkout moves a request off by these words (nodeHeld).
-			return "the node " + t.Name + " is quarantined", nil
-		case t.Maintenance != nil:
-			until := "until a person ends it"
-			if t.Maintenance.Until != nil {
-				until = "until " + t.Maintenance.Until.UTC().Format("2006-01-02 15:04Z")
-			}
-			return "the node " + t.Name + " is in maintenance " + until, nil
-		}
-	}
-	return "", nil
 }
 
 // request asks nodes-control for a container that it is not known to have. made is what was
@@ -494,7 +466,7 @@ func ended(c nodescontrol.Container) string {
 	return clip(why, 1000)
 }
 
-// get is a container of this home as it is now. One that is not what was asked for any
+// get is a container as it is now. One that is not what was asked for any
 // more, or does not run any more, is given up here: a new one is asked for under a new id.
 func (s *Service) get(ctx context.Context, r row) (target.Container, error) {
 	out := target.Container{ID: r.ContainerID, TargetID: r.NodeID, Root: workRoot, State: target.Ended}
@@ -580,7 +552,7 @@ func (b *Containers) Get(ctx context.Context, id string) (target.Container, erro
 	if ok {
 		return b.s.preparer(ctx, p)
 	}
-	return b.s.Leases.Get(ctx, id)
+	return target.Container{}, target.ErrNotFound
 }
 
 // Resize implements target.Containers.
@@ -603,7 +575,7 @@ func (b *Containers) Resize(ctx context.Context, id string, mb int) (target.Cont
 		return target.Container{}, err
 	}
 	if !ok {
-		return s.Leases.Resize(ctx, id, mb)
+		return target.Container{}, target.ErrNotFound
 	}
 	if err := s.resize(ctx, id, p.NodeID, s.nameOf(ctx, p.NodeID), true, mb, nil); err != nil {
 		return target.Container{}, err
@@ -625,7 +597,7 @@ func (s *Service) nameOf(ctx context.Context, node string) string {
 func (b *Containers) End(ctx context.Context, id, reason string) error {
 	r, err := b.s.q().GetNodeContainer(ctx, id)
 	if none(err) {
-		return b.s.Leases.End(ctx, id, reason)
+		return nil // nothing of it is anywhere
 	}
 	if err != nil {
 		return err
@@ -636,21 +608,12 @@ func (b *Containers) End(ctx context.Context, id, reason string) error {
 // Rerank implements target.Ranker.
 func (b *Containers) Rerank(ctx context.Context, id string, priority int) (bool, error) {
 	n, err := b.s.q().RankNodeVolume(ctx, store.RankNodeVolumeParams{Priority: int32(priority), ContainerID: id})
-	if err != nil || n > 0 {
-		return n > 0, err
-	}
-	if _, err := b.s.q().GetNodeContainer(ctx, id); !none(err) {
-		return false, err
-	}
-	if r, ok := b.s.Leases.(target.Ranker); ok {
-		return r.Rerank(ctx, id, priority)
-	}
-	return false, target.ErrFixed
+	return n > 0, err
 }
 
 // The preparers.
 
-// preparerWith is the preparer of this home with that container.
+// preparerWith is the preparer with that container.
 func (s *Service) preparerWith(ctx context.Context, id string) (Preparer, bool, error) {
 	if s.Files == nil || id == "" {
 		return Preparer{}, false, nil
@@ -664,9 +627,9 @@ func (s *Service) preparerWith(ctx context.Context, id string) (Preparer, bool, 
 	return Preparer{}, false, err
 }
 
-// preparer is a preparer of this home as it is now. One that takes no command waits.
+// preparer is a preparer as it is now. One that takes no command waits.
 func (s *Service) preparer(ctx context.Context, p Preparer) (target.Container, error) {
-	out := target.Container{ID: p.ContainerID, TargetID: p.NodeID, Root: workRoot, State: target.Queued, Detail: p.Why, Home: target.AtNodesControl}
+	out := target.Container{ID: p.ContainerID, TargetID: p.NodeID, Root: workRoot, State: target.Queued, Detail: p.Why}
 	if p.ContainerID == "" {
 		return out, nil
 	}
@@ -696,32 +659,11 @@ func (s *Service) preparer(ctx context.Context, p Preparer) (target.Container, e
 	return out, nil
 }
 
-// Preparer implements target.Containers: a listed node's is the one of this home.
+// Preparer implements target.Containers.
 func (b *Containers) Preparer(ctx context.Context, node string) (target.Container, error) {
-	return b.PreparerOf(ctx, node, "")
-}
-
-// PreparerOf is the preparer on a node for the request of workKey.
-func (b *Containers) PreparerOf(ctx context.Context, node, workKey string) (target.Container, error) {
 	s := b.s
-	here := false
-	if workKey != "" {
-		v, err := s.q().GetNodeVolume(ctx, workKey)
-		if err != nil && !none(err) {
-			return target.Container{}, err
-		}
-		here = err == nil && v.NodeID == node
-	} else {
-		listed, err := s.Listed(ctx)
-		if err != nil {
-			return target.Container{}, err
-		}
-		for _, n := range listed {
-			here = here || n.ID == node
-		}
-	}
-	if !here || s.Files == nil {
-		return s.Leases.Preparer(ctx, node)
+	if s.Files == nil {
+		return target.Container{}, target.ErrNotFound
 	}
 	p, err := s.Files.Preparer(ctx, node)
 	if err != nil {
@@ -731,169 +673,65 @@ func (b *Containers) PreparerOf(ctx context.Context, node, workKey string) (targ
 	return s.preparer(ctx, p)
 }
 
-// Preparers implements target.Containers. When nodes-control does not answer, its preparers
-// are there without a state, and those in leases go on. When qits-system does not, the answer
-// comes with a system.Partial.
+// Preparers implements target.Containers. When nodes-control does not answer, they are there
+// without a state.
 func (b *Containers) Preparers(ctx context.Context) ([]target.Container, error) {
 	s := b.s
-	nodes, err := s.nodes(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(nodes) == 0 || s.Files == nil {
-		return s.Leases.Preparers(ctx)
-	}
-	var out []target.Container
-	var unknown error
-	if err := s.ofFirst(ctx, func(ctx context.Context) (err error) {
-		out, err = s.Leases.Preparers(ctx)
-		return err
-	}); err != nil {
-		out, unknown = nil, &system.Partial{Err: err}
+	if s.Files == nil {
+		return nil, nil
 	}
 	all, err := s.Files.Preparers(ctx)
 	if err != nil {
 		return nil, err
 	}
+	var out []target.Container
 	for _, p := range all {
 		if p.ContainerID == "" {
 			continue
 		}
 		c, err := s.preparer(ctx, p)
 		if err != nil {
-			c = target.Container{ID: p.ContainerID, TargetID: p.NodeID, Root: workRoot, State: target.Queued, Detail: "nodes-control does not answer", Home: target.AtNodesControl}
+			c = target.Container{ID: p.ContainerID, TargetID: p.NodeID, Root: workRoot, State: target.Queued, Detail: "nodes-control does not answer"}
 		}
 		out = append(out, c)
 	}
-	return out, unknown
+	return out, nil
 }
 
-// What the first home has beside target.Containers.
-
-func (b *Containers) SetPreparerEnv(env map[string]string) {
-	if l, ok := b.s.Leases.(interface{ SetPreparerEnv(map[string]string) }); ok {
-		l.SetPreparerEnv(env)
-	}
-}
-
-func (b *Containers) RecordPreparer(r target.PreparerRecord) {
-	if l, ok := b.s.Leases.(interface {
-		RecordPreparer(r target.PreparerRecord)
-	}); ok {
-		l.RecordPreparer(r)
-	}
-}
-
-func (b *Containers) PreparerPendingUpdate() bool {
-	l, ok := b.s.Leases.(interface{ PreparerPendingUpdate() bool })
-	return ok && l.PreparerPendingUpdate()
-}
-
-// SyncPreparer exchanges the preparers of both homes. Those here look by themselves
-// whether something runs in them.
-func (b *Containers) SyncPreparer(ctx context.Context, busy bool) error {
-	var err error
-	if l, ok := b.s.Leases.(interface {
-		SyncPreparer(ctx context.Context, busy bool) error
-	}); ok {
-		err = l.SyncPreparer(ctx, busy)
-	}
-	if b.s.Files == nil {
+// SyncPreparer looks after the preparers' image; they look by themselves whether something
+// runs in them.
+func (b *Containers) SyncPreparer(ctx context.Context) error {
+	nodes, err := b.s.nodes(ctx)
+	if err != nil || len(nodes) == 0 || b.s.Files == nil {
 		return err
 	}
-	nodes, nerr := b.s.nodes(ctx)
-	if nerr != nil {
-		return errors.Join(err, nerr)
-	}
-	if len(nodes) > 0 {
-		if ferr := b.s.Files.Sync(ctx, nil); ferr != nil {
-			b.s.log().Warn("the preparers at nodes-control could not be looked after; they are looked at again", "error", ferr)
-		}
-	}
-	return err
+	return b.s.Files.Sync(ctx)
 }
 
 // Online answers the nodes that are there, and since when: internal/checkout ends a
-// container whose step daemon stays away although its node is there. For a node with
-// containers of both homes both have to say so.
+// container whose step daemon stays away although its node is there.
 func (b *Containers) Online(ctx context.Context) (map[string]time.Time, error) {
 	s := b.s
-	l, ok := s.Leases.(interface {
-		Online(ctx context.Context) (map[string]time.Time, error)
-	})
-	if !ok {
-		return nil, errors.New("this target does not say which nodes are connected")
-	}
 	kept, err := s.Kept(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if len(kept) == 0 {
-		return l.Online(ctx)
-	}
-	var out map[string]time.Time
-	if err := s.ofFirst(ctx, func(ctx context.Context) (err error) {
-		out, err = l.Online(ctx)
-		return err
-	}); err != nil {
-		// Of the nodes with leases nobody knows it: they count as away, which ends nothing.
-		out = map[string]time.Time{}
-	}
-	leased, err := s.q().ListLeaseHomeTargets(ctx)
-	if err != nil {
-		return nil, err
-	}
-	both := map[string]bool{}
-	for _, id := range leased {
-		both[id] = true
-	}
+	out := map[string]time.Time{}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, n := range kept {
-		since, up := s.up[n.ID]
-		was, connected := out[n.ID]
-		switch {
-		case !up || both[n.ID] && !connected:
-			delete(out, n.ID)
-		case both[n.ID] && was.After(since):
-		default:
+		if since, up := s.up[n.ID]; up {
 			out[n.ID] = since
 		}
 	}
 	return out, nil
 }
 
-// The runners' shared image builder: a container of this home has none there.
-
-func (b *Containers) BeginImageBuild(ctx context.Context, containerID, buildID, image string) (string, string, error) {
-	if _, err := b.s.q().GetNodeContainer(ctx, containerID); err == nil {
-		return "", "its container is not one of the node's runner", nil
-	} else if !none(err) {
-		return "", "", err
-	}
-	if l, ok := b.s.Leases.(target.SharedBuilder); ok {
-		return l.BeginImageBuild(ctx, containerID, buildID, image)
-	}
-	return "", "", target.ErrNoSharedBuilder
-}
-
-func (b *Containers) EndImageBuild(ctx context.Context, containerID, buildID string) error {
-	if _, err := b.s.q().GetNodeContainer(ctx, containerID); err == nil {
-		return nil
-	} else if !none(err) {
-		return err
-	}
-	if l, ok := b.s.Leases.(target.SharedBuilder); ok {
-		return l.EndImageBuild(ctx, containerID, buildID)
-	}
-	return target.ErrNoSharedBuilder
-}
-
 // What the reads of the requests show (internal/queue).
 
 type reads struct{ s *Service }
 
-// Reads is what qits-system says of this service's leases, with the containers of this home.
+// Reads is what the reads of the requests are told of the containers and the preparers.
 func (s *Service) Reads() interface {
 	Uses(ctx context.Context) ([]system.Use, error)
 	Preparers(ctx context.Context) ([]system.Preparer, error)
@@ -907,17 +745,7 @@ func (r reads) Uses(ctx context.Context) ([]system.Use, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(rows) == 0 {
-		return s.QitsSystem.Uses(ctx)
-	}
 	var out []system.Use
-	var unknown error
-	if err := s.ofFirst(ctx, func(ctx context.Context) (err error) {
-		out, err = s.QitsSystem.Uses(ctx)
-		return err
-	}); err != nil {
-		out, unknown = nil, &system.Partial{Err: err}
-	}
 	for _, c := range rows {
 		if c.EndingAt != nil {
 			continue
@@ -935,7 +763,7 @@ func (r reads) Uses(ctx context.Context) ([]system.Use, error) {
 		}
 		out = append(out, u)
 	}
-	return out, unknown
+	return out, nil
 }
 
 // leaseState is a container's state in the words of a lease.
@@ -948,21 +776,10 @@ func leaseState(state string) string {
 
 func (r reads) Preparers(ctx context.Context) ([]system.Preparer, error) {
 	s := r.s
-	nodes, err := s.nodes(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(nodes) == 0 || s.Files == nil {
-		return s.QitsSystem.Preparers(ctx)
+	if s.Files == nil {
+		return nil, nil
 	}
 	var out []system.Preparer
-	var unknown error
-	if err := s.ofFirst(ctx, func(ctx context.Context) (err error) {
-		out, err = s.QitsSystem.Preparers(ctx)
-		return err
-	}); err != nil {
-		out, unknown = nil, &system.Partial{Err: err}
-	}
 	all, err := s.Files.Preparers(ctx)
 	if err != nil {
 		return nil, err
@@ -978,5 +795,5 @@ func (r reads) Preparers(ctx context.Context) ([]system.Preparer, error) {
 		}
 		out = append(out, q)
 	}
-	return out, unknown
+	return out, nil
 }

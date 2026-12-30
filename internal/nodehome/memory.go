@@ -18,7 +18,7 @@ import (
 // The memory of the containers at nodes-control, those of the preparers too (qits-5342).
 //
 // nodes-control takes a higher limit or refuses it, and keeps no place for who waits. So
-// who gets memory first is decided here, by the rules that qits-system has for its leases:
+// who gets memory first is decided here, by these rules:
 // the preparer, then the requests by priority and by when they got their place. What an
 // ask before needs is kept free for it, so a large step is not overtaken for ever by small
 // ones; and a running request keeps room up to the most it asked for so far, so that it
@@ -487,7 +487,7 @@ func (s *Service) asks(ctx context.Context, node string) ([]ask, error) {
 	return out, nil
 }
 
-// resize asks for mb of memory for a container of this home. preparer says what it is.
+// resize asks for mb of memory for a container. preparer says what it is.
 func (s *Service) resize(ctx context.Context, id, node, name string, preparer bool, mb int, requires []string) error {
 	if mb > 0 {
 		most, r, known := s.usable(ctx, node, resourcesFor)

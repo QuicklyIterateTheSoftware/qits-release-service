@@ -110,7 +110,7 @@ func (f *Files) Preparers(ctx context.Context) (out []nodehome.Preparer, _ error
 }
 
 // Sync implements nodehome.Files.
-func (f *Files) Sync(context.Context, func(string) bool) error {
+func (f *Files) Sync(context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.synced++

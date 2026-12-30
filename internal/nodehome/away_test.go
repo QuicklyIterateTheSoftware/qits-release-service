@@ -44,14 +44,14 @@ func TestANodeThatIsAwayLosesItsRequests(t *testing.T) {
 	if c := e.get(id); c.State != target.Ended {
 		t.Errorf("after five minutes: %+v", c)
 	}
-	if _, err := e.System().HoldVolume(ctx, "rel-a", nil); !system.Lost(err) {
+	if _, err := e.Places().HoldVolume(ctx, "rel-a", nil); !system.Lost(err) {
 		t.Errorf("its volume: %v", err)
 	}
 	if _, err := e.Containers().Start(ctx, spec("rel-a", 1)); !system.Lost(err) {
 		t.Errorf("a container on it: %v", err)
 	}
 	// What internal/checkout does then.
-	e.ok(e.System().ReleaseVolume(ctx, "rel-a"))
+	e.ok(e.Places().ReleaseVolume(ctx, "rel-a"))
 	if v := e.hold("rel-a"); v.TargetID != n2 {
 		t.Errorf("elsewhere: %+v", v)
 	}
@@ -322,7 +322,7 @@ func TestAHalfDeadNode(t *testing.T) {
 	e.conn["prep"] = true
 	e.api.Away(n1, true)
 	at := func(key string) string {
-		v, err := e.System().HoldVolume(t.Context(), key, nil)
+		v, err := e.Places().HoldVolume(t.Context(), key, nil)
 		if system.Lost(err) {
 			return "lost"
 		}
@@ -345,7 +345,7 @@ func TestAHalfDeadNode(t *testing.T) {
 	e.looks(2 * time.Minute)
 	want("after six", map[string]string{"rel-a": n1, "rel-b": "lost", "rel-step": n1, "rel-push": n1})
 	// It goes to a node that is there, and stays there.
-	e.ok(e.System().ReleaseVolume(t.Context(), "rel-b"))
+	e.ok(e.Places().ReleaseVolume(t.Context(), "rel-b"))
 	want("then", map[string]string{"rel-b": n2})
 	if c := e.start("rel-b", 2); c.State != target.Running || c.TargetID != n2 {
 		t.Errorf("elsewhere: %+v", c)
@@ -381,7 +381,7 @@ func TestACommandWithoutAnEndOnAHalfDeadNode(t *testing.T) {
 		e.conn["prep"] = true
 		e.api.Away(n1, true)
 		e.looks(6 * time.Minute)
-		if _, err := e.System().HoldVolume(t.Context(), "rel-a", nil); system.Lost(err) != lost {
+		if _, err := e.Places().HoldVolume(t.Context(), "rel-a", nil); system.Lost(err) != lost {
 			t.Errorf("begun %s ago: %v", ago, err)
 		}
 	}
@@ -417,27 +417,26 @@ func TestALostPlaceIsToldWithoutAContainer(t *testing.T) {
 	}
 }
 
-// No container is asked for on a node that is closed in qits-system: nodes-control does not
-// know of those windows.
+// No container is asked for on a node that is in maintenance, and the words are the ones by
+// which internal/checkout moves the request off (nodeHeld).
 func TestNoContainerWhileANodeIsClosed(t *testing.T) {
 	e := setup(t)
 	e.list("ws-proof")
 	e.hold("rel-a")
-	e.first.targets[0].Quarantined = true
-	if _, err := e.Containers().Start(t.Context(), spec("rel-a", 1)); waits(err) != "the node ws-proof is quarantined" {
+	e.api.Maintain(n1, &nodescontrol.Maintenance{})
+	if _, err := e.Containers().Start(t.Context(), spec("rel-a", 1)); waits(err) != "the node ws-proof is in maintenance until a person ends it" {
 		t.Errorf("%v", err)
 	}
 	if e.api.Count("put") != 0 {
 		t.Error("it was asked for")
 	}
-	e.first.targets[0].Quarantined = false
+	e.api.Maintain(n1, nil)
 	if c := e.start("rel-a", 1); c.State != target.Running {
 		t.Errorf("%+v", c)
 	}
 }
 
-// While requests of both homes are on a node it has a preparer of each: a request gets that of
-// its home, and one of a node without requests is that of the home for new ones.
+// A node has one preparer.
 func TestPreparers(t *testing.T) {
 	e, ctx := setup(t), t.Context()
 	e.list("ws-proof")
@@ -446,17 +445,15 @@ func TestPreparers(t *testing.T) {
 	e.files.PreparerID = map[string]string{n1: "prep"}
 	_, err := e.api.Put(ctx, "prep", nodescontrol.Request{Node: n1, MemoryMB: 512})
 	e.ok(err)
-	of := func(node, key string) string {
-		c, err := e.Containers().PreparerOf(ctx, node, key)
-		e.ok(err)
-		return c.ID
+	if c, err := e.Containers().Preparer(ctx, n1); err != nil || c.ID != "prep" {
+		t.Errorf("%+v, %v", c, err)
 	}
-	if a, b, c, d := of(n1, "rel-a"), of(n1, "rel-old"), of(n1, ""), of(n2, ""); a != "prep" || b != "lease-preparer" || c != "prep" || d != "lease-preparer" {
-		t.Errorf("%q %q %q %q", a, b, c, d)
+	if c, err := e.Containers().Preparer(ctx, n2); err != nil || c.ID != "" {
+		t.Errorf("of a node without one: %+v, %v", c, err)
 	}
 	all, err := e.Containers().Preparers(ctx)
 	e.ok(err)
-	if len(all) != 2 || all[1].ID != "prep" || all[1].State != target.Running || all[1].Root != "/work" {
+	if len(all) != 1 || all[0].ID != "prep" || all[0].State != target.Running || all[0].Root != "/work" {
 		t.Errorf("%+v", all)
 	}
 	// It goes ahead of every request with its memory, and never below its own floor.
@@ -468,31 +465,27 @@ func TestPreparers(t *testing.T) {
 	if e.look(); e.api.MemoryMB("prep") != 512 {
 		t.Errorf("%d MB", e.api.MemoryMB("prep"))
 	}
-	// Without nodes-control the ones in leases go on.
+	// Without nodes-control it is there, and takes no command.
 	e.api.Before = func(string, string) error { return errors.New("connection refused") }
-	if all, err := e.Containers().Preparers(ctx); err != nil || len(all) != 2 || all[0].State != target.Running {
+	if all, err := e.Containers().Preparers(ctx); err != nil || len(all) != 1 || all[0].State != target.Queued {
 		t.Errorf("%+v, %v", all, err)
 	}
 	e.api.Before = nil
 	// One that is being exchanged takes no command, and is still the one where a command
 	// that began before is looked for.
 	e.files.Replacing = true
-	if c, err := e.Containers().PreparerOf(ctx, n1, "rel-a"); err != nil || c.ID != "prep" || c.Home != target.AtNodesControl || c.State != target.Queued || c.Detail != target.ReplacingDetail {
+	if c, err := e.Containers().Preparer(ctx, n1); err != nil || c.ID != "prep" || c.State != target.Queued || c.Detail != target.ReplacingDetail {
 		t.Errorf("%+v, %v", c, err)
 	}
-	if c, err := e.Containers().PreparerOf(ctx, n1, "rel-old"); err != nil || c.ID != "lease-preparer" || c.Home != "" {
-		t.Errorf("%+v, %v", c, err)
-	}
-	e.ok(e.Containers().SyncPreparer(ctx, false))
+	e.ok(e.Containers().SyncPreparer(ctx))
 	if e.files.Synced() != 1 {
 		t.Error("the preparers were not looked after")
 	}
 }
 
-// Which nodes are there: for one with requests here nodes-control says it.
+// Which nodes are there: nodes-control says it.
 func TestOnline(t *testing.T) {
 	e, ctx := setup(t), t.Context()
-	e.first.online = map[string]time.Time{n3: e.now()}
 	e.list("ws-proof")
 	e.request("rel-a")
 	e.look()
@@ -502,12 +495,12 @@ func TestOnline(t *testing.T) {
 		e.ok(err)
 		return on
 	}
-	if on := online(); len(on) != 2 || !on[n1].Equal(since) {
+	if on := online(); len(on) != 1 || !on[n1].Equal(since) {
 		t.Errorf("%v", on)
 	}
 	e.api.Away(n1, true)
 	e.look()
-	if on := online(); len(on) != 1 {
+	if on := online(); len(on) != 0 {
 		t.Errorf("away: %v", on)
 	}
 	e.api.Away(n1, false)
@@ -524,20 +517,20 @@ func TestTheEndOfARequest(t *testing.T) {
 	e.list("ws-proof")
 	e.request("rel-a")
 	e.files.DeleteWaits = "the preparer is away"
-	e.ok(e.System().ReleaseVolume(ctx, "rel-a"))
+	e.ok(e.Places().ReleaseVolume(ctx, "rel-a"))
 	e.look()
 	e.look()
 	if live := e.api.Live(); len(live) != 0 || len(e.files.Directories()) != 1 {
 		t.Errorf("the containers %q, the directories %q", live, e.files.Directories())
 	}
 	// The same request cannot come back to that node before.
-	if _, err := e.System().HoldVolumeOn(ctx, "rel-a", n1, true, nil); !system.InUse(err) {
+	if _, err := e.Places().HoldVolumeOn(ctx, "rel-a", n1, true, nil); !system.InUse(err) {
 		t.Errorf("%v", err)
 	}
 	e.files.DeleteWaits = ""
 	e.look()
 	e.ok(e.nothingLeft())
-	if v, err := e.System().HoldVolumeOn(ctx, "rel-a", n1, true, nil); err != nil || v.VolumeName != nodehome.Directory("rel-a") {
+	if v, err := e.Places().HoldVolumeOn(ctx, "rel-a", n1, true, nil); err != nil || v.VolumeName != nodehome.Directory("rel-a") {
 		t.Errorf("%+v, %v", v, err)
 	}
 }
@@ -548,7 +541,7 @@ func TestADirectoryStaysUnderItsContainer(t *testing.T) {
 	e.list("ws-proof")
 	e.request("rel-a")
 	e.api.Away(n1, true)
-	e.ok(e.System().ReleaseVolume(ctx, "rel-a"))
+	e.ok(e.Places().ReleaseVolume(ctx, "rel-a"))
 	e.look()
 	e.look()
 	if dirs := e.files.Directories(); len(dirs) != 1 {
@@ -601,7 +594,7 @@ func TestARequestThatArrivesLate(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.api.Before = nil
-	e.ok(e.System().ReleaseVolume(ctx, "rel-a"))
+	e.ok(e.Places().ReleaseVolume(ctx, "rel-a"))
 	e.look()
 	if _, err := e.api.Put(ctx, id, nodescontrol.Request{Node: n1, MemoryMB: 2048}); err != nil {
 		t.Fatal(err)

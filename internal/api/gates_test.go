@@ -3,7 +3,6 @@ package api_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 	"testing"
@@ -154,13 +153,6 @@ func TestTheGateAPIs(t *testing.T) {
 			t.Fatalf("after %s: %d %v", after, code, body)
 		}
 	}
-	// A cursor of the other kind is the caller's 400, not a log that
-	// cannot be read.
-	l.err = fmt.Errorf("%w: 400", system.ErrBadCursor)
-	if code, body = sys.do("GET", path+"?after=2026-12-08T10:00:00Z", ""); code != http.StatusBadRequest {
-		t.Fatalf("%d %v", code, body)
-	}
-	l.err = nil
 	if code, body = sys.do("GET", base+"/ci-rr-1/steps/x/log", ""); code != http.StatusNotFound {
 		t.Fatalf("%d %v", code, body)
 	}
@@ -170,7 +162,7 @@ func TestTheGateAPIs(t *testing.T) {
 	if code, body = sys.do("GET", base+"/ci-rr-9/steps/1/log", ""); code != http.StatusNotFound {
 		t.Fatalf("%d %v", code, body)
 	}
-	l.err = errors.New("qits-system: 503")
+	l.err = errors.New("503")
 	if code, body = sys.do("GET", path+"?after=2026-12-08T10:00:00Z", ""); code != http.StatusServiceUnavailable || body["code"] != "LOG_UNAVAILABLE" {
 		t.Fatalf("%d %v", code, body)
 	}

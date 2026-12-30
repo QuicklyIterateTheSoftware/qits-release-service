@@ -38,7 +38,7 @@ func (a API) putImageBuilder(ctx context.Context, call apigen.PutImageBuilderCal
 	case errors.Is(err, imagebuilder.ErrUnknownNode):
 		return none, &requests.Problem{Status: http.StatusNotFound, Code: "UNKNOWN_NODE", Message: "There is no node " + call.Node() + "."}
 	case errors.Is(err, imagebuilder.ErrNoNodes):
-		return none, &requests.Problem{Status: http.StatusServiceUnavailable, Code: "NODES_UNAVAILABLE", Message: "The nodes could not be read from qits-system; ask again shortly."}
+		return none, &requests.Problem{Status: http.StatusServiceUnavailable, Code: "NODES_UNAVAILABLE", Message: "The nodes could not be read; ask again shortly."}
 	case err != nil:
 		return none, err
 	}

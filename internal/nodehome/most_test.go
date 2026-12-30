@@ -75,7 +75,7 @@ func TestAStepThatDoesNotFitBesideWhatOthersHold(t *testing.T) {
 		if never := e.never(a, mb); never == nil || never.Nowhere || never.MostMB != 4970 || never.Node != "ws-proof" || !strings.Contains(never.Detail, "at most 4970 MB for one step beside its image builder, which has 6144 MB, and it needs") {
 			t.Errorf("%d MB: %+v", mb, never)
 		}
-		rooms, err := e.System().Room(t.Context(), false)
+		rooms, err := e.Places().Room(t.Context())
 		e.ok(err)
 		if rooms[0].FitsMB != 4970 || rooms[0].MostMB >= mb || rooms[0].FreeMB > 4970 {
 			t.Errorf("%d MB: %+v", mb, rooms[0])
@@ -112,9 +112,6 @@ func TestAStepThatFittedAMomentAgoIsWaitedFor(t *testing.T) {
 // one that is larger than every node beside what always runs there does.
 func TestOnlyTheSizeOfTheNodesFailsAStep(t *testing.T) {
 	e := laptop(t)
-	for i := range e.first.rooms {
-		e.first.rooms[i].TotalMB = 5500
-	}
 	a := e.request("rel-a")
 	e.resize(a, 6000)
 	e.looks(3 * time.Hour)

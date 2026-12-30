@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
-	"qits.wohlben.eu/qits-system-golib/leases"
 )
 
 // ReleasePath is the release file qits-release reads.
@@ -51,7 +50,7 @@ type ReleaseFacts struct {
 	MemoryProbe *bool
 	// Requires is requires: (qits-4173): the capabilities a target must
 	// report to run this repository's requests, each one of
-	// leases.Capabilities (e.g. kvm). It is per request, not per step: one
+	// Capabilities (e.g. kvm). It is per request, not per step: one
 	// volume pins every step of a request to one target.
 	Requires []string
 	// AndroidLibrary is android-library: (qits-4185), what the
@@ -240,15 +239,15 @@ func memoryProbe(v *yaml.Node) (*bool, error) {
 // reads as "runs anywhere".
 func readRequires(v *yaml.Node) ([]string, error) {
 	if v.Kind != yaml.SequenceNode {
-		return nil, errAt(ReleasePath, v, "requires: is a list of capabilities, for example requires: [kvm] (known: %s)", strings.Join(leases.Capabilities, ", "))
+		return nil, errAt(ReleasePath, v, "requires: is a list of capabilities, for example requires: [kvm] (known: %s)", strings.Join(Capabilities, ", "))
 	}
 	out := make([]string, 0, len(v.Content))
 	for _, c := range v.Content {
 		if c.Kind != yaml.ScalarNode || c.Tag != "!!str" {
-			return nil, errAt(ReleasePath, c, "requires: holds capability names, for example requires: [kvm] (known: %s)", strings.Join(leases.Capabilities, ", "))
+			return nil, errAt(ReleasePath, c, "requires: holds capability names, for example requires: [kvm] (known: %s)", strings.Join(Capabilities, ", "))
 		}
 		out = append(out, c.Value)
-		if err := leases.ValidateRequires(out); err != nil {
+		if err := ValidateRequires(out); err != nil {
 			return nil, errAt(ReleasePath, c, "requires: %v", err)
 		}
 	}

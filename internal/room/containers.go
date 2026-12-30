@@ -9,7 +9,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 )
 
-// Containers is the second home, nodes-control.
+// Containers reads what decides the room of the nodes.
 type Containers struct {
 	// API is nodes-control (nodescontrol.Client).
 	API interface {
@@ -28,8 +28,7 @@ type Containers struct {
 
 // Read is what this service has at nodes-control and what that says of its nodes.
 // While no node is listed nodes-control is not asked. An error is only of this
-// service's own rows: nodes-control's own is in the answer, as the nodes of the
-// other home are known without it.
+// service's own rows: nodes-control's own is in the answer.
 func (c *Containers) Read(ctx context.Context) (Placed, NodesControl, error) {
 	placed, err := c.Placed(ctx)
 	if err != nil || len(placed.Listed) == 0 {

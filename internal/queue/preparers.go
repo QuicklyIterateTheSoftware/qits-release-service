@@ -15,8 +15,7 @@ import (
 )
 
 // The targets' standing release preparers and what each of them runs
-// (qits-4253): the preparer's lease is qits-system's, which step each of its
-// commands is only this service knows. The lease's spec, environment and
+// (qits-4253). A preparer's spec, environment and
 // command lines stay out of the answer.
 
 // PreparerView is one target's preparer as GET /preparers answers it.
@@ -28,14 +27,14 @@ type PreparerCommand = apigen.ReleasePreparerCommandDto
 // PreparersAnswer is the read of every preparer.
 type PreparersAnswer = apigen.ReleasePreparersDto
 
-// Preparers reads the release preparers at qits-system.
+// Preparers reads the release preparers.
 type Preparers interface {
 	Preparers(ctx context.Context) ([]system.Preparer, error)
 }
 
-// ErrNoPreparers says that qits-system could not be read: what the preparers
+// ErrNoPreparers says that the preparers could not be read: what they
 // are is not known, which is not the same as none.
-var ErrNoPreparers = errors.New("queue: the release preparers could not be read from qits-system")
+var ErrNoPreparers = errors.New("queue: the release preparers could not be read")
 
 // preparersFor is how long the preparers read once are kept, as the leases
 // are (usesFor).
@@ -45,7 +44,7 @@ const preparersFor = 5 * time.Second
 // commands are looked for in.
 const lastCommandAmong = 2000
 
-// preparers are the preparers at qits-system, kept for preparersFor. An older
+// preparers are the preparers, kept for preparersFor. An older
 // reading never stands in for a failed one.
 func (r *Reader) preparers(ctx context.Context) ([]system.Preparer, error) {
 	if r.Preparers == nil {
@@ -57,9 +56,7 @@ func (r *Reader) preparers(ctx context.Context) ([]system.Preparer, error) {
 		return r.preparersRead, nil
 	}
 	got, err := r.Preparers.Preparers(ctx)
-	if system.IsPartial(err) {
-		r.log().Warn("the preparers could not be read from qits-system; only those of nodes-control are answered", "error", err)
-	} else if err != nil {
+	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrNoPreparers, err)
 	}
 	if got == nil {
@@ -70,8 +67,8 @@ func (r *Reader) preparers(ctx context.Context) ([]system.Preparer, error) {
 }
 
 // ReadPreparers answers every target's preparer with what runs, waits and
-// last finished there, by target name; ErrNoPreparers when qits-system does
-// not answer.
+// last finished there, by target name; ErrNoPreparers when they cannot be
+// read.
 func (r *Reader) ReadPreparers(ctx context.Context) (PreparersAnswer, error) {
 	got, err := r.preparers(ctx)
 	if err != nil {

@@ -12,7 +12,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
-// Run looks after the second home until ctx ends: every ten seconds, and at once when
+// Run looks after the containers until ctx ends: every ten seconds, and at once when
 // something changed. While there is none it only looks whether there is one.
 func (s *Service) Run(ctx context.Context) {
 	s.init()

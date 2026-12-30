@@ -7,7 +7,7 @@
 -- planned. The pipeline asks for its lease then, so it is the step's place
 -- in the scheduler's queue. priority is the highest of the request's
 -- sources, as its index in the priorities (requests.Priorities), the default's
--- when none names a known one; qits-system grants by it, then by
+-- when none names a known one; internal/nodehome grants by it, then by
 -- attempt_started_at (qits-3950, qits-3961). request_detail says why a
 -- request that does not move by itself stopped (qits-3973). job_place is
 -- where the step's job was planned to run, as stored (qits-4253); null for a

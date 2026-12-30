@@ -82,10 +82,6 @@ type Config struct {
 	// memory floor (at a gate, an upstream wait, between its steps) before
 	// it ends (QITS_RELEASE_CONTAINER_IDLE_CAP, default 60m; qits-4250).
 	ContainerIdleCap time.Duration
-	// SharedBuilders names the targets whose image builds use the node's
-	// shared builder (QITS_RELEASE_SHARED_BUILDERS, comma-separated, "*" for
-	// every one, "none" for none; default "workstation"; qits-5447).
-	SharedBuilders []string
 	// NodesURL is nodes-control's origin, which has the shared image builders of the
 	// nodes switched on for one (QITS_RELEASE_NODES_URL, default
 	// https://nodes.<QITS_DOMAIN>; qits-5760). It is of another project than qits.
@@ -192,11 +188,6 @@ func Load() (Config, error) {
 	}
 	if c.PreparerExecs, err = count("QITS_RELEASE_PREPARER_EXECS", 4); err != nil {
 		return Config{}, err
-	}
-	for _, name := range strings.Split(get("QITS_RELEASE_SHARED_BUILDERS", "workstation"), ",") {
-		if name = strings.TrimSpace(name); name != "" && name != "none" {
-			c.SharedBuilders = append(c.SharedBuilders, name)
-		}
 	}
 	if c.ConfineGit, err = boolean("QITS_RELEASE_CONFINE_GIT", true); err != nil {
 		return Config{}, err

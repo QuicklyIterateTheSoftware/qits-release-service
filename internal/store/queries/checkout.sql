@@ -205,7 +205,7 @@ limit 1;
 select * from release_volume where state = 'COMMISSIONING' order by request_id limit 500;
 
 -- name: ListHeldVolumes :many
--- The volumes qits-system holds now.
+-- The volumes internal/nodehome holds now.
 select * from release_volume where state = 'HELD' order by request_id;
 
 -- name: SetVolumeHeldAt :exec
@@ -227,7 +227,7 @@ select * from release_step_run where request_id = $1 order by id desc limit 1000
 update release_step_run set memory_mb = $2 where id = $1;
 
 -- name: SetStepTarget :exec
--- The target qits-system placed the step's lease on.
+-- The target internal/nodehome placed the step's lease on.
 update release_step_run set target_id = $2 where id = $1;
 
 -- name: SetStepCredential :exec
@@ -364,7 +364,7 @@ update release_container set state = 'ENDED', detail = $2, updated_at = $3 where
 select * from release_job where id = $1;
 
 -- name: AskVolumeMove :exec
--- A move asked on command (qits-3964): to move_to, or where qits-system has room;
+-- A move asked on command (qits-3964): to move_to, or where internal/nodehome has room;
 -- move_force takes move_to past its bound (qits-4022).
 update release_volume set move_asked_at = $2, move_to = $3, move_force = $4 where request_id = $1;
 
@@ -384,7 +384,7 @@ update release_volume set move_to = null, move_force = false where request_id = 
 -- name: ListMovingVolumes :many
 -- The volumes on their way to a node they name (qits-4022): asked to move
 -- on command, or moved and not held there yet. Each takes a place there
--- before qits-system counts it.
+-- before internal/nodehome counts it.
 select * from release_volume where state in ('COMMISSIONING', 'HELD') and move_to is not null order by request_id;
 
 -- name: ListPlaceWaiters :many

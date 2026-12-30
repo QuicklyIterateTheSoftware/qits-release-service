@@ -4,7 +4,7 @@
 //
 // The order is the scheduler's. A worktree runs one step at a time, in its
 // plan's order, and asks for the next step's lease as soon as the one
-// before it ends. qits-system grants release leases by the request's
+// before it ends. internal/nodehome grants release leases by the request's
 // priority, then by when the request's run started (qits-3950), then
 // oldest ask first, and a lease that does not fit does not hold back the
 // ones behind it. So the steps that wait for a lease are in that order

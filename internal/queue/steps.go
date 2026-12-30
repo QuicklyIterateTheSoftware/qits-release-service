@@ -35,7 +35,7 @@ type Counts = apigen.ReleaseStepCountsDto
 // Answer is the project-wide read of the step runs.
 type Answer = apigen.ReleaseProjectStepRunsDto
 
-// TargetNames names the targets by id (qits-system's targets).
+// TargetNames names the nodes by id.
 type TargetNames interface {
 	TargetNames(ctx context.Context) (map[string]string, error)
 }
@@ -71,11 +71,9 @@ type Reader struct {
 	preparersRead []system.Preparer
 	preparersAt   time.Time
 
-	// Nodes reads the nodes and their release requests at qits-system
-	// (qits-5764); nil reads none.
-	Nodes ReleaseTargets
-	// Containers is the second home of release requests, nodes-control; nil
-	// while no request has its containers there (qits-5342).
+	// Nodes and Containers read the nodes and what decides their room (qits-5764); nil reads
+	// none.
+	Nodes      Nodes
 	Containers *room.Containers
 
 	nodesMu   sync.Mutex
@@ -180,7 +178,7 @@ func (r *Reader) log() *slog.Logger {
 	return slog.Default()
 }
 
-// TargetNames are the targets' names at qits-system by their ids, kept for a
+// TargetNames are the nodes' names by their ids, kept for a
 // few seconds; nil when it cannot be read.
 func (r *Reader) TargetNames(ctx context.Context) map[string]string { return r.targetNames(ctx) }
 
@@ -197,7 +195,7 @@ func (r *Reader) targetNames(ctx context.Context) map[string]string {
 	}
 	names, err := r.Targets.TargetNames(ctx)
 	if err != nil {
-		r.log().Warn("the targets' names could not be read from qits-system; the steps name their target by id", "error", err)
+		r.log().Warn("the nodes' names could not be read; the steps name their target by id", "error", err)
 		return r.names
 	}
 	r.names, r.namedAt = names, r.now()

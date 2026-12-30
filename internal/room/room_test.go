@@ -11,7 +11,6 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/room"
 	"qits.wohlben.eu/qits-release-service/internal/system"
-	"qits.wohlben.eu/qits-system-golib/leases"
 )
 
 func ptr[T any](v T) *T { return &v }
@@ -35,33 +34,19 @@ func check(t *testing.T, got apigen.ReleaseNodeDto, running, atMost, fits int32,
 	}
 }
 
-// At qits-system its own figures are passed on, and a node that takes nothing has
-// no place, though qits-system still counts some.
-func TestANodeAtQitsSystem(t *testing.T) {
-	until := time.Date(2026, 12, 29, 18, 0, 0, 0, time.UTC)
-	for _, c := range []struct {
-		name                  string
-		target                system.ReleaseTarget
-		running, atMost, fits int32
-		reason, detail        string
-	}{
-		{"with room", system.ReleaseTarget{Connected: true, AtOnce: 6, Provisioned: 1, Free: 2}, 1, 6, 2, "", ""},
-		{"full", system.ReleaseTarget{Connected: true, AtOnce: 3, Provisioned: 3}, 3, 3, 0, "FULL", "is given 3 at once"},
-		{"its memory or CPUs say no", system.ReleaseTarget{Connected: true, AtOnce: 3, Provisioned: 1}, 1, 3, 0, "BUSY", "CPUs"},
-		{"away", system.ReleaseTarget{AtOnce: 3, Free: 3}, 0, 0, 0, "AWAY", "not connected"},
-		{"quarantined", system.ReleaseTarget{Connected: true, Quarantined: true, AtOnce: 3, Provisioned: 1, Free: 2}, 1, 0, 0, "QUARANTINED", ""},
-		{"in maintenance", system.ReleaseTarget{Connected: true, AtOnce: 3, Free: 3, Maintenance: &leases.TargetMaintenance{Active: true, Reason: "new disk", Until: &until}},
-			0, 0, 0, "MAINTENANCE", "until 2026-12-29 18:00Z: new disk"},
-		{"no release memory", system.ReleaseTarget{Connected: true}, 0, 0, 0, "NOT_OFFERED", ""},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			c.target.ID, c.target.Name = "n1", "ws-proof"
-			got := room.Nodes(room.Facts{Targets: []system.ReleaseTarget{c.target}, Waiting: map[string]int{"n1": 1, "": 4}})
-			if len(got) != 1 || got[0].Node != "ws-proof" || got[0].Home != apigen.ReleaseNodeDtoHomeQitsSystem || got[0].Waiting != 1 {
-				t.Fatalf("%+v", got)
-			}
-			check(t, got[0], c.running, c.atMost, c.fits, c.reason, c.detail)
-		})
+// A node that is not listed takes nothing, whatever is free there, and counts the requests that
+// it still has. Without a listed node there is none that takes any (qits-6002).
+func TestANodeThatIsNotListed(t *testing.T) {
+	f := facts()
+	f.Placed.Listed, f.Placed.HeldMB = nil, map[string][]int{"n1": {4000, 128}}
+	f.Waiting = map[string]int{"n1": 1, "": 4}
+	got := room.Nodes(f)
+	if len(got) != 1 || got[0].Node != "ws-proof" || got[0].Home != apigen.ReleaseNodeDtoHomeNodesControl || got[0].Waiting != 1 {
+		t.Fatalf("%+v", got)
+	}
+	check(t, got[0], 2, 0, 0, "NOT_OFFERED", "not on the list of nodes")
+	if got := room.Nodes(room.Facts{Waiting: map[string]int{"": 4}}); got == nil || len(got) != 0 {
+		t.Errorf("no node is listed: %+v", got)
 	}
 }
 
@@ -79,7 +64,7 @@ func facts() room.Facts {
 		ContainerMemory: &nodescontrol.ContainerMemory{FreeBytes: 20000 * mib}, Load: idle()}
 	m := nodescontrol.ServiceMemory{Service: "dev-qits-release", NewJobMB: ptr(int64(20000))}
 	m.Node.ID = "n1"
-	return room.Facts{Targets: []system.ReleaseTarget{{ID: "n1", Name: "ws-proof", Connected: true}}, TypicalMB: 4000,
+	return room.Facts{Nodes: []system.Node{{ID: "n1", Name: "ws-proof"}}, TypicalMB: 4000,
 		Placed:       room.Placed{Listed: map[string]bool{"n1": true}, HeldMB: map[string][]int{}},
 		NodesControl: room.NodesControl{Resources: []nodescontrol.Resources{r}, Memory: []nodescontrol.ServiceMemory{m}}}
 }
@@ -113,7 +98,6 @@ func TestANodeAtNodesControl(t *testing.T) {
 		// Each holds 128 MB while it waits, and will take 3872 more.
 		{"requests that hold little yet", func(f *room.Facts) { f.Placed.HeldMB["n1"] = []int{128, 128, 128} }, 3, 5, 2, "", ""},
 		{"a request that has all it needs", func(f *room.Facts) { f.Placed.HeldMB["n1"] = []int{6000} }, 1, 6, 2, "", ""},
-		{"requests that are still leases", func(f *room.Facts) { f.Targets[0].Provisioned = 2 }, 2, 5, 2, "", ""},
 		{"no memory left", func(f *room.Facts) { f.NodesControl.Memory[0].NewJobMB = ptr(int64(3999)) }, 0, 0, 0, "FULL", "3999 MB are free"},
 		{"promised to the requests there", func(f *room.Facts) { f.Placed.HeldMB["n1"] = []int{0, 0, 0, 0, 0} }, 5, 5, 0, "FULL", "expected to take 20000 MB"},
 		{"the allotment used up", func(f *room.Facts) {
@@ -135,10 +119,6 @@ func TestANodeAtNodesControl(t *testing.T) {
 		{"no load", func(f *room.Facts) { f.NodesControl.Resources[0].Load = nil }, 0, 0, 0, "UNKNOWN", "load is not known"},
 		{"no load average", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Average = nil }, 0, 5, 2, "", ""},
 
-		// Either home knows only its own windows.
-		{"a maintenance in qits-system", func(f *room.Facts) {
-			f.Targets[0].Maintenance = &leases.TargetMaintenance{Active: true, Reason: "disk"}
-		}, 0, 0, 0, "MAINTENANCE", "in maintenance: disk"},
 		{"a maintenance at nodes-control", func(f *room.Facts) {
 			f.NodesControl.Maintenance = map[string]nodescontrol.Maintenance{"n1": {Reason: ptr("kernel")}}
 			f.NodesControl.Memory[0].NewJobMB = nil
@@ -151,8 +131,6 @@ func TestANodeAtNodesControl(t *testing.T) {
 			f.NodesControl.Unwell = map[string]string{"n1": "the disk has 3 GiB free"}
 			f.NodesControl.Resources[0].State = "old"
 		}, 0, 0, 0, "UNKNOWN", "missing or too old"},
-		{"quarantined", func(f *room.Facts) { f.Targets[0].Quarantined = true }, 0, 0, 0, "QUARANTINED", "quarantined"},
-		{"its runner is not connected", func(f *room.Facts) { f.Targets[0].Connected = false }, 0, 5, 2, "", ""},
 		{"its mirror does not serve", func(f *room.Facts) { f.Placed.Unready = map[string]string{"n1": "its mirror does not serve"} }, 0, 0, 0, "AWAY", "its mirror does not serve"},
 		{"one began just now", began(10, 0), 0, 5, 1, "", ""},
 		{"as many began as may at once", began(10, 0, 0), 0, 5, 0, "BUSY", "2 requests began there"},
@@ -185,39 +163,6 @@ func TestANodeAtNodesControl(t *testing.T) {
 			check(t, got[0], c.running, c.atMost, c.fits, c.reason, c.detail)
 		})
 	}
-}
-
-// During the move each node has one home for new requests, and the requests of both
-// count there, also on a node that was taken off the list again.
-func TestBothHomesCountDuringTheMove(t *testing.T) {
-	f := facts()
-	f.Targets = []system.ReleaseTarget{
-		{ID: "n2", Name: "workstation", Connected: true, AtOnce: 6, Provisioned: 2, Free: 4},
-		// Its release budget is 0 already, and one lease still runs.
-		{ID: "n1", Name: "ws-proof", Connected: true, Provisioned: 1},
-	}
-	f.Placed.HeldMB = map[string][]int{"n1": {4000}, "n2": {128, 6000, 128}}
-	got := room.Nodes(f)
-	if len(got) != 2 {
-		t.Fatalf("%+v", got)
-	}
-	// Taken off the list: three more than qits-system knows of.
-	check(t, got[0], 5, 6, 1, "", "")
-	check(t, got[1], 2, 6, 2, "", "")
-
-	f.Placed.HeldMB["n2"] = append(f.Placed.HeldMB["n2"], 128)
-	check(t, room.Nodes(f)[0], 6, 6, 0, "FULL", "")
-}
-
-// Once qits-system has no node any more, the listed ones are still answered.
-func TestAListedNodeThatQitsSystemDoesNotHave(t *testing.T) {
-	f := facts()
-	f.Targets, f.Waiting = nil, map[string]int{"n1": 2}
-	got := room.Nodes(f)
-	if len(got) != 1 || got[0].Node != "ws-proof" || got[0].Waiting != 2 {
-		t.Fatalf("%+v", got)
-	}
-	check(t, got[0], 0, 5, 2, "", "")
 }
 
 // The memory of a typical request is what three of four of the newest 20 need;

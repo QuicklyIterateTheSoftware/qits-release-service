@@ -19,7 +19,7 @@ import (
 // node that holds its work volume, its container's lease and memory, and
 // the step it runs now or what it waits for. The volume and the container
 // are this service's rows; their leases and the nodes' names are
-// qits-system's, read once for every request of a read and kept for a few
+// internal/nodehome's, read once for every request of a read and kept for a few
 // seconds, never once per request.
 
 // Placement is where a request runs and what it does there. It is flat,
@@ -74,7 +74,7 @@ type Facts struct {
 	// Names name the targets by id.
 	Names map[string]string
 	// Container is its live container's lease; nil when it has none or
-	// qits-system did not answer.
+	// internal/nodehome did not answer.
 	Container *system.Use
 	// Builds are its image builds' live leases.
 	Builds []system.Use
@@ -83,17 +83,17 @@ type Facts struct {
 	ImageBuild *store.ReleaseImageBuild
 }
 
-// Uses lists this service's live leases at qits-system.
+// Uses lists the live containers of the requests.
 type Uses interface {
 	Uses(ctx context.Context) ([]system.Use, error)
 }
 
 // usesFor is how long the leases read once are kept: a list read by many
-// callers at once asks qits-system once.
+// callers at once asks internal/nodehome once.
 const usesFor = 5 * time.Second
 
 // uses are this service's live leases, kept for usesFor; nil when
-// qits-system did not answer and nothing was kept.
+// internal/nodehome did not answer and nothing was kept.
 func (r *Reader) uses(ctx context.Context) []system.Use {
 	if r.Leases == nil {
 		return nil
@@ -104,10 +104,8 @@ func (r *Reader) uses(ctx context.Context) []system.Use {
 		return r.usesRead
 	}
 	got, err := r.Leases.Uses(ctx)
-	if system.IsPartial(err) {
-		r.log().Warn("the leases could not be read from qits-system; only the containers of nodes-control show a state", "error", err)
-	} else if err != nil {
-		r.log().Warn("the leases could not be read from qits-system; the requests show no container state", "error", err)
+	if err != nil {
+		r.log().Warn("the containers could not be read; the requests show no container state", "error", err)
 		return r.usesRead
 	}
 	if got == nil {
@@ -117,7 +115,7 @@ func (r *Reader) uses(ctx context.Context) []system.Use {
 	return got
 }
 
-// Facts reads the facts of the given requests: one query, and qits-system's
+// Facts reads the facts of the given requests: one query, and internal/nodehome's
 // leases and targets as kept.
 func (r *Reader) Facts(ctx context.Context, q *store.Queries, ids []string) (map[string]Facts, error) {
 	out := map[string]Facts{}

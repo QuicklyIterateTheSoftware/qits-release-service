@@ -21,7 +21,7 @@ type AskVolumeMoveParams struct {
 	MoveForce   bool
 }
 
-// A move asked on command (qits-3964): to move_to, or where qits-system has room;
+// A move asked on command (qits-3964): to move_to, or where internal/nodehome has room;
 // move_force takes move_to past its bound (qits-4022).
 func (q *Queries) AskVolumeMove(ctx context.Context, arg AskVolumeMoveParams) error {
 	_, err := q.db.Exec(ctx, askVolumeMove,
@@ -1157,7 +1157,7 @@ const listHeldVolumes = `-- name: ListHeldVolumes :many
 select request_id, work_key, state, target_id, volume_name, synced_sha, attempts, detail, due_at, created_at, updated_at, held_at, move_to, move_asked_at, moved_at, move_force, left_for_room from release_volume where state = 'HELD' order by request_id
 `
 
-// The volumes qits-system holds now.
+// The volumes internal/nodehome holds now.
 func (q *Queries) ListHeldVolumes(ctx context.Context) ([]ReleaseVolume, error) {
 	rows, err := q.db.Query(ctx, listHeldVolumes)
 	if err != nil {
@@ -1593,7 +1593,7 @@ select request_id, work_key, state, target_id, volume_name, synced_sha, attempts
 
 // The volumes on their way to a node they name (qits-4022): asked to move
 // on command, or moved and not held there yet. Each takes a place there
-// before qits-system counts it.
+// before internal/nodehome counts it.
 func (q *Queries) ListMovingVolumes(ctx context.Context) ([]ReleaseVolume, error) {
 	rows, err := q.db.Query(ctx, listMovingVolumes)
 	if err != nil {
@@ -2400,7 +2400,7 @@ type SetStepTargetParams struct {
 	TargetID *string
 }
 
-// The target qits-system placed the step's lease on.
+// The target internal/nodehome placed the step's lease on.
 func (q *Queries) SetStepTarget(ctx context.Context, arg SetStepTargetParams) error {
 	_, err := q.db.Exec(ctx, setStepTarget, arg.ID, arg.TargetID)
 	return err

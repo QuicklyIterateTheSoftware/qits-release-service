@@ -96,7 +96,6 @@ func environment(t *testing.T) (*testkit.Idp, *otlp) {
 		"QITS_HTTP_ADDR":                  "127.0.0.1:0",
 		"QITS_EVENTSTREAM_ENABLED":        "false",
 		"QITS_RELEASE_GITHOST_URL":        "http://127.0.0.1:9",
-		"QITS_SYSTEM_URL":                 "http://127.0.0.1:9",
 		"QITS_RELEASE_PROJECTS_URL":       "http://127.0.0.1:9",
 	} {
 		t.Setenv(k, v)
@@ -195,37 +194,6 @@ func TestRunWithoutTelemetry(t *testing.T) {
 	url, stop := serve(t)
 	if code, _ := call(t, "GET", url+"/release/q/health/live", ""); code != http.StatusOK {
 		t.Fatalf("live: %d", code)
-	}
-	if err := stop(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// The service follows its leases on qits-system's live stream (qits-5566), and
-// an open stream holds up no stop.
-func TestRunFollowsTheLeases(t *testing.T) {
-	environment(t)
-	dialled := make(chan struct{}, 1)
-	atSystem := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/system/api/live" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		_ = http.NewResponseController(w).Flush()
-		select {
-		case dialled <- struct{}{}:
-		default:
-		}
-		<-r.Context().Done()
-	}))
-	t.Cleanup(atSystem.Close)
-	t.Setenv("QITS_SYSTEM_URL", atSystem.URL)
-	_, stop := serve(t)
-	select {
-	case <-dialled:
-	case <-time.After(20 * time.Second):
-		t.Error("the live stream was not asked for")
 	}
 	if err := stop(); err != nil {
 		t.Fatal(err)
@@ -353,9 +321,6 @@ func TestRunRefusesToStart(t *testing.T) {
 		{name: "a Go module prefix of a public host", set: func(*testing.T) map[string]string {
 			return map[string]string{"QITS_GO_MODULE_PREFIX": "github.com"}
 		}, want: "QITS_GO_MODULE_PREFIX"},
-		{name: "a qits-system address that is no origin", set: func(*testing.T) map[string]string {
-			return map[string]string{"QITS_SYSTEM_URL": "https://system.example.test/path"}
-		}, want: "qits-system's address"},
 		{name: "a database address that is no address", set: func(*testing.T) map[string]string {
 			return map[string]string{"QITS_RESOURCE_DB_URL": "postgres://%zz"}
 		}, want: "does not parse"},

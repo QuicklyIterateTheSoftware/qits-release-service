@@ -16,9 +16,9 @@ import (
 // (qits-5764): qits-maintenance opens its dependency bumps by it. The rules are
 // internal/room's.
 
-// ReleaseTargets reads the nodes at qits-system.
-type ReleaseTargets interface {
-	ReleaseTargets(ctx context.Context) ([]system.ReleaseTarget, error)
+// Nodes reads the nodes for releases, those that still have a request included.
+type Nodes interface {
+	Nodes(ctx context.Context) ([]system.Node, error)
 }
 
 // ErrNoNodes says that the nodes could not be read, which is not the same as none.
@@ -26,7 +26,7 @@ var ErrNoNodes = errors.New("queue: the nodes for releases could not be read")
 
 const (
 	// nodesFor is how long an answer is kept: long enough that many callers at
-	// once ask qits-system once, and too short to open a request by a place that
+	// once ask nodes-control once, and too short to open a request by a place that
 	// another one has taken.
 	nodesFor = time.Second
 	// typicalFor is how long the memory of a typical request is kept.
@@ -35,37 +35,30 @@ const (
 	typicalSteps = 5000
 )
 
-// ReadNodes answers every node by name; ErrNoNodes when one of the homes' own
-// lists cannot be read. While nodes are listed, qits-system's silence leaves out the other
-// nodes, which take nothing then (qits-5960). An older answer never stands in for a failed read.
+// ReadNodes answers every node by name; ErrNoNodes when this service has none to read them
+// from. An older answer never stands in for a failed read.
 func (r *Reader) ReadNodes(ctx context.Context) (apigen.ReleaseNodesDto, error) {
-	// A lock of its own: whoever waits here for qits-system holds up no other read.
+	// A lock of its own: whoever waits here for nodes-control holds up no other read.
 	r.nodesMu.Lock()
 	defer r.nodesMu.Unlock()
 	if r.nodesRead != nil && r.now().Sub(r.nodesAt) < nodesFor {
 		return *r.nodesRead, nil
 	}
 	none := apigen.ReleaseNodesDto{Waiting: 0, Nodes: nil}
-	if r.Nodes == nil {
+	if r.Nodes == nil || r.Containers == nil {
 		return none, ErrNoNodes
 	}
 	var f room.Facts
 	var err error
-	if f.Targets, err = r.Nodes.ReleaseTargets(ctx); system.IsPartial(err) {
-		r.log().Warn("qits-system could not be read; only the listed nodes are answered", "error", err)
-	} else if err != nil {
+	if f.Nodes, err = r.Nodes.Nodes(ctx); err != nil {
 		return none, fmt.Errorf("%w: %w", ErrNoNodes, err)
 	}
 	q := store.Open(r.DB)
-	if r.Containers != nil {
-		if f.Placed, f.NodesControl, err = r.Containers.Read(ctx); err != nil {
-			return none, err
-		}
-		if len(f.Placed.Listed) > 0 {
-			if f.TypicalMB, err = r.typical(ctx, q); err != nil {
-				return none, err
-			}
-		}
+	if f.Placed, f.NodesControl, err = r.Containers.Read(ctx); err != nil {
+		return none, err
+	}
+	if f.TypicalMB, err = r.typical(ctx, q); err != nil {
+		return none, err
 	}
 	rows, err := q.CountWaitingRequests(ctx)
 	if err != nil {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -16,63 +16,57 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
-	systemleases "qits.wohlben.eu/qits-system-golib/leases"
 )
 
-// The most important rule: with an empty list every call reaches qits-system as it came, its
-// answers come back as they are, and nobody else is asked anything.
-func TestAnEmptyListChangesNothing(t *testing.T) {
+// While no node is listed no request gets a place, and each one is told why. nodes-control is
+// asked nothing (qits-6002).
+func TestWithoutAListedNode(t *testing.T) {
 	e, ctx := setup(t), t.Context()
-	e.first.online = map[string]time.Time{n1: {}}
-	sys, cs := e.System(), e.Containers()
-	s := spec("rel-a", 1)
-	for _, c := range []struct {
-		want string
-		call func() (any, error)
-		got  any
-	}{
-		{"hold rel-a on \"\" false [kvm]", func() (any, error) { return sys.HoldVolume(ctx, "rel-a", []string{"kvm"}) }, system.Volume{WorkKey: "rel-a", VolumeName: "qits_release_rel-a"}},
-		{"hold rel-a on \"" + n2 + "\" true []", func() (any, error) { return sys.HoldVolumeOn(ctx, "rel-a", n2, true, nil) }, system.Volume{WorkKey: "rel-a", TargetID: n2, VolumeName: "qits_release_rel-a"}},
-		{"room false", func() (any, error) { return sys.Room(ctx, false) }, e.first.rooms},
-		{"room true", func() (any, error) { return sys.Room(ctx, true) }, e.first.rooms},
-		{"release rel-a", func() (any, error) { return nil, sys.ReleaseVolume(ctx, "rel-a") }, nil},
-		{fmt.Sprintf("start %+v", s), func() (any, error) { return cs.Start(ctx, s) }, target.Container{ID: "lease"}},
-		{"get lease", func() (any, error) { return cs.Get(ctx, "lease") }, target.Container{ID: "lease"}},
-		{"resize lease 6000", func() (any, error) { return cs.Resize(ctx, "lease", 6000) }, target.Container{ID: "lease", RequestedMB: 6000}},
-		{"rerank lease 3", func() (any, error) { return cs.Rerank(ctx, "lease", 3) }, true},
-		{"end lease why", func() (any, error) { return nil, cs.End(ctx, "lease", "why") }, nil},
-		{"preparer " + n1, func() (any, error) { return cs.Preparer(ctx, n1) }, target.Container{ID: "lease-preparer", TargetID: n1, State: target.Running}},
-		{"preparer " + n1, func() (any, error) { return cs.PreparerOf(ctx, n1, "rel-a") }, target.Container{ID: "lease-preparer", TargetID: n1, State: target.Running}},
-		{"preparers", func() (any, error) { return cs.Preparers(ctx) }, []target.Container{{ID: "lease-preparer", TargetID: n1, State: target.Running}}},
-		{"sync true", func() (any, error) { return nil, cs.SyncPreparer(ctx, true) }, nil},
-		{"sync false", func() (any, error) { return nil, cs.SyncPreparer(ctx, false) }, nil},
-		{"pending", func() (any, error) { return cs.PreparerPendingUpdate(), nil }, true},
-		{"env map[A:b]", func() (any, error) { cs.SetPreparerEnv(map[string]string{"A": "b"}); return nil, nil }, nil},
-		{"record", func() (any, error) { cs.RecordPreparer(nil); return nil, nil }, nil},
-		{"online", func() (any, error) { return cs.Online(ctx) }, e.first.online},
-		{"begin lease b i", func() (any, error) { a, _, err := cs.BeginImageBuild(ctx, "lease", "b", "i"); return a, err }, "tcp://shared"},
-		{"end build lease b", func() (any, error) { return nil, cs.EndImageBuild(ctx, "lease", "b") }, nil},
-		{"uses", func() (any, error) { return e.Reads().Uses(ctx) }, []system.Use{{ID: "lease"}}},
-		{"preparer leases", func() (any, error) { return e.Reads().Preparers(ctx) }, []system.Preparer{{LeaseID: "lease-preparer"}}},
-	} {
-		got, err := c.call()
-		if said := e.first.take(); err != nil || len(said) != 1 || said[0] != c.want || !reflect.DeepEqual(got, c.got) {
-			t.Errorf("%s: qits-system heard %q and answered %+v, %v; want %+v", c.want, said, got, err, c.got)
-		}
+	at, cs := e.Places(), e.Containers()
+	if _, err := at.HoldVolume(ctx, "rel-a", nil); !errors.Is(err, system.ErrNoNodes) {
+		t.Errorf("a request: %v", err)
 	}
-	e.first.refuse[""] = system.ErrTargetsBusy
-	if _, err := sys.HoldVolume(ctx, "rel-b", nil); err != system.ErrTargetsBusy {
-		t.Errorf("a refusal: %v", err)
+	if _, err := at.HoldVolume(ctx, "rel-a", []string{"kvm"}); !errors.Is(err, system.ErrNoNodes) {
+		t.Errorf("one that needs kvm: %v", err)
+	}
+	if _, err := at.HoldVolumeOn(ctx, "rel-a", n2, true, nil); !system.Unavailable(err) {
+		t.Errorf("by name: %v", err)
+	}
+	if rooms, err := at.Room(ctx); err != nil || len(rooms) != 0 {
+		t.Errorf("the rooms: %+v, %v", rooms, err)
+	}
+	e.ok(at.ReleaseVolume(ctx, "rel-a"))
+	e.ok(cs.End(ctx, "lease", "why"))
+	if _, err := cs.Get(ctx, "lease"); !errors.Is(err, target.ErrNotFound) {
+		t.Errorf("a container from before: %v", err)
+	}
+	if all, err := cs.Preparers(ctx); err != nil || len(all) != 0 {
+		t.Errorf("the preparers: %+v, %v", all, err)
+	}
+	if on, err := cs.Online(ctx); err != nil || len(on) != 0 {
+		t.Errorf("online: %v, %v", on, err)
+	}
+	e.ok(cs.SyncPreparer(ctx))
+	uses, err := e.Reads().Uses(ctx)
+	e.ok(err)
+	preparers, err := e.Reads().Preparers(ctx)
+	if e.ok(err); len(uses)+len(preparers) != 0 {
+		t.Errorf("uses %+v, preparers %+v", uses, preparers)
+	}
+	if nodes, err := e.Service.Nodes(ctx); err != nil || len(nodes) != 0 {
+		t.Errorf("the nodes: %+v, %v", nodes, err)
 	}
 	e.look()
-	if p, err := e.Placed(ctx); err != nil || len(p.Listed)+len(p.HeldMB) != 0 {
-		t.Errorf("placed: %+v, %v", p, err)
-	}
 	if calls := e.api.Calls(); len(calls) != 0 || e.files.Synced() != 0 {
 		t.Errorf("nodes-control was asked %q, the files %d times", calls, e.files.Synced())
 	}
 	if err := e.nothingLeft(); err != nil {
 		t.Error(err)
+	}
+	// Once one is listed the request goes there.
+	e.list("ws-proof")
+	if v := e.hold("rel-a"); v.TargetID != n1 {
+		t.Errorf("%+v", v)
 	}
 }
 
@@ -110,12 +104,11 @@ func TestSetList(t *testing.T) {
 	}
 }
 
-// Each request keeps the home that it began with (criterion 9): on a node that comes on
-// the list its lease stays, and on one that leaves the list its container does. New ones go
-// by the list.
-func TestARequestKeepsItsHome(t *testing.T) {
+// A request keeps its place when its node leaves the list, and its step goes on. One whose
+// volume was a lease's of qits-system has none any more: it is lost, and gets a new one
+// (qits-6002).
+func TestARequestKeepsItsPlace(t *testing.T) {
 	e, ctx := setup(t), t.Context()
-	// One that has its volume at qits-system already.
 	tx, err := e.pool.Begin(ctx)
 	e.ok(err)
 	for _, sql := range []string{"set local session_replication_role = replica",
@@ -126,25 +119,30 @@ func TestARequestKeepsItsHome(t *testing.T) {
 	}
 	e.ok(tx.Commit(ctx))
 	e.list("ws-proof")
-	e.first.take()
-	if v := e.hold("rel-old"); v.VolumeName != "qits_release_rel-old" {
-		t.Errorf("the old request: %+v", v)
+	if _, err := e.Places().HoldVolume(ctx, "rel-old", nil); !system.Lost(err) {
+		t.Errorf("one with a volume of qits-system: %v", err)
 	}
-	if c := e.start("rel-old", 1); c.ID != "lease" {
-		t.Errorf("its container: %+v", c)
+	// internal/checkout forgets the volume then, and asks again.
+	e.exec("update release_volume set state = 'COMMISSIONING', volume_name = null, target_id = null")
+	if v := e.hold("rel-old"); v.TargetID != n1 || v.VolumeName != nodehome.Directory("rel-old") {
+		t.Errorf("held anew: %+v", v)
 	}
+	e.ok(e.Places().ReleaseVolume(ctx, "rel-old"))
 
 	id := e.request("rel-new")
-	if v := e.hold("rel-new"); v.TargetID != n1 || v.VolumeName != "/srv/qits/releases/rel-new" {
-		t.Errorf("a new one: %+v", v)
-	}
 	e.list()
-	e.first.take()
 	if v := e.hold("rel-new"); v.TargetID != n1 || v.VolumeName != "/srv/qits/releases/rel-new" {
 		t.Errorf("once its node is off the list: %+v", v)
 	}
 	if c := e.start("rel-new", 1); c.ID != id || c.State != target.Running {
 		t.Errorf("its container: %+v", c)
+	}
+	// Also a step that needs more than there is now: it waits for a node, and does not fail.
+	e.pass(time.Hour)
+	if _, err := e.Containers().Resize(ctx, id, 90000); err != nil {
+		if never, ok := errors.AsType[*target.NeverFitsError](err); ok && never.Nowhere {
+			t.Errorf("no node is listed, and that is read as none is large enough: %v", err)
+		}
 	}
 	if c := e.resize(id, 6000); c.GrantedMB != 6000 {
 		t.Errorf("its memory: %+v", c)
@@ -154,14 +152,14 @@ func TestARequestKeepsItsHome(t *testing.T) {
 	if c := e.start("rel-new", 2); c.State != target.Running || c.ID == id {
 		t.Errorf("its second container: %+v", c)
 	}
-	if said := e.first.take(); slices.ContainsFunc(said, func(s string) bool { return strings.HasPrefix(s, "start") || strings.HasPrefix(s, "hold") }) {
-		t.Errorf("qits-system heard %q", said)
+	if _, err := e.Places().HoldVolume(ctx, "rel-newer", nil); !errors.Is(err, system.ErrNoNodes) {
+		t.Errorf("a new one after that: %v", err)
 	}
-	if v := e.hold("rel-newer"); v.VolumeName != "qits_release_rel-newer" {
-		t.Errorf("a new one after that: %+v", v)
+	if nodes, err := e.Service.Nodes(ctx); err != nil || len(nodes) != 1 || nodes[0].Name != "ws-proof" {
+		t.Errorf("the nodes: %+v, %v", nodes, err)
 	}
 	// At its end everything of it goes.
-	e.ok(e.System().ReleaseVolume(ctx, "rel-new"))
+	e.ok(e.Places().ReleaseVolume(ctx, "rel-new"))
 	e.look()
 	e.look()
 	if err := e.nothingLeft(); err != nil {
@@ -169,8 +167,26 @@ func TestARequestKeepsItsHome(t *testing.T) {
 	}
 }
 
-// Where a new request goes (criterion 4): by the free memory of both homes, never to a node that
-// is overloaded, does not have what it requires, or is closed in either home.
+// The names of the nodes are nodes-control's, and what it said last while it is silent.
+func TestTheNamesOfTheNodes(t *testing.T) {
+	e, ctx := setup(t), t.Context()
+	e.list("ws-proof")
+	all := map[string]string{n1: "ws-proof", n2: "workstation", n3: "laptop"}
+	if got, err := e.TargetNames(ctx); err != nil || !maps.Equal(got, all) {
+		t.Errorf("%v, %v", got, err)
+	}
+	e.pass(time.Hour)
+	e.api.Before = func(string, string) error { return errors.New("connection refused") }
+	if got, err := e.TargetNames(ctx); err != nil || !maps.Equal(got, all) {
+		t.Errorf("without nodes-control: %v, %v", got, err)
+	}
+	if got, err := e.process().TargetNames(ctx); err != nil || !maps.Equal(got, map[string]string{n1: "ws-proof"}) {
+		t.Errorf("after a restart: %v, %v", got, err)
+	}
+}
+
+// Where a new request goes (criterion 4): by the free memory, never to a node that
+// is overloaded, does not have what it requires, or is closed.
 func TestPlacement(t *testing.T) {
 	kvm := []string{"kvm"}
 	for _, c := range []struct {
@@ -181,56 +197,41 @@ func TestPlacement(t *testing.T) {
 		err      error
 	}{
 		{"the most free memory", func(e *env) {}, nil, n1, nil},
-		{"a listed one with less than a lease's node", func(e *env) { e.api.Node(n1, "", 9000); e.api.Node(n2, "", 9000) }, nil, n3, nil},
 		{"busy CPUs", func(e *env) { e.api.Busy(n1, 90) }, nil, n2, nil},
 		{"just not busy", func(e *env) { e.api.Busy(n1, 89) }, nil, n1, nil},
-		{"every node busy or full", func(e *env) { e.api.Busy(n1, 95); e.api.Busy(n2, 95); e.first.rooms[2].RequestsFree = 0 }, nil, "", system.ErrTargetsBusy},
+		{"every node busy or full", func(e *env) { e.api.Busy(n1, 95); e.api.Busy(n2, 95) }, nil, "", system.ErrTargetsBusy},
 		{"it needs kvm", func(e *env) { e.api.KVM(n2) }, kvm, n2, nil},
 		{"nobody has kvm", func(e *env) {}, kvm, "", system.ErrCapabilityUnavailable},
 		{"the one with kvm is busy", func(e *env) { e.api.KVM(n2); e.api.Busy(n2, 95) }, kvm, "", system.ErrTargetsBusy},
 		{"a maintenance at nodes-control", func(e *env) { e.api.Maintain(n1, &nodescontrol.Maintenance{}) }, nil, n2, nil},
-		{"a maintenance in qits-system", func(e *env) { e.first.targets[0].Maintenance = &systemleases.TargetMaintenance{Active: true} }, nil, n2, nil},
-		{"quarantined", func(e *env) { e.first.targets[0].Quarantined = true }, nil, n2, nil},
-		{"its runner is away", func(e *env) { e.first.targets[0].Connected = false }, nil, n1, nil},
 		{"the node is away", func(e *env) { e.api.Away(n1, true) }, nil, n2, nil},
-		{"the lease's node is taken meanwhile", func(e *env) {
-			e.api.Busy(n1, 95)
-			e.api.Busy(n2, 95)
-			e.first.refuse[n3] = system.Refusal("hold", 409, system.CodeTargetUnavailable)
-		}, nil, "", system.ErrTargetsBusy},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := setup(t)
 			e.list("ws-proof", "workstation")
 			c.change(e)
-			v, err := e.System().HoldVolume(t.Context(), "rel-a", c.requires)
+			v, err := e.Places().HoldVolume(t.Context(), "rel-a", c.requires)
 			if !errors.Is(err, c.err) || err == nil && v.TargetID != c.want {
 				t.Errorf("%+v, %v; want %s, %v", v, err, c.want, c.err)
 			}
 		})
 	}
-	// A window of either home is said with its end, so a request there may move off (moves.go).
-	for _, close := range []func(e *env, until time.Time){
-		func(e *env, until time.Time) { e.api.Maintain(n1, &nodescontrol.Maintenance{Until: &until}) },
-		func(e *env, until time.Time) {
-			e.first.targets[0].Maintenance = &systemleases.TargetMaintenance{Active: true, Until: &until}
-		},
-	} {
-		e := setup(t)
-		e.list("ws-proof")
-		close(e, e.now().Add(time.Hour))
-		rooms, err := e.System().Room(t.Context(), false)
-		e.ok(err)
-		if r := rooms[0]; r.TargetID != n1 || !r.Held || r.Away == "" || r.MaintenanceUntil == nil || !r.MaintenanceUntil.Equal(e.now().Add(time.Hour)) {
-			t.Errorf("%+v", r)
-		}
+	// A window is said with its end, so a request there may move off (moves.go).
+	closed := setup(t)
+	closed.list("ws-proof")
+	until := closed.now().Add(time.Hour)
+	closed.api.Maintain(n1, &nodescontrol.Maintenance{Until: &until})
+	rooms, err := closed.Places().Room(t.Context())
+	closed.ok(err)
+	if r := rooms[0]; r.TargetID != n1 || !r.Held || r.Away == "" || r.MaintenanceUntil == nil || !r.MaintenanceUntil.Equal(until) {
+		t.Errorf("%+v", r)
 	}
 	// By name: a person's move goes to a full node too, and never to one that is closed.
 	e := setup(t)
 	e.list("ws-proof")
 	e.api.Busy(n1, 95)
 	hold := func(force bool, requires []string) error {
-		_, err := e.System().HoldVolumeOn(t.Context(), "rel-b", n1, force, requires)
+		_, err := e.Places().HoldVolumeOn(t.Context(), "rel-b", n1, force, requires)
 		return err
 	}
 	if err := hold(false, nil); !system.Unavailable(err) {
@@ -253,9 +254,6 @@ func TestPlacement(t *testing.T) {
 func TestFewBeginAtOnce(t *testing.T) {
 	e := setup(t)
 	e.list("ws-proof")
-	for i := range e.first.rooms {
-		e.first.rooms[i].RequestsFree = 0
-	}
 	other := e.process()
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -266,7 +264,7 @@ func TestFewBeginAtOnce(t *testing.T) {
 			s = other
 		}
 		wg.Go(func() {
-			_, err := s.System().HoldVolume(t.Context(), fmt.Sprintf("rel-%d", i), nil)
+			_, err := s.Places().HoldVolume(t.Context(), fmt.Sprintf("rel-%d", i), nil)
 			mu.Lock()
 			defer mu.Unlock()
 			if err == nil {
@@ -281,7 +279,7 @@ func TestFewBeginAtOnce(t *testing.T) {
 		t.Errorf("%d began at once, want at most 2", placed)
 	}
 	for i := range 8 {
-		_, _ = e.System().HoldVolume(t.Context(), fmt.Sprintf("rel-more-%d", i), nil)
+		_, _ = e.Places().HoldVolume(t.Context(), fmt.Sprintf("rel-more-%d", i), nil)
 	}
 	p, err := e.Placed(t.Context())
 	e.ok(err)
@@ -289,7 +287,7 @@ func TestFewBeginAtOnce(t *testing.T) {
 		t.Errorf("%d have a place, want 2", len(p.HeldMB[n1]))
 	}
 	e.pass(3 * time.Minute)
-	if _, err := e.System().HoldVolume(t.Context(), "rel-later", nil); err != nil {
+	if _, err := e.Places().HoldVolume(t.Context(), "rel-later", nil); err != nil {
 		t.Errorf("later: %v", err)
 	}
 }
@@ -300,14 +298,11 @@ func TestAWaveBeginsAsFastAsTheLoadIsKnown(t *testing.T) {
 	e := setup(t)
 	e.api.Node(n1, "", 200000)
 	e.list("ws-proof")
-	for i := range e.first.rooms {
-		e.first.rooms[i].RequestsFree = 0
-	}
 	placed, unseen, began := 0, 0, e.now()
 	var at []time.Time
 	for e.now().Sub(began) < time.Hour && placed < 36 {
 		for {
-			if _, err := e.System().HoldVolume(t.Context(), fmt.Sprintf("rel-%d", placed), nil); err != nil {
+			if _, err := e.Places().HoldVolume(t.Context(), fmt.Sprintf("rel-%d", placed), nil); err != nil {
 				break
 			}
 			placed++
@@ -330,7 +325,7 @@ func TestAWaveBeginsAsFastAsTheLoadIsKnown(t *testing.T) {
 	}
 	e.pass(time.Minute)
 	e.api.Busy(n1, 90)
-	if _, err := e.System().HoldVolume(t.Context(), "rel-more", nil); !errors.Is(err, system.ErrTargetsBusy) {
+	if _, err := e.Places().HoldVolume(t.Context(), "rel-more", nil); !errors.Is(err, system.ErrTargetsBusy) {
 		t.Errorf("on a busy node: %v", err)
 	}
 }
@@ -420,7 +415,7 @@ func (e *env) drive(ctx context.Context, key string) error {
 		c, err = e.Containers().Start(ctx, spec(key, 1))
 		return err
 	}
-	if err := until("its place", func() (bool, error) { _, err := e.System().HoldVolume(ctx, key, nil); return true, err }); err != nil {
+	if err := until("its place", func() (bool, error) { _, err := e.Places().HoldVolume(ctx, key, nil); return true, err }); err != nil {
 		return err
 	}
 	if err := until("its container", func() (bool, error) { err := start(); return c.State == target.Running, err }); err != nil {
@@ -463,7 +458,7 @@ func (e *env) drive(ctx context.Context, key string) error {
 	}); err != nil {
 		return err
 	}
-	if err := until("the end of its place", func() (bool, error) { return true, e.System().ReleaseVolume(ctx, key) }); err != nil {
+	if err := until("the end of its place", func() (bool, error) { return true, e.Places().ReleaseVolume(ctx, key) }); err != nil {
 		return err
 	}
 	return until("an empty home", func() (bool, error) { err := e.nothingLeft(); return err == nil, err })
@@ -497,10 +492,6 @@ func each(t *testing.T, crash bool) {
 func fault(t *testing.T, at int, after, crash bool) (hit string) {
 	e := setup(t)
 	e.list("ws-proof")
-	for i := range e.first.rooms {
-		// Else it goes there while nodes-control does not answer.
-		e.first.rooms[i].RequestsFree = 0
-	}
 	ctx, kill := context.WithCancel(t.Context())
 	defer kill()
 	var mu sync.Mutex
@@ -637,20 +628,5 @@ func TestTwoProcessesAtOnce(t *testing.T) {
 	e.look()
 	if c := e.get(ids[0]); c.GrantedMB != 3000 {
 		t.Errorf("%+v", c)
-	}
-}
-
-// The runner's image builder takes the build of a request only on a node of qits-system.
-func TestNoRunnerBuildsForARequestAtNodesControl(t *testing.T) {
-	e := setup(t)
-	if l, err := e.System().StartStep(t.Context(), system.StepLease{WorkKey: "rel-x"}); err != nil || l.ID != "lease" {
-		t.Errorf("a request of qits-system: %+v %v", l, err)
-	}
-	e.list("ws-proof")
-	e.hold("rel-a")
-	e.first.take()
-	_, err := e.System().StartStep(t.Context(), system.StepLease{WorkKey: "rel-a"})
-	if said := e.first.take(); !system.Permanent(err) || !strings.Contains(err.Error(), "on ws-proof") || !strings.Contains(err.Error(), "there is no runner's builder there") || len(said) != 0 {
-		t.Errorf("%v; qits-system heard %q", err, said)
 	}
 }

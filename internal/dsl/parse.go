@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
-	"qits.wohlben.eu/qits-system-golib/leases"
 
 	"qits.wohlben.eu/qits-release-service/internal/strict"
 )
@@ -401,9 +400,9 @@ func worktreePath(p string) bool { return p != "." && cleanRelPath(p) }
 
 // stepRequires reads an archetype step's requires: (qits-4188), the
 // capabilities release.yml's requires: must list for the step to be in the
-// plan. Each is one of leases.Capabilities, named once.
+// plan. Each is one of Capabilities, named once.
 func stepRequires(source string, v *yaml.Node) ([]string, error) {
-	known := strings.Join(leases.Capabilities, ", ")
+	known := strings.Join(Capabilities, ", ")
 	if v.Kind != yaml.SequenceNode || len(v.Content) == 0 {
 		return nil, errAt(source, v, "requires: is a non-empty list of capabilities, for example requires: [kvm] (known: %s)", known)
 	}
@@ -413,7 +412,7 @@ func stepRequires(source string, v *yaml.Node) ([]string, error) {
 			return nil, errAt(source, c, "requires: holds capability names, for example requires: [kvm] (known: %s)", known)
 		}
 		out = append(out, c.Value)
-		if err := leases.ValidateRequires(out); err != nil {
+		if err := ValidateRequires(out); err != nil {
 			return nil, errAt(source, c, "requires: %v", err)
 		}
 	}

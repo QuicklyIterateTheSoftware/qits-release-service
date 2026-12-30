@@ -9,7 +9,7 @@ import (
 
 // Ask is a release request's container on one node.
 type Ask struct {
-	// NodeID is the id of the node's target in qits-system.
+	// NodeID is the node's id.
 	NodeID, NodeName string
 	// ContainerID is the id that the container is asked for with.
 	ContainerID string
@@ -63,7 +63,7 @@ type Files interface {
 	Preparer(ctx context.Context, nodeID string) (Preparer, error)
 	Preparers(ctx context.Context) ([]Preparer, error)
 	// Sync exchanges the preparers for ones of a newer image, each once nothing runs in it.
-	Sync(ctx context.Context, busy func(nodeID string) bool) error
+	Sync(ctx context.Context) error
 	// Pending says that an exchange on the node waits.
 	Pending(ctx context.Context, nodeID string) bool
 }

@@ -17,15 +17,11 @@ import (
 )
 
 type fakeNodes struct {
-	got   []system.ReleaseTarget
-	err   error
-	reads int
+	got []system.Node
+	err error
 }
 
-func (f *fakeNodes) ReleaseTargets(context.Context) ([]system.ReleaseTarget, error) {
-	f.reads++
-	return f.got, f.err
-}
+func (f *fakeNodes) Nodes(context.Context) ([]system.Node, error) { return f.got, f.err }
 
 // volume stores the work volume of a request: on target, or on none yet.
 func (f *fixture) volume(request, state string, target *string) {
@@ -64,12 +60,13 @@ func TestReadNodes(t *testing.T) {
 			f.step(stepRow{id: int64(10*i + pos + 1), request: r.id, worktree: w, pos: pos, name: "test", state: state, target: r.target})
 		}
 	}
-	src := &fakeNodes{got: []system.ReleaseTarget{
-		{ID: "t2", Name: "workstation", Connected: true, AtOnce: 6, Provisioned: 0, Free: 6},
-		{ID: "t1", Name: "laptop", Connected: true, AtOnce: 3, Provisioned: 2, Free: 1},
-	}}
+	src := &fakeNodes{got: []system.Node{{ID: "t2", Name: "workstation"}, {ID: "t1", Name: "laptop"}}}
+	control := &fakeControl{freeMB: map[string]int64{"t1": 4000, "t2": 24000}}
 	now := at(0)
-	r := &queue.Reader{DB: f.pool, Nodes: src, Now: func() time.Time { return now }}
+	r := &queue.Reader{DB: f.pool, Nodes: src, Now: func() time.Time { return now },
+		Containers: &room.Containers{API: control, Service: subject, Placed: func(context.Context) (room.Placed, error) {
+			return room.Placed{Listed: map[string]bool{"t1": true, "t2": true}, HeldMB: map[string][]int{"t1": {4000, 4000}}}, nil
+		}}}
 	read := func(want string) {
 		t.Helper()
 		v, err := r.ReadNodes(ctx)
@@ -77,49 +74,58 @@ func TestReadNodes(t *testing.T) {
 			t.Errorf("%s, %v; want %s", got, err, want)
 		}
 	}
-	read("1; laptop QITS_SYSTEM 2/3 +1 w1; workstation QITS_SYSTEM 0/6 +6 w0")
+	read("1; laptop NODES_CONTROL 2/3 +1 w1; workstation NODES_CONTROL 0/6 +2 w0")
 
 	// A burst is one read; a second later the place is gone.
-	src.got[1].Provisioned, src.got[1].Free = 3, 0
+	control.freeMB["t1"] = 0
 	now = now.Add(999 * time.Millisecond)
-	read("1; laptop QITS_SYSTEM 2/3 +1 w1; workstation QITS_SYSTEM 0/6 +6 w0")
-	if src.reads != 1 {
-		t.Errorf("%d reads of qits-system for a burst", src.reads)
+	read("1; laptop NODES_CONTROL 2/3 +1 w1; workstation NODES_CONTROL 0/6 +2 w0")
+	if control.reads != 1 {
+		t.Errorf("%d reads of nodes-control for a burst", control.reads)
 	}
 	now = now.Add(time.Millisecond)
-	read("1; laptop QITS_SYSTEM 3/3 +0 w1; workstation QITS_SYSTEM 0/6 +6 w0")
+	read("1; laptop NODES_CONTROL 2/2 +0 w1; workstation NODES_CONTROL 0/6 +2 w0")
 
-	// qits-system is away: no older answer stands in.
+	// The nodes cannot be read: no older answer stands in.
 	now, src.err = now.Add(time.Second), errors.New("503")
 	if v, err := r.ReadNodes(ctx); !errors.Is(err, queue.ErrNoNodes) || len(v.Nodes) != 0 {
-		t.Errorf("qits-system is away: %+v, %v", v, err)
+		t.Errorf("without the nodes: %+v, %v", v, err)
 	}
 	if _, err := (&queue.Reader{DB: f.pool}).ReadNodes(ctx); !errors.Is(err, queue.ErrNoNodes) {
-		t.Errorf("no qits-system: %v", err)
+		t.Errorf("nobody to ask: %v", err)
 	}
 }
 
-type fakeControl struct{ reads int }
+// fakeControl is nodes-control with that much memory free on each node.
+type fakeControl struct {
+	freeMB map[string]int64
+	reads  int
+}
 
-func (f *fakeControl) Resources(context.Context) ([]nodescontrol.Resources, error) {
+func (f *fakeControl) Resources(context.Context) (out []nodescontrol.Resources, _ error) {
 	f.reads++
-	return []nodescontrol.Resources{{NodeID: "t1", Target: "laptop", State: nodescontrol.StateCurrent,
-		ContainerMemory: &nodescontrol.ContainerMemory{FreeBytes: 24000 << 20},
-		Load: &nodescontrol.Load{Seconds: ptr(30), Average: &nodescontrol.LoadAverage{OneMinute: 1, CPUs: ptr(8)},
-			Busy: &nodescontrol.LoadBusy{Percent: 10}}}}, nil
+	for id, mb := range f.freeMB {
+		out = append(out, nodescontrol.Resources{NodeID: id, State: nodescontrol.StateCurrent,
+			ContainerMemory: &nodescontrol.ContainerMemory{FreeBytes: mb << 20},
+			Load: &nodescontrol.Load{Seconds: ptr(30), Average: &nodescontrol.LoadAverage{OneMinute: 1, CPUs: ptr(8)},
+				Busy: &nodescontrol.LoadBusy{Percent: 10}}})
+	}
+	return out, nil
 }
 
 func (f *fakeControl) Nodes(context.Context) ([]nodescontrol.Node, error) { return nil, nil }
 
-func (f *fakeControl) Allotments(context.Context, string) ([]nodescontrol.ServiceMemory, error) {
-	m := nodescontrol.ServiceMemory{Service: "dev-qits-release", NewJobMB: ptr(int64(24000))}
-	m.Node.ID = "t1"
-	return []nodescontrol.ServiceMemory{m}, nil
+func (f *fakeControl) Allotments(context.Context, string) (out []nodescontrol.ServiceMemory, _ error) {
+	for id, mb := range f.freeMB {
+		m := nodescontrol.ServiceMemory{Service: "dev-qits-release", NewJobMB: &mb}
+		m.Node.ID = id
+		out = append(out, m)
+	}
+	return out, nil
 }
 
-// A node of the second home counts the requests of both, by the memory that the
-// newest ended requests asked for in their containers.
-func TestReadNodesWithTheSecondHome(t *testing.T) {
+// A node takes requests by the memory that the newest ended requests asked for in their containers.
+func TestReadNodesByTheMemoryOfTheNewest(t *testing.T) {
 	f := &fixture{t: t, pool: testkit.Database(t)}
 	// Of 20 ended requests six asked for 6000 MB at most in their container, one of
 	// them for an image alone that is no step; what the preparer took does not count.
@@ -145,13 +151,13 @@ func TestReadNodesWithTheSecondHome(t *testing.T) {
 	f.step(stepRow{id: 999, request: "open", worktree: w, name: "test", state: "RUNNING", memory: 60000})
 	f.exec(`update release_step_run set job_id = 99 where id = 999`)
 
-	control, now := &fakeControl{}, at(0)
-	placed := room.Placed{Listed: map[string]bool{"t1": true}, HeldMB: map[string][]int{"t1": {6000}}}
+	control, now := &fakeControl{freeMB: map[string]int64{"t1": 24000}}, at(0)
+	placed := room.Placed{Listed: map[string]bool{"t1": true}, HeldMB: map[string][]int{"t1": {6000, 0}}}
 	r := &queue.Reader{DB: f.pool, Now: func() time.Time { return now },
-		Nodes: &fakeNodes{got: []system.ReleaseTarget{{ID: "t1", Name: "laptop", Connected: true, Provisioned: 1}}},
+		Nodes: &fakeNodes{got: []system.Node{{ID: "t1", Name: "laptop"}}},
 		Containers: &room.Containers{API: control, Service: subject,
 			Placed: func(context.Context) (room.Placed, error) { return placed, nil }}}
-	// 24000 MB less 6000 for the lease, by 6000 a request.
+	// 24000 MB less 6000 for the one that holds nothing yet, by 6000 a request.
 	v, err := r.ReadNodes(ctx)
 	if got, want := nodesInShort(v), "0; laptop NODES_CONTROL 2/5 +2 w0"; err != nil || got != want {
 		t.Errorf("%s, %v; want %s", got, err, want)
@@ -169,37 +175,12 @@ func TestReadNodesWithTheSecondHome(t *testing.T) {
 		t.Errorf("%s, %v; want %s", got, err, want)
 	}
 
-	// Off the list: nodes-control is not asked, and its request still counts.
+	// Off the list: nodes-control is not asked, and its requests still count.
 	placed.Listed, now, control.reads = nil, now.Add(time.Minute), 0
 	v, err = r.ReadNodes(ctx)
-	if got, want := nodesInShort(v), "0; laptop QITS_SYSTEM 2/0 +0 w0"; err != nil || got != want || control.reads != 0 {
+	if got, want := nodesInShort(v), "0; laptop NODES_CONTROL 2/0 +0 w0"; err != nil || got != want || control.reads != 0 {
 		t.Errorf("%s, %v, %d reads; want %s", got, err, control.reads, want)
 	}
 }
 
 func subject(context.Context) (string, error) { return "dev-qits-release", nil }
-
-// An answer without qits-system's part is one for what it names (qits-5960).
-func TestReadsWithoutQitsSystem(t *testing.T) {
-	f, ctx := &fixture{t: t, pool: testkit.Database(t)}, t.Context()
-	partial := &system.Partial{Err: errors.New("qits-system is down")}
-	r := &queue.Reader{DB: f.pool, Now: func() time.Time { return at(0) },
-		Nodes:     &fakeNodes{got: []system.ReleaseTarget{{ID: "t1", Name: "laptop", Connected: true, AtOnce: 3, Free: 3}}, err: partial},
-		Preparers: &fakePreparers{got: []system.Preparer{{LeaseID: "p1", TargetID: "t1"}}, err: partial},
-		Leases:    &partUses{err: partial}}
-	if v, err := r.ReadNodes(ctx); err != nil || nodesInShort(v) != "0; laptop QITS_SYSTEM 0/3 +3 w0" {
-		t.Errorf("the nodes: %s, %v", nodesInShort(v), err)
-	}
-	if v, err := r.ReadPreparers(ctx); err != nil || len(v.Preparers) != 1 {
-		t.Errorf("the preparers: %+v, %v", v, err)
-	}
-	if got := queue.UsesOf(r); len(got) != 1 {
-		t.Errorf("the uses: %v", got)
-	}
-}
-
-type partUses struct{ err error }
-
-func (u *partUses) Uses(context.Context) ([]system.Use, error) {
-	return []system.Use{{ID: "c1", WorkKey: "rel-a", State: system.Running}}, u.err
-}

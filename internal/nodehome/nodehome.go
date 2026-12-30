@@ -1,12 +1,9 @@
-// Package nodehome is the second home of the release requests' containers (qits-5342):
-// containers of nodes-control, beside the leases of qits-system.
+// Package nodehome is where the containers of the release requests are: on the nodes of the
+// list (release_node), as containers of nodes-control (qits-5342).
 //
-// It stands between internal/checkout and qits-system, as a system.System (System) and as
-// a target.Containers (Containers), and sends each call to one of the two homes. A request
-// gets its home when it gets its place, by the list of nodes (release_node), and keeps it
-// until it leaves the node, whatever the list says meanwhile. While no node is listed and
-// no request is left at nodes-control, every call goes to qits-system as it came, and
-// nodes-control is not asked anything.
+// It gives internal/checkout the places of the requests (Places) and their containers, as a
+// target.Containers (Containers). A request keeps its place until it leaves the node, whatever
+// the list says meanwhile. While no node is listed no request gets a place: they wait.
 //
 // At nodes-control nobody queues: it takes a container or a limit, or refuses it. So the
 // queue is here (memory.go), and so are the choice of the node (place.go) and what happens
@@ -21,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -32,7 +30,6 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/room"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
-	"qits.wohlben.eu/qits-release-service/internal/target"
 )
 
 const (
@@ -94,21 +91,10 @@ type API interface {
 	Watch(ctx context.Context, w nodescontrol.Watcher, log *slog.Logger) error
 }
 
-// QitsSystem is what is asked of qits-system beside system.System.
-type QitsSystem interface {
-	system.System
-	ReleaseTargets(ctx context.Context) ([]system.ReleaseTarget, error)
-	Uses(ctx context.Context) ([]system.Use, error)
-	Preparers(ctx context.Context) ([]system.Preparer, error)
-}
-
-// Service is the second home.
+// Service is the home of the requests.
 type Service struct {
-	DB *db.Pool
-	// QitsSystem and Leases are the first home (system.Client, systemtarget.Target).
-	QitsSystem QitsSystem
-	Leases     target.Containers
-	API        API
+	DB  *db.Pool
+	API API
 	// Files makes what is in a request's container and around it (internal/releasefiles).
 	// Without it no node can be listed.
 	Files Files
@@ -143,12 +129,8 @@ type Service struct {
 	limits map[string]limits
 	// readings is who held the memory of each node lately, the newest last (most.go).
 	readings map[string][]holding
-	// silentErr is why qits-system gave no answer at silentAt, nil once it did, and
-	// lastTargets and lastNames are what it said last (without.go).
-	silentErr   error
-	silentAt    time.Time
-	lastTargets []system.ReleaseTarget
-	lastNames   map[string]string
+	// names are what nodes-control called its nodes last.
+	names map[string]string
 	// own is what Subject said last.
 	own string
 }
@@ -236,7 +218,7 @@ func (s *Service) SetList(ctx context.Context, names []string, by string) ([]sto
 	var nodes []nodescontrol.Node
 	if len(names) > 0 {
 		if s.Files == nil {
-			return nil, &BadListError{"This version of qits-release cannot run a request in a container of nodes-control yet; the list has to stay empty."}
+			return nil, &BadListError{"This version of qits-release cannot run a request in a container of nodes-control yet; no node can be listed."}
 		}
 		var err error
 		if nodes, err = s.API.Nodes(ctx); err != nil {
@@ -273,7 +255,7 @@ func (s *Service) SetList(ctx context.Context, names []string, by string) ([]sto
 	if err != nil {
 		return nil, err
 	}
-	s.log().Info("the nodes whose new release requests go to nodes-control were set", "nodes", names, "by", by)
+	s.log().Info("the nodes for new release requests were set", "nodes", names, "by", by)
 	s.poke()
 	s.kick()
 	return s.List(ctx)
@@ -289,7 +271,7 @@ func (s *Service) Listed(ctx context.Context) ([]Node, error) {
 	return out, err
 }
 
-// Kept are the nodes that still have a request of this home.
+// Kept are the nodes that still have a request.
 func (s *Service) Kept(ctx context.Context) ([]Node, error) {
 	rows, err := s.q().ListNodeVolumes(ctx)
 	var out []Node
@@ -301,13 +283,13 @@ func (s *Service) Kept(ctx context.Context) ([]Node, error) {
 	return out, err
 }
 
-// Uses says that the node has a preparer of this home: it is listed, or still has a request.
+// Uses says that the node has a preparer: it is listed, or still has a request.
 func (s *Service) Uses(ctx context.Context, nodeID string) (bool, error) {
 	nodes, err := s.nodes(ctx)
 	return slices.ContainsFunc(nodes, func(n Node) bool { return n.ID == nodeID }), err
 }
 
-// nodes are the listed nodes and the kept ones: none while there is no second home.
+// nodes are the listed nodes and the kept ones.
 func (s *Service) nodes(ctx context.Context) ([]Node, error) {
 	out, err := s.Listed(ctx)
 	if err != nil {
@@ -322,7 +304,50 @@ func (s *Service) nodes(ctx context.Context) ([]Node, error) {
 	return out, err
 }
 
-// Placed is what of this home counts for the room of the nodes (room.Containers).
+// nameFor is how long the names of the nodes are kept.
+const nameFor = time.Minute
+
+// Nodes are the listed nodes and those that still have a request (queue.Nodes).
+func (s *Service) Nodes(ctx context.Context) ([]system.Node, error) {
+	nodes, err := s.nodes(ctx)
+	out := make([]system.Node, 0, len(nodes))
+	for _, n := range nodes {
+		out = append(out, system.Node(n))
+	}
+	return out, err
+}
+
+// TargetNames are the names of the nodes by id: nodes-control's, or the ones that it said
+// last, with the listed nodes and those that have a request.
+func (s *Service) TargetNames(ctx context.Context) (map[string]string, error) {
+	nodes, err := s.nodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if all, err := s.nodeResources(ctx, nameFor); err == nil {
+		names := map[string]string{}
+		for _, r := range all {
+			names[r.NodeID] = r.Target
+		}
+		s.mu.Lock()
+		s.names = names
+		s.mu.Unlock()
+	}
+	s.mu.Lock()
+	out := maps.Clone(s.names)
+	s.mu.Unlock()
+	if out == nil {
+		out = map[string]string{}
+	}
+	for _, n := range nodes {
+		if out[n.ID] == "" {
+			out[n.ID] = n.Name
+		}
+	}
+	return out, nil
+}
+
+// Placed is what counts for the room of the nodes (room.Containers).
 func (s *Service) Placed(ctx context.Context) (room.Placed, error) {
 	p, _, err := s.placed(ctx)
 	return p, err
@@ -377,7 +402,7 @@ func (s *Service) placed(ctx context.Context) (room.Placed, map[string]int, erro
 		taken[v.NodeID]++
 		age := s.now().Sub(v.HeldAt)
 		id, has := containers[v.ID]
-		// One whose container ended at a gate counts nowhere, as at qits-system.
+		// One whose container ended at a gate counts nowhere.
 		if v.Lost || !has && age >= provisionGrace {
 			continue
 		}

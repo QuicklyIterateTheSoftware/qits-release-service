@@ -156,7 +156,7 @@ func (s *Service) Run(ctx context.Context) {
 	tick := time.NewTicker(Interval)
 	defer tick.Stop()
 	for {
-		if err := s.Converge(ctx, nil); err != nil && ctx.Err() == nil {
+		if err := s.Converge(ctx); err != nil && ctx.Err() == nil {
 			s.log().Warn("the standing containers of the releases' nodes could not be looked at; it is tried again", "error", err)
 		}
 		if err := s.startCleaning(ctx); err != nil && ctx.Err() == nil {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -12,70 +11,34 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/room"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
-	"qits.wohlben.eu/qits-system-golib/leases"
 )
 
-// Where a request goes: the places on the nodes of both homes, as one system.System.
+// Where a request goes, as a system.Places.
 
-type bothSystems struct {
-	system.System
-	s *Service
+type places struct{ s *Service }
+
+// Places are the places of the requests on the listed nodes.
+func (s *Service) Places() system.Places { return places{s} }
+
+func (p places) HoldVolume(ctx context.Context, workKey string, requires []string) (system.Volume, error) {
+	return p.s.hold(ctx, workKey, "", false, requires)
 }
 
-// System is qits-system with the places of the listed nodes. The rest of it is
-// qits-system's as it is.
-func (s *Service) System() system.System { return bothSystems{s.QitsSystem, s} }
-
-func (b bothSystems) HoldVolume(ctx context.Context, workKey string, requires []string) (system.Volume, error) {
-	return b.HoldVolumeOn(ctx, workKey, "", false, requires)
+func (p places) HoldVolumeOn(ctx context.Context, workKey, targetID string, force bool, requires []string) (system.Volume, error) {
+	return p.s.hold(ctx, workKey, targetID, force, requires)
 }
 
-func (b bothSystems) HoldVolumeOn(ctx context.Context, workKey, targetID string, force bool, requires []string) (system.Volume, error) {
-	return b.s.hold(ctx, workKey, targetID, force, requires)
-}
-
-// StartStep hands on a lease for a step, which only an image build still has: the one that
-// goes to the runner's builder, since its request's container cannot build it. A request at
-// nodes-control has nothing on a node of qits-system, so there is nobody to take it.
-func (b bothSystems) StartStep(ctx context.Context, l system.StepLease) (system.Lease, error) {
-	switch v, err := b.s.q().GetNodeVolume(ctx, l.WorkKey); {
-	case err == nil:
-		return system.Lease{}, &leases.Refused{Op: "build an image", Status: 422, Message: "its request has its containers from nodes-control, on " +
-			v.NodeName + ": neither the image builder of that node nor the one of the request could build it, and there is no runner's builder there"}
-	case !none(err):
-		return system.Lease{}, err
-	}
-	return b.System.StartStep(ctx, l)
-}
-
-func (b bothSystems) Room(ctx context.Context, imageBuild bool) ([]system.Room, error) {
-	// A system.Partial has the listed nodes without the others.
-	rooms, _, err := b.s.rooms(ctx, imageBuild)
+func (p places) Room(ctx context.Context) ([]system.Room, error) {
+	rooms, _, err := p.s.rooms(ctx)
 	return rooms, err
 }
 
-// ReleaseVolume gives the place back in both homes: one that is not held is no error.
-func (b bothSystems) ReleaseVolume(ctx context.Context, workKey string) error {
-	left, err := b.s.q().LeaveNodeVolume(ctx, store.LeaveNodeVolumeParams{Now: b.s.now(), WorkKey: workKey})
-	if err != nil {
-		return err
+func (p places) ReleaseVolume(ctx context.Context, workKey string) error {
+	left, err := p.s.q().LeaveNodeVolume(ctx, store.LeaveNodeVolumeParams{Now: p.s.now(), WorkKey: workKey})
+	if err == nil && len(left) > 0 {
+		p.s.poke()
 	}
-	if len(left) > 0 {
-		b.s.poke()
-	}
-	was, err := b.s.q().HeldReleaseVolume(ctx, workKey)
-	if err != nil && !none(err) {
-		return err
-	}
-	if len(left) == 0 && !strings.HasPrefix(text(was), "/") {
-		return b.System.ReleaseVolume(ctx, workKey)
-	}
-	// It is at nodes-control, and qits-system has nothing of it but what an answer that was
-	// lost may have left there.
-	if err := b.s.ofFirst(ctx, func(ctx context.Context) error { return b.System.ReleaseVolume(ctx, workKey) }); err != nil {
-		b.s.log().Info("qits-system could not be told that a request which is not there has ended", "work key", workKey, "error", err)
-	}
-	return nil
+	return err
 }
 
 func lost(op string) error { return system.Refusal(op, 409, system.CodeVolumeLost) }
@@ -92,16 +55,12 @@ func (s *Service) hold(ctx context.Context, workKey, targetID string, force bool
 	case !none(err):
 		return system.Volume{}, err
 	}
-	was, err := q.HasReleaseVolumeAt(ctx, workKey)
-	switch {
-	case err == nil && len(text(was.VolumeName)) > 0 && text(was.VolumeName)[0] == '/':
-		// It had a place on a node of nodes-control, and has none.
-		return system.Volume{}, lost(op)
-	case err == nil:
-		// It keeps the home it began with.
-		return s.QitsSystem.HoldVolumeOn(ctx, workKey, targetID, force, requires)
-	case !none(err):
+	switch had, err := q.HasReleaseVolume(ctx, workKey); {
+	case err != nil:
 		return system.Volume{}, err
+	case had:
+		// It had a place and has none any more, or its volume was one of qits-system.
+		return system.Volume{}, lost(op)
 	}
 	list, err := q.ListReleaseNodes(ctx)
 	if err != nil {
@@ -110,27 +69,21 @@ func (s *Service) hold(ctx context.Context, workKey, targetID string, force bool
 	listed := func(id string) bool {
 		return slices.ContainsFunc(list, func(n store.ReleaseNode) bool { return n.NodeID == id })
 	}
-	if len(list) == 0 || targetID != "" && !listed(targetID) {
-		return s.QitsSystem.HoldVolumeOn(ctx, workKey, targetID, force, requires)
-	}
-	if targetID != "" {
+	switch {
+	case targetID != "" && !listed(targetID):
+		return system.Volume{}, &system.Refused{Op: op, Status: 409, Code: system.CodeTargetUnavailable, Message: "the node is not on the list of nodes for releases"}
+	case len(list) == 0:
+		s.waiting("place "+workKey, time.Time{}, "a release request waits for a place on a node", "request", workKey, "reason", system.ErrNoNodes.Error())
+		return system.Volume{}, system.ErrNoNodes
+	case targetID != "":
 		return s.place(ctx, workKey, targetID, force, requires, nil)
 	}
 
-	// qits-system does not know of the other home, so it is always told a node.
-	rooms, f, err := s.rooms(ctx, false)
-	unknown := error(nil)
-	if system.IsPartial(err) {
-		unknown, err = err, nil
-	}
+	rooms, f, err := s.rooms(ctx)
 	if err != nil {
 		return system.Volume{}, err
 	}
 	if !slices.ContainsFunc(rooms, func(r system.Room) bool { return (r.Away == "" || r.Held) && r.Reports(requires) }) && len(requires) > 0 {
-		if unknown != nil {
-			// One of the others may have it.
-			return system.Volume{}, unknown
-		}
 		return system.Volume{}, &system.CapabilityError{Requires: requires}
 	}
 	reasons := why(rooms, requires)
@@ -141,12 +94,7 @@ func (s *Service) hold(ctx context.Context, workKey, targetID string, force bool
 	rooms = slices.DeleteFunc(system.ForNew(rooms, requires, int(largest)), func(r system.Room) bool { return r.Away != "" || r.RequestsFree <= 0 })
 	var busy error = system.ErrTargetsBusy
 	for _, r := range rooms {
-		var got system.Volume
-		if listed(r.TargetID) {
-			got, err = s.place(ctx, workKey, r.TargetID, false, requires, &reading{rooms, f})
-		} else {
-			got, err = s.QitsSystem.HoldVolumeOn(ctx, workKey, r.TargetID, false, requires)
-		}
+		got, err := s.place(ctx, workKey, r.TargetID, false, requires, &reading{rooms, f})
 		switch {
 		case err == nil:
 			s.waited("place " + workKey)
@@ -154,7 +102,7 @@ func (s *Service) hold(ctx context.Context, workKey, targetID string, force bool
 		case system.InUse(err):
 			// What it had there before is still being deleted.
 			busy = err
-		case system.Unavailable(err), system.NoTarget(err), errors.Is(err, system.ErrTargetsBusy), errors.Is(err, system.ErrCapabilityUnavailable):
+		case system.Unavailable(err), errors.Is(err, system.ErrCapabilityUnavailable):
 		default:
 			return got, err
 		}
@@ -174,8 +122,8 @@ func (s *Service) place(ctx context.Context, workKey, nodeID string, force bool,
 	const op = "holdWorkVolume"
 	for range 3 {
 		if read == nil {
-			rooms, f, err := s.rooms(ctx, false)
-			if err != nil && !system.IsPartial(err) {
+			rooms, f, err := s.rooms(ctx)
+			if err != nil {
 				return system.Volume{}, err
 			}
 			read = &reading{rooms, f}
@@ -191,7 +139,7 @@ func (s *Service) place(ctx context.Context, workKey, nodeID string, force bool,
 		case !r.Reports(requires):
 			return system.Volume{}, &system.CapabilityError{Requires: requires, Target: r.Name}
 		case r.Away != "" || r.RequestsFree <= 0 && !force:
-			return system.Volume{}, &leases.Refused{Op: op, Status: 409, Code: system.CodeTargetUnavailable, Message: r.Detail}
+			return system.Volume{}, &system.Refused{Op: op, Status: 409, Code: system.CodeTargetUnavailable, Message: r.Detail}
 		}
 		err := s.tx(ctx, func(q *store.Queries) error {
 			if err := q.LockNode(ctx, nodeID); err != nil {
@@ -202,7 +150,7 @@ func (s *Service) place(ctx context.Context, workKey, nodeID string, force bool,
 			case err != nil:
 				return err
 			case n.Left > 0:
-				return system.Refusal(op, 409, leases.CodeWorkVolumePurging)
+				return system.Refusal(op, 409, system.CodePurging)
 			case int(n.Held) != f.taken[nodeID]:
 				return errFaster
 			}
@@ -238,52 +186,33 @@ type reading struct {
 	f     facts
 }
 
-// rooms is the room of every node: qits-system's answer, and for the listed nodes what
-// internal/room says of them. With a system.Partial it is only the listed nodes.
-func (s *Service) rooms(ctx context.Context, imageBuild bool) ([]system.Room, facts, error) {
+// rooms is what internal/room says of the listed nodes.
+func (s *Service) rooms(ctx context.Context) ([]system.Room, facts, error) {
 	placed, taken, err := s.placed(ctx)
 	if err != nil {
 		return nil, facts{}, err
 	}
-	var rooms []system.Room
-	var unknown error
-	if len(placed.Listed) == 0 {
-		rooms, err = s.QitsSystem.Room(ctx, imageBuild)
-		if err != nil || len(placed.HeldMB) == 0 {
-			return rooms, facts{}, err
-		}
-	} else if err := s.ofFirst(ctx, func(ctx context.Context) (err error) {
-		rooms, err = s.QitsSystem.Room(ctx, imageBuild)
-		return err
-	}); err != nil {
-		rooms, unknown = nil, &system.Partial{Err: err}
-	}
 	out := facts{taken: taken}
+	list, err := s.List(ctx)
+	if err != nil || len(placed.Listed) == 0 {
+		return nil, out, err
+	}
 	f := room.Facts{Placed: placed}
-	if len(placed.Listed) > 0 {
-		listed, err := s.Listed(ctx)
-		if err != nil {
+	read := room.Containers{API: s.API, Service: s.Subject, Now: s.now, Placed: func(context.Context) (room.Placed, error) { return placed, nil }}
+	if _, f.NodesControl, err = read.Read(ctx); err != nil {
+		return nil, facts{}, err
+	}
+	spare, err := s.spare(ctx)
+	if err != nil {
+		return nil, facts{}, err
+	}
+	if err := s.observe(ctx, f.NodesControl.Resources); err != nil {
+		return nil, facts{}, err
+	}
+	withSpare(&f.NodesControl, spare)
+	if s.TypicalMB != nil {
+		if f.TypicalMB, err = s.TypicalMB(ctx); err != nil {
 			return nil, facts{}, err
-		}
-		if f.Targets, err = s.targets(ctx, listed); err != nil && !system.IsPartial(err) {
-			return nil, facts{}, err
-		}
-		read := room.Containers{API: s.API, Service: s.Subject, Now: s.now, Placed: func(context.Context) (room.Placed, error) { return placed, nil }}
-		if _, f.NodesControl, err = read.Read(ctx); err != nil {
-			return nil, facts{}, err
-		}
-		spare, err := s.spare(ctx)
-		if err != nil {
-			return nil, facts{}, err
-		}
-		if err := s.observe(ctx, f.NodesControl.Resources); err != nil {
-			return nil, facts{}, err
-		}
-		withSpare(&f.NodesControl, spare)
-		if s.TypicalMB != nil {
-			if f.TypicalMB, err = s.TypicalMB(ctx); err != nil {
-				return nil, facts{}, err
-			}
 		}
 	}
 	standing, err := s.standing(ctx)
@@ -294,40 +223,20 @@ func (s *Service) rooms(ctx context.Context, imageBuild bool) ([]system.Room, fa
 	if err != nil {
 		return nil, facts{}, err
 	}
-	for i, r := range rooms {
-		if !placed.Listed[r.TargetID] {
-			// Those that are still in containers of nodes-control there.
-			elsewhere := len(placed.HeldMB[r.TargetID])
-			rooms[i].RequestsFree = max(0, r.RequestsFree-elsewhere)
-			rooms[i].Work, rooms[i].CPUs = f.Work(r.TargetID, r.Provisioned+elsewhere)
-		}
-	}
-	list, err := s.List(ctx)
-	if err != nil {
-		return nil, facts{}, err
-	}
+	rooms := make([]system.Room, 0, len(list))
 	for _, n := range list {
 		if !placed.Listed[n.NodeID] {
 			continue
 		}
-		t := system.ReleaseTarget{ID: n.NodeID, Name: n.NodeName}
-		if at := slices.IndexFunc(f.Targets, func(t system.ReleaseTarget) bool { return t.ID == n.NodeID }); at >= 0 {
-			t = f.Targets[at]
-		}
-		at := slices.IndexFunc(rooms, func(r system.Room) bool { return r.TargetID == n.NodeID })
-		if at < 0 {
-			rooms = append(rooms, system.Room{})
-			at = len(rooms) - 1
-		}
-		r := listedRoom(f, t, rooms[at].Capabilities, owed[n.NodeID], standing.of(n.NodeID))
+		r := listedRoom(f, system.Node{ID: n.NodeID, Name: n.NodeName}, owed[n.NodeID], standing.of(n.NodeID))
 		if most, last, known := s.most(n.NodeID); known && r.TotalMB > 0 {
 			r.MostMB, r.FitsMB = max(1, most), max(1, last.besideOthers())
 			r.FreeMB = min(r.FreeMB, r.FitsMB)
 		}
 		r.Work, r.CPUs = f.Work(n.NodeID, r.Provisioned)
-		rooms[at] = r
+		rooms = append(rooms, r)
 	}
-	return rooms, out, unknown
+	return rooms, out, nil
 }
 
 // withSpare counts what the containers there give back at once (Service.spare) as free.
@@ -351,12 +260,11 @@ func withSpare(n *room.NodesControl, spare map[string]int64) {
 	}
 }
 
-// listedRoom is a listed node as internal/checkout reads a node. It has no fixed number of
-// requests (RequestsAtOnce 0), so none is moved off for being one too many.
-func listedRoom(f room.Facts, t system.ReleaseTarget, capabilities []string, owed int, standing standing) system.Room {
+// listedRoom is a listed node as internal/checkout reads a node.
+func listedRoom(f room.Facts, t system.Node, owed int, standing standing) system.Room {
 	n := f.At(t)
-	r := system.Room{TargetID: t.ID, Name: t.Name, Detail: text(n.Detail), RequestsFree: int(n.Fits), Provisioned: int(n.Running), Capabilities: slices.Clone(capabilities), BeginsMB: room.BeginMB}
-	if f.NodesControl.KVM[t.ID] && !slices.Contains(r.Capabilities, "kvm") {
+	r := system.Room{TargetID: t.ID, Name: t.Name, Detail: text(n.Detail), RequestsFree: int(n.Fits), Provisioned: int(n.Running), BeginsMB: room.BeginMB}
+	if f.NodesControl.KVM[t.ID] {
 		r.Capabilities = append(r.Capabilities, "kvm")
 	}
 	if n.Reason != nil {
@@ -364,9 +272,7 @@ func listedRoom(f room.Facts, t system.ReleaseTarget, capabilities []string, owe
 		case apigen.ReleaseNodeDtoReasonBusy, apigen.ReleaseNodeDtoReasonFull:
 		case apigen.ReleaseNodeDtoReasonMaintenance, apigen.ReleaseNodeDtoReasonQuarantined:
 			r.Away, r.Held = r.Detail, true
-			if t.Maintenance != nil {
-				r.MaintenanceUntil = t.Maintenance.Until
-			} else if m, ok := f.NodesControl.Maintenance[t.ID]; ok {
+			if m, ok := f.NodesControl.Maintenance[t.ID]; ok {
 				r.MaintenanceUntil = m.Until
 			}
 		default:
@@ -396,10 +302,11 @@ func listedRoom(f room.Facts, t system.ReleaseTarget, capabilities []string, owe
 }
 
 // largestMB is the most that one step can have on any node when nothing else runs there, 0
-// when its request can begin on none, and known whether every node said it.
+// when its request can begin on none, and known whether every node said it. While no node is
+// listed nothing is known: another one may come.
 func (s *Service) largestMB(ctx context.Context, requires []string) (mb int, known bool) {
-	rooms, _, err := s.rooms(ctx, false)
-	if err != nil {
+	rooms, _, err := s.rooms(ctx)
+	if err != nil || len(rooms) == 0 {
 		return 0, false
 	}
 	standing, err := s.standing(ctx)
@@ -407,29 +314,19 @@ func (s *Service) largestMB(ctx context.Context, requires []string) (mb int, kno
 		return 0, false
 	}
 	known = true
-	listed, err := s.Listed(ctx)
-	if err != nil {
-		return 0, false
-	}
 	for _, r := range rooms {
 		if !r.Reports(requires) {
 			continue
 		}
-		total := r.TotalMB
-		if total == 0 && r.Away != "" {
+		if r.TotalMB == 0 {
 			// Nobody knows how large it is.
 			known = false
 		}
-		if slices.ContainsFunc(listed, func(n Node) bool { return n.ID == r.TargetID }) {
-			if total == 0 {
-				known = false
-			}
-			// What others use there now comes back: that is a reason to wait or to move, and
-			// never one to fail.
-			total -= standing.of(r.TargetID).mb
-			if total < r.BeginsMB {
-				total = 0
-			}
+		// What others use there now comes back: that is a reason to wait or to move, and
+		// never one to fail.
+		total := r.TotalMB - standing.of(r.TargetID).mb
+		if total < r.BeginsMB {
+			total = 0
 		}
 		mb = max(mb, total)
 	}

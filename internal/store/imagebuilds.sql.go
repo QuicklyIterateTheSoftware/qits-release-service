@@ -216,45 +216,6 @@ func (q *Queries) ListBuildingImageBuilds(ctx context.Context, requestID string)
 	return items, nil
 }
 
-const listBuildingImagePushes = `-- name: ListBuildingImagePushes :many
-select owner_ref, request_id, version, generation, name, lease_id, credential_id, state, detail, digest, created_at, updated_at from release_image_build where state = 'BUILDING' and lease_id like 'imgp-%' order by created_at, owner_ref
-`
-
-// The BUILDING image builds a preparer pushes, or is asked to (qits-5444):
-// what may run in a preparer and is no step.
-func (q *Queries) ListBuildingImagePushes(ctx context.Context) ([]ReleaseImageBuild, error) {
-	rows, err := q.db.Query(ctx, listBuildingImagePushes)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ReleaseImageBuild
-	for rows.Next() {
-		var i ReleaseImageBuild
-		if err := rows.Scan(
-			&i.OwnerRef,
-			&i.RequestID,
-			&i.Version,
-			&i.Generation,
-			&i.Name,
-			&i.LeaseID,
-			&i.CredentialID,
-			&i.State,
-			&i.Detail,
-			&i.Digest,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listImageBuildLogs = `-- name: ListImageBuildLogs :many
 select l.name, l.version, l.command, l.text from release_image_build_log l
 join release_worktree w on w.request_id = l.request_id and w.name = l.version

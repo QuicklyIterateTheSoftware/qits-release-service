@@ -368,20 +368,6 @@ func (q *Queries) FailImageClean(ctx context.Context, arg FailImageCleanParams) 
 	return err
 }
 
-const forgetSharedBuild = `-- name: ForgetSharedBuild :exec
-delete from release_shared_build where lease_id = $1 and build_id = $2 and ended_at is null
-`
-
-type ForgetSharedBuildParams struct {
-	LeaseID string
-	BuildID string
-}
-
-func (q *Queries) ForgetSharedBuild(ctx context.Context, arg ForgetSharedBuildParams) error {
-	_, err := q.db.Exec(ctx, forgetSharedBuild, arg.LeaseID, arg.BuildID)
-	return err
-}
-
 const getImageBuilder = `-- name: GetImageBuilder :one
 select node_id, node_name, enabled, memory_mb, changed_at, changed_by, container_id, requested_at, request_hash, wanted_hash, wanted_since, exchanging, ending, image_cache, state, problem, address, retry_at, clean_asked_at, clean_retry_at, cleaned_at, clean_result, disk_bytes, oom_kills, socket, exchanging_since from release_image_builder where node_id = $1
 `
