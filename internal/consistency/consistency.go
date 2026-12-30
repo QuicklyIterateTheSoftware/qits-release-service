@@ -19,17 +19,15 @@
 // mapping is qits-deployments' refusal to make, not this check's.
 //
 // It also refuses a fold whose public declarations leave an access out
-// (qits-5197), whether or not it has a deployments.yml: every entry of
-// claims: in .config/qits/public.yml and each public.<variant>.yml, and
-// every https entry of endpoints: in .config/qits/endpoints.yml and each
-// endpoints.<variant>.yml, must say `access: key` or `access: open` (an
-// open one with its reason in a comment beside it); an access that is
-// neither is refused too. A port endpoint has no access and is not looked
-// at. A file or an entry of a shape it does not know passes: qits-deployments
-// refuses it. qits-deployments still reads a missing access as open, so a
-// tag released before this rule deploys, redeploys and rolls back as it
-// did; the rule only keeps a new release from making a path public by
-// forgetting the line.
+// (qits-5197), whether or not it has a deployments.yml: every https entry of
+// endpoints: in .config/qits/endpoints.yml and each endpoints.<variant>.yml
+// must say `access: key` or `access: open` (an open one with its reason in a
+// comment beside it); an access that is neither is refused too. A port
+// endpoint has no access and is not looked at. A file or an entry of a shape
+// it does not know passes: qits-deployments refuses it. qits-deployments
+// still reads a missing access as open, so a tag released before this rule
+// deploys, redeploys and rolls back as it did; the rule only keeps a new
+// release from making a path public by forgetting the line.
 //
 // Before the step runs, the service asks qits-deployments whether the
 // fold's deployments.yml would be refused at deploy for its host
@@ -122,9 +120,9 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "qits-release: release.yml and deployments.yml name the same application")
 	}
 	if declarations == 0 {
-		fmt.Fprintln(stdout, "qits-release: no public.yml or endpoints.yml: nothing public to check for its access")
+		fmt.Fprintln(stdout, "qits-release: no endpoints.yml: nothing public to check for its access")
 	} else {
-		fmt.Fprintln(stdout, "qits-release: every public claim and https endpoint says its access")
+		fmt.Fprintln(stdout, "qits-release: every https endpoint says its access")
 	}
 	return 0
 }
