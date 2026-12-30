@@ -23,14 +23,15 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/target/daemontarget"
+	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
 )
 
 const sharedAddr = "tcp://shared:1234"
 
-// sharing is an inner target that is asked for the shared builder. As the
-// runner, it answers no address for an id that ended.
+// sharing is a target with the image builders of the nodes. As
+// they do, it answers no address for an id that ended.
 type sharing struct {
-	*inner
+	*targettest.Fake
 	mu    sync.Mutex
 	asked []string
 	open  map[string]bool
@@ -111,8 +112,8 @@ func (e *sharedEnv) later(d time.Duration) {
 func setupShared(t *testing.T) *sharedEnv {
 	t.Helper()
 	e := &sharedEnv{env: setup(t), clock: time.Now()}
-	e.s = &sharing{inner: e.inner, open: map[string]bool{}, ended: map[string]bool{}}
-	e.dt.Inner, e.dt.Now = e.s, e.now
+	e.s = &sharing{Fake: e.fake, open: map[string]bool{}, ended: map[string]bool{}}
+	e.dt.Inner, e.dt.Builders, e.dt.Now = e.s, e.s, e.now
 	e.dt.Logger = slog.New(slog.NewTextHandler(&e.log, nil))
 	return e
 }
@@ -120,13 +121,13 @@ func setupShared(t *testing.T) *sharedEnv {
 // restarted is a new process on the same database: its hub knows no offer.
 func (e *sharedEnv) restarted() {
 	e.t.Helper()
-	e.hub = &daemonhost.Hub{DB: e.pool, Preparers: e.fake.Preparers, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Lifetime: e.t.Context()}
+	e.hub = &daemonhost.Hub{DB: e.pool, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Lifetime: e.t.Context()}
 	mux := http.NewServeMux()
 	mux.Handle(daemonproto.Path, e.idp.Validator().Middleware()(e.hub))
 	srv := httptest.NewServer(mux)
 	e.t.Cleanup(srv.Close)
 	e.url = "ws" + strings.TrimPrefix(srv.URL, "http") + daemonproto.Path
-	e.dt = &daemontarget.Target{Inner: e.s, Hub: e.hub, DB: e.pool, Tokens: e.tokens, Logger: e.dt.Logger,
+	e.dt = &daemontarget.Target{Inner: e.s, Builders: e.s, Hub: e.hub, DB: e.pool, Tokens: e.tokens, Logger: e.dt.Logger,
 		ToolsImage: e.dt.ToolsImage, URL: e.url, OfferWait: e.dt.OfferWait, Now: e.now}
 }
 
@@ -401,7 +402,7 @@ func TestACancelDuringTheAskEndsTheBuild(t *testing.T) {
 	e.connect(c, "a")
 	inAsk, goOn := make(chan struct{}), make(chan struct{})
 	slow := &slowAsk{sharing: e.s, in: inAsk, out: goOn}
-	e.dt.Inner = slow
+	e.dt.Builders = slow
 	ch := e.runAsync(c.ID, build())
 	<-inAsk
 	if err := e.dt.Cancel(t.Context(), c.ID, "step-1-1"); err != nil {
@@ -501,7 +502,7 @@ func (b builders) BuildEnv(context.Context, string, string) (map[string]string, 
 func TestABuildGetsItsCertificateWithTheAddress(t *testing.T) {
 	theirs := map[string]string{target.EnvSharedBuildCA: "ca", target.EnvSharedBuildCert: "cert", target.EnvSharedBuildKey: "key",
 		target.EnvSharedBuildCaches: "project-1"}
-	for name, want := range map[string]map[string]string{"a builder of this service": theirs, "the runner's": nil} {
+	for name, want := range map[string]map[string]string{"a builder of this service": theirs, "one without a certificate": nil} {
 		t.Run(name, func(t *testing.T) {
 			e := setupShared(t)
 			e.dt.Builders = builders{sharing: e.s, env: want}
@@ -536,4 +537,9 @@ func TestABuildGetsItsCertificateWithTheAddress(t *testing.T) {
 			t.Error("the build is offered without its certificate")
 		}
 	})
+}
+
+// BuildEnv is no certificate.
+func (*sharing) BuildEnv(context.Context, string, string) (map[string]string, error) {
+	return nil, nil
 }

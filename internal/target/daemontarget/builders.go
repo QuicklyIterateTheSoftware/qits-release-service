@@ -8,8 +8,7 @@ import (
 )
 
 // The shared image builders (qits-5760, internal/imagebuilder) are the third kind of
-// container with a step daemon, beside a request's and the preparers. They are no
-// leases: nodes-control has them, and only their commands go through here. A
+// container with a step daemon, beside a request's and the preparers. Only their commands go through here. A
 // builder's daemon has a token of its own, bound to the container's id.
 
 // builderOwner begins the owner ref of a builder's daemon token.

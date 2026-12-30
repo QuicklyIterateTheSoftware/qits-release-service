@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/imagebuilder"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/target"
@@ -61,7 +62,7 @@ func TestABuildDoesNotStartWhileAnExchangeIsDecided(t *testing.T) {
 	e.must(q.SetImageBuilderExchanging(t.Context(), store.SetImageBuilderExchangingParams{NodeID: node, ContainerID: e.row().ContainerID, Exchanging: true, Now: e.clock.now()}))
 	e.must(tx.Commit(t.Context()))
 	<-done
-	if !errors.Is(err, target.ErrNoSharedBuilder) {
+	if !errors.Is(err, target.ErrNotReady) {
 		t.Errorf("a build started in a builder that is exchanged: %q %v", got, err)
 	}
 }
@@ -230,7 +231,7 @@ func TestAMemoryChangeKeepsTheAddress(t *testing.T) {
 	mb := int32(8192)
 	e.must(e.s.Enable(t.Context(), node, &mb, "x"))
 	e.converge()
-	if e.nodes.count("memory") != 1 || e.begin("lease-1", "b1", "x") != address {
+	if e.nodes.count("memory") != 1 || e.begin("lease-1", "b1", "x") != imagebuilder.Shared || e.row().Address != address {
 		t.Errorf("not usable after a memory change: %+v", e.row())
 	}
 	// A new generation has no address before its name is known.
@@ -274,21 +275,6 @@ func TestAnEndedBuilderIsExchangedAtOnce(t *testing.T) {
 	e.converge()
 	if e.nodes.count("put") != 2 || e.nodes.last.Image != e.image || !e.s.Ready(t.Context(), node) {
 		t.Errorf("an ended builder is %+v, asked for with %q", e.row(), e.nodes.calls)
-	}
-}
-
-func TestABuildWhoseAskFailedStaysOpenForTenMinutes(t *testing.T) {
-	e := setup(t)
-	e.request("a1", "lease-1", node)
-	e.up()
-	e.runner.err = target.ErrNotReady
-	_, _, _ = e.s.BeginImageBuild(t.Context(), "lease-1", "b1", "x")
-	e.runner.err = target.ErrNoSharedBuilder
-	_, _, _ = e.s.BeginImageBuild(t.Context(), "lease-1", "b1", "x")
-	e.clock.pass(11 * time.Minute)
-	e.converge()
-	if rows, _ := e.s.List(t.Context()); rows[0].Builds != 0 {
-		t.Error("it is still open after 11 minutes")
 	}
 }
 

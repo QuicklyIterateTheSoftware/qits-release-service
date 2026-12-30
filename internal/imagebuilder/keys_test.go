@@ -123,7 +123,7 @@ func TestOnlyABuildWithItsCertificateGetsIn(t *testing.T) {
 	if err := e.letsIn(r, e.client(e.buildEnv("lease-1", "b1"))); err != nil {
 		t.Errorf("asked for again a day later it is not let in: %v", err)
 	}
-	// None for a build that ended, nor for one in the runner's builder.
+	// None for a build that ended, nor for one that has a builder of its own.
 	e.end("lease-1", "b1")
 	if env := e.buildEnv("lease-1", "b1"); env != nil {
 		t.Error("a build that ended gets a certificate")
@@ -138,8 +138,8 @@ func TestOnlyABuildWithItsCertificateGetsIn(t *testing.T) {
 	if keys != 0 {
 		t.Error("the keys of a builder that went stay")
 	}
-	if e.begin("lease-2", "b2", "x"); e.buildEnv("lease-2", "b2") != nil {
-		t.Error("a build in the runner's builder gets a certificate")
+	if e.alone("lease-2", "b2"); e.buildEnv("lease-2", "b2") != nil {
+		t.Error("a build in a builder of its own gets a certificate")
 	}
 	e.up()
 	stale.InsecureSkipVerify = true // the client's own look is not what keeps it out

@@ -1,18 +1,16 @@
 // Package daemontarget is target.Target with the step daemon (qits-5338):
-// the containers are the inner target's (systemtarget, on qits-system's
-// leases), and every step runs through the step daemon that is its
-// container's first process and has dialled this service's door
-// (internal/daemonhost). There is no other way to run a step: qits-system
-// runs no command in a release container.
+// the containers are the inner target's (internal/nodehome), and every step
+// runs through the step daemon that is its container's first process and has
+// dialled this service's door (internal/daemonhost). There is no other way to
+// run a step.
 //
 //   - Every request container, and every standing preparer, starts the
 //     daemon as its first process: its spec carries QITS_RELEASE_STEP (the
 //     daemon, exec'd, so the container lives as long as the daemon does),
 //     the door's URL and a token of its own (kind release-daemon at
 //     qits-idp, no platform role). A request container's token is its owner
-//     ref's, minted once and reused, so the same spec is asked for again;
-//     the preparers share one (owner ref `preparer`), kept across restarts.
-//     A preparer is not asked for until that token exists (target.ErrNotReady).
+//     ref's, minted once and reused, so the same spec is asked for again. A
+//     preparer's is its container's (BuilderEnv, internal/releasefiles).
 //   - A request container is of the tools image, which carries the daemon:
 //     internal/checkout refuses a step of any other image when it plans it,
 //     and Start refuses one that reaches it all the same.
@@ -24,7 +22,7 @@
 //     gets its address first (builds.go), and uses its request's own builder
 //     where the target cannot be asked for it.
 //   - A preparer's command starts only in a container of the spec put last
-//     (qits-5451, spec.go).
+//     (qits-5451, nodefiles.go).
 //   - End deletes the container's token and rows; Sweep deletes those of
 //     containers that went without an End, and the release-daemon tokens at
 //     qits-idp that no row holds.
@@ -81,33 +79,20 @@ type Tokens interface {
 	List(ctx context.Context) ([]idptokens.Live, bool)
 }
 
-// preparerEnv is an inner target whose preparers' spec takes more env
-// (systemtarget.Target.SetPreparerEnv).
-type preparerEnv interface {
-	SetPreparerEnv(env map[string]string)
-}
-
-// preparerSyncer is checkout's interface of a target that pins the
-// preparers' image (systemtarget.Target).
-type preparerSyncer interface {
-	SyncPreparer(ctx context.Context, busy bool) error
-	PreparerPendingUpdate() bool
-}
-
 // Builders is a SharedBuilder with builders of its own.
 type Builders interface {
 	target.SharedBuilder
 	// BuildEnv is what a build that has an address of BeginImageBuild needs beside it
-	// (target.EnvSharedBuildCA and the others); nil for one in the runner's builder.
+	// (target.EnvSharedBuildCA and the others).
 	BuildEnv(ctx context.Context, containerID, buildID string) (map[string]string, error)
 }
 
 // Target is a release target whose steps run through the step daemon.
 type Target struct {
-	// Inner holds the containers (systemtarget).
+	// Inner holds the containers.
 	Inner target.Containers
 	// Builders gives an image build its node's shared builder (qits-5760,
-	// internal/imagebuilder); nil: Inner does.
+	// internal/imagebuilder); nil: none has one.
 	Builders Builders
 	Hub      *daemonhost.Hub
 	DB       store.DBTX
@@ -122,20 +107,10 @@ type Target struct {
 	OfferWait time.Duration
 	Now       func() time.Time
 
-	mu        sync.Mutex
-	targetOf  map[string]string
-	preparers map[string]bool
+	mu       sync.Mutex
+	targetOf map[string]string
 	// nodeKinds: nodefiles.go.
 	nodeKinds map[string]string
-	// specHash is the hash of the preparers' spec qits-system held when it
-	// was last asked; recorded: the inner target writes its puts to spec.go's
-	// record.
-	specHash string
-	recorded bool
-	// prepared: the preparers' spec carries the daemon; triedAt is the
-	// last try that failed, so the idp is not asked on every pass.
-	prepared bool
-	triedAt  time.Time
 	// kick wakes RunBuildEnds; said is why a build got no address, by lease
 	// and step, once logged.
 	kick chan struct{}
@@ -143,9 +118,8 @@ type Target struct {
 }
 
 var (
-	_ target.Target  = (*Target)(nil)
-	_ target.Ranker  = (*Target)(nil)
-	_ preparerSyncer = (*Target)(nil)
+	_ target.Target = (*Target)(nil)
+	_ target.Ranker = (*Target)(nil)
 )
 
 func (t *Target) log() *slog.Logger {
@@ -226,7 +200,7 @@ func (t *Target) Start(ctx context.Context, s target.Spec) (target.Container, er
 	if err != nil {
 		return c, err
 	}
-	t.remember(c, false)
+	t.remember(c)
 	if c.ID != "" && (tok.LeaseID == nil || *tok.LeaseID != c.ID) {
 		if err := t.q().SetDaemonTokenLease(ctx, store.SetDaemonTokenLeaseParams{OwnerRef: s.OwnerRef, LeaseID: &c.ID}); err != nil {
 			return c, err
@@ -235,137 +209,46 @@ func (t *Target) Start(ctx context.Context, s target.Spec) (target.Container, er
 	return c, nil
 }
 
-func (t *Target) remember(c target.Container, preparer bool) {
-	if c.ID == "" {
+func (t *Target) remember(c target.Container) {
+	if c.ID == "" || c.TargetID == "" {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.targetOf == nil {
-		t.targetOf, t.preparers = map[string]string{}, map[string]bool{}
+		t.targetOf = map[string]string{}
 	}
-	if c.TargetID != "" {
-		t.targetOf[c.ID] = c.TargetID
-	}
-	if preparer {
-		t.preparers[c.ID] = true
-		if c.SpecHash != "" { // one of nodes-control has none
-			t.specHash = c.SpecHash
-		}
-	}
-}
-
-func (t *Target) isPreparer(id string) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.preparers[id]
-}
-
-// prepare puts the daemon into the preparers' spec, once. A failure is
-// tried again at most every 30 s, and answers target.ErrNotReady
-// meanwhile: a preparer without the daemon could run no step, so none is
-// asked for until the token exists.
-func (t *Target) prepare(ctx context.Context) error {
-	t.keepRecord()
-	setter, ok := t.Inner.(preparerEnv)
-	if !ok {
-		return nil
-	}
-	t.mu.Lock()
-	if t.prepared {
-		t.mu.Unlock()
-		return nil
-	}
-	if !t.triedAt.IsZero() && t.now().Sub(t.triedAt) < 30*time.Second {
-		t.mu.Unlock()
-		return fmt.Errorf("%w: the preparers' step daemon has no token yet; it is asked for again", target.ErrNotReady)
-	}
-	t.mu.Unlock()
-	tok, err := t.token(ctx, daemonhost.PreparerOwnerRef)
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if err != nil {
-		t.triedAt = t.now()
-		t.log().Warn("the preparers' step daemon token could not be had; no preparer is asked for until it is", "error", err)
-		return fmt.Errorf("%w: the preparers' step daemon token could not be had: %v", target.ErrNotReady, err)
-	}
-	setter.SetPreparerEnv(t.daemonEnv(tok.Token))
-	t.prepared = true
-	return nil
+	t.targetOf[c.ID] = c.TargetID
 }
 
 // Preparer answers the standing preparer of targetID: QUEUED, with
-// target.ReplacingDetail, while its container is still the one of the spec
-// before (qits-5451).
+// target.ReplacingDetail, while it is exchanged (qits-5451).
 func (t *Target) Preparer(ctx context.Context, targetID string) (target.Container, error) {
-	return t.PreparerOf(ctx, targetID, "")
-}
-
-// preparerOf is an inner target that has more than one preparer on a target
-// (internal/nodehome).
-type preparerOf interface {
-	PreparerOf(ctx context.Context, targetID, workKey string) (target.Container, error)
-}
-
-// PreparerOf is Preparer for the request of workKey: while the requests of a node move
-// from leases to nodes-control, the node has a preparer of each (qits-5342).
-func (t *Target) PreparerOf(ctx context.Context, targetID, workKey string) (target.Container, error) {
-	if err := t.prepare(ctx); err != nil {
-		return target.Container{}, err
+	c, err := t.Inner.Preparer(ctx, targetID)
+	if err == nil {
+		t.remember(c)
 	}
-	ask := t.Inner.Preparer
-	if p, ok := t.Inner.(preparerOf); ok {
-		ask = func(ctx context.Context, targetID string) (target.Container, error) {
-			return p.PreparerOf(ctx, targetID, workKey)
-		}
-	}
-	c, err := ask(ctx, targetID)
-	if err != nil {
-		return c, err
-	}
-	t.remember(c, true)
-	if c.State != target.Running {
-		return c, nil
-	}
-	held, err := t.held(ctx, c.ID, c.SpecHash)
-	if err != nil {
-		return target.Container{}, err
-	}
-	if held {
-		// Its id stays: a command that began in it before is found there.
-		c.State, c.Detail = target.Queued, target.ReplacingDetail
-	}
-	return c, nil
+	return c, err
 }
 
 // Preparers answers every live standing preparer.
 func (t *Target) Preparers(ctx context.Context) ([]target.Container, error) {
-	if err := t.prepare(ctx); err != nil {
-		return nil, err
-	}
 	list, err := t.Inner.Preparers(ctx)
 	for _, c := range list {
-		t.remember(c, true)
+		t.remember(c)
 	}
 	return list, err
 }
 
-// SyncPreparer is the inner target's, with the daemon in the spec.
-func (t *Target) SyncPreparer(ctx context.Context, busy bool) error {
-	s, ok := t.Inner.(preparerSyncer)
+// SyncPreparer is the inner target's.
+func (t *Target) SyncPreparer(ctx context.Context) error {
+	s, ok := t.Inner.(interface {
+		SyncPreparer(ctx context.Context) error
+	})
 	if !ok {
 		return nil
 	}
-	if err := t.prepare(ctx); err != nil {
-		return err
-	}
-	return s.SyncPreparer(ctx, busy)
-}
-
-// PreparerPendingUpdate is the inner target's.
-func (t *Target) PreparerPendingUpdate() bool {
-	s, ok := t.Inner.(preparerSyncer)
-	return ok && s.PreparerPendingUpdate()
+	return s.SyncPreparer(ctx)
 }
 
 // Rerank is the inner target's; target.ErrFixed without one.
@@ -381,7 +264,7 @@ func (t *Target) Rerank(ctx context.Context, containerID string, priority int) (
 func (t *Target) Get(ctx context.Context, id string) (target.Container, error) {
 	c, err := t.Inner.Get(ctx, id)
 	if err == nil {
-		t.remember(c, false)
+		t.remember(c)
 	}
 	return c, err
 }
@@ -480,7 +363,7 @@ func (t *Target) offer(ctx context.Context, conn *daemonhost.Conn, containerID s
 	if err != nil {
 		return target.ExecState{}, err
 	}
-	if kind == nodePreparer || t.isPreparer(containerID) {
+	if kind == nodePreparer {
 		run.WorkKey = e.WorkKey
 	}
 	var row store.ReleaseDaemonStep
@@ -657,9 +540,6 @@ func (t *Target) forget(ctx context.Context, lease string) error {
 		return err
 	}
 	for _, r := range rows {
-		if r.OwnerRef == daemonhost.PreparerOwnerRef {
-			continue
-		}
 		if t.Tokens == nil || !t.Tokens.Delete(ctx, r.TokenID) {
 			t.log().Warn("the step daemon's token could not be deleted at qits-idp; the sweep tries again", "owner_ref", r.OwnerRef, "token_id", r.TokenID)
 			continue
@@ -678,8 +558,8 @@ func (t *Target) forget(ctx context.Context, lease string) error {
 	return nil
 }
 
-// gone says whether a lease ended or qits-system holds none. An image builder, and what
-// internal/releasefiles keeps, is no lease: it is there until this service gives it up.
+// gone says whether a container ended, or is not known. An image builder, and what
+// internal/releasefiles keeps, is there until this service gives it up.
 func (t *Target) gone(ctx context.Context, lease string) (bool, error) {
 	if builder, err := t.q().HasImageBuilderContainer(ctx, lease); err != nil || builder {
 		return false, err
@@ -705,9 +585,6 @@ func (t *Target) Sweep(ctx context.Context) error {
 	known, bound := map[string]bool{}, map[string]bool{}
 	for _, r := range tokens {
 		known[r.TokenID] = true
-		if r.OwnerRef == daemonhost.PreparerOwnerRef {
-			continue
-		}
 		if r.LeaseID == nil {
 			if t.now().Sub(r.CreatedAt) > orphanAge && t.Tokens != nil && t.Tokens.Delete(ctx, r.TokenID) {
 				if err := q.DeleteDaemonToken(ctx, r.OwnerRef); err != nil {

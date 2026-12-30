@@ -5,13 +5,14 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/daemonhost"
+	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 )
 
 // The standing containers of a node of nodes-control (qits-5342, internal/releasefiles),
 // its preparer and its keeper. Like an image builder each has a token of its own
-// (BuilderEnv), and qits-system knows nothing of them: the spec that it holds for its own
-// preparers (spec.go) says nothing about these.
+// (BuilderEnv).
 
 const nodePreparer = "PREPARER"
 
@@ -45,6 +46,32 @@ func (t *Target) nodeKind(ctx context.Context, containerID string) (string, erro
 	}
 	t.nodeKinds[containerID] = row.Kind
 	return row.Kind, nil
+}
+
+// mayStart is nil when the command key, whose row is stored, may be offered to
+// the container's daemon now. When the container is to be exchanged, it takes
+// back offer, which was stored and is not sent.
+func (t *Target) mayStart(ctx context.Context, conn *daemonhost.Conn, containerID, key string, offer *string) error {
+	kind, err := t.nodeKind(ctx, containerID)
+	if err != nil || kind != nodePreparer {
+		return err
+	}
+	if err = t.nodeMayStart(ctx, containerID, key); errors.Is(err, target.ErrReplacing) {
+		return t.takeBack(ctx, conn, containerID, key, offer)
+	}
+	return err
+}
+
+// takeBack answers that a command waits for the exchange of its preparer. Its offer,
+// when it was stored just now, was not sent.
+func (t *Target) takeBack(ctx context.Context, conn *daemonhost.Conn, containerID, key string, offer *string) error {
+	if offer != nil {
+		if err := t.q().DeleteUnsentDaemonStep(ctx, store.DeleteUnsentDaemonStepParams{LeaseID: containerID, Key: key, Offer: *offer}); err != nil {
+			return err
+		}
+		go t.Hub.Settle(context.WithoutCancel(ctx), conn, key, *offer)
+	}
+	return target.ErrReplacing
 }
 
 // nodeMayStart is mayStart for a node's preparer: not while it waits to be exchanged,

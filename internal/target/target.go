@@ -3,8 +3,7 @@
 // one container per request, steps run in either, and the memory of a
 // request's container resized in place.
 //
-// internal/target/systemtarget implements its containers (Containers) on
-// qits-system's leases API (qits-system-golib); internal/target/daemontarget
+// internal/nodehome implements its containers (Containers) on nodes-control; internal/target/daemontarget
 // runs its steps (Steps) through the step daemon of each container
 // (qits-5338); internal/target/targettest is a fake of both. Every call
 // here is assumed to be idempotent by the key the caller gives (a step id,
@@ -60,7 +59,7 @@ var ErrBadCursor = errors.New("target: no cursor of this log")
 var ErrBusy = errors.New("target: the container runs as many commands as it may")
 
 // ErrFixed: the container's memory cannot be resized; its commands run
-// under the limit it has. An older qits-system keeps its preparer at a fixed
+// under the limit it has. One may keep its preparer at a fixed
 // limit (qits-3950).
 var ErrFixed = errors.New("target: the container's memory is fixed")
 
@@ -107,10 +106,6 @@ const ReplacingDetail = "the preparer is being replaced with the newer image"
 // exchanged: a command started now would be cut off with it (qits-5451).
 var ErrReplacing = fmt.Errorf("%w: %s", ErrNotReady, ReplacingDetail)
 
-// ErrUpdateWaits: the preparers' new spec is not put yet, because a command
-// just started in one, perhaps by another replica. It is put on a later pass.
-var ErrUpdateWaits = errors.New("target: the preparers' update waits for a command that just started")
-
 // ErrTargetFull is Start's answer for a request that counts on no node now
 // (its container ended at a gate) while the node of its work volume holds
 // as many requests as it builds at once (qits-4037): it does not resume
@@ -127,63 +122,29 @@ type Container struct {
 	// The preparer has both, like a request's container (qits-3950).
 	RequestedMB int
 	GrantedMB   int
-	// HeldMB is what qits-system grants the container in its pool now,
+	// HeldMB is what internal/nodehome grants the container in its pool now,
 	// applied by its runner or not; 0 when the target does not say
 	// (GrantedMB counts then). It only says whether the container's ask
 	// still waits for memory (qits-4219): never start a command by it,
 	// only by GrantedMB (qits-3945).
 	HeldMB int
 	// KeepsItself: its home keeps what a step needed for the next one, for a moment and only
-	// while nobody waits. So its ask is always what it needs (qits-5342); at qits-system the
+	// while nobody waits. So its ask is always what it needs (qits-5342); at internal/nodehome the
 	// ask stays instead (qits-4219).
 	KeepsItself bool
 	// RoomMB, of a request's container that waits for room on its node, is how much memory
 	// that is; 0 when it does not, or when the target only says it in words (Detail), as
-	// qits-system does (qits-5342).
+	// internal/nodehome does (qits-5342).
 	RoomMB int
 	// NeverFits: what it asks for and waits for is more than its node had for one request for a
 	// while, whatever other release requests do: Resize says so, and why (qits-5342).
 	NeverFits bool
 	// Detail says why a container is queued or ended, as the target says.
 	Detail string
-	// Home, of a preparer, tells the two apart that a node may have: AtNodesControl, or ""
-	// for the one in a lease (qits-5342).
-	Home string
-	// SpecHash, of a preparer, is qits-system's hash of the preparers' spec
-	// it holds now, which its container may not run yet (qits-5451).
-	SpecHash string
 	// Root holds a request's directory at Root/<work key>, in a preparer
-	// and in a request's container alike (/work on
-	// qits-system-runner-daemon), so a path is the same in both. Commands
+	// and in a request's container alike so a path is the same in both. Commands
 	// are told it, never assume it.
 	Root string
-}
-
-// AtNodesControl is the Home of what is a container of nodes-control.
-const AtNodesControl = "nodes-control"
-
-// PreparerRecord keeps which preparer spec was put last, across processes
-// (qits-5451). qits-system answers no env value, so the spec's mark cannot be
-// read back from it.
-type PreparerRecord interface {
-	// Unaccepted says whether a spec was written and qits-system is not known
-	// to have accepted it: it must be put again, by whichever process.
-	Unaccepted(ctx context.Context) (bool, error)
-	// Write records the spec of mark right before it is put. held is the hash
-	// of the spec qits-system holds now. ErrUpdateWaits: do not put it now.
-	Write(ctx context.Context, mark, held string) error
-	// Accept records that qits-system holds the spec of mark as hash.
-	// changedAt is the time right before the put; nil when it changed nothing.
-	Accept(ctx context.Context, mark, hash string, changedAt *time.Time) error
-}
-
-// PreparerOnSpec says whether the preparer of a target runs the spec put last.
-type PreparerOnSpec struct {
-	TargetID string
-	// Running: its lease is RUNNING.
-	Running bool
-	// On: its step daemon is connected and its container is of that spec.
-	On bool
 }
 
 // Spec asks for a request's container.
@@ -220,7 +181,7 @@ type Spec struct {
 	// and only the preparer writes the store.
 	GitReadOnly bool
 	// Requires is release.yml's requires: (qits-4173): the capabilities
-	// the container's target must report (leases.CreateLease.Requires).
+	// the container's target must report (dsl.Capabilities).
 	Requires []string
 }
 
@@ -281,7 +242,7 @@ type Ranker interface {
 	// Rerank moves the live container containerID, and every live lease of
 	// its request, to priority. It never makes a container: found is false
 	// when the container no longer waits or runs, and then there is nothing
-	// to re-rank. ErrFixed: this qits-system cannot re-rank.
+	// to re-rank. ErrFixed: it cannot be re-ranked.
 	Rerank(ctx context.Context, containerID string, priority int) (found bool, err error)
 }
 
@@ -308,8 +269,8 @@ const (
 // SharedBuilderName is the name in the certificate of every such builder.
 const SharedBuilderName = "qits-image-builder"
 
-// ErrNoSharedBuilder: the target cannot be asked for its node's shared builder
-// (an older runner or qits-system); the build uses its request's own.
+// ErrNoSharedBuilder: the container has no image builder of its node; the build uses its
+// request's own.
 var ErrNoSharedBuilder = errors.New("target: the node's shared builder cannot be asked for")
 
 // SharedBuilder is a release target that is asked for its node's shared image
@@ -327,7 +288,7 @@ type SharedBuilder interface {
 
 // Containers is the container part of a release target: the standing
 // preparers and a request's containers, their memory, their end.
-// internal/target/systemtarget implements it on qits-system's leases.
+// internal/nodehome implements it on nodes-control.
 type Containers interface {
 	// Preparer makes the standing preparer of a target live and answers
 	// it. It reaches every request's volume on that target (each step sees
@@ -346,7 +307,7 @@ type Containers interface {
 	// Resize asks for mb of release memory for a container, a request's
 	// or a preparer, in place: the container keeps running. The answer
 	// says what is granted now; a grant that waits for memory comes later
-	// (Get). ErrFixed: its memory is not resized (an older qits-system's
+	// (Get). ErrFixed: its memory is not resized (a
 	// preparer). *NeverFitsError: mb is more than the target offers.
 	Resize(ctx context.Context, containerID string, mb int) (Container, error)
 	// End ends a request's container; one already gone is no error.

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -21,7 +20,6 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 	"qits.wohlben.eu/qits-release-service/internal/idptokens"
 	"qits.wohlben.eu/qits-release-service/internal/store"
-	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/target/daemontarget"
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
@@ -87,30 +85,12 @@ func (f *tokens) mints() int {
 	return f.n
 }
 
-// inner is the fake target with the preparers' env of systemtarget.
-type inner struct {
-	*targettest.Fake
-	mu  sync.Mutex
-	env map[string]string
-}
-
-func (i *inner) SetPreparerEnv(env map[string]string) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	merged := map[string]string{}
-	maps.Copy(merged, i.env)
-	maps.Copy(merged, env)
-	i.env = merged
-	i.Fake.PreparerEnv = merged
-}
-
 type env struct {
 	t      *testing.T
 	pool   *db.Pool
 	idp    *testkit.Idp
 	tokens *tokens
 	fake   *targettest.Fake
-	inner  *inner
 	hub    *daemonhost.Hub
 	dt     *daemontarget.Target
 	url    string
@@ -130,17 +110,16 @@ func setup(t *testing.T) *env {
 	f := &targettest.Fake{Volume: func(key string) string { return filepath.Join(vol, key) },
 		Env: []string{"PATH=/usr/local/bin:/usr/bin:/bin"}, Tmp: t.TempDir()}
 	t.Cleanup(f.Stop)
-	in := &inner{Fake: f}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	hub := &daemonhost.Hub{DB: pool, Preparers: f.Preparers, Log: log, Lifetime: t.Context()}
+	hub := &daemonhost.Hub{DB: pool, Log: log, Lifetime: t.Context()}
 	mux := http.NewServeMux()
 	mux.Handle(daemonproto.Path, idp.Validator().Middleware()(hub))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	tk := &tokens{t: t, idp: idp, live: map[string]idptokens.Live{}, minted: map[string]string{}}
-	e := &env{t: t, pool: pool, idp: idp, tokens: tk, fake: f, inner: in, hub: hub, mirror: t.TempDir(),
+	e := &env{t: t, pool: pool, idp: idp, tokens: tk, fake: f, hub: hub, mirror: t.TempDir(),
 		url: "ws" + strings.TrimPrefix(srv.URL, "http") + daemonproto.Path}
-	e.dt = &daemontarget.Target{Inner: in, Hub: hub, DB: pool, Tokens: tk, Logger: log,
+	e.dt = &daemontarget.Target{Inner: f, Hub: hub, DB: pool, Tokens: tk, Logger: log,
 		ToolsImage: "qits/build-images/release-tools:latest", URL: e.url, OfferWait: 2 * time.Second}
 	return e
 }
@@ -173,6 +152,25 @@ type daemon struct {
 }
 
 func (e *env) dial(bearer string, hello daemonproto.Hello) (*daemon, *http.Response, error) {
+	e.t.Helper()
+	d, resp, err := e.open(bearer)
+	if err == nil {
+		d.hello(hello)
+	}
+	return d, resp, err
+}
+
+func (d *daemon) hello(hello daemonproto.Hello) {
+	d.t.Helper()
+	hello.Type = daemonproto.TypeHello
+	if hello.Steps == nil {
+		hello.Steps = []daemonproto.Step{}
+	}
+	d.send(hello)
+}
+
+// open is a connection that has not said its Hello yet.
+func (e *env) open(bearer string) (*daemon, *http.Response, error) {
 	e.t.Helper()
 	ctx, cancel := context.WithTimeout(e.t.Context(), 5*time.Second)
 	defer cancel()
@@ -209,11 +207,6 @@ func (e *env) dial(bearer string, hello daemonproto.Hello) (*daemon, *http.Respo
 		}
 	}()
 	e.t.Cleanup(func() { _ = c.CloseNow() })
-	hello.Type = daemonproto.TypeHello
-	if hello.Steps == nil {
-		hello.Steps = []daemonproto.Step{}
-	}
-	d.send(hello)
 	return d, resp, nil
 }
 
@@ -367,44 +360,9 @@ func TestNoStepRunsWithoutTheDaemon(t *testing.T) {
 	}
 }
 
-// failing is an idp that mints nothing.
-type failing struct{ *tokens }
-
-func (failing) Commission(context.Context, string, string, map[string]string, []string, time.Duration) (idptokens.Issued, error) {
-	return idptokens.Issued{}, errors.New("qits-idp is down")
-}
-
-// No preparer is asked for without the daemon in its spec: while the
-// preparers' token cannot be had, the preparers wait (target.ErrNotReady),
-// and the spec is put once the token is there.
-func TestThePreparersWaitForTheirToken(t *testing.T) {
-	e := setup(t)
-	now := time.Now()
-	e.dt.Now = func() time.Time { return now }
-	e.dt.Tokens = failing{e.tokens}
-	if _, err := e.dt.Preparer(t.Context(), "target-1"); !errors.Is(err, target.ErrNotReady) || !strings.Contains(err.Error(), "qits-idp is down") {
-		t.Fatal(err)
-	}
-	if _, err := e.dt.Preparers(t.Context()); !errors.Is(err, target.ErrNotReady) {
-		t.Fatal(err)
-	}
-	if err := e.dt.SyncPreparer(t.Context(), false); err != nil && !errors.Is(err, target.ErrNotReady) {
-		t.Fatal(err)
-	}
-	if list, _ := e.fake.Preparers(t.Context()); len(list) != 0 || e.inner.env != nil {
-		t.Fatal(list, e.inner.env)
-	}
-	e.dt.Tokens = e.tokens
-	now = now.Add(31 * time.Second)
-	c, err := e.dt.Preparer(t.Context(), "target-1")
-	if err != nil || c.ID == "" || e.inner.env["QITS_RELEASE_STEP"] != daemontarget.StepCommand {
-		t.Fatal(c, err, e.inner.env)
-	}
-}
-
-// A container of the tools image, by any registry and digest, and the
-// preparers carry the daemon, exec'd as their first process; one token per
-// owner ref, reused; another image is not started.
+// A container of the tools image, by any registry and digest, carries the daemon,
+// exec'd as its first process; one token per owner ref, reused; another image is not
+// started.
 func TestTheDaemonIsInTheSpec(t *testing.T) {
 	e := setup(t)
 	c := e.start("a")
@@ -422,20 +380,11 @@ func TestTheDaemonIsInTheSpec(t *testing.T) {
 		len(e.fake.Specs()) != 1 || e.tokens.mints() != 1 {
 		t.Fatalf("another image: %v %d", err, e.tokens.mints())
 	}
-	for range 2 {
-		if _, err := e.dt.Preparer(t.Context(), "target-1"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	p := e.token(daemonhost.PreparerOwnerRef)
-	if e.inner.env[daemonproto.EnvToken] != p.Token || e.inner.env["QITS_RELEASE_STEP"] == "" || e.tokens.mints() != 2 {
-		t.Fatalf("%v %d", e.inner.env, e.tokens.mints())
-	}
-	// A restart reuses the preparers' token.
-	fresh := &daemontarget.Target{Inner: &inner{Fake: e.fake}, Hub: e.hub, DB: e.pool, Tokens: e.tokens,
+	// A restart reuses the token.
+	fresh := &daemontarget.Target{Inner: e.fake, Hub: e.hub, DB: e.pool, Tokens: e.tokens,
 		ToolsImage: e.dt.ToolsImage, URL: e.url}
-	if _, err := fresh.Preparers(t.Context()); err != nil || e.tokens.mints() != 2 {
-		t.Fatal(err, e.tokens.mints())
+	if c, err := fresh.Start(t.Context(), target.Spec{OwnerRef: "a", WorkKey: "rel-a", Image: tools}); err != nil || c.ID != again.ID || e.tokens.mints() != 1 {
+		t.Fatal(c, err, e.tokens.mints())
 	}
 }
 
@@ -719,7 +668,7 @@ func TestAHelloReconciles(t *testing.T) {
 	_ = d.c.Close(websocket.StatusNormalClosure, "")
 
 	// A restart of qits-release: the offer is lost with the process.
-	e.hub = &daemonhost.Hub{DB: e.pool, Preparers: e.fake.Preparers, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	e.hub = &daemonhost.Hub{DB: e.pool, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	mux := http.NewServeMux()
 	mux.Handle(daemonproto.Path, e.idp.Validator().Middleware()(e.hub))
 	srv := httptest.NewServer(mux)
@@ -807,33 +756,19 @@ func TestEndAndSweep(t *testing.T) {
 // words and leaves no row, so the next Run offers the same key (qits-5443).
 func TestAStepRefusedForItsVolumeIsOfferedAgain(t *testing.T) {
 	e := setup(t)
-	if _, err := e.dt.Preparer(t.Context(), "target-1"); err != nil {
-		t.Fatal(err)
-	}
-	list, err := e.fake.Preparers(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := list[0]
-	d, _, err := e.dial(e.token(daemonhost.PreparerOwnerRef).Token, daemonproto.Hello{LeaseID: p.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if a, ok := d.next().(*daemonproto.Ack); !ok || !a.Hello {
-		t.Fatal(a)
-	}
-	e.registered(d, p.ID)
+	e.nodeContainer("PREPARER", "mark")
+	d := e.nodeDaemon("mark")
 	x := target.Exec{ID: "step-1-1", Script: "true", Workdir: "/work/rel-a", WorkKey: "rel-a"}
 	words := fmt.Sprintf(daemonproto.VolumeNotHeld, "rel-a")
-	ch := e.runAsync(p.ID, x)
+	ch := e.runAsync(nodeBox, x)
 	d.run()
 	d.send(daemonproto.Refused{Type: daemonproto.TypeRefused, Key: "step-1-1", Reason: words})
 	d.ack(daemonproto.TypeRefused, "step-1-1")
 	if got := <-ch; !errors.Is(got.err, target.ErrNotReady) || !strings.Contains(got.err.Error(), words) {
 		t.Fatal(got)
 	}
-	eventually(t, "the refused step's row goes", func() bool { return len(e.rows(p.ID)) == 0 })
-	ch = e.runAsync(p.ID, x)
+	eventually(t, "the refused step's row goes", func() bool { return len(e.rows(nodeBox)) == 0 })
+	ch = e.runAsync(nodeBox, x)
 	if r := d.run(); r.Key != "step-1-1" || r.WorkKey != "rel-a" {
 		t.Fatal(r)
 	}
@@ -844,8 +779,8 @@ func TestAStepRefusedForItsVolumeIsOfferedAgain(t *testing.T) {
 	}
 }
 
-// The door: no daemon token's subject is 403; a container's token speaks
-// for its own lease only; a preparer's names a live preparer.
+// The door: no daemon token's subject is 403; a container's token, and
+// that of a node's preparer, speaks for its own container only.
 func TestTheDoorRefuses(t *testing.T) {
 	e := setup(t)
 	c := e.start("a")
@@ -870,27 +805,15 @@ func TestTheDoorRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused(d, "not ctr-99")
-	if _, err := e.dt.Preparer(t.Context(), "target-1"); err != nil {
-		t.Fatal(err)
-	}
-	prep := e.token(daemonhost.PreparerOwnerRef).Token
-	d, _, err = e.dial(prep, daemonproto.Hello{LeaseID: c.ID})
+	e.nodeContainer("PREPARER", "mark")
+	d, _, err = e.dial(e.token("image-builder/"+nodeBox).Token, daemonproto.Hello{LeaseID: c.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	refused(d, "no live standing preparer")
-	// The preparer's own lease is admitted, and its steps carry the work key.
-	list, _ := e.fake.Preparers(t.Context())
-	p := list[0]
-	d, _, err = e.dial(prep, daemonproto.Hello{LeaseID: p.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if a, ok := d.next().(*daemonproto.Ack); !ok || !a.Hello {
-		t.Fatal(a)
-	}
-	e.registered(d, p.ID)
-	ch := e.runAsync(p.ID, target.Exec{ID: "step-1-1", Script: "true", Workdir: "/work/rel-a", WorkKey: "rel-a"})
+	refused(d, "not "+c.ID)
+	// The preparer's own container is admitted, and its steps carry the work key.
+	d = e.nodeDaemon("mark")
+	ch := e.runAsync(nodeBox, target.Exec{ID: "step-1-1", Script: "true", Workdir: "/work/rel-a", WorkKey: "rel-a"})
 	if r := d.run(); r.WorkKey != "rel-a" {
 		t.Fatal(r.WorkKey)
 	}
@@ -898,40 +821,6 @@ func TestTheDoorRefuses(t *testing.T) {
 	d.ack(daemonproto.TypeStarted, "step-1-1")
 	if got := <-ch; got.err != nil {
 		t.Fatal(got)
-	}
-}
-
-// The daemon of a preparer at nodes-control is let in while qits-system does not answer for the
-// others (qits-5960); one that nobody can name now comes again later.
-func TestAPreparersDaemonWithoutQitsSystem(t *testing.T) {
-	e := setup(t)
-	if _, err := e.dt.Preparer(t.Context(), "target-1"); err != nil {
-		t.Fatal(err)
-	}
-	list, _ := e.fake.Preparers(t.Context())
-	e.hub.Preparers = func(ctx context.Context) ([]target.Container, error) {
-		got, _ := e.fake.Preparers(ctx)
-		return got, &system.Partial{Err: errors.New("qits-system is down")}
-	}
-	token := e.token(daemonhost.PreparerOwnerRef).Token
-	d, _, err := e.dial(token, daemonproto.Hello{LeaseID: list[0].ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if a, ok := d.next().(*daemonproto.Ack); !ok || !a.Hello {
-		t.Fatal(a)
-	}
-	d, _, err = e.dial(token, daemonproto.Hello{LeaseID: "ctr-99"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-d.closed:
-		if code := websocket.CloseStatus(err); code != websocket.StatusTryAgainLater {
-			t.Errorf("an unknown one: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Error("an unknown one is let in")
 	}
 }
 

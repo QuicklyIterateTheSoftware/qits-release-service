@@ -66,49 +66,34 @@ func (s *Service) Wanted(ctx context.Context, node string) bool {
 	return err == nil && r.Enabled || err != nil && !errors.Is(err, pgx.ErrNoRows)
 }
 
-// place is where a release container is: with qits-system's runner, or with nodes-control.
-type place struct{ ofNodes, socket bool }
-
-func (s *Service) placeOf(ctx context.Context, lease string) (p place, err error) {
-	if s.InRelease != nil {
-		p.ofNodes, p.socket, err = s.InRelease(ctx, lease)
-	}
-	return p, err
-}
-
-// elsewhere is a build that gets no builder of this service: the runner's, which a
-// container of nodes-control cannot reach. That one builds by itself.
-func (s *Service) elsewhere(ctx context.Context, p place, lease, build, image string) (string, string, error) {
-	if p.ofNodes {
-		return "", "", fmt.Errorf("%w: the container has no image builder of its node", target.ErrNoSharedBuilder)
-	}
-	return s.Runner.BeginImageBuild(ctx, lease, build, image)
-}
-
-// BeginImageBuild implements target.SharedBuilder: the builder of a node that is
-// switched on and has one, else the runner's as if there were none here.
+// BeginImageBuild implements target.SharedBuilder: the builder of the container's node, when
+// the container mounts its socket.
 //
 // A build is stored before it gets the address, in one transaction with a look at the
 // builder's row. So an exchange or a clean-up sees it, or it sees the exchange.
 func (s *Service) BeginImageBuild(ctx context.Context, lease, build, image string) (string, string, error) {
-	in, err := s.placeOf(ctx, lease)
-	if err != nil {
-		return "", "", err
+	const none = "%w: the container has no image builder of its node"
+	socket := false
+	if s.InRelease != nil {
+		var err error
+		if socket, err = s.InRelease(ctx, lease); err != nil {
+			return "", "", err
+		}
 	}
-	if in.ofNodes && !in.socket {
-		return s.elsewhere(ctx, in, lease, build, image)
+	if !socket {
+		return "", "", fmt.Errorf(none, target.ErrNoSharedBuilder)
 	}
-	fits := func(r store.ReleaseImageBuilder) bool { return usable(r) && (!in.ofNodes || r.Socket) }
+	fits := func(r store.ReleaseImageBuilder) bool { return usable(r) && r.Socket }
 	place, err := s.q().SharedBuildPlace(ctx, lease)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", "", err
 	}
 	if err != nil || place.TargetID == nil {
-		return s.elsewhere(ctx, in, lease, build, image)
+		return "", "", fmt.Errorf(none, target.ErrNoSharedBuilder)
 	}
 	r, err := s.q().GetImageBuilder(ctx, *place.TargetID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && !r.Enabled {
-		return s.elsewhere(ctx, in, lease, build, image)
+		return "", "", fmt.Errorf(none, target.ErrNoSharedBuilder)
 	}
 	if err != nil {
 		return "", "", err
@@ -121,7 +106,7 @@ func (s *Service) BeginImageBuild(ctx context.Context, lease, build, image strin
 			return "", "", fmt.Errorf("%w: %s", target.ErrNotReady, why)
 		}
 	}
-	address, ended, fresh, comes := "", false, false, false
+	address, ended, comes := "", false, false
 	err = s.tx(ctx, func(q *store.Queries) error {
 		r, err := q.LockImageBuilder(ctx, *place.TargetID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -144,10 +129,10 @@ func (s *Service) BeginImageBuild(ctx context.Context, lease, build, image strin
 			return nil
 		}
 		if began || !fits(r) {
-			comes = in.ofNodes && in.socket && s.comesBack(r)
+			comes = s.comesBack(r)
 			return nil
 		}
-		address, fresh = r.Address, true
+		address = r.Address
 		return q.BeginSharedBuild(ctx, store.BeginSharedBuildParams{LeaseID: lease, BuildID: build, ContainerID: r.ContainerID,
 			RequestID: place.RequestID, Image: image, StartedAt: s.now()})
 	})
@@ -162,29 +147,9 @@ func (s *Service) BeginImageBuild(ctx context.Context, lease, build, image strin
 		return "", "", fmt.Errorf("%w: the image builder of %s is being exchanged", target.ErrNotReady, r.NodeName)
 	}
 	if address == "" {
-		if s.OnRunner != nil && !s.OnRunner(r.NodeName) {
-			return "", "", fmt.Errorf("%w: the image builder of %s is not there now", target.ErrNoSharedBuilder, r.NodeName)
-		}
-		return s.elsewhere(ctx, in, lease, build, image)
+		return "", "", fmt.Errorf("%w: the image builder of %s is not there now", target.ErrNoSharedBuilder, r.NodeName)
 	}
-	if in.ofNodes {
-		return Shared, "", nil
-	}
-	// The runner joins a lease to the network of both builders.
-	joined, why, err := s.Runner.BeginImageBuild(ctx, lease, build, image)
-	if err != nil && !errors.Is(err, target.ErrNoSharedBuilder) {
-		// It may have been joined. The build is asked for again, or ended.
-		return "", "", err
-	}
-	if err != nil || joined == "" {
-		if fresh {
-			if ferr := s.q().ForgetSharedBuild(ctx, store.ForgetSharedBuildParams{LeaseID: lease, BuildID: build}); ferr != nil {
-				return "", "", ferr
-			}
-		}
-		return "", why, err
-	}
-	return address, "", nil
+	return Shared, "", nil
 }
 
 // EndImageBuild implements target.SharedBuilder. The clean-up it asks for runs by
@@ -198,10 +163,7 @@ func (s *Service) EndImageBuild(ctx context.Context, lease, build string) error 
 		s.init()
 		poke(s.cleanKick)
 	}
-	if in, err := s.placeOf(ctx, lease); err != nil || in.ofNodes {
-		return err
-	}
-	return s.Runner.EndImageBuild(ctx, lease, build)
+	return nil
 }
 
 func (s *Service) askClean(ctx context.Context, node string) error {
@@ -216,7 +178,7 @@ func (s *Service) askClean(ctx context.Context, node string) error {
 // short is why no build may start in r: its disk is short. nodes-control names a
 // node's file systems by where they are mounted, and the store is a volume somewhere on
 // one of them: it is the one of the store's own size (clean.go read that). "" also
-// while that is not known: the runner looks at the same disk.
+// while that is not known.
 func (s *Service) short(ctx context.Context, r store.ReleaseImageBuilder) string {
 	s.mu.Lock()
 	f := s.free[r.NodeID]

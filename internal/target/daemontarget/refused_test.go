@@ -178,7 +178,7 @@ func TestASettledRefusalKeepsANewerOffer(t *testing.T) {
 func TestNothingIsSettledOnceAFrameWasNotStored(t *testing.T) {
 	e := setup(t)
 	db := &deaf{DBTX: e.pool, missed: make(chan struct{})}
-	e.replace(e.fake.Preparers, db)
+	e.replace(db)
 	e.dt.OfferWait = 100 * time.Millisecond
 	c := e.start("a")
 	e.stored(c, "a")
@@ -203,7 +203,7 @@ func TestALateHelloOfAnotherProcessKeepsWhatIsNewer(t *testing.T) {
 	c := e.start("a")
 	first, url := e.hub, e.url
 	g := &gate{DBTX: e.pool, held: make(chan struct{}), open: make(chan struct{})}
-	e.replace(e.fake.Preparers, g)
+	e.replace(g)
 	late, _, err := e.dial(e.token("a").Token, daemonproto.Hello{LeaseID: c.ID})
 	if err != nil {
 		t.Fatal(err)
@@ -263,7 +263,7 @@ func (failedRow) Scan(...any) error { return errors.New("the database is away") 
 func TestARealDaemonsRepeatedRefused(t *testing.T) {
 	e := setup(t)
 	db := &deaf{DBTX: e.pool, missed: make(chan struct{})}
-	e.replace(e.fake.Preparers, db)
+	e.replace(db)
 	e.hub.ReadTimeout = time.Second
 	c := e.start("a")
 	e.stored(c, "a")

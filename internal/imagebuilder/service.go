@@ -3,8 +3,7 @@
 //
 // The setting is a row of release_image_builder: `qits release-request
 // image-builders set` makes it, `... off` switches it off. Without a row nothing
-// here calls anybody, and an image build gets the builder of qits-system's runner as
-// before (Service.Runner).
+// here calls anybody, and a request builds its images itself.
 //
 // Converge brings a node's builder to what is wanted, one process at a time. The
 // container's id is stored before nodes-control is asked for it, and the same request
@@ -86,18 +85,11 @@ type Service struct {
 	DB     *db.Pool
 	Nodes  Nodes
 	Daemon Daemon
-	// Runner is qits-system's runner: the builder of every node without one here, and
-	// what joins a release container to the network of the builder for a build.
-	Runner target.SharedBuilder
-	// OnRunner says whether the node named so builds on its runner's builder when it is
-	// not switched on here (QITS_RELEASE_SHARED_BUILDERS); nil: every one does.
-	OnRunner func(node string) bool
 	// WithSocket says whether the builder of a node also makes its socket, for containers
 	// that nodes-control has (qits-5342); nil: none does.
 	WithSocket func(ctx context.Context, nodeID string) bool
-	// InRelease says whether nodes-control has a release container, which the runner then
-	// cannot join to a network, and whether it mounts the socket; nil: it has none.
-	InRelease func(ctx context.Context, containerID string) (ofNodes, socket bool, err error)
+	// InRelease says whether a release container mounts the socket; nil: none does.
+	InRelease func(ctx context.Context, containerID string) (socket bool, err error)
 	// Pins are the images that qits-maintenance found named; nil: nothing is deleted.
 	Pins Pins
 	// Image is the tools image by its digest, and Login one for its pull, nil when the
@@ -106,7 +98,7 @@ type Service struct {
 	Login func(ctx context.Context, containerID string) (*nodescontrol.RegistryLogin, error)
 	// Registry is the platform's registry host.
 	Registry string
-	// Names are the nodes qits-system has, by id.
+	// Names are the names of the nodes, by id.
 	Names  func(ctx context.Context) map[string]string
 	Logger *slog.Logger
 	Now    func() time.Time

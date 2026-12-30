@@ -57,7 +57,7 @@ const (
 // A Dockerfile may name another frontend image only from docker/dockerfile: any other
 // could use the cache mounts of other projects, as the name space of a build's cache
 // mounts is a wish that the frontend carries out. No frontend image can run in this
-// container today (checkout.OwnBuildNeedsRunner); the rule is there for when one can.
+// container today (checkout.OwnBuildScript); the rule is there for when one can.
 //
 // BuildKit's own clean-up is off (gc): it deletes by size and age. As many steps run
 // at once as the node has processors, over all builds.
@@ -200,9 +200,9 @@ func RegistryTables(registry, cache string) string {
 	return b.String()
 }
 
-// LeaseNetwork is the network that the runner of qits-system shares between the
-// builder of a node and the leases that build there (its buildplane.SharedPurpose):
-// it joins a lease to it for a build. It is needed as long as releases run in leases.
+// LeaseNetwork is a network of the runner of qits-system, which joined leases to it for a
+// build. Nothing uses it any more: it is in the request until the next change of it, as
+// every change exchanges each builder once (qits-6002).
 func LeaseNetwork(nodeID string) string {
 	id := strings.ReplaceAll(nodeID, "-", "")
 	return "qits-system-runner-shared-" + id[:min(len(id), 8)]

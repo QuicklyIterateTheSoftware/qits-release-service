@@ -347,28 +347,6 @@ func (d *daemon) ForgetBuilder(_ context.Context, id string) error {
 	return nil
 }
 
-// runner is qits-system's runner, with a builder of its own.
-type runner struct {
-	mu           sync.Mutex
-	begun, ended []string
-	address      string
-	why          string
-	err          error
-}
-
-func (r *runner) BeginImageBuild(_ context.Context, lease, build, _ string) (string, string, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.begun = append(r.begun, lease+" "+build)
-	return r.address, r.why, r.err
-}
-func (r *runner) EndImageBuild(_ context.Context, lease, build string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.ended = append(r.ended, lease+" "+build)
-	return nil
-}
-
 type pins struct {
 	mu            sync.Mutex
 	docker, image []string
@@ -403,7 +381,6 @@ type env struct {
 	s      *imagebuilder.Service
 	nodes  *nodes
 	daemon *daemon
-	runner *runner
 	pins   *pins
 	clock  *clock
 	image  string
@@ -413,7 +390,7 @@ type env struct {
 func setup(t *testing.T) *env {
 	t.Helper()
 	c := &clock{at: time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)}
-	e := &env{t: t, nodes: newNodes(), daemon: &daemon{now: c.now}, runner: &runner{address: "tcp://runner:1234"},
+	e := &env{t: t, nodes: newNodes(), daemon: &daemon{now: c.now},
 		pins: &pins{docker: []string{"qits/base:2026.1201.1"}, image: []string{"golang:1.27"}}, clock: c, image: "registry/tools@sha256:1"}
 	e.s = e.process(testkit.Database(t))
 	return e
@@ -421,9 +398,11 @@ func setup(t *testing.T) *env {
 
 func (e *env) process(pool *db.Pool) *imagebuilder.Service {
 	e.logs = &bytes.Buffer{}
-	return &imagebuilder.Service{DB: pool, Nodes: e.nodes, Daemon: e.daemon, Runner: e.runner, Pins: e.pins,
-		OnRunner: func(n string) bool { return n == "workstation" },
-		Image:    func(context.Context) (string, error) { return e.image, nil },
+	return &imagebuilder.Service{DB: pool, Nodes: e.nodes, Daemon: e.daemon, Pins: e.pins,
+		// The containers of the requests, lease-*, mount the socket.
+		WithSocket: func(context.Context, string) bool { return true },
+		InRelease:  func(_ context.Context, id string) (bool, error) { return strings.HasPrefix(id, "lease-"), nil },
+		Image:      func(context.Context) (string, error) { return e.image, nil },
 		Login: func(context.Context, string) (*nodescontrol.RegistryLogin, error) {
 			return &nodescontrol.RegistryLogin{Username: "token", Password: "pull"}, nil
 		},
@@ -497,6 +476,14 @@ func (e *env) begin(lease, build, image string) string {
 	e.must(err)
 	return address
 }
+
+// alone is a build that gets no builder of its node, and makes its own.
+func (e *env) alone(lease, build string) {
+	e.t.Helper()
+	if at, _, err := e.s.BeginImageBuild(e.t.Context(), lease, build, "x"); !errors.Is(err, target.ErrNoSharedBuilder) || at != "" {
+		e.t.Errorf("the build %s of %s gets %q, %v", build, lease, at, err)
+	}
+}
 func (e *env) end(lease, build string) {
 	e.t.Helper()
 	e.must(e.s.EndImageBuild(e.t.Context(), lease, build))
@@ -507,19 +494,12 @@ func TestANodeThatIsNotSwitchedOnIsLeftAsItIs(t *testing.T) {
 	e.request("a1", "lease-1", node)
 	e.converge()
 	e.clean()
-	if got := e.begin("lease-1", "b1", "x"); got != "tcp://runner:1234" {
-		t.Errorf("a build gets %q", got)
-	}
+	e.alone("lease-1", "b1")
 	// A container of no request, as a preparer, too.
-	if got := e.begin("lease-9", "b1", "x"); got != "tcp://runner:1234" {
-		t.Errorf("a build of no request gets %q", got)
-	}
+	e.alone("lease-9", "b1")
 	e.end("lease-1", "b1")
 	if len(e.nodes.calls) != 0 || len(e.daemon.scripts) != 0 || e.s.Ready(t.Context(), node) {
 		t.Errorf("something was asked: %q", e.nodes.calls)
-	}
-	if !slices.Equal(e.runner.ended, []string{"lease-1 b1"}) {
-		t.Errorf("the runner was told of the ends %q", e.runner.ended)
 	}
 }
 
@@ -528,7 +508,7 @@ func TestASwitchedOnNodeHasOneBuilder(t *testing.T) {
 	e.request("a1", "lease-1", node)
 	e.request("a2", "lease-2", node)
 	e.request("a3", "lease-3", other)
-	address := e.up()
+	e.up()
 	r := e.nodes.last
 	if r.Consumer != "qits-release" || r.Node != node || r.MemoryMB != 6144 || r.User != "1001" || !r.ImageBuilds || !r.ProcessSandbox ||
 		!r.DropCapabilities || r.Network != "qits-system-runner-shared-0a1b2c3d" || r.RegistryLogin == nil || r.Volumes[0].Path != "/workspace" {
@@ -540,16 +520,11 @@ func TestASwitchedOnNodeHasOneBuilder(t *testing.T) {
 	if strings.Contains(fmt.Sprint(r.Environment, r.Command), "tok-") {
 		t.Error("the token is where anybody can read it")
 	}
-	// Builds of several requests are in it at once, each joined to its network by the runner.
-	if a, b := e.begin("lease-1", "b1", "x"), e.begin("lease-2", "b1", "y"); a != address || b != address {
+	// Builds of several requests are in it at once.
+	if a, b := e.begin("lease-1", "b1", "x"), e.begin("lease-2", "b1", "y"); a != imagebuilder.Shared || b != a {
 		t.Errorf("the builds get %q and %q", a, b)
 	}
-	if got := e.begin("lease-3", "b1", "z"); got != "tcp://runner:1234" {
-		t.Errorf("a build on another node gets %q", got)
-	}
-	if len(e.runner.begun) != 3 {
-		t.Errorf("the runner was asked %q", e.runner.begun)
-	}
+	e.alone("lease-3", "b1")
 	// One that ended gets none again.
 	e.end("lease-1", "b1")
 	if got, why, err := e.s.BeginImageBuild(t.Context(), "lease-1", "b1", "x"); got != "" || why == "" || err != nil {
@@ -624,10 +599,7 @@ func TestANodeThatIsAwayIsAskedNothing(t *testing.T) {
 	if e.nodes.count("put") != 1 {
 		t.Error("something was requested on a node that is away")
 	}
-	// ws-proof has no builder of the runner's: its builds have their own.
-	if _, _, err := e.s.BeginImageBuild(t.Context(), "lease-1", "b1", "x"); !errors.Is(err, target.ErrNoSharedBuilder) || len(e.runner.begun) != 0 {
-		t.Errorf("a build got %v", err)
-	}
+	e.alone("lease-1", "b1")
 	// When only nodes-control does not answer, the builder is as it was.
 	e.nodes.set(nodescontrol.StateRunning)
 	e.converge()
@@ -702,16 +674,16 @@ func TestAnUpdateWaitsForTheBuilds(t *testing.T) {
 		t.Fatal("the builder was exchanged under a build")
 	}
 	// While it waits, new builds still start in it; not for ever.
-	if got := e.begin("lease-1", "b1", "x"); got != address {
+	if got := e.begin("lease-1", "b1", "x"); got != imagebuilder.Shared {
 		t.Errorf("a new build gets %q", got)
 	}
 	e.clock.pass(2 * time.Hour)
 	e.exec(`update release_shared_build set started_at = $1`, e.clock.now())
 	e.converge()
-	if _, _, err := e.s.BeginImageBuild(t.Context(), "lease-2", "b1", "x"); !errors.Is(err, target.ErrNoSharedBuilder) {
+	if _, _, err := e.s.BeginImageBuild(t.Context(), "lease-2", "b1", "x"); !errors.Is(err, target.ErrNotReady) {
 		t.Errorf("a build before the exchange gets %v", err)
 	}
-	if got := e.begin("lease-1", "b1", "x"); got != address || e.nodes.count("put") != 1 {
+	if got := e.begin("lease-1", "b1", "x"); got != imagebuilder.Shared || e.nodes.count("put") != 1 {
 		t.Errorf("a build that runs is answered %q", got)
 	}
 	e.end("lease-0", "b1")
@@ -797,9 +769,7 @@ func TestSwitchingOffWaitsForTheBuildsAndFreesTheMemory(t *testing.T) {
 	if e.s.Wanted(t.Context(), node) {
 		t.Error("a builder that is switched off comes back")
 	}
-	if got := e.begin("lease-1", "b2", "x"); got != "tcp://runner:1234" {
-		t.Errorf("a new build gets %q", got)
-	}
+	e.alone("lease-1", "b2")
 	e.converge()
 	if e.nodes.count("give up") != 0 {
 		t.Fatal("the builder was given up under a build")
@@ -875,38 +845,13 @@ func TestABuildWaitsForTheDisk(t *testing.T) {
 	if !errors.Is(err, target.ErrNotReady) || !strings.Contains(err.Error(), "19.0 GiB free") || !strings.Contains(err.Error(), "20 GiB") {
 		t.Fatalf("a build on a full disk gets %v", err)
 	}
-	if e.row().CleanAskedAt == nil || len(e.runner.begun) != 1 {
-		t.Error("no clean-up was asked for, or the runner was")
+	if e.row().CleanAskedAt == nil {
+		t.Error("no clean-up was asked for")
 	}
 	e.nodes.free = 30 << 30
 	e.clock.pass(time.Minute)
 	if e.begin("lease-1", "b1", "x") == "" {
 		t.Error("with room it does not start")
-	}
-}
-
-func TestABuildTheRunnerCannotJoinHasItsOwnBuilder(t *testing.T) {
-	e := setup(t)
-	e.request("a1", "lease-1", node)
-	address := e.up()
-	e.runner.address, e.runner.why = "", "its image is being pulled"
-	if got, why, err := e.s.BeginImageBuild(t.Context(), "lease-1", "b1", "x"); got != "" || why != e.runner.why || err != nil {
-		t.Errorf("it gets %q %q %v", got, why, err)
-	}
-	if rows, _ := e.s.List(t.Context()); rows[0].Builds != 0 {
-		t.Error("a build that is not in the builder is on record")
-	}
-	// Without an answer it may have been joined, and stays on record.
-	e.runner.err = fmt.Errorf("%w: busy", target.ErrNotReady)
-	if _, _, err := e.s.BeginImageBuild(t.Context(), "lease-1", "b2", "x"); !errors.Is(err, target.ErrNotReady) {
-		t.Errorf("it gets %v", err)
-	}
-	if rows, _ := e.s.List(t.Context()); rows[0].Builds != 1 {
-		t.Error("a build that may be in the builder is not on record")
-	}
-	e.runner.err, e.runner.address = nil, "tcp://runner:1234"
-	if got := e.begin("lease-1", "b2", "x"); got != address {
-		t.Errorf("asked again it gets %q", got)
 	}
 }
 
@@ -932,7 +877,7 @@ func TestTheSettingKnowsItsNodes(t *testing.T) {
 	}
 	e.s.Names = func(context.Context) map[string]string { return nil }
 	if err := e.s.Enable(t.Context(), "ws-proof", nil, "somebody"); !errors.Is(err, imagebuilder.ErrNoNodes) {
-		t.Errorf("without qits-system: %v", err)
+		t.Errorf("without the names of the nodes: %v", err)
 	}
 	e.disable()
 	if rows, _ := e.s.List(t.Context()); len(rows) != 0 {
@@ -971,17 +916,12 @@ func TestTheScript(t *testing.T) {
 	}
 }
 
-// A container of nodes-control builds through the socket of its node's builder, which
-// the runner has nothing to do with (qits-5342).
+// A release container builds through the socket of its node's builder (qits-5342).
 func TestABuildThroughTheSocket(t *testing.T) {
 	e := setup(t)
-	type place struct{ ofNodes, socket bool }
-	places := map[string]place{"box-1": {true, true}, "box-2": {true, false}}
-	e.s.InRelease = func(_ context.Context, id string) (bool, bool, error) {
-		p := places[id]
-		return p.ofNodes, p.socket, nil
-	}
-	for i, id := range []string{"box-1", "box-2", "lease-1"} {
+	e.s.WithSocket = nil
+	e.s.InRelease = func(_ context.Context, id string) (bool, error) { return id == "box-1", nil }
+	for i, id := range []string{"box-1", "box-2"} {
 		e.request(fmt.Sprintf("a%d", i+1), id, node)
 	}
 	none := func(when, id string) {
@@ -1018,10 +958,4 @@ func TestABuildThroughTheSocket(t *testing.T) {
 		t.Errorf("the build is not let in: %v", err)
 	}
 	e.end("box-1", "b1")
-	if len(e.runner.begun) != 0 || len(e.runner.ended) != 0 {
-		t.Errorf("the runner was asked: %v %v", e.runner.begun, e.runner.ended)
-	}
-	if got := e.begin("lease-1", "b1", "x"); !strings.HasPrefix(got, "tcp://nodes-") {
-		t.Errorf("a lease gets %q", got)
-	}
 }

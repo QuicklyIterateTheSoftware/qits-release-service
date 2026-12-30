@@ -15,9 +15,9 @@ const (
 )
 
 var (
-	// ErrNoNodes: qits-system did not say which nodes there are.
+	// ErrNoNodes: which nodes there are is not known.
 	ErrNoNodes = errors.New("imagebuilder: the nodes could not be read")
-	// ErrUnknownNode: qits-system has no such node.
+	// ErrUnknownNode: there is no such node.
 	ErrUnknownNode = errors.New("imagebuilder: there is no such node")
 )
 
@@ -62,7 +62,7 @@ func (s *Service) Enable(ctx context.Context, node string, memoryMB *int32, by s
 }
 
 // Disable switches a node off, by the name or id its row has: also one that
-// qits-system no longer has. A node without a row stays without one.
+// is no longer there. A node without a row stays without one.
 func (s *Service) Disable(ctx context.Context, node, by string) error {
 	rows, err := s.List(ctx)
 	if err != nil {

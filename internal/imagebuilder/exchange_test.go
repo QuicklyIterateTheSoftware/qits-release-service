@@ -25,9 +25,7 @@ func withSocket(t *testing.T) *env {
 
 func (e *env) boxes(s *imagebuilder.Service) {
 	s.WithSocket = func(context.Context, string) bool { return true }
-	s.InRelease = func(_ context.Context, id string) (bool, bool, error) {
-		return strings.HasPrefix(id, "box-"), id == "box-1", nil
-	}
+	s.InRelease = func(_ context.Context, id string) (bool, error) { return id == "box-1", nil }
 }
 
 // exchange has the container of the builder requested with a new tools image. It is not

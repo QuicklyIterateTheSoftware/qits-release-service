@@ -78,7 +78,7 @@ func (g *startGate) QueryRow(ctx context.Context, sql string, args ...any) pgx.R
 func TestACancelDuringAReconnectReachesTheNewConnection(t *testing.T) {
 	e := setup(t)
 	g := &startGate{DBTX: e.pool, key: "step-2-1", held: make(chan struct{}), open: make(chan struct{})}
-	e.replace(e.fake.Preparers, g)
+	e.replace(g)
 	c := e.start("a")
 	old := e.connect(c, "a")
 	e.running(c, old, "step-1-1")
@@ -113,7 +113,7 @@ func TestACancelAtAnotherProcessIsSentOnAHeartbeat(t *testing.T) {
 	var later atomic.Int64
 	c := e.start("a")
 	other := e.hub
-	e.replace(e.fake.Preparers, e.pool)
+	e.replace(e.pool)
 	e.hub.Now = func() time.Time { return asked.Add(time.Duration(later.Load())) }
 	d := e.connect(c, "a")
 	e.running(c, d, "step-1-1")
@@ -178,7 +178,7 @@ func TestCancelsThatCannotBeReadAreSentLater(t *testing.T) {
 	}
 	u, log := &unread{DBTX: e.pool}, &lines{}
 	u.on.Store(true)
-	e.replace(e.fake.Preparers, u)
+	e.replace(u)
 	e.hub.Log = slog.New(slog.NewTextHandler(log, nil))
 	e.hub.Now = func() time.Time { return asked.Add(daemonproto.CancelGrace) }
 	d = e.connect(c, "a", daemonproto.Step{Key: "step-1-1", State: daemonproto.StateRunning})

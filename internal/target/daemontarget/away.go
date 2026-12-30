@@ -18,7 +18,7 @@ import (
 var _ target.DaemonWatch = (*Target)(nil)
 
 // online is an inner target that knows which nodes are connected
-// (systemtarget.Target).
+// (internal/nodehome).
 type online interface {
 	Online(ctx context.Context) (map[string]time.Time, error)
 }

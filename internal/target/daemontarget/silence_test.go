@@ -140,10 +140,10 @@ func address(wsURL string) string {
 }
 
 // replace is a new process of qits-release on the same database.
-func (e *env) replace(preparers func(context.Context) ([]target.Container, error), db store.DBTX) {
+func (e *env) replace(db store.DBTX) {
 	e.t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	e.hub = &daemonhost.Hub{DB: db, Preparers: preparers, Log: log, Lifetime: e.t.Context()}
+	e.hub = &daemonhost.Hub{DB: db, Log: log, Lifetime: e.t.Context()}
 	mux := http.NewServeMux()
 	mux.Handle(daemonproto.Path, e.idp.Validator().Middleware()(e.hub))
 	srv := httptest.NewServer(mux)
@@ -240,7 +240,7 @@ func TestTheConnectionDiesWithoutAnEnd(t *testing.T) {
 		{"given up by the door", func(e *env) { e.hub.ReadTimeout = 2 * time.Second }, func(e *env, c target.Container) {
 			eventually(e.t, "the door gives the connection up", func() bool { return !e.hub.Connected(c.ID) })
 		}},
-		{"qits-release replaced", func(*env) {}, func(e *env, _ target.Container) { e.replace(e.fake.Preparers, e.pool) }},
+		{"qits-release replaced", func(*env) {}, func(e *env, _ target.Container) { e.replace(e.pool) }},
 	}
 	for _, door := range doors {
 		t.Run(door.name+"/offered", func(t *testing.T) {
@@ -296,30 +296,12 @@ func TestTheConnectionDiesWithoutAnEnd(t *testing.T) {
 // Hello knows nothing of the step that started since, which is not lost.
 func TestALateHelloLosesNoStep(t *testing.T) {
 	e := setup(t)
-	late, held := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	e.replace(func(ctx context.Context) ([]target.Container, error) {
-		first := false
-		once.Do(func() { first = true })
-		if first {
-			close(held)
-			<-late
-		}
-		return e.fake.Preparers(ctx)
-	}, e.pool)
-	if _, err := e.dt.Preparer(t.Context(), "target-1"); err != nil {
-		t.Fatal(err)
-	}
-	list, err := e.fake.Preparers(t.Context())
+	c := e.start("a")
+	lease, bearer := c.ID, e.token("a").Token
+	old, _, err := e.open(bearer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lease, bearer := list[0].ID, e.token(daemonhost.PreparerOwnerRef).Token
-	old, _, err := e.dial(bearer, daemonproto.Hello{LeaseID: lease})
-	if err != nil {
-		t.Fatal(err)
-	}
-	<-held
 	d, _, err := e.dial(bearer, daemonproto.Hello{LeaseID: lease})
 	if err != nil {
 		t.Fatal(err)
@@ -333,7 +315,7 @@ func TestALateHelloLosesNoStep(t *testing.T) {
 	d.send(daemonproto.Started{Type: daemonproto.TypeStarted, Key: "step-1-1", StartedAt: time.Now()})
 	d.ack(daemonproto.TypeStarted, "step-1-1")
 	<-ch
-	close(late)
+	old.hello(daemonproto.Hello{LeaseID: lease})
 	select {
 	case <-old.closed:
 	case <-time.After(patience):
@@ -367,7 +349,7 @@ func (g *gate) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, er
 func TestHellosOfOneLeaseTakeTurns(t *testing.T) {
 	e := setup(t)
 	g := &gate{DBTX: e.pool, held: make(chan struct{}), open: make(chan struct{})}
-	e.replace(e.fake.Preparers, g)
+	e.replace(g)
 	c := e.start("a")
 	hello := daemonproto.Hello{LeaseID: c.ID}
 	old, _, err := e.dial(e.token("a").Token, hello)

@@ -33,13 +33,8 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 	"qits.wohlben.eu/qits-release-service/internal/store"
-	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/usage"
 )
-
-// PreparerOwnerRef is the owner ref of the one token every standing
-// preparer's daemon presents.
-const PreparerOwnerRef = "preparer"
 
 // The states of a release_daemon_step row.
 const (
@@ -61,11 +56,8 @@ var ErrNotConnected = errors.New("daemonhost: the step daemon is not connected")
 
 // Hub holds the daemons' connections of this process.
 type Hub struct {
-	DB store.DBTX
-	// Preparers answers the live standing preparers: a preparer's daemon
-	// binds to one of them.
-	Preparers func(ctx context.Context) ([]target.Container, error)
-	Log       *slog.Logger
+	DB  store.DBTX
+	Log *slog.Logger
 	// ReadTimeout drops a connection that sent nothing for that long;
 	// 3×daemonproto.HeartbeatEvery when 0.
 	ReadTimeout time.Duration
@@ -692,25 +684,6 @@ func (h *Hub) takeOver(ctx context.Context, c *conn, hello *daemonproto.Hello) (
 
 // bind is the lease the connection speaks for, or why it is refused.
 func (h *Hub) bind(ctx context.Context, row store.ReleaseDaemonToken, hello *daemonproto.Hello) (string, websocket.StatusCode, string) {
-	if row.OwnerRef == PreparerOwnerRef {
-		if hello.LeaseID == "" {
-			return "", websocket.StatusPolicyViolation, "a preparer's daemon names its lease (QITS_LEASE_ID)"
-		}
-		if h.Preparers == nil {
-			return "", websocket.StatusTryAgainLater, "no preparers known"
-		}
-		live, err := h.Preparers(ctx)
-		// One that is named is live, also when some could not be read (system.Partial).
-		for _, p := range live {
-			if p.ID == hello.LeaseID && p.State != target.Ended {
-				return p.ID, 0, ""
-			}
-		}
-		if err != nil {
-			return "", websocket.StatusTryAgainLater, "the preparers cannot be read now"
-		}
-		return "", websocket.StatusPolicyViolation, "lease " + hello.LeaseID + " is no live standing preparer"
-	}
 	if row.LeaseID == nil || *row.LeaseID == "" {
 		return "", websocket.StatusTryAgainLater, "the token's container is not recorded yet"
 	}

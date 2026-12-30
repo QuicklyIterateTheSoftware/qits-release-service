@@ -17,8 +17,8 @@ import (
 )
 
 // An image build that asks for its node's shared builder (qits-5338): the
-// inner target is asked for the builder's address before the step is offered to
-// the daemon, and told when the step is over, as the runner's clean-up waits
+// builder's keeper (Target.Builders) is asked for the address before the step is
+// offered to the daemon, and told when the step is over, as the clean-up waits
 // for that. The step's row says that a build was asked for before the ask is
 // sent, and that its end is owed until it was said (V0071), so neither a
 // restart nor a lost answer leaves one open.
@@ -31,7 +31,7 @@ const (
 	endRetryMin = 15 * time.Second
 	endRetryMax = 10 * time.Minute
 	// endTriesGone is how often the end of a build is tried before its row
-	// is deleted with its container. Its runner then ends it by itself.
+	// is deleted with its container.
 	endTriesGone = 5
 	// askedAgain is how long an offered build may go without being asked for
 	// again before it counts as given up.
@@ -39,13 +39,7 @@ const (
 )
 
 // sharedBuilder is who gives an image build its node's shared builder.
-func (t *Target) sharedBuilder() (target.SharedBuilder, bool) {
-	if t.Builders != nil {
-		return t.Builders, true
-	}
-	b, ok := t.Inner.(target.SharedBuilder)
-	return b, ok
-}
+func (t *Target) sharedBuilder() (Builders, bool) { return t.Builders, t.Builders != nil }
 
 // openBuild says whether a build of r's was asked for and not ended.
 func openBuild(r store.ReleaseDaemonStep) bool { return r.BuildBegunAt != nil && r.BuildEndedAt == nil }
@@ -89,7 +83,7 @@ func (t *Target) settled(r store.ReleaseDaemonStep) target.ExecState {
 // runBuild asks b for the shared builder and offers e to the daemon with its
 // address. e has no row yet, or is OFFERED. Where the target cannot be asked,
 // it is offered without one and uses its request's own builder.
-func (t *Target) runBuild(ctx context.Context, b target.SharedBuilder, conn *daemonhost.Conn, containerID string, e target.Exec) (target.ExecState, error) {
+func (t *Target) runBuild(ctx context.Context, b Builders, conn *daemonhost.Conn, containerID string, e target.Exec) (target.ExecState, error) {
 	q := t.q()
 	var r store.ReleaseDaemonStep
 	began := true
@@ -131,10 +125,8 @@ func (t *Target) runBuild(ctx context.Context, b target.SharedBuilder, conn *dae
 	}
 	var builder map[string]string
 	if address != "" {
-		if t.Builders != nil {
-			if builder, err = t.Builders.BuildEnv(ctx, containerID, buildID(r)); err != nil {
-				return target.ExecState{}, err
-			}
+		if builder, err = b.BuildEnv(ctx, containerID, buildID(r)); err != nil {
+			return target.ExecState{}, err
 		}
 		if builder == nil {
 			builder = map[string]string{}
