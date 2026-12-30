@@ -934,3 +934,35 @@ func TestAPreparersDaemonWithoutQitsSystem(t *testing.T) {
 		t.Error("an unknown one is let in")
 	}
 }
+
+// A step whose row is forgotten between the daemon taking it and offer reading the row
+// answers target.ErrNotFound, just like State (qits-5977).
+func TestOfferReportsNotFoundWhenRowForgotten(t *testing.T) {
+	e := setup(t)
+	c := e.start("a")
+	d := e.connect(c, "a")
+	e.hub.OnEnded = func(lease, key string) {
+		e.dt.ForgetCommand(t.Context(), lease, key)
+	}
+	ch := e.runAsync(c.ID, target.Exec{ID: "files-make-1", Script: "echo made", Workdir: "/"})
+	r := d.run()
+	if r.Key != "files-make-1" {
+		t.Fatalf("offered %q, want files-make-1", r.Key)
+	}
+	now, code := time.Now(), 0
+	d.send(daemonproto.Exited{
+		Type: daemonproto.TypeExited,
+		Step: daemonproto.Step{Key: "files-make-1", State: daemonproto.StateExited, StartedAt: &now, EndedAt: &now, ExitCode: &code},
+	})
+	if f, ok := d.next().(*daemonproto.Forget); !ok || f.Key != "files-make-1" {
+		t.Fatalf("no forget of files-make-1: %#v", f)
+	}
+	d.ack(daemonproto.TypeExited, "files-make-1")
+	got := <-ch
+	if !errors.Is(got.err, target.ErrNotFound) || errors.Is(got.err, target.ErrNotReady) {
+		t.Fatalf("Run answered %v, want target.ErrNotFound", got.err)
+	}
+	if !strings.Contains(got.err.Error(), "its row is gone") {
+		t.Fatalf("Run answered %v, want 'its row is gone'", got.err)
+	}
+}
