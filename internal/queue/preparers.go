@@ -57,7 +57,9 @@ func (r *Reader) preparers(ctx context.Context) ([]system.Preparer, error) {
 		return r.preparersRead, nil
 	}
 	got, err := r.Preparers.Preparers(ctx)
-	if err != nil {
+	if system.IsPartial(err) {
+		r.log().Warn("the preparers could not be read from qits-system; only those of nodes-control are answered", "error", err)
+	} else if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrNoPreparers, err)
 	}
 	if got == nil {

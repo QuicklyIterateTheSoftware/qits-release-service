@@ -700,13 +700,14 @@ func (h *Hub) bind(ctx context.Context, row store.ReleaseDaemonToken, hello *dae
 			return "", websocket.StatusTryAgainLater, "no preparers known"
 		}
 		live, err := h.Preparers(ctx)
-		if err != nil {
-			return "", websocket.StatusTryAgainLater, "the preparers cannot be read now"
-		}
+		// One that is named is live, also when some could not be read (system.Partial).
 		for _, p := range live {
 			if p.ID == hello.LeaseID && p.State != target.Ended {
 				return p.ID, 0, ""
 			}
+		}
+		if err != nil {
+			return "", websocket.StatusTryAgainLater, "the preparers cannot be read now"
 		}
 		return "", websocket.StatusPolicyViolation, "lease " + hello.LeaseID + " is no live standing preparer"
 	}

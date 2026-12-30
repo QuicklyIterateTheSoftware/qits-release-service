@@ -165,10 +165,15 @@ func (s *Service) prepared(ctx context.Context, a Ask) (nodescontrol.Request, er
 }
 
 // closed says why qits-system keeps new containers off a node, "" when it does not.
-// nodes-control does not know of its windows, and refuses for its own ones itself.
+// nodes-control does not know of its windows, and refuses for its own ones itself. While
+// qits-system is silent, what it said last holds.
 func (s *Service) closed(ctx context.Context, node string) (string, error) {
-	list, err := s.QitsSystem.ReleaseTargets(ctx)
+	nodes, err := s.nodes(ctx)
 	if err != nil {
+		return "", err
+	}
+	list, err := s.targets(ctx, nodes)
+	if err != nil && !system.IsPartial(err) {
 		return "", err
 	}
 	for _, t := range list {
@@ -665,16 +670,24 @@ func (b *Containers) PreparerOf(ctx context.Context, node, workKey string) (targ
 }
 
 // Preparers implements target.Containers. When nodes-control does not answer, its preparers
-// are there without a state, and those in leases go on.
+// are there without a state, and those in leases go on. When qits-system does not, the answer
+// comes with a system.Partial.
 func (b *Containers) Preparers(ctx context.Context) ([]target.Container, error) {
 	s := b.s
-	out, err := s.Leases.Preparers(ctx)
-	if err != nil || s.Files == nil {
-		return out, err
-	}
 	nodes, err := s.nodes(ctx)
-	if err != nil || len(nodes) == 0 {
-		return out, err
+	if err != nil {
+		return nil, err
+	}
+	if len(nodes) == 0 || s.Files == nil {
+		return s.Leases.Preparers(ctx)
+	}
+	var out []target.Container
+	var unknown error
+	if err := s.ofFirst(ctx, func(ctx context.Context) (err error) {
+		out, err = s.Leases.Preparers(ctx)
+		return err
+	}); err != nil {
+		out, unknown = nil, &system.Partial{Err: err}
 	}
 	all, err := s.Files.Preparers(ctx)
 	if err != nil {
@@ -690,7 +703,7 @@ func (b *Containers) Preparers(ctx context.Context) ([]target.Container, error) 
 		}
 		out = append(out, c)
 	}
-	return out, nil
+	return out, unknown
 }
 
 // What the first home has beside target.Containers.
@@ -749,13 +762,20 @@ func (b *Containers) Online(ctx context.Context) (map[string]time.Time, error) {
 	if !ok {
 		return nil, errors.New("this target does not say which nodes are connected")
 	}
-	out, err := l.Online(ctx)
+	kept, err := s.Kept(ctx)
 	if err != nil {
 		return nil, err
 	}
-	kept, err := s.Kept(ctx)
-	if err != nil || len(kept) == 0 {
-		return out, err
+	if len(kept) == 0 {
+		return l.Online(ctx)
+	}
+	var out map[string]time.Time
+	if err := s.ofFirst(ctx, func(ctx context.Context) (err error) {
+		out, err = l.Online(ctx)
+		return err
+	}); err != nil {
+		// Of the nodes with leases nobody knows it: they count as away, which ends nothing.
+		out = map[string]time.Time{}
 	}
 	leased, err := s.q().ListLeaseHomeTargets(ctx)
 	if err != nil {
@@ -821,13 +841,20 @@ func (s *Service) Reads() interface {
 
 func (r reads) Uses(ctx context.Context) ([]system.Use, error) {
 	s := r.s
-	out, err := s.QitsSystem.Uses(ctx)
-	if err != nil {
-		return nil, err
-	}
 	rows, err := s.q().ListNodeContainers(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if len(rows) == 0 {
+		return s.QitsSystem.Uses(ctx)
+	}
+	var out []system.Use
+	var unknown error
+	if err := s.ofFirst(ctx, func(ctx context.Context) (err error) {
+		out, err = s.QitsSystem.Uses(ctx)
+		return err
+	}); err != nil {
+		out, unknown = nil, &system.Partial{Err: err}
 	}
 	for _, c := range rows {
 		if c.EndingAt != nil {
@@ -846,7 +873,7 @@ func (r reads) Uses(ctx context.Context) ([]system.Use, error) {
 		}
 		out = append(out, u)
 	}
-	return out, nil
+	return out, unknown
 }
 
 // leaseState is a container's state in the words of a lease.
@@ -859,13 +886,20 @@ func leaseState(state string) string {
 
 func (r reads) Preparers(ctx context.Context) ([]system.Preparer, error) {
 	s := r.s
-	out, err := s.QitsSystem.Preparers(ctx)
-	if err != nil || s.Files == nil {
-		return out, err
-	}
 	nodes, err := s.nodes(ctx)
-	if err != nil || len(nodes) == 0 {
-		return out, err
+	if err != nil {
+		return nil, err
+	}
+	if len(nodes) == 0 || s.Files == nil {
+		return s.QitsSystem.Preparers(ctx)
+	}
+	var out []system.Preparer
+	var unknown error
+	if err := s.ofFirst(ctx, func(ctx context.Context) (err error) {
+		out, err = s.QitsSystem.Preparers(ctx)
+		return err
+	}); err != nil {
+		out, unknown = nil, &system.Partial{Err: err}
 	}
 	all, err := s.Files.Preparers(ctx)
 	if err != nil {
@@ -882,5 +916,5 @@ func (r reads) Preparers(ctx context.Context) ([]system.Preparer, error) {
 		}
 		out = append(out, q)
 	}
-	return out, nil
+	return out, unknown
 }

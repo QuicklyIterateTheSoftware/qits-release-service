@@ -503,7 +503,7 @@ func (p *pipeline) moveOff(ctx context.Context, v store.ReleaseVolume) error {
 	if p.s.System == nil || v.TargetID == nil {
 		return p.askMove(ctx, v, nil)
 	}
-	rooms, free, err := p.s.roomsAndPlaces(ctx, v.RequestID)
+	rooms, free, err := p.s.roomsAndPlaces(ctx, v.RequestID, *v.TargetID)
 	if err != nil {
 		return err
 	}
@@ -1484,15 +1484,12 @@ func (p *pipeline) preparerID(ctx context.Context, targetID, workKey string) (st
 		return c.ID, err
 	}
 	cs, err := p.t.Preparers(ctx)
-	if err != nil {
-		return "", err
-	}
 	for _, o := range cs {
 		if o.TargetID == targetID && o.Home == c.Home {
 			return o.ID, nil
 		}
 	}
-	return "", nil
+	return "", err
 }
 
 // where finds the container a started command runs in: from memory, else
@@ -1569,8 +1566,39 @@ func (p *pipeline) FindStep(ctx context.Context, ownerRef string) (system.Lease,
 	if found || err != nil {
 		return l, found, err
 	}
+	return p.findLease(ctx, ownerRef)
+}
+
+// findLease is the live lease of ownerRef at qits-system. A request whose containers are at
+// nodes-control has none there, so nobody is asked for it (qits-5960).
+func (p *pipeline) findLease(ctx context.Context, ownerRef string) (system.Lease, bool, error) {
+	if p.leaseless(ctx, ownerRef) {
+		return system.Lease{}, false, nil
+	}
 	return p.System.FindStep(ctx, ownerRef)
 }
+
+// leaseless says whether ownerRef is of a step or an image of a request at nodes-control.
+func (p *pipeline) leaseless(ctx context.Context, ownerRef string) bool {
+	q, request := p.s.queries(), ""
+	if m := stepOwnerRef.FindStringSubmatch(ownerRef); m != nil {
+		id, _ := strconv.ParseInt(m[1], 10, 64)
+		if run, err := q.GetStepRun(ctx, id); err == nil {
+			request = run.RequestID
+		}
+	} else if b, err := q.GetImageBuild(ctx, ownerRef); err == nil {
+		request = b.RequestID
+	}
+	if request == "" {
+		return false
+	}
+	v, err := q.GetVolume(ctx, request)
+	return err == nil && atNodes(v)
+}
+
+// atNodes says whether the request has its volume, and so all its containers, at nodes-control:
+// there it is a directory.
+func atNodes(v store.ReleaseVolume) bool { return strings.HasPrefix(text(v.VolumeName), "/") }
 
 // OwnLeases lists only IMAGE_BUILD leases owned by this service: exec commands
 // end with their step, and standing RELEASE containers are the barrier pass's.
@@ -1980,7 +2008,7 @@ func (p *pipeline) survey(ctx context.Context, cs []target.Container, unread boo
 	case len(volumes) > 0:
 		var free map[string]int
 		if p.System != nil {
-			_, free, err = p.s.roomsAndPlaces(ctx, "")
+			_, free, err = p.s.roomsAndPlaces(ctx, "", "")
 		}
 		if p.System == nil || err != nil {
 			add(anyTarget, "")

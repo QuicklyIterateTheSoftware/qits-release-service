@@ -59,6 +59,8 @@ type atNodesControl struct {
 	clock *clock
 	mu    sync.Mutex
 	box   map[string]string
+	// silent: qits-system answers nothing (without_test.go).
+	silent atomic.Bool
 	// real is internal/releasefiles in the place of files (bothparts_test.go).
 	real *releasefiles.Service
 }
@@ -77,7 +79,7 @@ func (f *fixture) useNodes(usableMB int) *atNodesControl {
 			f.t.Fatal(err)
 		}
 	}
-	n.home = &nodehome.Service{DB: f.s.DB, QitsSystem: firstHome{f.sys}, Leases: boxes, API: n.api, Files: n.files, Logger: f.s.Log, Now: n.clock.now,
+	n.home = &nodehome.Service{DB: f.s.DB, QitsSystem: maybeSilent{firstHome{f.sys}, n}, Leases: silentLeases{boxes, n}, API: n.api, Files: n.files, Logger: f.s.Log, Now: n.clock.now,
 		Subject:   func(context.Context) (string, error) { return nodehometest.Service, nil },
 		TypicalMB: func(context.Context) (int, error) { return 2000, nil }}
 	n.Containers = n.home.Containers()

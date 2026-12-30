@@ -143,6 +143,12 @@ type Service struct {
 	limits map[string]limits
 	// readings is who held the memory of each node lately, the newest last (most.go).
 	readings map[string][]holding
+	// silentErr is why qits-system gave no answer at silentAt, nil once it did, and
+	// lastTargets and lastNames are what it said last (without.go).
+	silentErr   error
+	silentAt    time.Time
+	lastTargets []system.ReleaseTarget
+	lastNames   map[string]string
 	// own is what Subject said last.
 	own string
 }

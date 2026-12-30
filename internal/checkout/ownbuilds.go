@@ -633,7 +633,7 @@ func (p *pipeline) ownExited(ctx context.Context, cid, ref string, l system.Leas
 		// A step's own command, or a step's own build this process did
 		// not start: its exit stands, unless a shared lease took it over.
 		if toRunner(*l.ExitCode) {
-			if got, found, err := p.System.FindStep(ctx, ref); err == nil && found {
+			if got, found, err := p.findLease(ctx, ref); err == nil && found {
 				p.mu.Lock()
 				p.shared[ref] = got.ID
 				p.mu.Unlock()
@@ -668,7 +668,7 @@ func (p *pipeline) ownExited(ctx context.Context, cid, ref string, l system.Leas
 	// builder from what it asks, with its fallbacks (a qits-system that
 	// refuses a build from git builds from the worktree).
 	p.forget(ref)
-	got, found, err := p.System.FindStep(ctx, ownOwner(ref))
+	got, found, err := p.findLease(ctx, ownOwner(ref))
 	if err != nil {
 		return system.Lease{}, false, err
 	}
@@ -709,11 +709,11 @@ func (p *pipeline) ownWhere(ctx context.Context, ref string) (string, error) {
 	if imagePushRefRule.MatchString(ref) {
 		// It runs where it was started: its request may have moved since
 		// (qits-5444).
-		if cs, err := p.t.Preparers(ctx); err == nil {
-			for _, c := range cs {
-				if _, err := p.state(ctx, c.ID, ref); err == nil {
-					return c.ID, nil
-				}
+		// Those that could be read: with none of them it is looked for on the request's node.
+		cs, _ := p.t.Preparers(ctx)
+		for _, c := range cs {
+			if _, err := p.state(ctx, c.ID, ref); err == nil {
+				return c.ID, nil
 			}
 		}
 		v, err := q.GetVolume(ctx, b.RequestID)
