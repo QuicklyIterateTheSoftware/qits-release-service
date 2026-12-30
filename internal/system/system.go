@@ -276,9 +276,22 @@ type Room struct {
 	// TotalMB is all the memory for releases there, when nothing uses it; 0 when it is
 	// not known (qits-5342).
 	TotalMB int
-	// MostMB is the most that one step can ever have there, beside what always runs on the
-	// node; 0 when it is not known, as for every node of qits-system (qits-5342).
-	MostMB int
+	// MostMB is what a step is not to wait for more than there: beside what always runs on the
+	// node, and what others held there for a while. FitsMB is the same as others hold it now,
+	// by which a new place is chosen. Neither counts release requests. 0 when it is not known,
+	// as for every node of qits-system (qits-5342).
+	MostMB, FitsMB int
+}
+
+// LargeEnough leaves out the nodes where a step of largestMB does not fit even when no other
+// release request is there. When no node that could take the request is large enough, all stay:
+// its step says so then.
+func LargeEnough(rooms []Room, requires []string, largestMB int) []Room {
+	fits := func(r Room) bool { return r.FitsMB == 0 || r.FitsMB >= largestMB }
+	if !slices.ContainsFunc(rooms, func(r Room) bool { return fits(r) && (r.Away == "" || r.Held) && r.Reports(requires) }) {
+		return rooms
+	}
+	return slices.DeleteFunc(slices.Clone(rooms), func(r Room) bool { return !fits(r) })
 }
 
 // Reports says whether the target reports every capability of requires.

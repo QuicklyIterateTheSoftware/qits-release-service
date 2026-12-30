@@ -798,6 +798,7 @@ type ReleaseVolume struct {
 	MoveAskedAt *time.Time
 	MovedAt     *time.Time
 	MoveForce   bool
+	LeftForRoom []string
 }
 
 type ReleaseWorktree struct {

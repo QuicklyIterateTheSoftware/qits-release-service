@@ -6772,6 +6772,7 @@ paths:
         command: release-request relocate
         summary: "Move a release request to another node, then say where it goes."
         notes:
+          - "It moves no service: `qits deployments move` moves the service of an application to another node."
           - "A request's work volume ties every step of it to one node. When that node is full and another has room, the request moves: its volume is made again on the node named with --target, else on the node with the most room, its branches are checked out again there, and its steps run from the first one whose output the volume held. A publish that passed and an image already pushed are not done again."
           - "A step that runs is never stopped. While one runs the platform refuses the move (HTTP 409); with --force the move is made once that step ended, and no other step starts before."
           - "A node is given no more requests than it builds at once, and a move goes only to a node with a free place. When the node named with --target holds as many requests as it builds at once, the platform refuses the move (HTTP 409); with --force the request goes there anyway, which only a person's own sign-in or an admin agent may ask (HTTP 403 for an ordinary agent). If the node fills up before the move is made, the request waits in the queue at its place, holding no node, for the next free place anywhere."

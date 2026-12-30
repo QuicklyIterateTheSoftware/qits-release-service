@@ -125,7 +125,7 @@ from release_request r
 where r.state = any($1::text[])
   and not exists (select 1 from release_volume v where v.request_id = r.id)
 on conflict do nothing
-returning request_id, work_key, state, target_id, volume_name, synced_sha, attempts, detail, due_at, created_at, updated_at, held_at, move_to, move_asked_at, moved_at, move_force
+returning request_id, work_key, state, target_id, volume_name, synced_sha, attempts, detail, due_at, created_at, updated_at, held_at, move_to, move_asked_at, moved_at, move_force, left_for_room
 `
 
 // Owes a volume to every request in the given states that has none yet.
@@ -155,6 +155,7 @@ func (q *Queries) EnsureVolumes(ctx context.Context, states []string) ([]Release
 			&i.MoveAskedAt,
 			&i.MovedAt,
 			&i.MoveForce,
+			&i.LeftForRoom,
 		); err != nil {
 			return nil, err
 		}
@@ -314,7 +315,7 @@ func (q *Queries) GetStepRun(ctx context.Context, id int64) (ReleaseStepRun, err
 }
 
 const getVolume = `-- name: GetVolume :one
-select request_id, work_key, state, target_id, volume_name, synced_sha, attempts, detail, due_at, created_at, updated_at, held_at, move_to, move_asked_at, moved_at, move_force from release_volume where request_id = $1
+select request_id, work_key, state, target_id, volume_name, synced_sha, attempts, detail, due_at, created_at, updated_at, held_at, move_to, move_asked_at, moved_at, move_force, left_for_room from release_volume where request_id = $1
 `
 
 func (q *Queries) GetVolume(ctx context.Context, requestID string) (ReleaseVolume, error) {
@@ -337,12 +338,13 @@ func (q *Queries) GetVolume(ctx context.Context, requestID string) (ReleaseVolum
 		&i.MoveAskedAt,
 		&i.MovedAt,
 		&i.MoveForce,
+		&i.LeftForRoom,
 	)
 	return i, err
 }
 
 const getVolumeByWorkKey = `-- name: GetVolumeByWorkKey :one
-select request_id, work_key, state, target_id, volume_name, synced_sha, attempts, detail, due_at, created_at, updated_at, held_at, move_to, move_asked_at, moved_at, move_force from release_volume where work_key = $1
+select request_id, work_key, state, target_id, volume_name, synced_sha, attempts, detail, due_at, created_at, updated_at, held_at, move_to, move_asked_at, moved_at, move_force, left_for_room from release_volume where work_key = $1
 `
 
 func (q *Queries) GetVolumeByWorkKey(ctx context.Context, workKey string) (ReleaseVolume, error) {
@@ -365,6 +367,7 @@ func (q *Queries) GetVolumeByWorkKey(ctx context.Context, workKey string) (Relea
 		&i.MoveAskedAt,
 		&i.MovedAt,
 		&i.MoveForce,
+		&i.LeftForRoom,
 	)
 	return i, err
 }
@@ -933,6 +936,22 @@ func (q *Queries) LastJobPosition(ctx context.Context, pipelineID int64) (int32,
 	return column_1, err
 }
 
+const leaveVolumeForRoom = `-- name: LeaveVolumeForRoom :exec
+update release_volume set left_for_room = array_append(left_for_room, $1::varchar)
+where request_id = $2 and not ($1::varchar = any(left_for_room))
+`
+
+type LeaveVolumeForRoomParams struct {
+	NodeID    string
+	RequestID string
+}
+
+// The request leaves a node where a step waited for memory (qits-5342).
+func (q *Queries) LeaveVolumeForRoom(ctx context.Context, arg LeaveVolumeForRoomParams) error {
+	_, err := q.db.Exec(ctx, leaveVolumeForRoom, arg.NodeID, arg.RequestID)
+	return err
+}
+
 const lendFoldWorktree = `-- name: LendFoldWorktree :one
 update release_worktree set state = 'LENT', detail = $3, updated_at = $4
 where request_id = $1 and kind = 'FOLD' and wanted_sha = $2 and planned = generation and state in ('READY', 'LENT')
@@ -1089,7 +1108,7 @@ func (q *Queries) ListCredentialsToRevoke(ctx context.Context) ([]ListCredential
 }
 
 const listDueVolumes = `-- name: ListDueVolumes :many
-select request_id, work_key, state, target_id, volume_name, synced_sha, attempts, detail, due_at, created_at, updated_at, held_at, move_to, move_asked_at, moved_at, move_force from release_volume
+select request_id, work_key, state, target_id, volume_name, synced_sha, attempts, detail, due_at, created_at, updated_at, held_at, move_to, move_asked_at, moved_at, move_force, left_for_room from release_volume
 where state in ('COMMISSIONING', 'RELEASING') and due_at <= $1::timestamptz
 order by due_at
 limit 100
@@ -1122,6 +1141,7 @@ func (q *Queries) ListDueVolumes(ctx context.Context, now time.Time) ([]ReleaseV
 			&i.MoveAskedAt,
 			&i.MovedAt,
 			&i.MoveForce,
+			&i.LeftForRoom,
 		); err != nil {
 			return nil, err
 		}
@@ -1134,7 +1154,7 @@ func (q *Queries) ListDueVolumes(ctx context.Context, now time.Time) ([]ReleaseV
 }
 
 const listHeldVolumes = `-- name: ListHeldVolumes :many
-select request_id, work_key, state, target_id, volume_name, synced_sha, attempts, detail, due_at, created_at, updated_at, held_at, move_to, move_asked_at, moved_at, move_force from release_volume where state = 'HELD' order by request_id
+select request_id, work_key, state, target_id, volume_name, synced_sha, attempts, detail, due_at, created_at, updated_at, held_at, move_to, move_asked_at, moved_at, move_force, left_for_room from release_volume where state = 'HELD' order by request_id
 `
 
 // The volumes qits-system holds now.
@@ -1164,6 +1184,7 @@ func (q *Queries) ListHeldVolumes(ctx context.Context) ([]ReleaseVolume, error) 
 			&i.MoveAskedAt,
 			&i.MovedAt,
 			&i.MoveForce,
+			&i.LeftForRoom,
 		); err != nil {
 			return nil, err
 		}
@@ -1567,7 +1588,7 @@ func (q *Queries) ListLiveStepsOfWorktree(ctx context.Context, worktreeID int64)
 }
 
 const listMovingVolumes = `-- name: ListMovingVolumes :many
-select request_id, work_key, state, target_id, volume_name, synced_sha, attempts, detail, due_at, created_at, updated_at, held_at, move_to, move_asked_at, moved_at, move_force from release_volume where state in ('COMMISSIONING', 'HELD') and move_to is not null order by request_id
+select request_id, work_key, state, target_id, volume_name, synced_sha, attempts, detail, due_at, created_at, updated_at, held_at, move_to, move_asked_at, moved_at, move_force, left_for_room from release_volume where state in ('COMMISSIONING', 'HELD') and move_to is not null order by request_id
 `
 
 // The volumes on their way to a node they name (qits-4022): asked to move
@@ -1599,6 +1620,7 @@ func (q *Queries) ListMovingVolumes(ctx context.Context) ([]ReleaseVolume, error
 			&i.MoveAskedAt,
 			&i.MovedAt,
 			&i.MoveForce,
+			&i.LeftForRoom,
 		); err != nil {
 			return nil, err
 		}
@@ -1650,7 +1672,7 @@ func (q *Queries) ListPipelines(ctx context.Context, requestID string) ([]ListPi
 }
 
 const listPlaceWaiters = `-- name: ListPlaceWaiters :many
-select v.request_id, v.work_key, v.state, v.target_id, v.volume_name, v.synced_sha, v.attempts, v.detail, v.due_at, v.created_at, v.updated_at, v.held_at, v.move_to, v.move_asked_at, v.moved_at, v.move_force from release_volume v
+select v.request_id, v.work_key, v.state, v.target_id, v.volume_name, v.synced_sha, v.attempts, v.detail, v.due_at, v.created_at, v.updated_at, v.held_at, v.move_to, v.move_asked_at, v.moved_at, v.move_force, v.left_for_room from release_volume v
 join release_container c on c.request_id = v.request_id
 where v.state = 'HELD' and v.target_id is not null and v.move_asked_at is null
   and c.state = 'ENDED' and c.detail = $1::text and (v.held_at is null or c.created_at > v.held_at)
@@ -1691,6 +1713,7 @@ func (q *Queries) ListPlaceWaiters(ctx context.Context, fullDetail string) ([]Re
 			&i.MoveAskedAt,
 			&i.MovedAt,
 			&i.MoveForce,
+			&i.LeftForRoom,
 		); err != nil {
 			return nil, err
 		}
@@ -1902,7 +1925,7 @@ func (q *Queries) ListStepRuns(ctx context.Context, requestID string) ([]Release
 }
 
 const listUnheldVolumes = `-- name: ListUnheldVolumes :many
-select request_id, work_key, state, target_id, volume_name, synced_sha, attempts, detail, due_at, created_at, updated_at, held_at, move_to, move_asked_at, moved_at, move_force from release_volume where state = 'COMMISSIONING' order by request_id limit 500
+select request_id, work_key, state, target_id, volume_name, synced_sha, attempts, detail, due_at, created_at, updated_at, held_at, move_to, move_asked_at, moved_at, move_force, left_for_room from release_volume where state = 'COMMISSIONING' order by request_id limit 500
 `
 
 // The volumes owed a hold (qits-4219): each a request that waits for a
@@ -1933,6 +1956,7 @@ func (q *Queries) ListUnheldVolumes(ctx context.Context) ([]ReleaseVolume, error
 			&i.MoveAskedAt,
 			&i.MovedAt,
 			&i.MoveForce,
+			&i.LeftForRoom,
 		); err != nil {
 			return nil, err
 		}
@@ -1990,7 +2014,7 @@ func (q *Queries) ListUnplannedWorktrees(ctx context.Context) ([]ReleaseWorktree
 }
 
 const listVolumesOfEndedRequests = `-- name: ListVolumesOfEndedRequests :many
-select v.request_id, v.work_key, v.state, v.target_id, v.volume_name, v.synced_sha, v.attempts, v.detail, v.due_at, v.created_at, v.updated_at, v.held_at, v.move_to, v.move_asked_at, v.moved_at, v.move_force from release_volume v
+select v.request_id, v.work_key, v.state, v.target_id, v.volume_name, v.synced_sha, v.attempts, v.detail, v.due_at, v.created_at, v.updated_at, v.held_at, v.move_to, v.move_asked_at, v.moved_at, v.move_force, v.left_for_room from release_volume v
 join release_request r on r.id = v.request_id
 where v.state in ('COMMISSIONING', 'HELD')
   and (not (r.state = any($1::text[]))
@@ -2033,6 +2057,7 @@ func (q *Queries) ListVolumesOfEndedRequests(ctx context.Context, openStates []s
 			&i.MoveAskedAt,
 			&i.MovedAt,
 			&i.MoveForce,
+			&i.LeftForRoom,
 		); err != nil {
 			return nil, err
 		}
@@ -2045,7 +2070,7 @@ func (q *Queries) ListVolumesOfEndedRequests(ctx context.Context, openStates []s
 }
 
 const listVolumesToSync = `-- name: ListVolumesToSync :many
-select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at, r.state_since, r.stalled_at, r.timing_valid, r.superseded_by, r.legacy, r.deploy_hold_by_agent_id, v.request_id, v.work_key, v.state, v.target_id, v.volume_name, v.synced_sha, v.attempts, v.detail, v.due_at, v.created_at, v.updated_at, v.held_at, v.move_to, v.move_asked_at, v.moved_at, v.move_force from release_volume v
+select r.id, r.repo_id, r.project_id, r.project_slug, r.repo_name, r.short_slug, r.number, r.qualified_id, r.fold_branch, r.main_branch, r.state, r.queued_behind, r.merged_sha, r.detail, r.conflict, r.fold_owed_at, r.created_at, r.updated_at, r.refs_deleted_at, r.refs_attempts, r.refs_due_at, r.version, r.retryable, r.deploy_hold, r.deploy_hold_by, r.deploy_hold_at, r.deploy_hold_reason, r.attempt_started_at, r.attempt_finished_at, r.state_since, r.stalled_at, r.timing_valid, r.superseded_by, r.legacy, r.deploy_hold_by_agent_id, v.request_id, v.work_key, v.state, v.target_id, v.volume_name, v.synced_sha, v.attempts, v.detail, v.due_at, v.created_at, v.updated_at, v.held_at, v.move_to, v.move_asked_at, v.moved_at, v.move_force, v.left_for_room from release_volume v
 join release_request r on r.id = v.request_id
 where v.state = 'HELD' and r.state = any($1::text[])
   and r.merged_sha is not null and r.merged_sha is distinct from v.synced_sha
@@ -2121,6 +2146,7 @@ func (q *Queries) ListVolumesToSync(ctx context.Context, states []string) ([]Lis
 			&i.ReleaseVolume.MoveAskedAt,
 			&i.ReleaseVolume.MovedAt,
 			&i.ReleaseVolume.MoveForce,
+			&i.ReleaseVolume.LeftForRoom,
 		); err != nil {
 			return nil, err
 		}
@@ -2247,7 +2273,7 @@ where r.id = v.request_id and v.state = 'RELEASED' and r.state = any($1::text[])
                        where s.request_id = r.id and s.state in ('QUEUED', 'STARTING', 'LEASED', 'RUNNING', 'ENDING'))
        and not exists (select 1 from release_worktree w
                        where w.request_id = r.id and w.wanted_sha is not null and w.state not in ('READY', 'FAILED', 'LEFT', 'LENT')))
-returning v.request_id, v.work_key, v.state, v.target_id, v.volume_name, v.synced_sha, v.attempts, v.detail, v.due_at, v.created_at, v.updated_at, v.held_at, v.move_to, v.move_asked_at, v.moved_at, v.move_force
+returning v.request_id, v.work_key, v.state, v.target_id, v.volume_name, v.synced_sha, v.attempts, v.detail, v.due_at, v.created_at, v.updated_at, v.held_at, v.move_to, v.move_asked_at, v.moved_at, v.move_force, v.left_for_room
 `
 
 // Owes a volume again to a request in one of the given states whose volume
@@ -2279,6 +2305,7 @@ func (q *Queries) ReviveVolumes(ctx context.Context, states []string) ([]Release
 			&i.MoveAskedAt,
 			&i.MovedAt,
 			&i.MoveForce,
+			&i.LeftForRoom,
 		); err != nil {
 			return nil, err
 		}

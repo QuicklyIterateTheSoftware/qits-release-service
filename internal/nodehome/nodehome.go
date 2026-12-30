@@ -141,6 +141,10 @@ type Service struct {
 	waits map[string]told
 	// limits is what this process knows of the limits that it sets (memory.go).
 	limits map[string]limits
+	// readings is who held the memory of each node lately, the newest last (most.go).
+	readings map[string][]holding
+	// own is what Subject said last.
+	own string
 }
 
 // nodeResources is what nodes-control says of its nodes, at most maxAge old.
@@ -159,7 +163,8 @@ func (s *Service) nodeResources(ctx context.Context, maxAge time.Duration) ([]no
 	s.mu.Lock()
 	s.resources, s.resourcesAt = rows, now
 	s.mu.Unlock()
-	return rows, nil
+	// Only now: beside older figures, what changed since would seem to be another's.
+	return rows, s.observe(ctx, rows)
 }
 
 func (s *Service) init() { s.once.Do(func() { s.wake = make(chan struct{}, 1) }) }

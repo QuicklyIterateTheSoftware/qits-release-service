@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"time"
 
@@ -114,6 +113,11 @@ func (s *Service) hold(ctx context.Context, workKey, targetID string, force bool
 		return system.Volume{}, &system.CapabilityError{Requires: requires}
 	}
 	reasons := why(rooms, requires)
+	largest, err := q.LargestStepMemory(ctx, workKey)
+	if err != nil {
+		return system.Volume{}, err
+	}
+	rooms = system.LargeEnough(rooms, requires, int(largest))
 	rooms = slices.DeleteFunc(rooms, func(r system.Room) bool { return r.Away != "" || r.RequestsFree <= 0 || !r.Reports(requires) })
 	slices.SortStableFunc(rooms, func(a, b system.Room) int { return cmp.Compare(b.FreeMB, a.FreeMB) })
 	var busy error = system.ErrTargetsBusy
@@ -240,6 +244,9 @@ func (s *Service) rooms(ctx context.Context, imageBuild bool) ([]system.Room, fa
 		if err != nil {
 			return nil, facts{}, err
 		}
+		if err := s.observe(ctx, f.NodesControl.Resources); err != nil {
+			return nil, facts{}, err
+		}
 		withSpare(&f.NodesControl, spare)
 		if s.TypicalMB != nil {
 			if f.TypicalMB, err = s.TypicalMB(ctx); err != nil {
@@ -277,7 +284,12 @@ func (s *Service) rooms(ctx context.Context, imageBuild bool) ([]system.Room, fa
 			rooms = append(rooms, system.Room{})
 			at = len(rooms) - 1
 		}
-		rooms[at] = listedRoom(f, t, rooms[at].Capabilities, owed[n.NodeID], standing.of(n.NodeID))
+		r := listedRoom(f, t, rooms[at].Capabilities, owed[n.NodeID], standing.of(n.NodeID))
+		if most, last, known := s.most(n.NodeID); known && r.TotalMB > 0 {
+			r.MostMB, r.FitsMB = max(1, most), max(1, last.besideOthers())
+			r.FreeMB = min(r.FreeMB, r.FitsMB)
+		}
+		rooms[at] = r
 	}
 	return rooms, out, nil
 }
@@ -375,17 +387,11 @@ func (s *Service) largestMB(ctx context.Context, requires []string) (mb int, kno
 			if total == 0 {
 				known = false
 			}
+			// What others use there now comes back: that is a reason to wait or to move, and
+			// never one to fail.
 			total -= standing.of(r.TargetID).mb
 		}
 		mb = max(mb, total)
 	}
 	return mb, known
-}
-
-func neverFits(want, most, builderMB int, node string) string {
-	beside := ""
-	if builderMB > 0 {
-		beside = fmt.Sprintf(" beside its image builder, which has %d MB", builderMB)
-	}
-	return fmt.Sprintf("%s has at most %d MB for one step%s, and it needs %d MB", node, max(0, most), beside, want)
 }

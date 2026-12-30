@@ -520,7 +520,7 @@ func (p *pipeline) freePlace(ctx context.Context, v store.ReleaseVolume, rooms [
 	if err != nil {
 		return nil
 	}
-	best, ok := mostRoomFor(rooms, *v.TargetID, 0, requires, func(id string) bool { return free[id] > 0 })
+	best, ok := mostRoomFor(p.s.largeEnough(ctx, v.WorkKey, rooms, requires), *v.TargetID, 0, requires, func(id string) bool { return free[id] > 0 })
 	if !ok {
 		return nil
 	}
@@ -722,8 +722,9 @@ func (p *pipeline) tryNow(ctx context.Context, l system.StepLease) (system.Lease
 				c = shrunk
 			}
 		}
-		if c.RequestedMB < want {
-			grown, err := p.resize(ctx, c, want)
+		if c.RequestedMB < want || c.NeverFits && c.RequestedMB == want {
+			// The same again is asked only to hear why it never fits.
+			grown, err := p.t.Resize(ctx, c.ID, want)
 			var never *target.NeverFitsError
 			if errors.As(err, &never) && runs == 0 {
 				most, waits := p.besideBuilder(ctx, &l, c, never.MostMB)
@@ -734,11 +735,12 @@ func (p *pipeline) tryNow(ctx context.Context, l system.StepLease) (system.Lease
 					return out, nil
 				}
 				if most > 0 {
-					want, l.MemoryMB = most, most
-					grown, err = c, nil
-					if c.RequestedMB < want {
-						grown, err = p.resize(ctx, c, want)
+					if has := c.GrantedMB; has == c.RequestedMB && has <= most && most-has < builderSlackMB {
+						// The figures of the node move a little all the time.
+						most = has
 					}
+					want, l.MemoryMB = most, most
+					grown, err = p.resize(ctx, c, want)
 				}
 			}
 			switch {
@@ -748,8 +750,17 @@ func (p *pipeline) tryNow(ctx context.Context, l system.StepLease) (system.Lease
 				fixed = true
 			case errors.As(err, &never) && never.Nowhere && runs == 0:
 				return p.never(out, never.Detail), nil
+			case errors.As(err, &never) && never.MostMB > 0 && runs > 0:
+				// Alone it may fit: only then is it decided whether it goes elsewhere. So this
+				// is no wait for the room of the node (WaitRoomMb).
+				out.Detail = p.together(ctx, c.ID, l.OwnerRef, want, never)
+				p.giveBack(ctx, c)
+				return out, nil
 			case errors.As(err, &never):
 				out.Detail = clip(fmt.Sprintf("it needs %d MB of release memory, which never fits: %s", want, never.Detail))
+				if never.Others {
+					out.Detail = clip(fmt.Sprintf("waits for %d MB of release memory, or for another node with room: %s", want, never.Detail))
+				}
 				if never.MostMB > 0 {
 					// The words name the node's image builder, which is not what it waits for.
 					out.RoomMB = commandMB(l.MemoryMB)
@@ -892,6 +903,34 @@ func (p *pipeline) tryNow(ctx context.Context, l system.StepLease) (system.Lease
 	p.need[c.ID][l.OwnerRef] = commandMB(l.MemoryMB)
 	p.mu.Unlock()
 	return leaseOf(l.OwnerRef, c.TargetID, state), nil
+}
+
+// builderSlackMB is how much less than what it could have an image build beside its node's
+// builder keeps, rather than ask again.
+const builderSlackMB = 256
+
+// together says that a command waits for the others of its own container, with which it needs
+// more than its node has (qits-5342).
+func (p *pipeline) together(ctx context.Context, containerID, ref string, wantMB int, never *target.NeverFitsError) string {
+	p.mu.Lock()
+	refs := slices.DeleteFunc(slices.Sorted(maps.Keys(p.need[containerID])), func(r string) bool { return r == ref })
+	p.mu.Unlock()
+	var names []string
+	for _, r := range refs {
+		name := "the build of its image"
+		if id, is := stepRunID(r); is {
+			name = "another step"
+			if run, err := p.s.queries().GetStepRun(ctx, id); err == nil {
+				name = run.Step
+			}
+		}
+		names = append(names, name)
+	}
+	has, both := "has", "both"
+	if len(names) > 1 {
+		has, both = "have", "all"
+	}
+	return clip(fmt.Sprintf("waits until %s %s ended: %s together need %d MB, and %s has at most %d MB", strings.Join(names, " and "), has, both, wantMB, never.Node, never.MostMB))
 }
 
 // besideBuilder is what an image build gets that has the image builder of its node: that one

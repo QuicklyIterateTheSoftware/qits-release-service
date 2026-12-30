@@ -63,6 +63,7 @@ type NodesControl struct {
 type machine struct {
 	id, name    string
 	usable      int
+	others      int
 	away        bool
 	kvm         bool
 	busy        float64
@@ -110,6 +111,9 @@ func (n *NodesControl) change(id string, f func(m *machine)) {
 	n.mu.Unlock()
 	n.tell()
 }
+
+// Others sets what everything uses on a node that is no container of nodes-control.
+func (n *NodesControl) Others(id string, mb int) { n.change(id, func(m *machine) { m.others = mb }) }
 
 // Busy sets the busy share of a node's CPUs, and KVM says that it has /dev/kvm.
 func (n *NodesControl) Busy(id string, percent float64) {
@@ -180,7 +184,9 @@ func (n *NodesControl) held(node string) int {
 	return mb
 }
 
-func (n *NodesControl) free(node string) int { return n.nodes[node].usable - n.held(node) }
+func (n *NodesControl) free(node string) int {
+	return n.nodes[node].usable - n.nodes[node].others - n.held(node)
+}
 
 func (n *NodesControl) turn(m *machine) bool {
 	return n.Turn != "" && (n.TurnOn == "" || n.TurnOn == m.id)
@@ -477,9 +483,10 @@ func (n *NodesControl) Resources(context.Context) (out []nodescontrol.Resources,
 	for _, m := range n.sorted() {
 		r := nodescontrol.Resources{NodeID: m.id, Target: m.name, State: nodescontrol.StateCurrent,
 			// An agent sends its figures every 15 seconds.
-			AgeSeconds:      new(n.Now().Unix() % 15),
-			ContainerMemory: &nodescontrol.ContainerMemory{FreeBytes: int64(max(0, n.free(m.id))) << 20, UsableBytes: int64(m.usable) << 20},
-			Load:            &nodescontrol.Load{Seconds: new(30), Busy: &nodescontrol.LoadBusy{Percent: m.busy}}}
+			AgeSeconds: new(n.Now().Unix() % 15),
+			ContainerMemory: &nodescontrol.ContainerMemory{FreeBytes: int64(max(0, n.free(m.id))) << 20, UsableBytes: int64(m.usable) << 20,
+				LimitsBytes: int64(n.held(m.id)) << 20, OthersBytes: int64(m.others) << 20},
+			Load: &nodescontrol.Load{Seconds: new(30), Busy: &nodescontrol.LoadBusy{Percent: m.busy}}}
 		if m.away {
 			r.State = "out-of-date"
 		}
