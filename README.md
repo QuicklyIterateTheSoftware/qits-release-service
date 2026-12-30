@@ -105,7 +105,7 @@ every call reaches qits-system as before and nodes-control is asked nothing abou
 - **Placement** (`place.go`, `internal/room`). The node with the most free memory that has what the request
   requires, among those of both homes. A node takes none while its CPUs are 90 % busy or all its work waits
   for the disk half of the time, while it is in maintenance or quarantined in either home (the windows of
-  qits-system are not known to nodes-control), and when two requests began there that its load does not show yet:
+  qits-system are not known to nodes-control), while its health check at nodes-control fails (`health`, which counts as a quarantine: what runs goes on), and when two requests began there that its load does not show yet:
   the figures have to be newer than their beginning by about 20 seconds.
 - **A container** (`containers.go`) is written down with its id before it is asked for, so that one whose
   answer was lost is found. One that is gone, or was started anew, is asked for again under a new id with

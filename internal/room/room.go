@@ -62,6 +62,8 @@ type NodesControl struct {
 	Memory []nodescontrol.ServiceMemory
 	// Maintenance is what holds now, by node id.
 	Maintenance map[string]nodescontrol.Maintenance
+	// Unwell says of a node whose health check fails what is wrong, by node id.
+	Unwell map[string]string
 	// KVM are the nodes whose machine has /dev/kvm.
 	KVM map[string]bool
 	Err error
@@ -224,6 +226,10 @@ func (f Facts) At(t system.ReleaseTarget) apigen.ReleaseNodeDto {
 			reason = *m.Reason
 		}
 		return no(apigen.ReleaseNodeDtoReasonMaintenance, maintained(m.Until, reason))
+	}
+	// What nodes-control does not hear of any more is not quarantined: nobody knows how it is.
+	if why, ok := f.NodesControl.Unwell[t.ID]; ok && (n.Reason == nil || *n.Reason != apigen.ReleaseNodeDtoReasonUnknown) {
+		return no(apigen.ReleaseNodeDtoReasonQuarantined, "Its health check at nodes-control fails: "+why)
 	}
 	if !n.TakesRequests {
 		return n
