@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	systemleases "qits.wohlben.eu/qits-system-golib/leases"
 )
@@ -38,6 +39,18 @@ func TestListedNodesWithoutQitsSystem(t *testing.T) {
 	if read, err := e.Reads().Preparers(ctx); !system.IsPartial(err) || len(read) != 1 {
 		t.Errorf("the preparers as read: %+v, %v", read, err)
 	}
+	// A maintenance at nodes-control keeps releases away without qits-system.
+	e.api.Maintain(n1, &nodescontrol.Maintenance{})
+	e.pass(time.Minute)
+	if rooms, err := e.System().Room(ctx, false); !system.IsPartial(err) || rooms[0].Away == "" {
+		t.Errorf("in maintenance: %+v, %v", rooms, err)
+	}
+	if v, err := e.System().HoldVolume(ctx, "rel-c", nil); err == nil {
+		t.Errorf("a release was placed in a maintenance: %+v", v)
+	}
+	e.api.Maintain(n1, nil)
+	e.pass(time.Minute)
+	e.first.take()
 	if names, err := e.Targets().TargetNames(ctx); err != nil || names[n1] != "ws-proof" {
 		t.Errorf("the names: %v, %v", names, err)
 	}
