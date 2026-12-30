@@ -58,7 +58,7 @@ func TestABuildDoesNotStartWhileAnExchangeIsDecided(t *testing.T) {
 	var got string
 	var err error
 	done := e.waits(func() { got, _, err = e.s.BeginImageBuild(t.Context(), "lease-1", "b1", "x") })
-	e.must(q.SetImageBuilderExchanging(t.Context(), store.SetImageBuilderExchangingParams{NodeID: node, ContainerID: e.row().ContainerID, Exchanging: true}))
+	e.must(q.SetImageBuilderExchanging(t.Context(), store.SetImageBuilderExchangingParams{NodeID: node, ContainerID: e.row().ContainerID, Exchanging: true, Now: e.clock.now()}))
 	e.must(tx.Commit(t.Context()))
 	<-done
 	if !errors.Is(err, target.ErrNoSharedBuilder) {

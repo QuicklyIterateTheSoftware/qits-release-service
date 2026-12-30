@@ -521,7 +521,7 @@ func (t *Target) offer(ctx context.Context, conn *daemonhost.Conn, containerID s
 		return target.ExecState{}, err
 	}
 	if !found {
-		return target.ExecState{}, fmt.Errorf("%w: the step daemon of %s took %s and its row is gone", target.ErrNotReady, containerID, e.ID)
+		return target.ExecState{}, fmt.Errorf("%w: the step daemon of %s took %s and its row is gone", target.ErrNotFound, containerID, e.ID)
 	}
 	return t.settled(r), nil
 }

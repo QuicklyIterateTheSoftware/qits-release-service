@@ -1167,3 +1167,46 @@ func TestRunsThatNobodyWaitsForGo(t *testing.T) {
 	}
 	close(w.slow)
 }
+
+type runNotFoundOnce struct {
+	Daemon
+	keys []string
+}
+
+func (r *runNotFoundOnce) Run(ctx context.Context, containerID string, e target.Exec) (target.ExecState, error) {
+	r.keys = append(r.keys, e.ID)
+	if len(r.keys) == 1 {
+		return target.ExecState{}, fmt.Errorf("%w: the step daemon of %s took %s and its row is gone", target.ErrNotFound, containerID, e.ID)
+	}
+	return r.Daemon.Run(ctx, containerID, e)
+}
+
+// When Daemon.Run reports target.ErrNotFound because another reader already read and forgot
+// the run, commandRun ends the node command and command retries with a fresh run (qits-5977).
+func TestCommandRetriesWhenRunReportsNotFound(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	wrap := &runNotFoundOnce{Daemon: w}
+	w.s.Daemon = wrap
+	keeper := w.row(Keeper).ContainerID
+	out, err := w.s.command(t.Context(), keeper, "files-make-x", "echo made", nil, 5*time.Second)
+	if err != nil {
+		t.Fatalf("command failed: %v", err)
+	}
+	if out != "made\n" {
+		t.Fatalf("command output = %q, want %q", out, "made\n")
+	}
+	if len(wrap.keys) != 2 {
+		t.Fatalf("Run called %d times (%v), want 2", len(wrap.keys), wrap.keys)
+	}
+	if wrap.keys[0] == wrap.keys[1] {
+		t.Fatalf("retry reused key %q; EndNodeCommand did not clear the forgotten run", wrap.keys[0])
+	}
+	var left int
+	if err := w.s.DB.QueryRow(t.Context(), `select count(*) from release_node_command`).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Fatalf("%d rows left in release_node_command, want 0", left)
+	}
+}

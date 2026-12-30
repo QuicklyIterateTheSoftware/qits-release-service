@@ -332,6 +332,10 @@ func (s *Service) commandRun(ctx context.Context, containerID, name, script stri
 	}
 	st, err := s.Daemon.Run(ctx, containerID, target.Exec{ID: key, Script: script, Env: env, Workdir: "/"})
 	if err != nil {
+		if errors.Is(err, target.ErrNotFound) {
+			// Another reader had its end.
+			return "", errors.Join(errLogGone, s.q().EndNodeCommand(ctx, store.EndNodeCommandParams{ContainerID: containerID, Command: name, Run: run}))
+		}
 		return "", err
 	}
 	for wait := 10 * time.Millisecond; st.State == target.ExecRunning; wait = min(2*wait, time.Second) {
