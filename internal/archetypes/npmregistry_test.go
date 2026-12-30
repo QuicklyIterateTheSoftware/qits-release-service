@@ -2,14 +2,12 @@ package archetypes
 
 import (
 	"archive/tar"
-	"bufio"
 	"bytes"
 	"compress/gzip"
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -79,9 +77,9 @@ func npmLock(t *testing.T, host func(name string) string) (manifest, lock string
 	return string(m), string(l)
 }
 
-// npmNet is every https host, behind a proxy, and a node mirror. Each https
-// host answers as a platform's registry does, the mirror as the node mirror
-// (qits-3294): also a lockfile's path under its registry's own.
+// npmNet is every https host and a node mirror. Each https host answers as a
+// platform's registry does, the mirror as the node mirror (qits-3294): also a
+// lockfile's path under its registry's own.
 type npmNet struct {
 	env    []string
 	mirror string
@@ -114,6 +112,20 @@ func (n *npmNet) handler(t *testing.T, mirror bool) http.HandlerFunc {
 	}
 }
 
+// everyHTTPSHost has node connect to the test's server for every host's port
+// 443. A CONNECT proxy would do it with no hook, but node 24.24 now and then
+// drops a TLS connection it makes inside an open tunnel: the request sees the
+// handshake's unread answer and takes it for a stale reply (qits-5962,
+// nodejs/node#68144). A connection that node dials itself has no such moment.
+const everyHTTPSHost = `const { Socket } = require('net');
+const connect = Socket.prototype.connect;
+Socket.prototype.connect = function (...args) {
+  const at = Array.isArray(args[0]) ? args[0] : args; // net passes its arguments as one array
+  if (Number(at[0]?.port) === 443) at[0] = { ...at[0], host: '127.0.0.1', port: %d };
+  return connect.apply(this, args);
+};
+`
+
 func newNpmNet(t *testing.T) *npmNet {
 	t.Helper()
 	n := &npmNet{}
@@ -121,62 +133,54 @@ func newNpmNet(t *testing.T) *npmNet {
 	t.Cleanup(hosts.Close)
 	mirror := httptest.NewServer(n.handler(t, true))
 	t.Cleanup(mirror.Close)
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodConnect {
-			http.Error(w, "CONNECT only", http.StatusMethodNotAllowed)
-			return
-		}
-		up, err := net.Dial("tcp", hosts.Listener.Addr().String())
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		c, rw, err := w.(http.Hijacker).Hijack()
-		if err != nil {
-			_ = up.Close()
-			return
-		}
-		fmt.Fprint(c, "HTTP/1.1 200 OK\r\n\r\n")
-		go func(b *bufio.Reader) { _, _ = io.Copy(up, b); _ = up.Close() }(rw.Reader)
-		go func() { _, _ = io.Copy(c, up); _ = c.Close() }()
-	}))
-	t.Cleanup(proxy.Close)
 	n.mirror = mirror.URL
-	// The client now and then drops a connection to the proxy during the TLS
-	// handshake, before it asks for anything. It may try again, soon, as in a
-	// real install: asked still counts each tarball served.
+	hook := filepath.Join(t.TempDir(), "every-https-host.cjs")
+	if err := os.WriteFile(hook, fmt.Appendf(nil, everyHTTPSHost, hosts.Listener.Addr().(*net.TCPAddr).Port), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// No retry: a dropped connection is a failure.
 	n.env = []string{"HOME=" + t.TempDir(), "npm_config_update_notifier=false",
-		"npm_config_fetch_retries=2", "npm_config_fetch_retry_mintimeout=50", "npm_config_fetch_retry_maxtimeout=200",
-		"npm_config_strict_ssl=false", "npm_config_https_proxy=" + proxy.URL, "npm_config_noproxy=127.0.0.1"}
+		"npm_config_fetch_retries=0", "npm_config_strict_ssl=false", "NODE_OPTIONS=--require=" + hook}
+	for _, key := range []string{"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "PROXY"} {
+		n.env = append(n.env, key+"=", strings.ToLower(key)+"=")
+	}
+	n.env = append(n.env, "npm_config_https_proxy=", "npm_config_proxy=")
 	return n
 }
 
-// npmBin is a directory whose npm is npm's own, not a wrapper of the image
-// that sets the registries itself (qits-workspace-oci's), and which writes the
-// registry and replace-registry-host of each `npm ci` to ci. With no real npm
-// asked for, it installs nothing.
+// npmBin is a directory whose npm and pnpm are the tools' own, not a wrapper of
+// the image that sets the registries itself (qits-workspace-oci's). Its npm
+// writes the registry and replace-registry-host of each `npm ci` to ci. With no
+// real tools asked for, it has no pnpm and its npm installs nothing.
 func npmBin(t *testing.T, real bool) (bin, ci string) {
 	t.Helper()
 	bin = t.TempDir()
 	ci = filepath.Join(bin, "ci")
-	run := "exit 0"
+	npm := "exit 0"
 	if real {
-		run = ""
-		for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-			if p, err := filepath.EvalSymlinks(filepath.Join(dir, "npm")); err == nil && filepath.Base(p) == "npm-cli.js" {
-				run = `exec node "` + p + `" "$@"`
-				break
-			}
-		}
-		if run == "" {
-			t.Fatal("npm is not on PATH; the ci-slot image has it")
+		npm = ownTool(t, "npm", "npm-cli.js")
+		if err := os.WriteFile(filepath.Join(bin, "pnpm"), []byte("#!/bin/sh\n"+ownTool(t, "pnpm", "pnpm.js")+"\n"), 0o755); err != nil {
+			t.Fatal(err)
 		}
 	}
-	script := "#!/bin/sh\n[ \"$1\" != ci ] || echo \"$npm_config_registry $npm_config_replace_registry_host\" >> '" + ci + "'\n" + run + "\n"
+	script := "#!/bin/sh\n[ \"$1\" != ci ] || echo \"$npm_config_registry $npm_config_replace_registry_host\" >> '" + ci + "'\n" + npm + "\n"
 	if err := os.WriteFile(filepath.Join(bin, "npm"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return bin, ci
+}
+
+// ownTool is the shell line that runs the tool on PATH that is a link to its
+// own script, past any wrapper before it.
+func ownTool(t *testing.T, name, script string) string {
+	t.Helper()
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if p, err := filepath.EvalSymlinks(filepath.Join(dir, name)); err == nil && filepath.Base(p) == script {
+			return `exec node "` + p + `" "$@"`
+		}
+	}
+	t.Fatalf("%s is not on PATH; the ci-slot image has it", name)
+	return ""
 }
 
 // npmInstall is a script that runs `npm ci`, and where in the tree it does.
