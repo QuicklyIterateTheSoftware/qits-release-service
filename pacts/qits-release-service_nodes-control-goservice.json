@@ -3926,6 +3926,142 @@
       "pending": false,
       "providerStates": [
         {
+          "name": "a node whose health check fails, asked by an admin",
+          "params": {
+            "authorization": "Bearer contract-qits-admin",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "node": "laptop"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-qits-admin"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/nodes/api/nodes"
+      },
+      "response": {
+        "body": {
+          "content": [
+            {
+              "health": {
+                "reason": "the disk of /var/lib/docker has 3 GiB free. Below 5 GiB it takes nothing new, until it has 8 GiB again"
+              },
+              "id": "00000000-0000-4000-8000-000000000002"
+            },
+            {
+              "health": null,
+              "id": "00000000-0000-4000-8000-000000000003"
+            },
+            {
+              "health": null,
+              "id": "00000000-0000-4000-8000-000000000004"
+            }
+          ],
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$[0].health.reason": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[0].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[1].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[2].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "listNodes"
+          },
+          "qits-trigger": {
+            "app": "qits-release-service",
+            "kind": "schedule",
+            "schedule": "nodehome.Service.Pass"
+          }
+        }
+      },
+      "description": "nodehome.Service.Pass: listNodes",
+      "pending": false,
+      "providerStates": [
+        {
           "name": "nodes, asked by an admin",
           "params": {
             "address": "192.168.1.5",
@@ -4194,7 +4330,7 @@
         "body": {
           "content": {
             "code": "no-space",
-            "freeMemoryNeededMb": 2048,
+            "freeMemoryNeededMb": 3072,
             "message": "no space available: 4096 MiB were asked for, and the most that a fitting node has free is 1024 MiB"
           },
           "contentType": "application/json",

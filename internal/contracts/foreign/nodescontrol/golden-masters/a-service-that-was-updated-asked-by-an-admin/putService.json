@@ -66,9 +66,35 @@
       "error": null,
       "image": "registry.example.org/example:2",
       "container": "7a2d1b8cf36e4597a2d1e4f3c5b6a79889a7b6c5f3e4d1a27954e63fc8b1d2a4",
+      "deployment": "deployment-2",
       "health": "healthy",
       "exitCode": null,
       "outOfMemory": false
     }
-  ]
+  ],
+  "live": {
+    "labels": {
+      "qits.platform.deployments.application": "dev:example"
+    },
+    "image": "registry.example.org/example:2",
+    "replicas": 1,
+    "ports": [
+      {
+        "published": 18080,
+        "target": 8080,
+        "protocol": "tcp",
+        "mode": "host"
+      }
+    ],
+    "networks": [
+      {
+        "name": "example-net",
+        "address": "10.231.0.7"
+      }
+    ],
+    "dns": [
+      "10.231.0.5"
+    ],
+    "updatedAt": "2026-01-01T00:00:00Z"
+  }
 }
