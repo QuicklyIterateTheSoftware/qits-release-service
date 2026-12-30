@@ -3754,7 +3754,7 @@
           "method": "DELETE",
           "path": "/release/api/signing-keys/daemon/{previousFingerprint}",
           "status": 204,
-          "file": "a-rotated-daemon-signing-key/retireDaemonSigningKey.json",
+          "file": null,
           "frozen": {
             "ids": [],
             "instants": [],
