@@ -31,6 +31,12 @@ func usable(r store.ReleaseImageBuilder) bool {
 	return r.Enabled && !r.Ending && r.RequestHash != nil && !r.Exchanging && r.Address != ""
 }
 
+// comesBack says whether the builder takes no builds only because its container is being
+// requested anew, and not for too long.
+func (s *Service) comesBack(r store.ReleaseImageBuilder) bool {
+	return r.Enabled && !r.Ending && r.ExchangingSince != nil && s.now().Sub(*r.ExchangingSince) < exchangeWait
+}
+
 // Ready says whether image builds on the node get its builder now.
 func (s *Service) Ready(ctx context.Context, node string) bool {
 	r, err := s.q().GetImageBuilder(ctx, node)
@@ -106,7 +112,7 @@ func (s *Service) BeginImageBuild(ctx context.Context, lease, build, image strin
 			return "", "", fmt.Errorf("%w: %s", target.ErrNotReady, why)
 		}
 	}
-	address, ended, fresh := "", false, false
+	address, ended, fresh, comes := "", false, false, false
 	err = s.tx(ctx, func(q *store.Queries) error {
 		r, err := q.LockImageBuilder(ctx, *place.TargetID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -129,6 +135,7 @@ func (s *Service) BeginImageBuild(ctx context.Context, lease, build, image strin
 			return nil
 		}
 		if began || !fits(r) {
+			comes = in.ofNodes && in.socket && s.comesBack(r)
 			return nil
 		}
 		address, fresh = r.Address, true
@@ -140,6 +147,10 @@ func (s *Service) BeginImageBuild(ctx context.Context, lease, build, image strin
 	}
 	if ended {
 		return "", "it has ended already", nil
+	}
+	if comes {
+		// Its own builder has an empty store, and takes minutes for what is seconds here.
+		return "", "", fmt.Errorf("%w: the image builder of %s is being exchanged", target.ErrNotReady, r.NodeName)
 	}
 	if address == "" {
 		if s.OnRunner != nil && !s.OnRunner(r.NodeName) {

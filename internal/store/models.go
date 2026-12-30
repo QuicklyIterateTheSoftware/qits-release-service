@@ -231,31 +231,32 @@ type ReleaseImageBuildLog struct {
 }
 
 type ReleaseImageBuilder struct {
-	NodeID       string
-	NodeName     string
-	Enabled      bool
-	MemoryMb     int32
-	ChangedAt    time.Time
-	ChangedBy    string
-	ContainerID  string
-	RequestedAt  *time.Time
-	RequestHash  *string
-	WantedHash   *string
-	WantedSince  *time.Time
-	Exchanging   bool
-	Ending       bool
-	ImageCache   string
-	State        string
-	Problem      string
-	Address      string
-	RetryAt      *time.Time
-	CleanAskedAt *time.Time
-	CleanRetryAt *time.Time
-	CleanedAt    *time.Time
-	CleanResult  string
-	DiskBytes    int64
-	OomKills     int64
-	Socket       bool
+	NodeID          string
+	NodeName        string
+	Enabled         bool
+	MemoryMb        int32
+	ChangedAt       time.Time
+	ChangedBy       string
+	ContainerID     string
+	RequestedAt     *time.Time
+	RequestHash     *string
+	WantedHash      *string
+	WantedSince     *time.Time
+	Exchanging      bool
+	Ending          bool
+	ImageCache      string
+	State           string
+	Problem         string
+	Address         string
+	RetryAt         *time.Time
+	CleanAskedAt    *time.Time
+	CleanRetryAt    *time.Time
+	CleanedAt       *time.Time
+	CleanResult     string
+	DiskBytes       int64
+	OomKills        int64
+	Socket          bool
+	ExchangingSince *time.Time
 }
 
 type ReleaseImageBuilderKey struct {
