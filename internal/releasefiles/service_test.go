@@ -38,6 +38,9 @@ type world struct {
 	disk *disk
 	logs *bytes.Buffer
 
+	wg   sync.WaitGroup
+	done chan struct{}
+
 	mu         sync.Mutex
 	at         time.Time
 	listed     []Node
@@ -67,7 +70,7 @@ type world struct {
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	w := &world{t: t, disk: newDisk(t), logs: &bytes.Buffer{}, at: time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC), listed: []Node{{ID: nodeID, Name: "laptop"}},
+	w := &world{t: t, disk: newDisk(t), logs: &bytes.Buffer{}, done: make(chan struct{}), at: time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC), listed: []Node{{ID: nodeID, Name: "laptop"}},
 		containers: map[string]*nodescontrol.Container{}, requests: map[string]nodescontrol.Request{}, marks: map[string]string{}, refuse: map[string]error{},
 		image: image1, bad: map[string]bool{}, states: map[string]target.ExecState{}, texts: map[string]string{}, forgot: map[string]target.ExecState{}}
 	w.mirrors = []nodescontrol.Mirror{mirror()}
@@ -75,12 +78,16 @@ func newWorld(t *testing.T) *world {
 		Image:       func(context.Context) (string, error) { return w.image, w.call("image") },
 		Environment: registries(), Registry: "registry.example.test", Logger: slog.New(slog.NewTextHandler(w.logs, nil)),
 		Now: func() time.Time { w.mu.Lock(); defer w.mu.Unlock(); return w.at }}
+	t.Cleanup(func() {
+		close(w.done)
+		w.wg.Wait()
+	})
 	return w
 }
 
 func mirror() nodescontrol.Mirror {
 	var m nodescontrol.Mirror
-	if err := json.Unmarshal([]byte(`{"node":{"id":"`+nodeID+`","target":"laptop"},"serves":true,"reported":{"manager":"agent","addresses":{"git":"http://172.20.0.1:47380/git/",
+	if err := json.Unmarshal([]byte(`{"node":{"id":"`+nodeID+`","target":"laptop"},"serves":true,"reported":{"manager":"agent","addresses":{
 "packages":"http://172.20.0.1:47380/artifacts/registry/","images":"http://172.21.0.1:47381"},"statusVolume":"qits-system-runner-node-git-0a1b2c3d","directory":"/srv/qits/mirror/githost"}}`), &m); err != nil {
 		panic(err)
 	}
@@ -234,10 +241,21 @@ func (w *world) Run(_ context.Context, id string, e target.Exec) (target.ExecSta
 	}
 	if slow := w.slow; slow != nil && strings.HasPrefix(e.ID, "files-") && !strings.HasPrefix(e.ID, "files-objects") {
 		w.states[e.ID] = target.ExecState{ID: e.ID, State: target.ExecRunning}
+		w.wg.Add(1)
 		go func() {
-			<-slow
+			defer w.wg.Done()
+			select {
+			case <-slow:
+			case <-w.done:
+				return
+			}
 			w.mu.Lock()
 			defer w.mu.Unlock()
+			select {
+			case <-w.done:
+				return
+			default:
+			}
 			w.states[e.ID] = run()
 		}()
 		return w.states[e.ID], nil
@@ -373,21 +391,32 @@ func TestStandingContainersComeUp(t *testing.T) {
 	}
 	keeper, preparer := w.row(Keeper), w.row(PreparerKind)
 	k, p := w.requests[keeper.ContainerID], w.requests[preparer.ContainerID]
-	if want := []nodescontrol.Mount{{Name: "qits-system-runner-go-0a1b2c3d", Path: "/caches/go"}, {Name: "qits-system-runner-node-git-0a1b2c3d", Path: "/run/qits-node-mirror", ReadOnly: true}}; !slices.Equal(k.SharedVolumes, want) {
-		t.Errorf("the keeper's volumes are %v, want %v: it starts no deletion while steps wait for the mirror", k.SharedVolumes, want)
+	if len(k.Volumes) != 0 || len(k.SharedVolumes) != 0 {
+		t.Errorf("the keeper must use no Docker volumes: volumes=%v shared=%v", k.Volumes, k.SharedVolumes)
 	}
-	if k.User != "0" || k.DropCapabilities || k.Job || !slices.Equal(k.Directories, []nodescontrol.Directory{{Source: Root, Path: "/work", Create: true}}) {
-		t.Errorf("the keeper is %s", k)
+	wantKeeperDirs := []nodescontrol.Directory{
+		{Name: "releases", Path: "/work", Cache: true},
+		{Name: "go-cache", Path: "/caches/go", Cache: true},
+		{Source: "/srv/qits/qits-mirror/node-git", Path: "/run/qits-node-mirror", ReadOnly: true, Create: true, Cache: true},
+	}
+	if k.User != "0" || k.DropCapabilities || k.Job || !slices.Equal(k.Directories, wantKeeperDirs) {
+		t.Errorf("the keeper is %s (dirs=%v)", k, k.Directories)
 	}
 	if !p.Job || p.User != "1001" || p.MemoryMB != 512 || p.SwapMB == 0 || !p.Init || !p.DropCapabilities || !p.NoNewPrivileges || p.ImageBuilds || p.Restart.Policy != "unless-stopped" ||
 		len(p.Tmpfs) != 0 || p.SharedMemoryMB != 0 {
 		t.Errorf("the preparer is %s", p)
 	}
-	if want := []nodescontrol.Directory{{Source: Root, Path: "/work"}, {Source: "/srv/qits/mirror/githost", Path: "/qits-node-git", ReadOnly: true}}; !slices.Equal(p.Directories, want) {
-		t.Errorf("the preparer's directories are %v, want %v", p.Directories, want)
+	wantPreparerDirs := []nodescontrol.Directory{
+		{Source: Root, Path: "/work"},
+		{Source: "/srv/qits/mirror/githost", Path: "/qits-node-git", ReadOnly: true},
+		{Name: "go-cache", Path: "/caches/go", Cache: true},
+		{Source: "/srv/qits/qits-mirror/node-git", Path: "/run/qits-node-mirror", ReadOnly: true, Create: true, Cache: true},
 	}
-	if want := []nodescontrol.Mount{{Name: "qits-system-runner-go-0a1b2c3d", Path: "/caches/go"}, {Name: "qits-system-runner-node-git-0a1b2c3d", Path: "/run/qits-node-mirror", ReadOnly: true}}; !slices.Equal(p.SharedVolumes, want) {
-		t.Errorf("the preparer's volumes are %v, want %v", p.SharedVolumes, want)
+	if !slices.Equal(p.Directories, wantPreparerDirs) {
+		t.Errorf("the preparer's directories are %v, want %v", p.Directories, wantPreparerDirs)
+	}
+	if len(p.Volumes) != 0 || len(p.SharedVolumes) != 0 {
+		t.Errorf("the preparer must use no Docker volumes: volumes=%v shared=%v", p.Volumes, p.SharedVolumes)
 	}
 	want := nodeEnvironment()
 	want["QITS_NODE_GIT_MIRROR"] = "/qits-node-git"
@@ -607,7 +636,7 @@ func TestPrepareAndRequest(t *testing.T) {
 	}
 	w.disk.wants(true, w.disk.root+"/rel-a-rr-1/git")
 	r, err := w.s.Request(t.Context(), ask())
-	if err != nil || r.Environment["QITS_NODE_GIT_OBJECTS"] != "" || slices.ContainsFunc(r.Directories, func(d nodescontrol.Directory) bool { return strings.Contains(d.Source, "mirror") }) {
+	if err != nil || r.Environment["QITS_NODE_GIT_OBJECTS"] != "" || slices.ContainsFunc(r.Directories, func(d nodescontrol.Directory) bool { return strings.Contains(d.Source, "objects") }) {
 		t.Errorf("a repository that the mirror has not: %v, %v", r.Directories, err)
 	}
 	// The mirror has it now, and the builder a socket: the next container gets both.
@@ -625,8 +654,8 @@ func TestPrepareAndRequest(t *testing.T) {
 	if r, err = w.s.Request(t.Context(), ask()); err != nil || r.Environment["QITS_NODE_GIT_OBJECTS"] != "/qits-node-git/project/repo.git/objects" {
 		t.Errorf("a repository that the mirror has: %v", err)
 	}
-	if !slices.Contains(r.SharedVolumes, nodescontrol.Mount{Name: "qits-release-builder", Path: "/builder", ReadOnly: true}) {
-		t.Errorf("no socket: %v", r.SharedVolumes)
+	if !slices.Contains(r.Directories, nodescontrol.Directory{Name: "image-builder-socket", Path: "/builder", ReadOnly: true, Cache: true}) {
+		t.Errorf("no socket: %v", r.Directories)
 	}
 	if err := os.RemoveAll(w.disk.out + "/project"); err != nil { // disk looks at what is left
 		t.Fatal(err)

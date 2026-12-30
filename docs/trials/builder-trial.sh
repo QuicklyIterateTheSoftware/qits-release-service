@@ -277,7 +277,7 @@ prepare() { # <yes: look for the tools image anew>
   api GET "/nodes/$NODE/mirror"
   [ "$CODE" = 200 ] || die "the mirror of $NODE: $CODE $(problem)"
   [ "$(field .serves)" = true ] || die "the mirror of $NODE does not serve now"
-  CACHE=$(field .reported.addresses.images) GITS=$(field .reported.addresses.git)$GIT
+  CACHE=$(field .reported.addresses.images) GITS=${TRIAL_GITS:-https://github.com/QuicklyIterateTheSoftware}
   PACKAGES=$(field .reported.addresses.packages); GOPROXY=${PACKAGES}artifacts/go
   GOPROXY=$GOPROXY/go,$GOPROXY/golang,off
   if [ -n "${TRIAL_TOOLS_IMAGE:-}" ]; then TOOLS=$TRIAL_TOOLS_IMAGE
@@ -892,7 +892,7 @@ table() {
 check() {
   local b left
   say "the tools image: $TOOLS"
-  say "the mirror: $GITS, $CACHE"
+  say "the mirror: $PACKAGES, $CACHE"
   room $((MEMORY_B + CLIENT_MB))
   ours && [ -n "$OURS" ] && say "the trial has containers there already: $(tr '\n' ' ' <<< "$OURS")"
   left=$(orphans); [ -z "$left" ] || say "and orphans: $left"

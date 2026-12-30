@@ -95,13 +95,17 @@ type Mount struct {
 	Subpath  string `json:"subpath,omitempty"`
 }
 
-// Directory is a directory of the node itself, below /srv/<project>, at a path of the
-// container. A missing one fails the container, unless Create has Docker make it for root.
+// Directory is a directory of the node itself: either a managed directory named below
+// /srv/<project>/<component>/<name> (Name, requiring Component on the request), or a
+// source path below /srv/<project> (Source). Mutually exclusive. A missing source fails
+// the container, unless Create has Docker/nodes-agent make it.
 type Directory struct {
-	Source   string `json:"source"`
+	Name     string `json:"name,omitempty"`
+	Source   string `json:"source,omitempty"`
 	Path     string `json:"path"`
 	ReadOnly bool   `json:"readOnly,omitempty"`
 	Create   bool   `json:"create,omitempty"`
+	Cache    bool   `json:"cache,omitempty"`
 }
 
 // Tmpfs is a directory in memory. What is in it counts as memory of the container.
@@ -133,6 +137,8 @@ func (l RegistryLogin) GoString() string { return l.String() }
 // prints without them.
 type Request struct {
 	Consumer           string            `json:"consumer"`
+	Project            string            `json:"project,omitempty"`
+	Component          string            `json:"component,omitempty"`
 	Reference          string            `json:"reference"`
 	MemoryMB           int               `json:"memoryMb"`
 	SwapMB             int               `json:"swapMb,omitempty"`

@@ -69,7 +69,7 @@ type Files interface {
 }
 
 // Root is where the directories of the requests are on a node.
-const Root = "/srv/qits/releases"
+const Root = "/srv/qits/qits-release/releases"
 
 // Directory is the directory of a request on its node, and the name of its volume. It
 // begins with a slash, which no name of a Docker volume does.

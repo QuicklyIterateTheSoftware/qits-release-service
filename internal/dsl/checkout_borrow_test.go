@@ -25,8 +25,15 @@ type nodeGit struct {
 // whole mirror unwritable; the test ends with it writable again.
 func newNodeGit(t *testing.T, repo *gitserver.Repo) *nodeGit {
 	t.Helper()
+	return newNodeGitAs(t, "qits-x", repo)
+}
+
+// newNodeGitAs mirrors repo under borrowProject/<name>.git and makes the whole
+// mirror unwritable; the test ends with it writable again.
+func newNodeGitAs(t *testing.T, name string, repo *gitserver.Repo) *nodeGit {
+	t.Helper()
 	n := &nodeGit{t: t, dir: t.TempDir()}
-	n.sync(repo)
+	n.syncRepo(name, repo)
 	t.Cleanup(func() { n.writable(true) })
 	return n
 }
@@ -44,12 +51,19 @@ func (n *nodeGit) objects() string {
 // sync makes the mirror what repo is now, and unwritable.
 func (n *nodeGit) sync(repo *gitserver.Repo) {
 	n.t.Helper()
+	n.syncRepo("qits-x", repo)
+}
+
+// syncRepo mirrors repo at borrowProject/<name>.git and makes the mirror unwritable.
+func (n *nodeGit) syncRepo(name string, repo *gitserver.Repo) {
+	n.t.Helper()
 	n.writable(true)
-	if err := os.RemoveAll(n.repo()); err != nil {
+	at := filepath.Join(n.dir, borrowProject, name+".git")
+	if err := os.RemoveAll(at); err != nil {
 		n.t.Fatal(err)
 	}
-	gitserver.Git(n.t, "", "clone", "--quiet", "--mirror", "--", repo.Bare(), n.repo())
-	gitserver.Git(n.t, n.repo(), "repack", "-a", "-d", "-q")
+	gitserver.Git(n.t, "", "clone", "--quiet", "--mirror", "--", repo.Bare(), at)
+	gitserver.Git(n.t, at, "repack", "-a", "-d", "-q")
 	n.writable(false)
 }
 

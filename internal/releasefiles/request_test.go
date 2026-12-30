@@ -16,7 +16,7 @@ func nodeEnvironment() map[string]string {
 	r := "http://172.20.0.1:47380/artifacts/registry/artifacts"
 	return map[string]string{"QITS_MAVEN_REPOSITORY_URL": r + "/maven/maven", "QITS_MAVEN_GOOGLE_URL": r + "/maven/google", "QITS_MAVEN_CENTRAL_URL": r + "/maven/central",
 		"QITS_NPM_REGISTRY_URL": r + "/npm/npm/", "QITS_NPM_PROXY_URL": r + "/npm/npmjs/", "GOPROXY": r + "/go/go," + r + "/go/golang,off", "GONOSUMDB": "example.test/*",
-		"QITS_NODE_GOPROXY": r + "/go/go," + r + "/go/golang,off", "QITS_NODE_GIT_URL": "http://172.20.0.1:47380/git/", "QITS_NODE_GO_CACHE": "/caches/go"}
+		"QITS_NODE_GOPROXY": r + "/go/go," + r + "/go/golang,off", "QITS_NODE_GO_CACHE": "/caches/go"}
 }
 
 // Every item that qits-system's runner gives a RELEASE lease (its
@@ -56,19 +56,19 @@ func TestRequestHasWhatALeaseHas(t *testing.T) {
 	is("how it shows", r.Consumer == "qits-release" && r.Reference == "rel-a-rr-1-c1")
 	is("the command", slices.Equal(r.Entrypoint, []string{"/bin/sh"}) && len(r.Command) == 2 && strings.HasPrefix(r.Command[1], "cd /workspace ") && strings.Contains(r.Command[1], `exec bash -c "$QITS_RELEASE_STEP"`))
 	wantDirectories := []nodescontrol.Directory{
-		{Source: "/srv/qits/releases/rel-a-rr-1", Path: "/workspace"},
-		{Source: "/srv/qits/releases/rel-a-rr-1", Path: "/work/rel-a-rr-1"},
-		{Source: "/srv/qits/releases/rel-a-rr-1/git", Path: "/workspace/git", ReadOnly: true},
-		{Source: "/srv/qits/releases/rel-a-rr-1/git", Path: "/work/rel-a-rr-1/git", ReadOnly: true},
+		{Source: "/srv/qits/qits-release/releases/rel-a-rr-1", Path: "/workspace"},
+		{Source: "/srv/qits/qits-release/releases/rel-a-rr-1", Path: "/work/rel-a-rr-1"},
+		{Name: "go-cache", Path: "/caches/go", Cache: true},
+		{Source: "/srv/qits/qits-mirror/node-git", Path: "/run/qits-node-mirror", ReadOnly: true, Create: true, Cache: true},
+		{Source: "/srv/qits/qits-release/releases/rel-a-rr-1/git", Path: "/workspace/git", ReadOnly: true},
+		{Source: "/srv/qits/qits-release/releases/rel-a-rr-1/git", Path: "/work/rel-a-rr-1/git", ReadOnly: true},
 		{Source: "/srv/qits/mirror/githost/project/repo.git/objects", Path: "/qits-node-git/project/repo.git/objects", ReadOnly: true},
 	}
 	if !slices.Equal(r.Directories, wantDirectories) {
 		t.Errorf("the directories are\n%v, want\n%v", r.Directories, wantDirectories)
 	}
-	wantVolumes := []nodescontrol.Mount{{Name: "qits-system-runner-go-0a1b2c3d", Path: "/caches/go"},
-		{Name: "qits-system-runner-node-git-0a1b2c3d", Path: "/run/qits-node-mirror", ReadOnly: true}}
-	if !slices.Equal(r.SharedVolumes, wantVolumes) {
-		t.Errorf("the volumes are %v, want %v", r.SharedVolumes, wantVolumes)
+	if len(r.Volumes) != 0 || len(r.SharedVolumes) != 0 {
+		t.Errorf("the request must use no Docker volumes: volumes=%v shared=%v", r.Volumes, r.SharedVolumes)
 	}
 	tables, err := base64.StdEncoding.DecodeString(r.Environment["QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG"])
 	if err != nil || !strings.Contains(string(tables), `mirrors = ["172.21.0.1:47381/r/hub", "registry.example.test/hub"]`) {
@@ -96,7 +96,7 @@ func TestRequestWithoutWhatIsNotAskedFor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.ImageBuilds || !r.NoNewPrivileges || len(r.Devices) != 0 || len(r.Directories) != 2 || len(r.SharedVolumes) != 2 || r.User != "1001" {
+	if r.ImageBuilds || !r.NoNewPrivileges || len(r.Devices) != 0 || len(r.Directories) != 4 || len(r.Volumes) != 0 || len(r.SharedVolumes) != 0 || r.User != "1001" {
 		t.Errorf("the request is %s", r)
 	}
 	for _, k := range []string{"QITS_LEASE_ID", "QITS_NODE_GIT_OBJECTS", "QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG"} {

@@ -6,10 +6,11 @@
 # The step's token is bound to that one repository: it reads nothing else on the githost. No
 # git directory from the volume is read or trusted, with the token or without it:
 # 1. With the token, git fetches into a new repository in this container's /tmp. It reads
-#    nothing of the volume. Where the runner names the node's git mirror (QITS_NODE_GIT_URL),
-#    git asks it first, in a clean environment with no token. Only what is still missing comes
-#    from the githost. Every object received is hashed and checked (fsck), and the pinned
-#    commit must be a commit with all its objects there: a commit's id is the hash of its
+#    nothing of the volume. Where the node git mirror holds the submodule's objects at
+#    /qits-node-git/<project id>/<repo>.git/objects, git reads the pinned commit from there
+#    first, with no token and only its object files (no config or hooks). Only what is still
+#    missing comes from the githost. Every object received is hashed and checked (fsck), and the
+#    pinned commit must be a commit with all its objects there: a commit's id is the hash of its
 #    content, so it is the commit the gitlink pins, wherever it came from.
 # 2. Without the token (a new process with a clean environment), the submodule's repository is
 #    made anew inside the request's store, which only the preparer writes. It takes the objects
@@ -36,7 +37,7 @@ qits_refuse() {
 }
 url=${QITS_CI_REPOSITORY_URL:-}
 wt=${QITS_WORKTREE:-}
-node_git=${QITS_NODE_GIT_URL:-}
+project_id=${QITS_CI_PROJECT_ID:-}
 path=${qits_sub_path:-}
 repo=${qits_sub_repo:-}
 sha=${qits_sub_sha:-}
@@ -75,28 +76,26 @@ sub_url=${url%/*}/$repo
 dir=$wt/$path
 rel=${wt#"$volume"/}
 
-# The node's git mirror, only as the runner sets it (see the checkout): the same
-# <project>/<name> under its /git/ as under the githost's.
-qits_mirror_url=
-qits_nl=$(printf '\nx')
-qits_nl=${qits_nl%x}
-if [ -n "$node_git" ]; then
-  repo_path=${sub_url#https://*/}
-  case "$node_git" in
-    *"$qits_nl"*) ;;
-    *)
-      case "$repo_path" in
-        git/*/*/*) ;;
-        git/?*/?*)
-          if printf '%s\n' "$node_git" | LC_ALL=C grep -Eqx 'http://[0-9]{1,3}(\.[0-9]{1,3}){3}:[0-9]{1,5}/git/?'; then
-            qits_mirror_url=${node_git%/}/${repo_path#git/}
-          fi ;;
-      esac ;;
-  esac
-  [ -n "$qits_mirror_url" ] || echo "qits-release: QITS_NODE_GIT_URL is no node mirror address; fetching from the git host alone"
-fi
-qits_mirror_seconds=120
-qits_mirror_stall=10
+# The node mirror's objects of this submodule (qits-6037), read where the preparer mounts the
+# node git mirror read-only at /qits-node-git/<project id>/<repo>.git/objects. Only its objects
+# directory is read, through a clean bare repository made here: never mirror configuration,
+# hooks or alternates.
+qits_mirror_root=/qits-node-git
+qits_mirror_objects=
+case "$project_id" in
+  *[!0-9a-f-]*) ;;
+  ????????-????-????-????-????????????)
+    case "$repo" in
+      '' | .* | *..* | *[!A-Za-z0-9._-]*) ;;
+      *)
+        qits_mirror_repo=$qits_mirror_root/$project_id/$repo.git
+        if [ "${#repo}" -le 100 ] && [ ! -L "$qits_mirror_root/$project_id" ] &&
+          [ ! -L "$qits_mirror_repo" ] && [ -d "$qits_mirror_repo/objects" ] &&
+          [ ! -L "$qits_mirror_repo/objects" ]; then
+          qits_mirror_objects=$qits_mirror_repo/objects
+        fi ;;
+    esac ;;
+esac
 
 # The only git configuration any git call here reads (see the checkout).
 qits_git_helper=
@@ -155,22 +154,24 @@ qits_git init --quiet --bare --template= -- "$fetch" || exit 1
       [ -z "${QITS_SUBMODULES_KEPT:-}" ] || exit 77
       exit 0
     fi
-  elif [ -n "$qits_mirror_url" ]; then
-    qits_mirror_timeout=
-    command -v timeout > /dev/null 2>&1 && qits_mirror_timeout="timeout $qits_mirror_seconds"
-    # shellcheck disable=SC2086 # the timeout prefix is two words or none
-    if env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
-      $qits_mirror_timeout bash -c "$(declare -f qits_git)"'
-qits_git -c protocol.http.allow=always -c http.followRedirects=false -c http.lowSpeedLimit=1000 \
-  -c "http.lowSpeedTime=$0" -C "$1" fetch --quiet --no-tags --no-write-fetch-head -- "$2" "+refs/heads/*:refs/mirror/*"' \
-      "$qits_mirror_stall" "$fetch" "$qits_mirror_url" 2>&1; then
-      qits_has && echo "qits-release: $path came from the node mirror"
-    else
-      echo "qits-release: the node mirror did not serve ${qits_mirror_url##*/git/} in time or in order; fetching from the git host"
+  elif [ -n "$qits_mirror_objects" ]; then
+    mirror_tmp=$QITS_STEP_TMP/sub-mirror
+    rm -rf -- "$mirror_tmp"
+    if qits_git init --quiet --bare --template= -- "$mirror_tmp"; then
+      rm -rf -- "$mirror_tmp/objects"
+      ln -s -- "$qits_mirror_objects" "$mirror_tmp/objects" # git only reads there
+      if qits_git -C "$mirror_tmp" update-ref refs/qits/pin "$sha" 2>/dev/null; then
+        qits_git -C "$fetch" -c protocol.file.allow=always fetch --quiet --no-tags --no-write-fetch-head \
+          --upload-pack=git-upload-pack -- "$mirror_tmp" refs/qits/pin:refs/qits/mirror 2>/dev/null || true
+      fi
+    fi
+    rm -rf -- "$mirror_tmp"
+    if qits_has; then
+      echo "qits-release: $path came from the node mirror"
     fi
   fi
   if ! qits_has; then
-    # The pinned commit alone; the mirror's branches tell the githost what is here already.
+    # The pinned commit alone.
     qits_retry qits_git -C "$fetch" -c "credential.https://${qits_githost:-none}.helper=${qits_git_helper:-}" \
       fetch --quiet --no-tags --no-write-fetch-head -- "$sub_url" "$sha" ||
       qits_refuse "the git host did not serve $sha of $repo for $path"

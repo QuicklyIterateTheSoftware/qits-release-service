@@ -516,8 +516,9 @@ func TestASwitchedOnNodeHasOneBuilder(t *testing.T) {
 	e.request("a3", "lease-3", other)
 	e.up()
 	r := e.nodes.last
-	if r.Consumer != "qits-release" || r.Node != node || r.MemoryMB != 6144 || r.User != "1001" || !r.ImageBuilds || !r.ProcessSandbox ||
-		!r.DropCapabilities || r.Network != "qits-system-runner-shared-0a1b2c3d" || r.RegistryLogin == nil || r.Volumes[0].Path != "/workspace" {
+	if r.Consumer != "qits-release" || r.Project != "qits" || r.Component != "qits-release" || r.Node != node || r.MemoryMB != 6144 || r.User != "1001" || !r.ImageBuilds || !r.ProcessSandbox ||
+		!r.DropCapabilities || r.Network != "qits-system-runner-shared-0a1b2c3d" || r.RegistryLogin == nil ||
+		len(r.Volumes) != 0 || len(r.SharedVolumes) != 0 || len(r.Directories) == 0 || r.Directories[0] != (nodescontrol.Directory{Name: "image-builder-store", Path: "/workspace", Cache: true}) {
 		t.Errorf("the request is %+v", r)
 	}
 	if raw, _ := json.Marshal(r); bytes.Contains(raw, []byte(`"job"`)) || strings.Contains(r.String()+fmt.Sprintf("%#v", r), "tok-") {
@@ -708,8 +709,8 @@ func TestAnUpdateWaitsForTheBuilds(t *testing.T) {
 	if c := e.nodes.containers[r.ContainerID]; c.Generation != 2 || r.Exchanging || r.Address != address || e.nodes.last.Image != e.image {
 		t.Errorf("after the update: %+v %+v", c, r)
 	}
-	if v := e.nodes.last.Volumes; len(v) != 1 || v[0].Name != "store" {
-		t.Errorf("the store went with the update: %+v", v)
+	if d := e.nodes.last.Directories; len(d) == 0 || d[0] != (nodescontrol.Directory{Name: "image-builder-store", Path: "/workspace", Cache: true}) {
+		t.Errorf("the store went with the update: %+v", d)
 	}
 }
 
@@ -939,8 +940,8 @@ func TestABuildThroughTheSocket(t *testing.T) {
 	none("without a builder", "box-1")
 	e.up()
 	none("without a socket", "box-1")
-	if e.s.HasSocket(t.Context(), node) || len(e.nodes.last.SharedVolumes) != 0 {
-		t.Error("a builder has a socket that nobody asked for")
+	if e.s.HasSocket(t.Context(), node) || imagebuilder.HasSocketMount(e.nodes.last) || len(e.nodes.last.Volumes) != 0 || len(e.nodes.last.SharedVolumes) != 0 {
+		t.Error("a builder has a socket or Docker volumes that nobody asked for")
 	}
 	e.s.WithSocket = func(_ context.Context, id string) bool { return id == node }
 	e.converge()
@@ -948,8 +949,12 @@ func TestABuildThroughTheSocket(t *testing.T) {
 	e.converge()
 	e.nodes.set(nodescontrol.StateRunning)
 	e.converge()
-	if !e.s.HasSocket(t.Context(), node) || !slices.Equal(e.nodes.last.SharedVolumes, []nodescontrol.Mount{{Name: "qits-release-builder", Path: "/builder"}}) {
-		t.Fatalf("the builder has no socket: %v", e.nodes.last.SharedVolumes)
+	wantDirs := []nodescontrol.Directory{
+		{Name: "image-builder-store", Path: "/workspace", Cache: true},
+		{Name: "image-builder-socket", Path: "/builder", Cache: true},
+	}
+	if !e.s.HasSocket(t.Context(), node) || !slices.Equal(e.nodes.last.Directories, wantDirs) || len(e.nodes.last.Volumes) != 0 || len(e.nodes.last.SharedVolumes) != 0 {
+		t.Fatalf("the builder directories are %v (volumes=%v shared=%v), want %v", e.nodes.last.Directories, e.nodes.last.Volumes, e.nodes.last.SharedVolumes, wantDirs)
 	}
 	if !e.s.Wanted(t.Context(), node) || e.s.Wanted(t.Context(), "elsewhere") {
 		t.Error("only the node that is switched on has a builder that comes back")

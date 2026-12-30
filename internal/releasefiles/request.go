@@ -26,18 +26,22 @@ import (
 
 const (
 	// Consumer is how the containers show in `qits nodes containers list`.
-	Consumer = "qits-release"
+	Consumer        = "qits-release"
+	platformProject = "qits"
 	// Root is where a node has the directories of the requests, one for each work key.
-	Root = nodehome.Root
+	Root        = nodehome.Root
+	releasesDir = "releases"
 	// WorkRoot is where a container has them: the preparer all, a request's its own.
 	WorkRoot = "/work"
 	// User is the build user of the tools image, by number.
 	User = "1001"
 
+	goCacheDir  = "go-cache"
 	goCachePath = "/caches/go"
 	goTmpPath   = "/go-tmp"
-	// statusPath is where the step daemon reads that steps wait for the mirror (qits-5518).
-	statusPath = "/run/qits-node-mirror"
+	// mirrorStatusDir and statusPath are where the step daemon reads that steps wait for the mirror (qits-5518, qits-5999).
+	mirrorStatusDir = "/srv/qits/qits-mirror/node-git"
+	statusPath      = "/run/qits-node-mirror"
 	// shmMB is for the browsers of tests, which stand still with Docker's 64 MB (qits-5317).
 	shmMB = 1024
 	// swapMB is the least swap of a container. A lease has as much swap as memory, which
@@ -58,17 +62,14 @@ const (
 const (
 	requestCommand = "cd " + dsl.VolumeRoot + " || exit\nexec 2>&1\nexec bash -c \"$" + daemontarget.StepEnv + "\"\n"
 	workCommand    = "cd " + WorkRoot + " || exit\nexec 2>&1\nexec bash -c \"$" + daemontarget.StepEnv + "\"\n"
+	// keeperCommand ensures go-cache is owned by the build user even when the root keeper creates it first.
+	keeperCommand = "chown " + User + ":" + User + " " + goCachePath + " 2>/dev/null || true\n" + workCommand
 )
 
 var workKeyRule = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,99}$`)
 
 // Directory is a request's directory on its node.
 func Directory(workKey string) string { return Root + "/" + workKey }
-
-func short(nodeID string) string { return nodeID[:min(len(nodeID), 8)] }
-
-// goCacheVolume is the runner's, so a node keeps its cache when releases move over.
-func goCacheVolume(nodeID string) string { return "qits-system-runner-go-" + short(nodeID) }
 
 // mirrorOf is the node's mirror when it serves, else why it does not.
 func (s *Service) mirrorOf(ctx context.Context, nodeID string) (nodescontrol.ReportedMirror, error) {
@@ -86,7 +87,7 @@ func (s *Service) mirrorOf(ctx context.Context, nodeID string) (nodescontrol.Rep
 			return nodescontrol.ReportedMirror{}, &NotReady{Why: "the mirror of the node is run by " + managed(r.Manager) +
 				", which does not wait for containers of nodes-control; hand it to the node's agent first (qits nodes mirrors switch)"}
 		}
-		if !m.Serves || r == nil || r.Addresses == nil || r.Addresses.Git == "" || r.Addresses.Packages == "" || r.StatusVolume == "" || r.Directory == "" {
+		if !m.Serves || r == nil || r.Addresses == nil || r.Addresses.Packages == "" || r.StatusVolume == "" || r.Directory == "" {
 			break
 		}
 		return *r, nil
@@ -209,7 +210,7 @@ func environment(env map[string]string, m nodescontrol.ReportedMirror) map[strin
 	if out == nil {
 		out = map[string]string{}
 	}
-	for _, k := range []string{"QITS_NODE_GOPROXY", "QITS_NODE_GIT_URL", "QITS_NODE_GIT_OBJECTS", "QITS_NODE_GIT_MIRROR", dsl.NodeGoCacheEnv, checkout.RegistryConfigEnv} {
+	for _, k := range []string{"QITS_NODE_GOPROXY", "QITS_NODE_GIT_OBJECTS", "QITS_NODE_GIT_MIRROR", dsl.NodeGoCacheEnv, checkout.RegistryConfigEnv} {
 		delete(out, k)
 	}
 	for k, v := range packages(m) {
@@ -220,16 +221,15 @@ func environment(env map[string]string, m nodescontrol.ReportedMirror) map[strin
 	if v, has := out["GOPROXY"]; has {
 		out["QITS_NODE_GOPROXY"] = v // go-origins.sh lets plain http in only for this one
 	}
-	out["QITS_NODE_GIT_URL"] = m.Addresses.Git
 	out[dsl.NodeGoCacheEnv] = goCachePath
 	return out
 }
 
-// shared are the volumes that every release container of a node mounts.
-func shared(nodeID string, m nodescontrol.ReportedMirror) []nodescontrol.Mount {
-	return []nodescontrol.Mount{
-		{Name: goCacheVolume(nodeID), Path: goCachePath},
-		{Name: m.StatusVolume, Path: statusPath, ReadOnly: true},
+// sharedDirectories are the node directories that every release container of a node mounts.
+func sharedDirectories() []nodescontrol.Directory {
+	return []nodescontrol.Directory{
+		{Name: goCacheDir, Path: goCachePath, Cache: true},
+		{Source: mirrorStatusDir, Path: statusPath, ReadOnly: true, Create: true, Cache: true},
 	}
 }
 
@@ -309,13 +309,15 @@ func RequestOf(a Ask, m nodescontrol.ReportedMirror, registry string, gitObjects
 	}
 	work := WorkRoot + "/" + a.WorkKey
 	r := nodescontrol.Request{
-		Consumer: Consumer, Reference: a.OwnerRef, Image: a.Spec.Image, User: user,
+		Consumer: Consumer, Project: platformProject, Component: Consumer, Reference: a.OwnerRef, Image: a.Spec.Image, User: user,
 		Entrypoint: []string{"/bin/sh"}, Command: []string{"-c", requestCommand}, Environment: env,
 		Init: true, DropCapabilities: true, ImageBuilds: ownBuilder, NoNewPrivileges: !ownBuilder,
 		Job: true, SwapMB: max(swapMB, largestMB), SharedMemoryMB: shmMB,
-		Tmpfs:         []nodescontrol.Tmpfs{{Path: goTmpPath, SizeMB: room.BeginMB}},
-		SharedVolumes: shared(a.NodeID, m),
-		Directories:   []nodescontrol.Directory{{Source: Directory(a.WorkKey), Path: dsl.VolumeRoot}, {Source: Directory(a.WorkKey), Path: work}},
+		Tmpfs: []nodescontrol.Tmpfs{{Path: goTmpPath, SizeMB: room.BeginMB}},
+		Directories: append([]nodescontrol.Directory{
+			{Source: Directory(a.WorkKey), Path: dsl.VolumeRoot},
+			{Source: Directory(a.WorkKey), Path: work},
+		}, sharedDirectories()...),
 	}
 	if a.Spec.GitReadOnly {
 		git := Directory(a.WorkKey) + "/git"
@@ -329,7 +331,7 @@ func RequestOf(a Ask, m nodescontrol.ReportedMirror, registry string, gitObjects
 		env["QITS_NODE_GIT_OBJECTS"] = at
 	}
 	if socket {
-		r.SharedVolumes = append(r.SharedVolumes, nodescontrol.Mount{Name: imagebuilder.SocketVolume, Path: imagebuilder.SocketPath, ReadOnly: true})
+		r.Directories = append(r.Directories, nodescontrol.Directory{Name: imagebuilder.SocketDir, Path: imagebuilder.SocketPath, ReadOnly: true, Cache: true})
 	}
 	if slices.Contains(a.Spec.Requires, kvm) {
 		r.Devices = []string{kvmDevice} // the agent adds the device's group
@@ -345,28 +347,32 @@ func PreparerOf(nodeID, containerID, image string, registries map[string]string,
 	env["QITS_NODE_GIT_MIRROR"] = dsl.NodeGitDir
 	env[daemonproto.EnvTargetID], env[daemonproto.EnvLeaseID] = nodeID, containerID
 	return nodescontrol.Request{
-		Consumer: Consumer, Reference: "preparer", Node: nodeID, MemoryMB: preparerMB, SwapMB: swapMB, Image: image, User: User,
+		Consumer: Consumer, Project: platformProject, Component: Consumer, Reference: "preparer", Node: nodeID, MemoryMB: preparerMB, SwapMB: swapMB, Image: image, User: User,
 		Entrypoint: []string{"/bin/sh"}, Command: []string{"-c", workCommand}, Environment: env,
 		Restart: &nodescontrol.Restart{Policy: "unless-stopped"}, Init: true, DropCapabilities: true, NoNewPrivileges: true, Job: true,
-		SharedVolumes: shared(nodeID, m),
-		Directories:   []nodescontrol.Directory{{Source: Root, Path: WorkRoot}, {Source: m.Directory, Path: dsl.NodeGitDir, ReadOnly: true}},
+		Directories: append([]nodescontrol.Directory{
+			{Source: Root, Path: WorkRoot},
+			{Source: m.Directory, Path: dsl.NodeGitDir, ReadOnly: true},
+		}, sharedDirectories()...),
 	}
 }
 
 // KeeperOf is the container that makes and deletes the directories. It is root, as
-// Docker makes Root for root and a request's own BuildKit leaves files of other users. It
+// nodes-agent makes Root for root and a request's own BuildKit leaves files of other users. It
 // stays: on ws-proof the end of a short container can take a minute (qits-5028). With the
-// status volume it starts no deletion while steps wait for the node's mirror.
+// mirror status directory it starts no deletion while steps wait for the node's mirror.
 func KeeperOf(nodeID, image, statusVolume string) nodescontrol.Request {
 	r := nodescontrol.Request{
-		Consumer: Consumer, Reference: "keeper of the release directories", Node: nodeID, MemoryMB: keeperMB, Image: image, User: "0",
-		Entrypoint: []string{"/bin/sh"}, Command: []string{"-c", workCommand}, Environment: map[string]string{},
+		Consumer: Consumer, Project: platformProject, Component: Consumer, Reference: "keeper of the release directories", Node: nodeID, MemoryMB: keeperMB, Image: image, User: "0",
+		Entrypoint: []string{"/bin/sh"}, Command: []string{"-c", keeperCommand}, Environment: map[string]string{},
 		Restart: &nodescontrol.Restart{Policy: "unless-stopped"}, Init: true, NoNewPrivileges: true,
-		SharedVolumes: []nodescontrol.Mount{{Name: goCacheVolume(nodeID), Path: goCachePath}},
-		Directories:   []nodescontrol.Directory{{Source: Root, Path: WorkRoot, Create: true}},
+		Directories: []nodescontrol.Directory{
+			{Name: releasesDir, Path: WorkRoot, Cache: true},
+			{Name: goCacheDir, Path: goCachePath, Cache: true},
+		},
 	}
 	if statusVolume != "" {
-		r.SharedVolumes = append(r.SharedVolumes, nodescontrol.Mount{Name: statusVolume, Path: statusPath, ReadOnly: true})
+		r.Directories = append(r.Directories, nodescontrol.Directory{Source: mirrorStatusDir, Path: statusPath, ReadOnly: true, Create: true, Cache: true})
 	}
 	return r
 }
