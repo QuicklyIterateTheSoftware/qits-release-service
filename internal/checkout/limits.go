@@ -2,13 +2,10 @@ package checkout
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"regexp"
-	"strconv"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
@@ -27,8 +24,6 @@ const (
 	// runGrace is how much longer than its timeout a step may run before
 	// its lease is ended: the start of its container and the pass interval.
 	runGrace = time.Minute
-	// maxSweepEnds is the most leftover leases one pass ends.
-	maxSweepEnds = 20
 )
 
 // DefaultIdleCap is how long a request's container may idle at the memory
@@ -145,7 +140,7 @@ func (s *Service) overran(ctx context.Context, w *store.ReleaseWorktree, run sto
 }
 
 // end ends a lease. A failure is logged only: the step's state never
-// depends on it, and the sweep ends the lease on a later pass.
+// depends on it, and a later pass ends it.
 func (s *Service) end(ctx context.Context, id, reason string) {
 	if err := s.System.EndStep(ctx, id, reason); err != nil {
 		s.log().Info("a step's lease could not be ended; a later pass ends it", "lease", id, "error", err)
@@ -154,136 +149,3 @@ func (s *Service) end(ctx context.Context, id, reason string) {
 
 // stepOwnerRef is the owner ref of a step lease: step-<run id>-<attempt>.
 var stepOwnerRef = regexp.MustCompile(`^step-([0-9]{1,18})-([0-9]{1,9})$`)
-
-// sweep ends this service's leases that are not ENDED and that no live
-// step holds: one a pass could not end, one left by a crash, and those
-// left before qits-3377. qits-system keeps every lease that is not ENDED in
-// what it sends the target's runner, spec and all; many of them made that
-// message too big for the runner, which then started nothing.
-//
-// qits-system lists only the caller's own leases. Of those, the sweep ends
-// only a RELEASE lease whose owner ref names a step run of this database
-// and whose work key is that run's request's: never one it did not make.
-// At most maxSweepEnds a pass; a list qits-system does not answer is left
-// to the next pass.
-func (s *Service) sweep(ctx context.Context) error {
-	list, err := s.System.OwnLeases(ctx)
-	if err != nil {
-		s.logTransient(transientOwnLeases,
-			"this service's leases could not be listed; the next pass sweeps them",
-			"this service's leases have not been listable from qits-system; check qits-system health",
-			"error", err)
-		return nil
-	}
-	s.transient.ok(transientOwnLeases)
-	q := s.queries()
-	live, err := q.ListLiveSteps(ctx)
-	if err != nil {
-		return err
-	}
-	held := map[string]bool{}
-	for _, run := range live {
-		if run.LeaseID != nil {
-			held["id:"+*run.LeaseID] = true
-		}
-		if run.OwnerRef != nil {
-			held["ref:"+*run.OwnerRef] = true
-		}
-	}
-	ended := 0
-	stillFailing := map[string]bool{}
-	for _, l := range list {
-		if ended >= maxSweepEnds {
-			break
-		}
-		if l.State == system.Ending || l.State == system.Ended || held["id:"+l.ID] || held["ref:"+l.OwnerRef] {
-			continue
-		}
-		mine, err := s.made(ctx, l)
-		if err != nil {
-			return err
-		}
-		if !mine {
-			continue
-		}
-		if err := s.System.EndStep(ctx, l.ID, ReasonOrphan); err != nil {
-			key := transientLeftover + l.ID
-			stillFailing[key] = true
-			s.logTransient(key,
-				"a leftover lease could not be ended; the next pass tries again",
-				"a leftover lease could not be ended at qits-system; check qits-system and the target runner",
-				"lease", l.ID, "error", err)
-			continue
-		}
-		s.transient.ok(transientLeftover + l.ID)
-		s.log().Info("a leftover lease was ended", "lease", l.ID, "ownerRef", l.OwnerRef, "state", l.State)
-		ended++
-	}
-	if ended < maxSweepEnds {
-		s.transient.prunePrefix(transientLeftover, stillFailing)
-	}
-	return nil
-}
-
-// made says whether l is a step lease this service made: a RELEASE lease
-// whose owner ref names a step run here, on that run's request's volume.
-func (s *Service) made(ctx context.Context, l system.Lease) (bool, error) {
-	m := stepOwnerRef.FindStringSubmatch(l.OwnerRef)
-	if m == nil || l.SlotType != "" && l.SlotType != slotRelease {
-		return false, nil
-	}
-	id, _ := strconv.ParseInt(m[1], 10, 64)
-	q := s.queries()
-	run, err := q.GetStepRun(ctx, id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	v, err := q.GetVolume(ctx, run.RequestID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return v.WorkKey == l.WorkKey, nil
-}
-
-// slotRelease is the slot type of every lease this service asks for.
-const slotRelease = "RELEASE"
-
-// endVolumeLeases ends every lease of this service on the work key that is
-// not ENDED or ENDING, before the volume goes: none of the request's steps
-// is live any more. Every one, whatever its owner ref and state
-// (qits-3998): a step's, the request container's (<work key>-c<n>), an
-// image build's, an EXITED or FAILED one too. qits-system refuses to purge
-// a volume any lease still uses, and a request withdrawn with its
-// container's lease EXITED kept its volume, and its node's place, for good
-// (qlana-rr-50). With the pipeline they are read and ended at qits-system
-// itself, not through the pipeline, which lists only the image builds and
-// ends only its commands. ok is false when qits-system could not be asked
-// or did not end one; the volume waits for the next try.
-func (s *Service) endVolumeLeases(ctx context.Context, workKey string) (ok bool) {
-	sys := s.System
-	if s.pipe != nil {
-		sys = s.pipe.System
-	}
-	list, err := sys.OwnLeases(ctx)
-	if err != nil {
-		s.log().Warn("the leases of a volume could not be listed", "workKey", workKey, "error", err)
-		return false
-	}
-	ok = true
-	for _, l := range list {
-		if workKey == "" || l.WorkKey != workKey || l.State == system.Ending || l.State == system.Ended {
-			continue
-		}
-		if err := sys.EndStep(ctx, l.ID, ReasonSuperseded); err != nil {
-			s.log().Warn("a lease of a volume that goes could not be ended", "lease", l.ID, "error", err)
-			ok = false
-		}
-	}
-	return ok
-}

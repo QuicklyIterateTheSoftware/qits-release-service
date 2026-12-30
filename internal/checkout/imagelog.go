@@ -190,7 +190,7 @@ func (s *Service) imageBuildingFor(ctx context.Context, run store.ReleaseStepRun
 
 const (
 	imageLogWithheld = "qits-release: the output of this command is withheld: it was started with a secret and its step daemon restarted since, so it can no longer be masked. The command itself runs on.\n"
-	imageLogAway     = "qits-release: the output cannot be read from qits-system now.\n"
+	imageLogAway     = "qits-release: the output cannot be read now.\n"
 	imageLogNone     = "qits-release: no output yet.\n"
 )
 
@@ -251,9 +251,7 @@ func (s *Service) imagePage(ctx context.Context, c imageCursor, ended bool) (sys
 	return p, nil
 }
 
-func badLogCursor(err error) bool {
-	return errors.Is(err, target.ErrBadCursor) || errors.Is(err, system.ErrBadCursor)
-}
+func badLogCursor(err error) bool { return errors.Is(err, target.ErrBadCursor) }
 
 const (
 	// maxFailureRead bounds the read of a failed image build's log for its

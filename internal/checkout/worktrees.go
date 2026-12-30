@@ -147,7 +147,7 @@ func (s *Service) supersede(ctx context.Context, w store.ReleaseWorktree, all bo
 				if err := s.System.EndStep(ctx, *run.LeaseID, ReasonSuperseded); err != nil {
 					s.logTransient(transientSuperseded+*run.LeaseID,
 						"a superseded step's lease could not be ended yet",
-						"a superseded step's lease could not be ended at qits-system; check qits-system and the target runner",
+						"a superseded step's lease could not be ended; check nodes-control",
 						"lease", *run.LeaseID, "error", err)
 				} else {
 					s.transient.ok(transientSuperseded + *run.LeaseID)

@@ -26,7 +26,6 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
-	"qits.wohlben.eu/qits-system-golib/leases"
 )
 
 // The image builds of a release (feature qits-3379; docs/release-dsl.md,
@@ -34,10 +33,8 @@ import (
 // repository's code and must hold no push credential. The platform builds it
 // in the request's own container with no credential (qits-3959, qits-4259:
 // ownbuilds.go), and the target's preparer pushes what it exported with the
-// build's push token (imagepush.go). Where the container has no builder, a
-// platform-owned IMAGE_BUILD lease of qits-system builds and pushes it, with
-// BuildKit outside every step container, and push auth only in the runner's
-// private DOCKER_CONFIG (never as a --secret to Dockerfile RUN steps).
+// build's push token (imagepush.go). Where the container has no builder
+// and its node none, the build fails.
 
 // ImageBuild is one image to build: what this service asks of the build
 // lease. A build is one of three kinds: the push of the image (the default),
@@ -159,8 +156,7 @@ func (NoImageBuilds) Build(context.Context, ImageBuild) (ImageState, error) {
 	return ImageState{State: ImageUnavailable, Detail: publish.ImageBlocked}, nil
 }
 
-// SystemImageBuilds runs a release's image builds as platform-owned
-// IMAGE_BUILD leases in qits-system (qits-3379).
+// SystemImageBuilds runs a release's image builds (qits-3379).
 type SystemImageBuilds struct {
 	System      system.System
 	Credentials Credentials
@@ -363,7 +359,7 @@ func imageBuildOwnerRef(b ImageBuild) string {
 const imageBuildTokenLife = 2 * time.Hour
 
 // Build advances one release image build via an IMAGE_BUILD lease in
-// qits-system.
+// internal/nodehome.
 func (sb *SystemImageBuilds) Build(ctx context.Context, b ImageBuild) (ImageState, error) {
 	if sb.System == nil || sb.Credentials == nil || sb.Platform.Domain == "" {
 		return ImageState{State: ImageUnavailable, Detail: "image builds are not configured on this service"}, nil
@@ -493,7 +489,7 @@ func (sb *SystemImageBuilds) followLease(ctx context.Context, b ImageBuild, owne
 			if l.ExitCode != nil {
 				code = *l.ExitCode
 			}
-			detail = fmt.Sprintf("image build lease %s exited with %d", l.ID, code)
+			detail = fmt.Sprintf("the image build %s exited with %d", l.ID, code)
 			if l.OOMKilled {
 				detail += " (OOM killed)"
 			}
@@ -545,7 +541,7 @@ func (sb *SystemImageBuilds) followLease(ctx context.Context, b ImageBuild, owne
 		sb.keepLog(ctx, b, ownerRef, l.ID)
 		detail := l.Detail
 		if detail == "" {
-			detail = "image build lease " + l.ID + " failed"
+			detail = "the image build " + l.ID + " failed"
 		}
 		st := ImageState{State: ImageFailed, Detail: clip(detail)}
 		if err := sb.finish(ctx, b, ownerRef, l.ID, st); err != nil {
@@ -610,7 +606,7 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		env[ReleaseWorktreeEnv] = b.Worktree
 		repo, worktree = b.RepoName, ""
 	}
-	ib := &leases.ImageBuild{
+	ib := &system.ImageBuild{
 		Worktree:      worktree,
 		Context:       ".",
 		DockerfileDir: b.DockerfileDir,
@@ -664,19 +660,6 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		return ImageState{}, err
 	}
 	got, err := sb.System.StartStep(ctx, lease)
-	if b.fromGit() && system.Permanent(err) {
-		// A qits-system from before qits-3952 refuses a repository on an
-		// image build. The build then runs from the worktree, as before.
-		if sb.Log != nil {
-			sb.Log.Warn("qits-system refused an image build from git; building from the worktree", "image", b.Name, "version", b.Version, "err", err)
-		}
-		delete(env, GitURLEnv)
-		delete(env, GitShaEnv)
-		delete(env, GitTokenEnv)
-		delete(env, ReleaseWorktreeEnv)
-		ib.Worktree, lease.Repository = b.Worktree, ""
-		got, err = sb.System.StartStep(ctx, lease)
-	}
 	if errors.Is(err, errReplaced) {
 		return sb.askedAnew(ctx, issued.TokenID), nil
 	}
@@ -700,14 +683,14 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		if replaced != "" {
 			sb.Credentials.Delete(ctx, replaced)
 		}
-		st := ImageState{State: ImageFailed, Detail: clip("qits-system refused the image build lease: " + err.Error())}
+		st := ImageState{State: ImageFailed, Detail: clip("it cannot be built: " + err.Error())}
 		if err := sb.finish(ctx, b, ownerRef, "", st); err != nil {
 			return ImageState{}, err
 		}
 		sb.recordTerminal(ownerRef, st)
 		return st, nil
 	}
-	if system.Refused(err) {
+	if system.Refuses(err) {
 		// Not now, such as no room: nothing started with this ask's token,
 		// and the next ask has one of its own.
 		sb.Credentials.Delete(ctx, issued.TokenID)
@@ -953,7 +936,7 @@ func (s *Service) images(ctx context.Context, r store.ReleaseRequest, rel store.
 		if s.pipe != nil {
 			// qits-3958: an image asks for what it learned it needs where
 			// it builds in the request's container, never more than it
-			// declares (the shared builder is asked that: atDeclared).
+			// declares.
 			if ib.MemoryMB, err = s.imageSized(ctx, r, sha, ib, declared); err != nil {
 				return nil, "", "", err
 			}
@@ -1420,8 +1403,8 @@ const legacyCiSlot = "ci-slot"
 // qits/workspace-base (qits-3756), in legacyImageSpec.
 const legacyProjectAgentImage = "qits/project-agent"
 
-// DefaultImageBuildMB is what a release image build asks of qits-system when
-// nothing larger is declared: the MB qits-system holds it to, against the
+// DefaultImageBuildMB is what a release image build asks when
+// nothing larger is declared: the MB internal/nodehome holds it to, against the
 // target's release memory and its shared buildkitd (qits-3886).
 const DefaultImageBuildMB = 4000
 
@@ -1587,7 +1570,7 @@ type imageMeasurer interface {
 // and teaches the kill.
 func (sb *SystemImageBuilds) learn(ctx context.Context, b ImageBuild, l system.Lease) bool {
 	m, ok := sb.System.(imageMeasurer)
-	if !ok || !m.Measures(l.ID) || l.ExitCode == nil || toRunner(*l.ExitCode) {
+	if !ok || !m.Measures(l.ID) || l.ExitCode == nil {
 		return false
 	}
 	_, mb, ok := imageRunOf(l.ID)

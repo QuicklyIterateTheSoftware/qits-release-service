@@ -3,7 +3,6 @@ package checkout
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -53,8 +52,8 @@ func (p *pipeline) longWait(ctx context.Context, l system.StepLease, out system.
 	}
 	q := p.s.queries()
 	v, verr := q.GetVolumeByWorkKey(ctx, l.WorkKey)
-	if verr != nil || !strings.HasPrefix(text(v.VolumeName), "/") {
-		return // in a lease of qits-system, which has its own words for it
+	if verr != nil {
+		return
 	}
 	request, step := v.RequestID, l.OwnerRef
 	if r, err := q.GetRequest(ctx, v.RequestID); err == nil {

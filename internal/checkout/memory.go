@@ -561,7 +561,7 @@ const MemoryTagEnv = "QITS_RELEASE_MEMORY_TAG"
 
 // Measured wraps a command's script so it reports the most memory it used.
 // The script runs as a file of its own (bash where the image has it, else
-// sh, as qits-system runs a script) while a sampler reads the container's
+// sh, as internal/nodehome runs a script) while a sampler reads the container's
 // cgroup (QITS_MEMORY_CGROUP, else /sys/fs/cgroup) each second:
 // memory.current less the active and inactive file cache, which the kernel
 // reclaims before it kills. When the script ends, its exit code is kept and

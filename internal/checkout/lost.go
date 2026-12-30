@@ -16,7 +16,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
 
-// lostCheckEvery is how often each held volume is asked whether qits-system
+// lostCheckEvery is how often each held volume is asked whether internal/nodehome
 // lost it with its node (volumesLost). A step whose lease or command is lost
 // asks at once (lostVolume).
 const lostCheckEvery = 30 * time.Second
@@ -25,8 +25,8 @@ const lostCheckEvery = 30 * time.Second
 // went offline.
 const lostNote = "The node that held the request's volume went offline; the request moves to another node and runs again from its first step whose output the volume held: "
 
-// volumesLost asks qits-system, every lostCheckEvery, whether it still holds
-// each held volume (qits-3962). A node offline past qits-system's grace
+// volumesLost asks internal/nodehome, every lostCheckEvery, whether it still holds
+// each held volume (qits-3962). A node offline past internal/nodehome's grace
 // loses its volumes: a hold answers WORK_VOLUME_LOST, and the request is
 // held anew (moveAnew). It also clears the requests the last pass moved.
 func (s *Service) volumesLost(ctx context.Context) error {
@@ -66,14 +66,14 @@ func (s *Service) checkDue(workKey string) bool {
 	return true
 }
 
-// lostVolume asks qits-system whether it still holds v, and holds it anew
-// when it does not: lost says so. Another answer (qits-system not reachable
+// lostVolume asks internal/nodehome whether it still holds v, and holds it anew
+// when it does not: lost says so. Another answer (internal/nodehome not reachable
 // or not naming the target, the volume being purged) changes nothing; the next ask decides.
 func (s *Service) lostVolume(ctx context.Context, v store.ReleaseVolume) (lost bool, err error) {
 	if v.State != apigen.ReleaseVolumeStateHeld.String() {
 		return false, nil
 	}
-	// qits-4173: a volume qits-system holds anew goes only on a target that
+	// qits-4173: a volume internal/nodehome holds anew goes only on a target that
 	// reports what the request requires. A plan not read asks nothing now.
 	requires, err := s.requiresOf(ctx, v.RequestID)
 	if err != nil {
@@ -93,7 +93,7 @@ func (s *Service) lostVolume(ctx context.Context, v store.ReleaseVolume) (lost b
 	case err != nil:
 		return false, nil
 	case elsewhere(v, got):
-		// qits-system holds another volume for the key than this one: the
+		// internal/nodehome holds another volume for the key than this one: the
 		// one this request filled is gone.
 		why = "qits-system holds the work key on " + got.TargetID + " now, not on " + text(v.TargetID)
 	default:

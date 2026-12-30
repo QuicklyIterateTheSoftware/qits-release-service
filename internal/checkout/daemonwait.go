@@ -31,7 +31,7 @@ import (
 // is not stored, unless that end was asked for. The decision and the offers
 // exclude one another in the database (daemonhost.GiveUp).
 //
-// A preparer is left too: it is qits-system's, one for each node, and runs the
+// A preparer is left too: there is one for each node, and runs the
 // commands of many requests. Its steps wait, and say so.
 
 const (
@@ -70,8 +70,8 @@ func (p *pipeline) waitsForDaemon(l system.StepLease, container string) string {
 	}
 	if l.Place == apigen.ReleaseStepPlacePreparer.String() {
 		return fmt.Sprintf("the step daemon of the preparer of its node is not connected since %s. The step waits for it with no limit: "+
-			"the preparer (lease %s) runs the steps of every request on the node, and qits-release does not end it. "+
-			"A person can end that lease (qits targets leases end), and qits-system makes a new one", clockTime(w.since), container)
+			"the preparer (container %s) runs the steps of every request on the node, and qits-release does not end it. "+
+			"A person can give that container up (qits nodes containers give-up), and qits-release asks for a new one", clockTime(w.since), container)
 	}
 	said := fmt.Sprintf("the step daemon of its container is not connected since %s. ", clockTime(w.since))
 	if w.left != "" {

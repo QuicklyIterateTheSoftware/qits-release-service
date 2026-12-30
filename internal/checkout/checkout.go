@@ -1,5 +1,5 @@
 // Package checkout is a request's standing checkout (feature qits-3376): the
-// volume qits-system holds for the request's whole life, its one object
+// volume internal/nodehome holds for the request's whole life, its one object
 // store, and one worktree for the fold and each automation, so they
 // move and run at the same time without touching each
 // other's files. A moved worktree runs its checkout and dependency steps at
@@ -98,7 +98,7 @@ const (
 )
 
 // stuckNote starts the detail of a volume still in use from stuckTries on.
-const stuckNote = "The volume is still in use minutes after its leases were ended; it is asked again: "
+const stuckNote = "The volume is still in use minutes after its container was ended; it is asked again: "
 
 // Credentials are qits-idp's commissioned tokens. *idptokens.Client is one.
 type Credentials interface {
@@ -143,11 +143,9 @@ type Service struct {
 	// TargetNames are the targets' names by their ids, for the reads; without
 	// it they name a target by its id alone.
 	TargetNames func(ctx context.Context) map[string]string
-	// SharedBuilders names the targets whose image builds use the node's
-	// shared builder (qits-5447); "*" is every one, none by default.
-	SharedBuilders []string
-	// HasImageBuilder says whether the target with the id has an image builder of this
-	// service that takes builds now (internal/imagebuilder, qits-5760); nil: none has.
+	// HasImageBuilder says whether the node with the id is switched on for an image builder
+	// (internal/imagebuilder, qits-5760): its builds ask for that, and wait for it while its
+	// container is exchanged. nil: none is.
 	HasImageBuilder func(ctx context.Context, targetID string) bool
 	// ContainerBuilder says whether the container mounts the socket of its node's image
 	// builder while that is switched on, and whether that one takes builds now (qits-5342);
@@ -259,7 +257,7 @@ type Service struct {
 	// passed, set by the tests alone, is told of every pass Run made, and
 	// whether it held the lock.
 	passed func(ran bool)
-	// checked is when each held volume was last asked whether qits-system
+	// checked is when each held volume was last asked whether internal/nodehome
 	// lost it (qits-3962), by work key; moved the requests whose volume was
 	// held anew in this pass, whose steps the pass then leaves alone.
 	checked map[string]time.Time
@@ -332,8 +330,7 @@ func (s *Service) pass(ctx context.Context) (ran bool, err error) {
 	phases := []func(context.Context) error{s.endMovedImages, s.volumes, s.volumesLost, s.sync, s.replanStale, s.plan}
 	if s.pipe != nil {
 		// What the pipeline holds in this process is held up against the
-		// store before any step is followed or started (qits-3876), and
-		// the standing release preparer's image digest is kept current.
+		// store before any step is followed or started (qits-3876).
 		// Then the commands' states are read at once, for this pass only
 		// (qits-4220).
 		defer s.pipe.endPass()
@@ -343,9 +340,9 @@ func (s *Service) pass(ctx context.Context) (ran bool, err error) {
 	if s.pipe != nil {
 		phases = append(phases, s.pipe.tryPendingImages)
 	}
-	phases = append(phases, s.volumesAnew, s.volumesMove, s.sweep, s.verdicts, s.phaseEndsOwed, s.revoke, s.pruneImageLogs, s.keepReports)
+	phases = append(phases, s.volumesAnew, s.volumesMove, s.verdicts, s.phaseEndsOwed, s.revoke, s.pruneImageLogs, s.keepReports)
 	if s.pipe != nil {
-		phases = append(phases, s.pipe.barriers, s.pipe.daemonWaits, s.pipe.syncPreparer, s.pipe.watchExchange)
+		phases = append(phases, s.pipe.barriers, s.pipe.daemonWaits, s.pipe.syncPreparer)
 	}
 	var failed []error
 	for _, phase := range phases {
@@ -694,13 +691,13 @@ func (s *Service) requiresOf(ctx context.Context, requestID string) ([]string, e
 	return facts.Requires, nil
 }
 
-// hold asks qits-system for the volume. A failure is stored and tried again.
+// hold asks for the volume, a place on a node. A failure is stored and tried again.
 // busy says every release target that reports what the request requires is
 // full (qits-3950), or its places are kept for the requests ahead of it;
 // waits is what those that wait without a volume require (qits-4378).
 func (s *Service) hold(ctx context.Context, v store.ReleaseVolume, waits [][]string) (busy bool, err error) {
 	if !workKeyRule.MatchString(v.WorkKey) {
-		detail := clip("The work key " + v.WorkKey + " is not one qits-system takes; the request runs no steps.")
+		detail := clip("The work key " + v.WorkKey + " is no name for a directory; the request runs no steps.")
 		return false, s.setVolume(ctx, v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, v.Attempts+1, s.now().Add(maxRetryAfter))
 	}
 	// A volume held before goes first (holdAnew, qits-3956).
@@ -739,8 +736,8 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume, waits [][]str
 	}
 	if v.MoveTo != nil && errors.Is(err, system.ErrCapabilityUnavailable) {
 		// The node it moves to does not report what release.yml requires:
-		// qits-system places it on one that does.
-		detail := clip("The node the request moves to cannot take it; qits-system places it: " + err.Error())
+		// it is placed on one that does.
+		detail := clip("The node the request moves to cannot take it; it is placed on another: " + err.Error())
 		if err := s.queries().ClearVolumeMoveTo(ctx, v.RequestID); err != nil {
 			return false, err
 		}
@@ -769,10 +766,10 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume, waits [][]str
 	if v.MoveTo != nil && (system.Unavailable(err) || system.NoTarget(err)) {
 		// qits-3964: the node it moves to went away, or (qits-4022) holds
 		// as many requests as it builds at once for movePatience:
-		// qits-system places it, and it waits in the queue at its place
+		// it is placed anew, and it waits in the queue at its place
 		// there while every node is full.
 		s.refusedSince(v.RequestID, false)
-		detail := clip("The node the request moves to cannot take it now; qits-system places it: " + err.Error())
+		detail := clip("The node the request moves to cannot take it now; it is placed on another: " + err.Error())
 		s.log().Warn("a move lost its node: the request is placed anew", "workKey", v.WorkKey, "to", *v.MoveTo, "why", err.Error())
 		if err := s.queries().ClearVolumeMoveTo(ctx, v.RequestID); err != nil {
 			return false, err
@@ -790,15 +787,17 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume, waits [][]str
 		detail := clip(targetsBusy(requires))
 		return true, s.setVolume(ctx, v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, 0, s.now())
 	}
-	if errors.Is(err, system.ErrUnnamed) {
-		// Held, but not known where (qits-4940): the hold is asked again and
-		// answers this same volume, and no step runs before.
-		s.log().Warn("a request's volume is held on a target qits-system did not name", "workKey", v.WorkKey, "error", err)
-		detail := clip("The volume is held, but its node is not known yet: " + err.Error())
-		return false, s.setVolume(ctx, v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
+	if errors.Is(err, system.ErrNoNodes) {
+		// Nobody can place it before a node is listed. It waits as for a free place, and
+		// takes nobody's turn.
+		if qerr := s.volumeQueueWait(ctx, v.RequestID, true); qerr != nil {
+			return false, qerr
+		}
+		detail := noNodesWait
+		return false, s.setVolume(ctx, v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, 0, s.now())
 	}
 	if err != nil {
-		detail := clip("qits-system did not hold the volume; it is asked again: " + err.Error())
+		detail := clip("The request got no place on a node; it is asked for again: " + err.Error())
 		s.log().Warn("a request's volume could not be held", "workKey", v.WorkKey, "error", err)
 		return false, s.setVolume(ctx, v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
@@ -826,13 +825,17 @@ func (s *Service) hold(ctx context.Context, v store.ReleaseVolume, waits [][]str
 	return false, s.setVolume(ctx, v, apigen.ReleaseVolumeStateHeld.String(), nil, 0, s.now())
 }
 
+// noNodesWait is the detail of a request that waits because the list of nodes for releases is
+// empty (qits-6002).
+const noNodesWait = "No node is listed for releases (qits release-request placement-nodes set); the request waits until one is."
+
 // moveWaits says whether v goes on asking for the node it moves to, which
 // refused it: for movePatience, while the node is there. Refused also says
 // that a node is offline, quarantined or in maintenance; only its room tells
 // (Room.Away). A room not read is no reason to give up the node.
 func (s *Service) moveWaits(ctx context.Context, v store.ReleaseVolume) bool {
 	named := func(r system.Room) bool { return r.TargetID == *v.MoveTo }
-	if rooms, err := s.System.Room(ctx, false); err == nil || system.IsPartial(err) && slices.ContainsFunc(rooms, named) {
+	if rooms, err := s.System.Room(ctx); err == nil {
 		s.transient.ok(transientNodesRoom)
 		if !slices.ContainsFunc(rooms, func(r system.Room) bool { return named(r) && r.Away == "" }) {
 			return false
@@ -860,9 +863,8 @@ func (s *Service) refusedSince(requestID string, refused bool) time.Time {
 	return since
 }
 
-// release ends the request's live steps, then every lease of this service
-// left on the volume, and then lets the volume go. A step still ending, a
-// lease not ended, a volume still in use or a failed call is tried again.
+// release ends the request's live steps, and then lets the volume go. A step
+// still ending, a volume still in use or a failed call is tried again.
 // A REJECTED request's worktrees keep their verdicts (qits-3998): it may
 // be run again, and then holds a new volume.
 func (s *Service) release(ctx context.Context, v store.ReleaseVolume) error {
@@ -896,12 +898,8 @@ func (s *Service) release(ctx context.Context, v store.ReleaseVolume) error {
 			return s.setVolume(ctx, v, apigen.ReleaseVolumeStateReleasing.String(), &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 		}
 	}
-	if !atNodes(v) && !s.endVolumeLeases(ctx, v.WorkKey) {
-		detail := "Waiting to end the request's leases before the volume goes; they are ended again."
-		return s.setVolume(ctx, v, apigen.ReleaseVolumeStateReleasing.String(), &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
-	}
 	if err := s.System.ReleaseVolume(ctx, v.WorkKey); err != nil {
-		detail := clip("qits-system did not let the volume go; it is asked again: " + err.Error())
+		detail := clip("The volume could not be given up; it is tried again: " + err.Error())
 		switch {
 		case !system.InUse(err):
 			s.log().Warn("a request's volume could not be released", "workKey", v.WorkKey, "error", err)
@@ -909,7 +907,7 @@ func (s *Service) release(ctx context.Context, v store.ReleaseVolume) error {
 			detail = clip(stuckNote + err.Error())
 			// The stored detail says that it was warned of, also after a restart.
 			if !strings.HasPrefix(text(v.Detail), stuckNote) {
-				s.log().Warn("a request's volume is still in use minutes after its leases were ended; it is asked again", "workKey", v.WorkKey, "tries", v.Attempts+1, "error", err)
+				s.log().Warn("a request's volume is still in use minutes after its container was ended; it is asked again", "workKey", v.WorkKey, "tries", v.Attempts+1, "error", err)
 			}
 		case v.Attempts == 0:
 			// Its container still stops, as after almost every request.
@@ -973,9 +971,9 @@ func clip(s string) string {
 
 // UsePipeline runs the steps as commands in t: in the target's standing
 // preparer and in one container per request (qits-3601), at most execs
-// commands in one preparer at a time. Call it before the first pass; volumes
-// stay qits-system's.
-func (s *Service) UsePipeline(t target.Target, execs int) {
-	s.pipe = newPipeline(s, s.System, t, execs)
+// commands in one preparer at a time. The requests get their places from
+// at. Call it before the first pass.
+func (s *Service) UsePipeline(at system.Places, t target.Target, execs int) {
+	s.pipe = newPipeline(s, at, t, execs)
 	s.System = s.pipe
 }

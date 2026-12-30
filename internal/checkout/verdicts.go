@@ -240,7 +240,7 @@ func (s *Service) stuck(live []store.ReleaseStepRun) bool {
 // fold's own steps are superseded, as its move (Rerun) plans them anew;
 // another worktree's step is asked for again under its owner ref on the
 // next pass, as after a restart, when the pipeline runs it (a lease of
-// qits-system is left to it: that one is followed from qits-system).
+// internal/nodehome is left to it: that one is followed from internal/nodehome).
 func (s *Service) unstick(ctx context.Context, fold store.ReleaseWorktree, live []store.ReleaseStepRun) error {
 	for _, run := range live {
 		if run.State == apigen.ReleaseStepStateQueued.String() {
@@ -337,7 +337,7 @@ var ErrLogWithheld = errors.New("the step's log is withheld")
 var ErrLogLost = errors.New("the step's log is withheld and none was kept")
 
 // StepLog reads one page of a step run's log after the cursor after, the
-// Next of the page before ("" from the start): from qits-system while its
+// Next of the page before ("" from the start): from internal/nodehome while its
 // lease has a container, else the log stored when it ended (qits-4008; a
 // step from before keeps only a failure's tail), for a publish artifacts step
 // behind the kept logs of its image builds (keptImageLogs), paged by
@@ -466,7 +466,7 @@ func (s *Service) StepLog(ctx context.Context, requestID string, stepRunID int64
 	}
 	switch {
 	case errors.Is(err, system.ErrNoLog) && (run.State == apigen.ReleaseStepStateLeased.String() || run.State == apigen.ReleaseStepStateStarting.String()):
-		// Queued or granted at qits-system: no container yet. Not an error.
+		// Queued or granted at internal/nodehome: no container yet. Not an error.
 		return LogPage{}, ErrNoLogYet
 	case errors.Is(err, system.ErrNoLog):
 		// The step may have ended since it was read, and its container gone with it.

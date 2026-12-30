@@ -22,15 +22,9 @@ import (
 // memory, which grows the container as every step's does. No run waits for
 // another request's build at the node's one shared builder.
 //
-// The request's container asks for the builder in its spec
-// (ImageBuilderEnv, and a numeric uid). The runner gives it leave to make
-// user namespaces (qits-system-runner-daemon, SlotPolicy.imageBuilder; on an
-// AppArmor host the builder container runs apparmor=unconfined). The builder
-// is missing only on an older runner, or in an image without the tools.
-// Where it is, the command exits OwnBuildUnavailable before it
-// builds anything, and the build goes to the shared builder as an
-// IMAGE_BUILD lease, as before. That is the one fallback; the container is
-// then known to have no builder, and its later builds go there at once.
+// The node's image builder (internal/imagebuilder) builds instead where it has one, and the
+// container's own takes over when that one goes away. There is no third one: a build that
+// neither can do fails and says why (qits-6002).
 //
 // An own build carries no credential (qits-4259, on qits-4249 and owner
 // decision (a) on qits-3601): a request's container holds none, not even
@@ -42,8 +36,7 @@ import (
 // onto the request's volume (ImageLayout), and the target's preparer pushes
 // that layout with the build's push token (ImagePushScript), the same image
 // by its digest, from the layers the build made. Neither waits at a shared
-// gate. Only the shared builder, the fallback, is given the token to push
-// itself, outside every request's container.
+// gate.
 
 // ImageBuilderEnv and ImageBuilderRootless are the request container's ask
 // for its own image builder (the runner's SystemRunnerProtocol names).
@@ -63,23 +56,9 @@ const RegistryConfigEnv = "QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG"
 // as a numeric uid, as a name could be root in its image.
 const BuilderUID = "1001"
 
-// OwnBuildUnavailable is the exit code of an own build that found no
-// builder in its container; the build then goes to the shared builder.
-const OwnBuildUnavailable = 75
-
-// OwnBuildNeedsRunner is the exit code of an own build whose Dockerfile needs what only
-// the runner's builder may do (qits-5760): a container that builds for itself may make no
-// network, nor may a builder of internal/imagebuilder. It built nothing, or nothing that
-// counts, and goes to the runner's builder alone: the container keeps its own for the rest.
-const OwnBuildNeedsRunner = 74
-
-// NoRunnerBuilderEnv, with any value, says to an own build that its container is not a
-// lease of qits-system, so there is no runner's builder to go to: it fails and says why.
-// Who requests the container from nodes-control sets it (qits-5342).
+// NoRunnerBuilderEnv says to the script of the version before that there is no runner's builder
+// to go to (qits-5342). The containers have it until that version is no way back any more.
 const NoRunnerBuilderEnv = "QITS_RELEASE_NO_RUNNER_BUILDER"
-
-// toRunner says whether an own build that exited so goes to the runner's builder.
-func toRunner(exit int) bool { return exit == OwnBuildUnavailable || exit == OwnBuildNeedsRunner }
 
 // RegistryAuthEnv is the registry auth of an image build, as
 // SystemImageBuilds gives it (a docker config's auths, with the build's
@@ -89,7 +68,7 @@ const RegistryAuthEnv = "QITS_IMAGE_BUILD_REGISTRY_AUTH"
 // ReleaseWorktreeEnv names, beside a release image build from git
 // (qits-3952), the worktree it builds from where it is an own build: the
 // request's container fetches nothing from the git host, as it holds no
-// token to fetch with (qits-4259). The shared builder does not read it.
+// token to fetch with (qits-4259).
 const ReleaseWorktreeEnv = "QITS_IMAGE_BUILD_RELEASE_WORKTREE"
 
 // The own build's variables. Each value is checked before it is set.
@@ -121,8 +100,8 @@ const (
 var imageRunRefRule = regexp.MustCompile(`^imgr-([0-9a-f]{16})-([0-9]{1,6})(?:-([0-9]{1,2}))?$`)
 
 // ownRunsMax is how often a release image's build runs in the request's
-// container when its command ends without a result (the runner lost it, its
-// container went). Then it takes the shared builder.
+// container when its command ends without a result (its step daemon lost it, its
+// container went). Then it fails.
 const ownRunsMax = 3
 
 // imageOwnerRefRule is a release image build's owner ref
@@ -185,8 +164,8 @@ func ownPath(what, p string) error {
 // container: the same build, digest, cache and output, and no credential
 // (qits-4259). A release image's push exports its image to ImageLayout
 // instead, for the preparer to push. err says why it cannot be one (a value
-// it cannot be given safely, a lease of no request, a push of no release
-// image); such a build takes the shared builder.
+// it cannot be given safely, a build of no request, a push of no release
+// image).
 func ownBuildLease(l system.StepLease) (system.StepLease, error) {
 	ib := l.ImageBuild
 	if ib == nil || l.WorkKey == "" || l.Place == apigen.ReleaseStepPlacePreparer.String() {
@@ -282,8 +261,7 @@ func ownBuildLease(l system.StepLease) (system.StepLease, error) {
 	}
 	env[ownArgCount] = strconv.Itoa(len(keys))
 	// No credential goes with it (qits-4259): not the registry auth or the
-	// git token SystemImageBuilds gives a release image's build for the
-	// shared builder, not a step's token. Its pulls go through the node's
+	// git token SystemImageBuilds gives a release image's build, not a step's token. Its pulls go through the node's
 	// image cache.
 	timeout := l.TimeoutSeconds
 	if timeout <= 0 {
@@ -294,15 +272,6 @@ func ownBuildLease(l system.StepLease) (system.StepLease, error) {
 	out := l
 	out.OwnerRef, out.Env, out.ImageBuild, out.Place, out.SecretFiles = id, env, nil, apigen.ReleaseStepPlaceContainer.String(), false
 	return out, nil
-}
-
-// ownOwner is the owner ref the shared builder's lease of an own build
-// carries: the release image's, or the step's.
-func ownOwner(ref string) string {
-	if owner, _, ok := imageRunOf(ref); ok {
-		return owner
-	}
-	return ref
 }
 
 // digestFromLog reads an own build's digest from its log: the line
@@ -360,73 +329,28 @@ func (p *pipeline) pushedDigest(ctx context.Context, cid, ref string) (digest, w
 	return b.Digest, ""
 }
 
-// unavailableWhy reads why an own build found no builder from its log: the
-// line `qits-release: <why>; this image builds on the node's shared builder`
-// the script prints. "" when there is none.
-func (p *pipeline) unavailableWhy(ctx context.Context, cid, ref string) string {
-	after, why := "", ""
-	for range 256 {
-		page, err := p.t.Log(ctx, cid, ref, after)
-		if err != nil {
-			return why
-		}
-		for _, line := range strings.Split(page.Text, "\n") {
-			line = strings.TrimSpace(line)
-			if strings.HasPrefix(line, "qits-release: ") && strings.Contains(line, "this image builds on the node's shared builder") {
-				why = line
-			}
-		}
-		if page.Next == "" || page.Next == after {
-			break
-		}
-		after = page.Next
-	}
-	return why
+// refusedBuild is an image build that cannot be done, however often it is asked for.
+func refusedBuild(why string) error {
+	return &system.Refused{Op: "the image build", Status: 422, Message: why}
 }
 
-// goesToRunner logs that an own build goes to the runner's builder (toRunner), with the reason
-// its script printed. With OwnBuildUnavailable the container has no builder, and its later
-// builds go there at once.
-func (p *pipeline) goesToRunner(ctx context.Context, cid, ref string, exit int) {
-	if exit == OwnBuildNeedsRunner {
-		p.s.log().Info("an image build needs the runner's builder", "command", ref, "container", cid, "why", p.unavailableWhy(ctx, cid, ref))
-		return
-	}
-	p.mu.Lock()
-	p.unbuilt[cid] = true
-	p.mu.Unlock()
-	p.s.log().Warn("the request's container has no image builder of its own; the build takes the shared builder",
-		"command", ref, "container", cid, "why", p.unavailableWhy(ctx, cid, ref))
-}
-
-// startOwn starts l, an IMAGE_BUILD lease, in the request's container, or
-// on the shared builder where it cannot run there.
-func (p *pipeline) startOwn(ctx context.Context, l system.StepLease) (system.Lease, error) {
+// startBuild starts l, an image build, in the request's container.
+func (p *pipeline) startBuild(ctx context.Context, l system.StepLease) (system.Lease, error) {
 	e, err := ownBuildLease(l)
 	if err != nil {
-		p.s.log().Warn("an image build takes the shared builder", "request", l.WorkKey, "owner", l.OwnerRef, "why", err)
-		return p.startShared(ctx, atDeclared(l))
+		return system.Lease{}, refusedBuild(err.Error())
 	}
 	p.s.Platform.tellModulePrefix(e.Env)
 	if p.sharesBuilder(ctx, l.WorkKey) {
 		e.Env[ownShared] = sharedImage(l)
 	}
-	if p.noBuilder(ctx, l.WorkKey) {
-		p.s.log().Warn("an image build takes the shared builder: the request's container has no image builder of its own", "request", l.WorkKey, "owner", l.OwnerRef)
-		return p.toShared(ctx, e.OwnerRef, l)
-	}
 	if err := credentialInContainer(e); err != nil {
 		return system.Lease{}, err
 	}
 	if owner, mb, image := imageRunOf(e.OwnerRef); image {
-		ref, shared, err := p.freshRun(ctx, l.WorkKey, owner, mb)
-		if err != nil {
+		if e.OwnerRef, err = p.freshRun(ctx, l.WorkKey, owner, mb); err != nil {
 			return system.Lease{}, err
 		}
-		if shared {
-			return p.toShared(ctx, ref, l)
-		}
-		e.OwnerRef = ref
 	}
 	p.mu.Lock()
 	p.builds[e.OwnerRef] = l
@@ -452,58 +376,37 @@ func sharedImage(l system.StepLease) string {
 	return strings.Join(what, "|")
 }
 
-// sharesBuilder says whether the target that holds the request's volume
-// builds images on its shared builder.
+// sharesBuilder says whether the node that holds the request's volume has an image builder.
 func (p *pipeline) sharesBuilder(ctx context.Context, workKey string) bool {
-	if slices.Contains(p.s.SharedBuilders, "*") {
-		return true
-	}
-	if len(p.s.SharedBuilders) == 0 && p.s.HasImageBuilder == nil {
+	if p.s.HasImageBuilder == nil {
 		return false
 	}
 	v, err := p.s.queries().GetVolumeByWorkKey(ctx, workKey)
-	if err != nil || v.TargetID == nil {
-		return false
-	}
-	if p.s.HasImageBuilder != nil && p.s.HasImageBuilder(ctx, *v.TargetID) {
-		return true
-	}
-	return len(p.s.SharedBuilders) > 0 && slices.Contains(p.s.SharedBuilders, p.s.targetNames(ctx)[*v.TargetID])
+	return err == nil && v.TargetID != nil && p.s.HasImageBuilder(ctx, *v.TargetID)
 }
 
 // freshRun answers the command id a release image's own build runs under
 // now: the first of its runs the request's live container has not ended. A
-// run still going is followed, never started twice. shared says the build
-// takes the shared builder: a run found no builder, or every run ended
-// without a result.
-func (p *pipeline) freshRun(ctx context.Context, workKey, owner string, mb int) (ref string, shared bool, err error) {
+// run still going is followed, never started twice. When every run ended
+// without a result, the build is refused.
+func (p *pipeline) freshRun(ctx context.Context, workKey, owner string, mb int) (ref string, err error) {
 	cid := p.liveContainer(ctx, workKey)
 	for n := 1; n <= ownRunsMax; n++ {
 		ref = imageRunRef(owner, mb, n)
 		if cid == "" {
-			return ref, false, nil
+			return ref, nil
 		}
 		e, err := p.state(ctx, cid, ref)
 		switch {
 		case errors.Is(err, target.ErrNotFound):
-			return ref, false, nil
+			return ref, nil
 		case err != nil:
-			return "", false, err
+			return "", err
 		case e.State == target.ExecRunning:
-			return ref, false, nil
-		case e.State == target.ExecExited && e.ExitCode != nil && *e.ExitCode == OwnBuildNeedsRunner:
-			return ref, true, nil
-		case e.State == target.ExecExited && e.ExitCode != nil && *e.ExitCode == OwnBuildUnavailable:
-			p.mu.Lock()
-			p.unbuilt[cid] = true
-			p.mu.Unlock()
-			p.s.log().Warn("an image build takes the shared builder: the request's container has no image builder of its own",
-				"request", workKey, "owner", owner, "command", ref, "container", cid, "why", p.unavailableWhy(ctx, cid, ref))
-			return ref, true, nil
+			return ref, nil
 		}
 	}
-	p.s.log().Warn("an image's own build ended without a result too often; it takes the shared builder", "request", workKey, "owner", owner)
-	return ref, true, nil
+	return "", refusedBuild(fmt.Sprintf("it ran %d times in the request's container, and each time ended without a result", ownRunsMax))
 }
 
 // liveContainer answers the id of the request's live container, or "".
@@ -520,90 +423,11 @@ func (p *pipeline) liveContainer(ctx context.Context, workKey string) string {
 	return *row.ContainerID
 }
 
-// noBuilder says whether the request's live container is known to have no
-// image builder of its own.
-func (p *pipeline) noBuilder(ctx context.Context, workKey string) bool {
-	cid := p.liveContainer(ctx, workKey)
-	if cid == "" {
-		return false
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.unbuilt[cid]
-}
+// Measures says whether ref is a release image's own build, whose peak Measured
+// reports (qits-3958).
+func (p *pipeline) Measures(ref string) bool { return imageRunRefRule.MatchString(ref) }
 
-// startShared starts l on the shared builder, while its build still holds
-// the token l carries (holdsToken).
-func (p *pipeline) startShared(ctx context.Context, l system.StepLease) (system.Lease, error) {
-	if err := p.holdsToken(ctx, l); err != nil {
-		return system.Lease{}, err
-	}
-	return p.System.StartStep(ctx, l)
-}
-
-// toShared starts the shared builder's lease of the own build ref, l. Its
-// answer carries ref: the caller follows the build by it (sharedStep).
-func (p *pipeline) toShared(ctx context.Context, ref string, l system.StepLease) (system.Lease, error) {
-	l = atDeclared(l)
-	got, err := p.startShared(ctx, l)
-	if system.Exists(err) {
-		var found bool
-		if got, found, err = p.System.FindStep(ctx, l.OwnerRef); err == nil && !found {
-			err = errors.New("qits-system holds a lease for " + l.OwnerRef + " and lists none")
-		}
-	}
-	if err != nil {
-		return system.Lease{}, err
-	}
-	p.mu.Lock()
-	p.shared[ref] = got.ID
-	delete(p.builds, ref)
-	delete(p.pending, ref)
-	p.mu.Unlock()
-	p.s.transient.ok(transientCommandStart + ref)
-	got.ID = ref
-	return got, nil
-}
-
-// atDeclared is l as the shared builder takes it: at the figure it
-// declares, not one it learned (qits-3958): nothing measures a build
-// there, so it could not learn that it ran out of memory.
-func atDeclared(l system.StepLease) system.StepLease {
-	l.MemoryMB = max(l.MemoryMB, l.DeclaredMB)
-	return l
-}
-
-// Measures says whether the release image's own build ref runs in its
-// request's container, where Measured reports its peak, and not on the
-// shared builder (qits-3958).
-func (p *pipeline) Measures(ref string) bool {
-	if !imageRunRefRule.MatchString(ref) {
-		return false
-	}
-	_, shared := p.sharedOf(ref)
-	return !shared
-}
-
-// sharedOf answers the shared builder's lease an own build ref went to.
-func (p *pipeline) sharedOf(ref string) (string, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	id, ok := p.shared[ref]
-	return id, ok
-}
-
-// sharedStep reads the shared builder's lease id of the own build ref.
-func (p *pipeline) sharedStep(ctx context.Context, ref, id string) (system.Lease, bool, error) {
-	l, found, err := p.System.Step(ctx, id)
-	if err != nil || !found {
-		return l, found, err
-	}
-	l.ID = ref
-	return l, true, nil
-}
-
-// ownExited handles the exit of the own build ref in container cid: one
-// that found no builder goes to the shared builder, a release image's build
+// ownExited handles the exit of the own build ref in container cid: a release image's build
 // answers the digest it built and the layout it exported, and the
 // preparer's push of an image the digest it pushed. Any other command's
 // exit is l as it is.
@@ -626,60 +450,13 @@ func (p *pipeline) ownExited(ctx context.Context, cid, ref string, l system.Leas
 	if l.State != system.Exited || l.ExitCode == nil {
 		return l, true, nil
 	}
-	p.mu.Lock()
-	orig, known := p.builds[ref]
-	p.mu.Unlock()
-	if !image && !known {
-		// A step's own command, or a step's own build this process did
-		// not start: its exit stands, unless a shared lease took it over.
-		if toRunner(*l.ExitCode) {
-			if got, found, err := p.findLease(ctx, ref); err == nil && found {
-				p.mu.Lock()
-				p.shared[ref] = got.ID
-				p.mu.Unlock()
-				p.goesToRunner(ctx, cid, ref, *l.ExitCode)
-				got.ID = ref
-				return got, true, nil
-			}
-		}
-		return l, true, nil
+	if *l.ExitCode == 0 && image {
+		// A log that cannot be read leaves both unknown, never "no
+		// layout" (qits-5285): followLease reads it again.
+		l.Digest, l.Layout, l.LogErr = p.digestFromLog(ctx, cid, ref)
 	}
-	if *l.ExitCode == 0 {
-		if image {
-			// A log that cannot be read leaves both unknown, never "no
-			// layout" (qits-5285): followLease reads it again.
-			l.Digest, l.Layout, l.LogErr = p.digestFromLog(ctx, cid, ref)
-		}
-		p.forget(ref)
-		return l, true, nil
-	}
-	if !toRunner(*l.ExitCode) {
-		p.forget(ref)
-		return l, true, nil
-	}
-	p.goesToRunner(ctx, cid, ref, *l.ExitCode)
-	if known && !image {
-		got, err := p.toShared(ctx, ref, orig)
-		return got, err == nil, err
-	}
-	// A release image's build, or one of a process that restarted: the
-	// shared builder's lease of it, if one was started; else the build is
-	// asked again (SystemImageBuilds.startLease), which goes to the shared
-	// builder from what it asks, with its fallbacks (a qits-system that
-	// refuses a build from git builds from the worktree).
 	p.forget(ref)
-	got, found, err := p.findLease(ctx, ownOwner(ref))
-	if err != nil {
-		return system.Lease{}, false, err
-	}
-	if !found {
-		return system.Lease{}, false, nil
-	}
-	p.mu.Lock()
-	p.shared[ref] = got.ID
-	p.mu.Unlock()
-	got.ID = ref
-	return got, true, nil
+	return l, true, nil
 }
 
 // forget drops what the pipeline kept of an own build that ended.
@@ -723,7 +500,7 @@ func (p *pipeline) ownWhere(ctx context.Context, ref string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return p.preparerID(ctx, *v.TargetID, v.WorkKey)
+		return p.preparerID(ctx, *v.TargetID)
 	}
 	row, err := q.LiveContainer(ctx, b.RequestID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && row.ContainerID == nil {
@@ -813,9 +590,8 @@ func (p *pipeline) tryPendingImages(ctx context.Context) error {
 
 // OwnBuildScript is the command of an own build, run by bash in the
 // request's container with the variables above. It never splices a value
-// into its text. It exits OwnBuildUnavailable, having built nothing, when
-// the container has no builder of its own or rootless BuildKit cannot start
-// in it; with NoRunnerBuilderEnv it fails instead. It holds no credential and pushes nothing (qits-4259): its docker
+// into its text. It fails, having built nothing, when neither the node's builder
+// builds nor the container's own can start. It holds no credential and pushes nothing (qits-4259): its docker
 // config is empty, and a release image's build exports the image as an OCI
 // image layout at QITS_IMAGE_BUILD_LAYOUT under the volume's root, after it
 // cleared the layouts of the builds before (.qits-images), and prints
@@ -831,7 +607,7 @@ func (p *pipeline) tryPendingImages(ctx context.Context) error {
 // comes in from the registry as on the shared builder. One build of the
 // request at a time holds that state (flock); a second waits for it.
 //
-// On a target with a shared builder (Service.SharedBuilders, qits-5447) the
+// On a node with an image builder (internal/imagebuilder, qits-5447) the
 // build gets its address in QITS_IMAGE_BUILD_BUILDKIT_HOST (daemontarget),
 // and runs there: its base images are unpacked once
 // for the node, and the runner deletes what nothing needs. The script waits
@@ -840,15 +616,15 @@ func (p *pipeline) tryPendingImages(ctx context.Context) error {
 // killed for want of memory in a builder of internal/imagebuilder, and a build that such a
 // builder loses for the same reason (qits-5760). Such a
 // builder takes the build with the certificate that came with its address, and keeps the
-// cache mounts of each project apart; the runner's builder has neither.
+// cache mounts of each project apart.
 // QITS_IMAGE_SHARED_BUILD=1 tells the reader of the log that the build's
 // memory was the shared builder's.
 //
 // "RUN --network=none" and a frontend image ("# syntax=") need a network of their own,
 // which neither of the two builders may make: the seccomp profiles of nodes-control and of
-// the runner forbid it. BuildKit's log does not even say so for a frontend image. So the
-// script reads the Dockerfile first, and exits OwnBuildNeedsRunner for one that has them,
-// in whatever stage; with NoRunnerBuilderEnv it fails and names the line.
+// the containers forbid it. BuildKit's log does not even say so for a frontend image. So the
+// script reads the Dockerfile first, and fails for one that has them, in whatever stage,
+// and names the line.
 //
 // buildkitd pulls as the shared builder does: the runner gives a container
 // with its own builder the node's buildkitd registry tables
@@ -874,12 +650,8 @@ func (p *pipeline) tryPendingImages(ctx context.Context) error {
 const OwnBuildScript = `set -euo pipefail
 exec 2>&1
 unavailable() {
-  if [ -n "${QITS_RELEASE_NO_RUNNER_BUILDER:-}" ]; then
-    echo "qits-release: $1, and this node has no other image builder for it"
-    exit 1
-  fi
-  echo "qits-release: $1; this image builds on the node's shared builder"
-  exit 75
+  echo "qits-release: $1, and this node has no other image builder for it"
+  exit 1
 }
 [ "${QITS_RELEASE_IMAGE_BUILDER:-}" = rootless-buildkit ] || unavailable "this container has no image builder of its own"
 for c in buildkitd buildctl rootlesskit newuidmap newgidmap flock timeout; do
@@ -995,17 +767,13 @@ if [ -f "$dfdir/$QITS_IMAGE_BUILD_DOCKERFILE" ]; then
   read_dockerfile < "$dfdir/$QITS_IMAGE_BUILD_DOCKERFILE"
   set +f
 fi
-to_runner() {
-  if [ -n "${QITS_RELEASE_NO_RUNNER_BUILDER:-}" ]; then
-    echo "qits-release: $special, which the image builders of this node cannot run: $instead"
-    exit 1
-  fi
-  echo "qits-release: $special, which only the runner's builder can run; this image builds on the node's shared builder"
-  exit 74
+not_here() {
+  echo "qits-release: $special, which the image builders of this node cannot run: $instead"
+  exit 1
 }
 own="unix://$run/buildkitd.sock"
 start_own() {
-if [ -n "$special" ]; then to_runner; fi
+if [ -n "$special" ]; then not_here; fi
 if [ -n "$tlsdir" ]; then rm -rf -- "$tlsdir"; tls=(); fi
 rootlesskit --state-dir="$run/rk" --net=host --copy-up=/etc --copy-up=/run \
   buildkitd ${bkconfig[@]+"${bkconfig[@]}"} --root "$state" --addr "unix://$run/buildkitd.sock" --oci-worker-no-process-sandbox >"$run/buildkitd.log" 2>&1 &
@@ -1024,10 +792,7 @@ addr=$own
 }
 # The node's shared builder, when its address was given (qits-5447).
 shared=${QITS_IMAGE_BUILD_BUILDKIT_HOST:-}
-# Whether it is one of this service (qits-5760), and not the runner's.
-ours=''
-case "$shared" in tcp://nodes-* | unix:*) ours=1 ;; esac
-if [ -n "$ours" ] && [ -n "$special" ]; then to_runner; fi
+if [ -n "$shared" ] && [ -n "$special" ]; then not_here; fi
 # A builder of this service lets in who has a certificate of its own (qits-5760).
 tls=()
 tlsdir=''
@@ -1210,7 +975,7 @@ if [ -n "$shared" ]; then
   echo "qits-release: building on the node's shared builder"
   run_build || rc=$?
   # A build fails for its own reasons; only a builder that went away builds again.
-  if [ "$rc" -ne 0 ] && [ "$rc" -lt 124 ] && ! { [ -n "$ours" ] && starved; } && lost; then
+  if [ "$rc" -ne 0 ] && [ "$rc" -lt 124 ] && ! starved && lost; then
     if shared_up 60; then
       echo "qits-release: the node's shared builder went away and is back; building again"
       rc=0
@@ -1225,7 +990,7 @@ if [ -n "$shared" ]; then
   # A shared image builder of this service has one memory limit for all builds at once
   # (qits-5760), so a step killed there may well end here. And it takes
   # frontend images of docker/dockerfile only, for the sake of the cache mounts.
-  if [ -n "$ours" ] && [ -n "$shared" ] && [ "$rc" -ne 0 ] && [ "$rc" -lt 124 ]; then
+  if [ -n "$shared" ] && [ "$rc" -ne 0 ] && [ "$rc" -lt 124 ]; then
     again=''
     if killed; then
       again="a build step was killed in the node's shared builder, as when its memory is used up"
@@ -1234,7 +999,7 @@ if [ -n "$shared" ]; then
     elif tail -n 5 "$run/build.log" 2>/dev/null | grep -aE '^error: .*is not an allowed gateway source' >/dev/null; then
       special="this build has a frontend image of its own"
       instead="build without it, the builder knows the Dockerfile syntax of its own version"
-      to_runner
+      not_here
     fi
     if [ -n "$again" ]; then
       echo "qits-release: $again"

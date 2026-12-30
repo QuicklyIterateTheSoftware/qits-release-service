@@ -14,13 +14,10 @@ const defaultTransientGrace = 90 * time.Second
 const (
 	transientNodesRoom    = "nodes-room"
 	transientPreparers    = "preparers"
-	transientOwnLeases    = "own-leases"
-	transientPreparerSync = "preparer-sync"
 	transientContainer    = "container-read:"
 	transientContainerMem = "container-memory:"
 	transientStepLease    = "step-lease-read:"
 	transientSuperseded   = "step-lease-end:"
-	transientLeftover     = "leftover-lease-end:"
 	transientCommandStart = "command-start:"
 )
 

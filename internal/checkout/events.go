@@ -99,7 +99,7 @@ func (s *Service) requestKeys(ctx context.Context, requestID string) requestKey 
 const namesEvery = 15 * time.Second
 
 // knownNames are the targets' names as a pass last read them. An event takes
-// them from here, so publishing one never waits for qits-system.
+// them from here, so publishing one never waits for internal/nodehome.
 type knownNames struct {
 	mu      sync.Mutex
 	byID    map[string]string

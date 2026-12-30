@@ -496,7 +496,7 @@ func (s *Service) qaImageCacheFrom(ctx context.Context, r store.ReleaseRequest, 
 	return ""
 }
 
-// ask asks qits-system for run's lease under ownerRef; it is asked again
+// ask asks internal/nodehome for run's lease under ownerRef; it is asked again
 // under the same ownerRef until an answer says where it stands, so a lease
 // whose answer was lost is found, not made twice.
 func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.ReleaseVolume, w *store.ReleaseWorktree,
@@ -614,21 +614,16 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		}
 		l.Env[tool.EnvNonce] = *run.Nonce
 	}
-	if s.pipe != nil && (l.ImageBuild == nil || !s.pipe.noBuilder(ctx, l.WorkKey)) {
+	if s.pipe != nil {
 		// qits-3958: the step asks for what it learned it needs, never more
-		// than it declares. An image build too, where it runs in the
-		// request's container (qits-4007): its command is measured there
-		// like any other. One known to take the shared builder asks its
-		// declared figure, as nothing measures it there.
+		// than it declares. An image build too (qits-4007): its command is
+		// measured like any other.
 		declared := commandMB(l.MemoryMB)
 		mb, err := s.sized(ctx, r, v, &run, declared, s.memoryProbe(ctx, r, run.Sha), l.Env[dsl.AppFoldEnv])
 		if err != nil {
 			return err
 		}
 		if mb < declared {
-			// An image build found only later to have no builder of its
-			// own still asks the shared builder for its declared figure
-			// (toShared).
 			l.MemoryMB, l.DeclaredMB = mb, declared
 		}
 	}
@@ -707,13 +702,13 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	if system.Exists(err) {
 		var found bool
 		if got, found, err = s.System.FindStep(ctx, ownerRef); err == nil && !found {
-			err = errors.New("qits-system holds a lease for " + ownerRef + " and lists none")
+			err = errors.New("there is a command for " + ownerRef + " already, and it is not found")
 		}
 	}
 	return s.asked(ctx, w, run, got, err)
 }
 
-// asked stores what qits-system answered to the ask of run's lease: got, or
+// asked stores what was answered to the ask of run's lease: got, or
 // err.
 func (s *Service) asked(ctx context.Context, w *store.ReleaseWorktree, run store.ReleaseStepRun, got system.Lease, err error) error {
 	switch {
@@ -766,9 +761,9 @@ func (s *Service) asked(ctx context.Context, w *store.ReleaseWorktree, run store
 		_, err := s.lostRequest(ctx, run.RequestID)
 		return err
 	case system.Permanent(err):
-		return s.fail(ctx, w, run, FailLeaseRefused, "qits-system refused the step's lease: "+err.Error())
+		return s.fail(ctx, w, run, FailLeaseRefused, "The step was refused: "+err.Error())
 	default:
-		run.Detail = ptr(clip("qits-system did not answer the lease; it is asked again: " + err.Error()))
+		run.Detail = ptr(clip("The step could not be asked for; it is asked again: " + err.Error()))
 		return s.saveStep(ctx, run)
 	}
 }
@@ -819,7 +814,7 @@ func commandRan(l system.Lease) bool {
 	return l.State == system.Running || l.State == system.Exited || l.State == system.Failed
 }
 
-// placed records the target qits-system placed run's lease on, once it
+// placed records the target internal/nodehome placed run's lease on, once it
 // names one.
 func (s *Service) placed(ctx context.Context, run *store.ReleaseStepRun, target string) error {
 	if target == "" || run.TargetID != nil && *run.TargetID == target {
@@ -864,7 +859,7 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 	if err != nil {
 		s.logTransient(transientStepLease+*run.LeaseID,
 			"a step's lease could not be read; it is read again",
-			"a step's lease has not been readable from qits-system; check qits-system and the target runner",
+			"a step's lease has not been readable; check nodes-control",
 			"lease", *run.LeaseID, "error", err)
 		return true, nil
 	}
@@ -889,7 +884,7 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 			}
 			return s.follow(ctx, r, v, w, run)
 		}
-		return s.lost(ctx, w, run, "qits-system holds its lease no more")
+		return s.lost(ctx, w, run, "its container has the command no more")
 	}
 	if err := s.placed(ctx, &run, l.TargetID); err != nil {
 		return true, err
@@ -1016,7 +1011,7 @@ func (s *Service) ending(ctx context.Context, run store.ReleaseStepRun) (bool, e
 		if err := s.System.EndStep(ctx, l.ID, ReasonSuperseded); err != nil {
 			s.logTransient(transientSuperseded+l.ID,
 				"a superseded step's lease could not be ended yet",
-				"a superseded step's lease could not be ended at qits-system; check qits-system and the target runner",
+				"a superseded step's lease could not be ended; check nodes-control",
 				"lease", l.ID, "error", err)
 		} else {
 			s.transient.ok(transientSuperseded + l.ID)
@@ -1949,11 +1944,11 @@ const (
 )
 
 // readLog reads a step's log from the start, page by page, as far as
-// qits-system has it now: its newest part of at most maxLogTail bytes and
+// internal/nodehome has it now: its newest part of at most maxLogTail bytes and
 // what a failed step keeps of it (logKeeper), both redacted. A step that
 // exited still has its container, so it is read before its lease ends. The log
 // is redacted (tool.Pages) before any of them cuts it (qits-5633).
-// qits-system may drop lines at a page boundary (ticket qits-3497).
+// internal/nodehome may drop lines at a page boundary (ticket qits-3497).
 func (s *Service) readLog(ctx context.Context, leaseID string) (stepLog, error) {
 	ctx, cancel := context.WithTimeout(ctx, maxLogRead)
 	defer cancel()

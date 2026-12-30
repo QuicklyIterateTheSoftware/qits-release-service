@@ -12,7 +12,6 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
-	"qits.wohlben.eu/qits-system-golib/leases"
 )
 
 // Every value that reaches a step's script is checked here against a strict
@@ -127,7 +126,7 @@ func (p Platform) RepositoryURL(project, name string) (string, error) {
 
 // Registries are the read addresses of the platform's registries. Each
 // needs a bearer, and a step has none: on a target whose node mirror routes
-// them, qits-system's runner puts the node's addresses (which add the
+// them, internal/nodehome's runner puts the node's addresses (which add the
 // node's bearer) in place of a lease spec's own (qits-3377). So they go in
 // a container's spec, never in a command's environment, which would
 // override the node's (pipeline.try).
@@ -212,7 +211,7 @@ func tokenRepository(r store.ReleaseRequest, s dsl.PlanStep) string {
 // imageBuildOf returns the structured IMAGE_BUILD spec for a buildkit step
 // that runs as a platform-owned IMAGE_BUILD lease (qits-3379, qits-3750), or
 // false when the step is not a recognized platform image build.
-func (s *Service) imageBuildOf(repoName string, w store.ReleaseWorktree, step dsl.PlanStep) (*leases.ImageBuild, bool) {
+func (s *Service) imageBuildOf(repoName string, w store.ReleaseWorktree, step dsl.PlanStep) (*system.ImageBuild, bool) {
 	if !step.Buildkit || !(step.Phase == dsl.Build ||
 		(step.Phase == dsl.Automation && step.Owner == dsl.OwnerPlatform) ||
 		(step.Phase == dsl.Publish && step.Owner == dsl.OwnerPlatform)) {
@@ -232,7 +231,7 @@ func (s *Service) imageBuildOf(repoName string, w store.ReleaseWorktree, step ds
 			if s.Platform.Domain != "" {
 				args["CI_SLOT_IMAGE"] = "registry.qits." + s.Platform.Domain + "/qits/build-images/ci-slot:latest"
 			}
-			return &leases.ImageBuild{
+			return &system.ImageBuild{
 				Worktree:      relWorktree,
 				Context:       ".",
 				DockerfileDir: ".",
@@ -244,7 +243,7 @@ func (s *Service) imageBuildOf(repoName string, w store.ReleaseWorktree, step ds
 		if s.Platform.Domain != "" {
 			args["GONOSUMDB"] = s.Platform.goNoSumDB()
 		}
-		return &leases.ImageBuild{
+		return &system.ImageBuild{
 			Worktree:   relWorktree,
 			Context:    ".",
 			Dockerfile: "Dockerfile",
@@ -253,7 +252,7 @@ func (s *Service) imageBuildOf(repoName string, w store.ReleaseWorktree, step ds
 	case "build daemon", dsl.ExportDaemonStep:
 		// No BUILDER_IMAGE (qits-3883): the Dockerfile's own inline musl
 		// toolchain stage is the builder; the layer cache makes it cheap.
-		return &leases.ImageBuild{
+		return &system.ImageBuild{
 			Worktree:      relWorktree,
 			Context:       ".",
 			DockerfileDir: "docker",
@@ -272,7 +271,7 @@ func (s *Service) imageBuildOf(repoName string, w store.ReleaseWorktree, step ds
 		if outputDir == "" {
 			outputDir = "out"
 		}
-		return &leases.ImageBuild{
+		return &system.ImageBuild{
 			Worktree:      relWorktree,
 			Context:       ".",
 			DockerfileDir: "docker",
@@ -282,7 +281,7 @@ func (s *Service) imageBuildOf(repoName string, w store.ReleaseWorktree, step ds
 			BuildArgs:     args,
 		}, true
 	case dsl.ExportSourcemapsStep:
-		return &leases.ImageBuild{
+		return &system.ImageBuild{
 			Worktree:   relWorktree,
 			Context:    ".",
 			Dockerfile: "Dockerfile",
@@ -293,7 +292,7 @@ func (s *Service) imageBuildOf(repoName string, w store.ReleaseWorktree, step ds
 	case automations.BuildStep("cli-tapes"):
 		// No BUILDER_IMAGE (qits-3883): the Dockerfile's own inline musl
 		// toolchain stage is the builder; the layer cache makes it cheap.
-		return &leases.ImageBuild{
+		return &system.ImageBuild{
 			Worktree:      relWorktree,
 			Context:       ".",
 			DockerfileDir: "docker",
@@ -367,9 +366,9 @@ func (s *Service) lease(r store.ReleaseRequest, v store.ReleaseVolume, w store.R
 	return system.StepLease{
 		OwnerRef: ownerRef, WorkKey: v.WorkKey, ProjectID: r.ProjectID, Repository: name, Image: s.Platform.Image(step.Image),
 		// A build step asks the memory it declares, in MB of the release
-		// pool; qits-system queues the lease until that much is free.
+		// pool; internal/nodehome queues the lease until that much is free.
 		// Checkout and dependency steps declare none: a lease of 0 MB runs
-		// at once, with qits-system's fixed limit.
+		// at once, with internal/nodehome's fixed limit.
 		User: step.User, Env: env, MemoryMB: step.MemoryMB,
 		Place: place, TargetID: text(v.TargetID), TimeoutSeconds: step.TimeoutSeconds,
 	}, nil

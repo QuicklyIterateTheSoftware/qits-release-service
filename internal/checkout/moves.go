@@ -40,13 +40,12 @@ import (
 //     wait, plus what the preparation the move runs again took: the
 //     platform's steps, and what a done worktree checked out and fetched
 //     on the volume, which the next one would find there (qits-4373);
-//   - the node has room, by qits-system's own count (GET /targets/capacity,
-//     which counts keeps and waiting growths since qits-3977), for the
+//   - the node has room, by the count of internal/nodehome (which counts
+//     what is kept and who waits), for the
 //     waiting step and for the largest command the move runs again first;
-//   - the node takes one more request (qits-4022): qits-system's
-//     requestsFree, the check a new request is placed by, less the moves on
-//     their way there. A node gets no more requests than it builds at once,
-//     however much memory it has free;
+//   - the node takes one more request (qits-4022): Room.RequestsFree,
+//     the check a new request is placed by, less the moves on
+//     their way there;
 //   - it moved no sooner than MoveEvery before, so it never goes back and
 //     forth.
 //
@@ -58,11 +57,10 @@ import (
 // moves at once when the window ends later than that. An end nobody knows (a
 // window or a quarantine that a person ends) may come at any moment: then it
 // moves once it waited as long as the move costs. A node that is offline is
-// no such wait: its runner is back within seconds of every deploy of
-// qits-system, and qits-system gives its volumes up after a grace
-// (volumesLost).
+// no such wait: it is back within seconds of an update, and its
+// volumes are given up after a grace (volumesLost).
 //
-// Who may take a node's free place, in this order (qits-4373). qits-system
+// Who may take a node's free place, in this order (qits-4373). internal/nodehome
 // counts a request on its node only once its volume is held there, or while
 // its container is alive, so this service, which asks for every volume and
 // container, keeps the places of the first two:
@@ -93,7 +91,7 @@ import (
 // for it, so it enters none of this order.
 //
 // Every move goes only to a node with a free place, a move on command too.
-// qits-system holds to that bound as well: a hold that names a node at its
+// internal/nodehome holds to that bound as well: a hold that names a node at its
 // bound is refused, and the request is held without a node, so it waits
 // unprovisioned in the one queue at its place (priority, then when it
 // opened) and the next free place anywhere takes it. Only a person's move
@@ -115,7 +113,7 @@ const MoveWait = time.Minute
 const placeHold = 5 * time.Minute
 
 // movePatience is how long a move asks a node that is full, or whose CPUs
-// are busy, before qits-system places the request instead (qits-4373). A
+// are busy, before internal/nodehome places the request instead (qits-4373). A
 // node's CPUs are busy for moments at a time, and the move already gave up
 // its old volume for this node.
 const movePatience = 90 * time.Second
@@ -144,13 +142,13 @@ var (
 // Relocation is what Relocate did.
 type Relocation struct {
 	// From is the node that holds the request's volume now; To the node it
-	// moves to, "" while qits-system chooses it.
+	// moves to, "" while internal/nodehome chooses it.
 	From, To string
 	// Waits says the move waits for the step that runs to end.
 	Waits bool
 }
 
-// Targets resolves a node's name (or its id) to its id at qits-system.
+// Targets resolves a node's name (or its id) to its id at internal/nodehome.
 type Targets interface {
 	TargetNames(ctx context.Context) (map[string]string, error)
 }
@@ -200,7 +198,7 @@ func (s *Service) Relocate(ctx context.Context, requestID, target string, force 
 			return Relocation{}, err
 		}
 		if s.System != nil && (!force || len(requires) > 0) {
-			rooms, free, err := s.roomsAndPlaces(ctx, requestID, to)
+			rooms, free, err := s.roomsAndPlaces(ctx, requestID)
 			if err != nil {
 				return Relocation{}, err
 			}
@@ -221,7 +219,7 @@ func (s *Service) Relocate(ctx context.Context, requestID, target string, force 
 		if s.System == nil {
 			return Relocation{}, ErrNoRoom
 		}
-		rooms, free, err := s.roomsAndPlaces(ctx, requestID, *v.TargetID)
+		rooms, free, err := s.roomsAndPlaces(ctx, requestID)
 		if err != nil {
 			return Relocation{}, err
 		}
@@ -281,10 +279,9 @@ func runningStep(live []store.ReleaseStepRun) *store.ReleaseStepRun {
 // node: what it needs there, and on which kind of room. node: it waits for
 // the node itself (nodeHeld).
 type roomWait struct {
-	run        store.ReleaseStepRun
-	needMB     int
-	imageBuild bool
-	node       bool
+	run    store.ReleaseStepRun
+	needMB int
+	node   bool
 }
 
 // nodeHeld says whether a wait's detail says that the node takes nothing
@@ -333,35 +330,27 @@ func waitsForRoom(live []store.ReleaseStepRun) (roomWait, bool) {
 			// The node's preparer, not its room, holds it.
 			continue
 		}
-		return roomWait{run: run, needMB: need, imageBuild: builder}, true
+		return roomWait{run: run, needMB: need}, true
 	}
 	return held, held.node
 }
 
 // roomsAndPlaces reads each node's room for a command, and how many more
 // requests it takes now (placesFree). except is a request whose own move
-// on its way is not counted. While qits-system is silent they are the listed nodes alone, and
-// about node, when it is another one ("" for none), nothing is said on a guess.
-func (s *Service) roomsAndPlaces(ctx context.Context, except, node string) ([]system.Room, map[string]int, error) {
-	rooms, err := s.System.Room(ctx, false)
-	if err != nil && !(system.IsPartial(err) && (node == "" || roomRead(rooms, node))) {
+// on its way is not counted.
+func (s *Service) roomsAndPlaces(ctx context.Context, except string) ([]system.Room, map[string]int, error) {
+	rooms, err := s.System.Room(ctx)
+	if err != nil {
 		return nil, nil, err
 	}
-	if err == nil {
-		s.transient.ok(transientNodesRoom)
-	}
+	s.transient.ok(transientNodesRoom)
 	free, err := s.placesFree(ctx, rooms, except)
 	return rooms, free, err
 }
 
-// roomRead says whether the answer rooms has the node.
-func roomRead(rooms []system.Room, node string) bool {
-	return slices.ContainsFunc(rooms, func(r system.Room) bool { return r.TargetID == node })
-}
-
 // placesFree is how many more requests each node takes now (qits-4022):
-// qits-system's count (Room.RequestsFree, the check a new request is placed
-// by) less the moves on their way to it, which qits-system counts only once
+// internal/nodehome's count (Room.RequestsFree, the check a new request is placed
+// by) less the moves on their way to it, which internal/nodehome counts only once
 // they are held there. except is a request whose own move is not counted.
 func (s *Service) placesFree(ctx context.Context, rooms []system.Room, except string) (map[string]int, error) {
 	free := make(map[string]int, len(rooms))
@@ -414,7 +403,7 @@ func moveBegan(v store.ReleaseVolume) *time.Time {
 // placesFor is what each node has free for v (qits-4373): placesFree, less
 // one place for each request that waits ahead of v (waitAhead).
 func (s *Service) placesFor(ctx context.Context, v store.ReleaseVolume, ahead []store.ReleaseVolume) ([]system.Room, map[string]int, error) {
-	rooms, free, err := s.roomsAndPlaces(ctx, v.RequestID, text(v.TargetID))
+	rooms, free, err := s.roomsAndPlaces(ctx, v.RequestID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -445,7 +434,7 @@ func (s *Service) placeOf(ctx context.Context, w store.ReleaseVolume, rooms []sy
 // placeLeft says where v, which names no node, may be held (qits-4373), so
 // that it takes no place kept for another request, nor one on a node that a
 // request ahead waits for without a volume (waits, what each requires;
-// qits-4378). to is "" when qits-system's own choice cannot take one; full
+// qits-4378). to is "" when internal/nodehome's own choice cannot take one; full
 // says no other place is left.
 func (s *Service) placeLeft(ctx context.Context, v store.ReleaseVolume, requires []string, waits [][]string) (to string, full bool, err error) {
 	if waitsBehind(waits, requires) {
@@ -464,11 +453,11 @@ func (s *Service) placeLeft(ctx context.Context, v store.ReleaseVolume, requires
 	}
 	rooms, free, err := s.placesFor(ctx, v, ahead)
 	if err != nil {
-		// qits-system does not answer; it will not answer the hold either.
+		// internal/nodehome does not answer; it will not answer the hold either.
 		// While one ahead waits, no hold is made on a guess.
 		s.logTransient(transientNodesRoom,
 			"the nodes' room could not be read before a hold",
-			"the nodes' room has not been readable from qits-system; check qits-system health",
+			"the nodes' room has not been readable; check nodes-control",
 			"workKey", v.WorkKey, "error", err)
 		return "", len(waits) > 0, nil
 	}
@@ -488,7 +477,7 @@ func (s *Service) placeLeft(ctx context.Context, v store.ReleaseVolume, requires
 			return r.TargetID, false, nil
 		}
 	}
-	// With no node that reports what it requires, qits-system says so.
+	// With no node that reports what it requires, internal/nodehome says so.
 	return "", slices.ContainsFunc(rooms, func(r system.Room) bool { return r.Reports(requires) }), nil
 }
 
@@ -558,7 +547,7 @@ func (s *Service) passedUp(w store.ReleaseVolume) bool {
 // placeOffers records, after a pass's steps asked for their containers,
 // which waiting requests have a free place they could take, whoever else
 // waits: one that keeps passing it up (its step waits for something else,
-// or qits-system refuses it all the same) loses its turn after placeHold.
+// or internal/nodehome refuses it all the same) loses its turn after placeHold.
 // It lives in this process only: a new one gives it placeHold again.
 func (s *Service) placeOffers(ctx context.Context, rooms func() ([]system.Room, error)) error {
 	waiters, err := s.queries().ListPlaceWaiters(ctx, nodeFull)
@@ -569,7 +558,7 @@ func (s *Service) placeOffers(ctx context.Context, rooms func() ([]system.Room, 
 	if len(waiters) > 0 {
 		r, err := rooms()
 		if err != nil {
-			// qits-system does not answer: nothing is known to be free.
+			// internal/nodehome does not answer: nothing is known to be free.
 			return nil
 		}
 		free, err := s.placesFree(ctx, r, "")
@@ -600,7 +589,7 @@ func (s *Service) placeOffers(ctx context.Context, rooms func() ([]system.Room, 
 // (release.yml's requires:, qits-4173) and fits takes; false when none has
 // that much. With needMB 0 a node that grants no memory just now does too,
 // after every one that does: a request waits there for memory, as
-// qits-system would place it (qits-4373). What its container begins with on
+// internal/nodehome would place it (qits-4373). What its container begins with on
 // a node (Room.BeginsMB) counts as needed there.
 func mostRoomFor(rooms []system.Room, from string, needMB int, requires []string, fits func(targetID string) bool) (system.Room, bool) {
 	var best system.Room
@@ -748,7 +737,7 @@ func (s *Service) moveCost(ctx context.Context, requestID string) (moveCost, err
 // volumesMove moves every request that should move now (qits-3964): one
 // asked on command once none of its steps runs, and one that waited
 // MoveWait for memory or a builder on its node while another node has
-// room for its next step, as qits-system's allocator counts it now, when
+// room for its next step, as internal/nodehome's allocator counts it now, when
 // the move throws no passed work away (qits-3997, moveCost), or one whose
 // node is held for longer than the move costs (qits-5200). The room a
 // move takes is counted off within the pass, so a burst of waiting
@@ -767,29 +756,22 @@ func (s *Service) volumesMove(ctx context.Context) error {
 	for _, run := range live {
 		byRequest[run.RequestID] = append(byRequest[run.RequestID], run)
 	}
-	rooms := map[bool][]system.Room{}
-	partial := false
-	room := func(imageBuild bool) ([]system.Room, error) {
-		if r, ok := rooms[imageBuild]; ok {
-			return r, nil
+	var rooms []system.Room
+	read := false
+	room := func() ([]system.Room, error) {
+		if read {
+			return rooms, nil
 		}
-		r, err := s.System.Room(ctx, imageBuild)
-		if err != nil && !system.IsPartial(err) {
+		r, err := s.System.Room(ctx)
+		if err != nil {
 			return nil, err
 		}
-		if partial = partial || err != nil; !partial {
-			s.transient.ok(transientNodesRoom)
-		}
-		rooms[imageBuild] = r
+		s.transient.ok(transientNodesRoom)
+		rooms, read = r, true
 		return r, nil
 	}
 	var failed items
-	if err := s.overBound(ctx, held, byRequest); err != nil {
-		if err := failed.add(ctx, "the moves off nodes over their bound", err); err != nil {
-			return err
-		}
-	}
-	if err := s.placeOffers(ctx, func() ([]system.Room, error) { return room(false) }); err != nil {
+	if err := s.placeOffers(ctx, room); err != nil {
 		return err
 	}
 	// free is how many more requests each node takes, read with the first
@@ -838,7 +820,7 @@ func (s *Service) volumesMove(ctx context.Context) error {
 		never := false
 		if cost.kept != "" && !wait.node && wait.run.WaitRoomMb != nil {
 			// A step that never fits there never runs, whatever is kept (qits-5342).
-			if r, err := room(wait.imageBuild); err == nil {
+			if r, err := room(); err == nil {
 				size := roomOn(r, *v.TargetID).SizeMB
 				never = size > 0 && wait.needMB > size
 			}
@@ -858,18 +840,14 @@ func (s *Service) volumesMove(ctx context.Context) error {
 			// than they took plus MoveWait is not worth it.
 			continue
 		}
-		r, err := room(wait.imageBuild)
+		r, err := room()
 		if err != nil {
-			// qits-system does not answer: no move is made on a guess.
+			// It is not known: no move is made on a guess.
 			s.logTransient(transientNodesRoom,
 				"the nodes' room could not be read; no request moves now",
-				"the nodes' room has not been readable from qits-system; check qits-system health",
+				"the nodes' room has not been readable; check nodes-control",
 				"error", err)
 			break
-		}
-		if partial && !roomRead(r, *v.TargetID) {
-			// qits-system does not answer for its node: no move is made on a guess.
-			continue
 		}
 		own := roomOn(r, *v.TargetID)
 		if wait.node {
@@ -886,18 +864,7 @@ func (s *Service) volumesMove(ctx context.Context) error {
 		}
 		// The new node runs the checkout and the platform's steps first,
 		// from release memory; then the step that waits here.
-		need, checkout := wait.needMB, r
-		if !wait.imageBuild {
-			need = max(need, cost.needMB)
-		} else if cost.needMB > 0 {
-			if checkout, err = room(false); err != nil {
-				s.logTransient(transientNodesRoom,
-					"the nodes' room could not be read; no request moves now",
-					"the nodes' room has not been readable from qits-system; check qits-system health",
-					"error", err)
-				break
-			}
-		}
+		need := max(wait.needMB, cost.needMB)
 		if free == nil {
 			// qits-4022: the places each node has for one more request.
 			if free, err = s.placesFree(ctx, r, ""); err != nil {
@@ -915,7 +882,7 @@ func (s *Service) volumesMove(ctx context.Context) error {
 				// it the memory yet.
 				return false
 			}
-			return free[id] > 0 && (!wait.imageBuild || roomOn(checkout, id).FreeMB >= cost.needMB)
+			return free[id] > 0
 		})
 		if !ok {
 			continue
@@ -943,9 +910,6 @@ func (s *Service) volumesMove(ctx context.Context) error {
 		}
 		free[best.TargetID]--
 		takeRoom(r, best.TargetID, max(need, best.BeginsMB))
-		if wait.imageBuild {
-			takeRoom(checkout, best.TargetID, cost.needMB)
-		}
 	}
 	s.mu.Lock()
 	for id := range s.waiting {
@@ -1008,7 +972,7 @@ func (s *Service) keeps(requestID string) bool {
 	return true
 }
 
-// moveTo moves v's request to target ("" lets qits-system place it): its
+// moveTo moves v's request to target ("" lets internal/nodehome place it): its
 // next hold names the target, by force when force (qits-4022), and the
 // volume is held anew (moveAnew).
 func (s *Service) moveTo(ctx context.Context, v store.ReleaseVolume, target string, force bool, why string) error {
@@ -1034,144 +998,10 @@ func (s *Service) moveTo(ctx context.Context, v store.ReleaseVolume, target stri
 	return s.moveAnew(ctx, v, moveNote+why)
 }
 
-// provisionGrace is how long qits-system counts a volume on its node
-// before a lease mounts it (its release.provision-grace).
+// provisionGrace is how long a request counts on its node before it has a container there.
 const provisionGrace = 10 * time.Minute
 
-// overBound moves requests off each node that holds more requests than it
-// runs at once (qits-4049). That bound falls when the requests' estimate
-// rises, after the requests were placed. A request over the bound that runs
-// no step moves to a node with a free place or, with none, gives its volume
-// back and waits unprovisioned at its place in the queue. A step that runs
-// is never stopped: while every request on the node runs one, none moves.
-// The requests that leave first are the ones the queue ranks last.
-func (s *Service) overBound(ctx context.Context, held []store.ReleaseVolume, byRequest map[string][]store.ReleaseStepRun) error {
-	if s.System == nil {
-		return nil
-	}
-	rooms, err := s.System.Room(ctx, false)
-	if err != nil {
-		// qits-system does not answer: no move is made on a guess.
-		s.logTransient(transientNodesRoom,
-			"the nodes' room could not be read; no request moves off a node over its bound now",
-			"the nodes' room has not been readable from qits-system; check qits-system health",
-			"error", err)
-		return nil
-	}
-	s.transient.ok(transientNodesRoom)
-	over := map[string]int{}
-	for _, r := range rooms {
-		if r.RequestsAtOnce > 0 && r.Provisioned > r.RequestsAtOnce {
-			over[r.TargetID] = r.Provisioned - r.RequestsAtOnce
-		}
-	}
-	if len(over) == 0 {
-		return nil
-	}
-	q := s.queries()
-	containers, err := q.ListLiveContainers(ctx)
-	if err != nil {
-		return err
-	}
-	live := map[string]bool{}
-	for _, c := range containers {
-		live[c.RequestID] = true
-	}
-	isHeld := map[string]bool{}
-	for _, v := range held {
-		isHeld[v.RequestID] = true
-		if v.TargetID != nil && v.MoveAskedAt != nil {
-			// Asked to move: it leaves once its step ended.
-			over[*v.TargetID]--
-		}
-	}
-	for id := range live {
-		if isHeld[id] {
-			continue
-		}
-		// Held anew: its old volume counts on its node until it is purged.
-		v, err := q.GetVolume(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if v.TargetID != nil && v.VolumeName != nil {
-			over[*v.TargetID]--
-		}
-	}
-	type candidate struct {
-		v    store.ReleaseVolume
-		rank int
-	}
-	var leave []candidate
-	for _, v := range held {
-		if v.TargetID == nil || over[*v.TargetID] <= 0 || v.MoveAskedAt != nil || s.wasMoved(v.RequestID) {
-			continue
-		}
-		if runningStep(byRequest[v.RequestID]) != nil {
-			continue
-		}
-		counts, err := s.countsOnNode(ctx, v, live[v.RequestID])
-		if err != nil {
-			return err
-		}
-		if !counts {
-			// It waits at a gate: qits-system counts it nowhere, and it is
-			// refused its node when it resumes while the node is full.
-			continue
-		}
-		rank, err := s.rank(ctx, v.RequestID)
-		if err != nil {
-			return err
-		}
-		leave = append(leave, candidate{v: v, rank: rank})
-	}
-	// Last in the queue first: lowest priority, then the newest.
-	slices.SortStableFunc(leave, func(a, b candidate) int {
-		if a.rank != b.rank {
-			return a.rank - b.rank
-		}
-		return cmp.Compare(b.v.CreatedAt.UnixNano(), a.v.CreatedAt.UnixNano())
-	})
-	free, err := s.placesFree(ctx, rooms, "")
-	if err != nil {
-		return err
-	}
-	var failed items
-	for _, c := range leave {
-		from := *c.v.TargetID
-		if over[from] <= 0 {
-			continue
-		}
-		to := ""
-		// qits-4173: a plan not read names no node; qits-system places
-		// it by what it requires when it is held again.
-		if requires, err := s.requiresOf(ctx, c.v.RequestID); err == nil {
-			if best, ok := mostRoomFor(s.largeEnough(ctx, c.v.WorkKey, rooms, requires), from, 0, requires, func(id string) bool { return free[id] > 0 }); ok {
-				to = best.TargetID
-			}
-		}
-		why := fmt.Sprintf("its node holds %d requests more than it runs at once now, and no step of this one runs", over[from])
-		if to == "" {
-			why += "; no node has a free place, so it waits in the queue"
-		}
-		if err := s.moveTo(ctx, c.v, to, false, why); err != nil {
-			if err := failed.add(ctx, "the move of request "+c.v.RequestID, err); err != nil {
-				return err
-			}
-			continue
-		}
-		over[from]--
-		if to != "" {
-			free[to]--
-		}
-	}
-	return failed.err()
-}
-
-// countsOnNode says whether qits-system counts v's request on its node
+// countsOnNode says whether v's request counts on its node
 // now: a live container mounts its volume, or it was held less than
 // provisionGrace ago and no container of it started since.
 func (s *Service) countsOnNode(ctx context.Context, v store.ReleaseVolume, live bool) (bool, error) {

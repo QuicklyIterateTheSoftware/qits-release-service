@@ -44,7 +44,7 @@ const (
 // anewNote is the volume's detail while it is held anew.
 const anewNote = "The preparer could not reach the request's volume; the old volume is purged and a new one is held."
 
-// purgeRetry is how soon a volume that qits-system still ends or purges is
+// purgeRetry is how soon a volume that internal/nodehome still ends or purges is
 // asked after again (qits-4373). A container ends and a runner purges within
 // seconds to a minute. Backed off as a failure is (10 s, doubled each time),
 // the ask found the volume gone minutes late, and meanwhile the node the
@@ -62,12 +62,12 @@ const purgedNote = "The old volume is purged; a new one is held once it is gone.
 // volumesAnew holds anew the volume of every request whose preparer commands
 // the target refused for volumePatience (qits-3956).
 //
-// A preparer command runs in the request's directory, which qits-system's
+// A preparer command runs in the request's directory, which internal/nodehome's
 // runner binds into the preparer's work volume when it makes the request's
 // volume, but only while a preparer runs on its target. A volume made while
 // none ran (the preparer replaced with a newer image, as when this service
 // was deployed) stays plain, and every preparer command of that request is
-// refused for good: qits-system's runner refused it ("the work volume of
+// refused for good: internal/nodehome's runner refused it ("the work volume of
 // <key> is not held on this target"), and the step daemon does in the same
 // words (qits-5443). The step waited for ever, its worktree in CHECKOUT:
 // qsyss-rr-47, qaged-rr-24 and qword-rr-18 on 2026-12-15 from 18:53Z, after
@@ -276,17 +276,13 @@ func (s *Service) purgeOld(ctx context.Context, v *store.ReleaseVolume) (done bo
 			return false, s.setVolume(ctx, *v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 		}
 	}
-	if !atNodes(*v) && !s.endVolumeLeases(ctx, v.WorkKey) {
-		detail := "Waiting to end the request's leases before its volume is held anew; they are ended again."
-		return false, s.setVolume(ctx, *v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
-	}
 	err = s.System.ReleaseVolume(ctx, v.WorkKey)
 	if system.InUse(err) {
 		// Its container still ends.
 		return false, s.waitPurge(ctx, *v, fmt.Sprintf("The old volume %s is still in use; its purge is asked again: %v", *v.VolumeName, err))
 	}
 	if err != nil {
-		detail := clip(fmt.Sprintf("qits-system did not purge the old volume %s yet; it is asked again: %v", *v.VolumeName, err))
+		detail := clip(fmt.Sprintf("The old volume %s could not be given up yet; it is tried again: %v", *v.VolumeName, err))
 		return false, s.setVolume(ctx, *v, apigen.ReleaseVolumeStateCommissioning.String(), &detail, v.Attempts+1, s.now().Add(backoff(v.Attempts+1)))
 	}
 	v.TargetID, v.VolumeName, v.Attempts = nil, nil, 0

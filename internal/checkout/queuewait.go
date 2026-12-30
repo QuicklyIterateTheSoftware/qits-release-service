@@ -15,7 +15,7 @@ import (
 // queue and ended when it waits for something else, is granted or ends.
 
 // inQueue says whether a lease that waits with detail waits in the queue:
-// for its turn, a target or room. qits-system's queued lease with no detail
+// for its turn, a target or room. internal/nodehome's queued lease with no detail
 // waits for its turn. A wait for the request's own work is provisioning,
 // and counts: its other preparer command, its volume, its container's start
 // and its memory growth (owner rule 2026-12-16). A growth that waits for

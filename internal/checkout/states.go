@@ -96,9 +96,6 @@ func (p *pipeline) readStates(ctx context.Context) error {
 			continue
 		}
 		ref := *run.LeaseID
-		if _, shared := p.sharedOf(ref); shared {
-			continue
-		}
 		p.mu.Lock()
 		_, waits := p.pending[ref]
 		p.mu.Unlock()

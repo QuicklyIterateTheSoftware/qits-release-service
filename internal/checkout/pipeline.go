@@ -38,7 +38,7 @@ import (
 // what runs in it plus the command's memory (its memory:, else
 // dsl.FixedLimitMB), and the command waits until the runner applied that
 // limit; when it ends, the container is given back all but what still runs.
-// A command that does not fit waits in qits-system's queue, oldest first.
+// A command that does not fit waits in internal/nodehome's queue, oldest first.
 // While no other ask for release memory waits on its target, a container
 // keeps what it holds instead (qits-4219, keep): its next command that fits
 // under it starts at once, with no growth to wait for.
@@ -52,7 +52,7 @@ import (
 // step again under the same attempt, as it never ran (follow). A running command is found again through
 // the store: its job's place, its target, the request's live container.
 type pipeline struct {
-	system.System
+	system.Places
 	s     *Service
 	t     target.Target
 	execs int
@@ -72,13 +72,6 @@ type pipeline struct {
 	// need is the memory each command running in a request's container
 	// declared.
 	need map[string]map[string]int
-	// synced says the preparers' spec was put, or found put, while nothing
-	// ran in them; starting counts the preparer commands on their way to a
-	// start; wait is the update that waits (syncPreparer, preparerwait.go).
-	synced   bool
-	starting int
-	wait     updateWait
-	exchange exchange
 	// prepping is the command each request runs in a preparer: one at a
 	// time per request, as the runner runs them. The commands a preparer
 	// runs are counted from it (preparing).
@@ -96,15 +89,9 @@ type pipeline struct {
 	// (qits-3950); the barrier pass asks again when its request's moves.
 	ranks map[string]int
 
-	// Image builds run in the request's container (qits-3959, qits-4015,
-	// ownbuilds.go). builds are the IMAGE_BUILD leases of the own builds
-	// this process started, by command id, for the shared builder to take
-	// when their container has no builder; shared the shared builder's
-	// lease each own build went to; unbuilt the containers found to have
-	// no builder of their own.
-	builds  map[string]system.StepLease
-	shared  map[string]string
-	unbuilt map[string]bool
+	// builds are the image builds of the requests' containers that this
+	// process started (qits-3959, ownbuilds.go), by command id.
+	builds map[string]system.StepLease
 
 	// asks are the asks for release memory that wait on each target
 	// (qits-4219), by target id (anyTarget: one that may land on any) and
@@ -135,12 +122,12 @@ type pipeline struct {
 	waits map[string]commandWait
 }
 
-func newPipeline(s *Service, base system.System, t target.Target, execs int) *pipeline {
-	return &pipeline{System: base, s: s, t: t, execs: max(execs, 1), pending: map[string]system.StepLease{},
+func newPipeline(s *Service, at system.Places, t target.Target, execs int) *pipeline {
+	return &pipeline{Places: at, s: s, t: t, execs: max(execs, 1), pending: map[string]system.StepLease{},
 		started: map[string]string{}, exited: map[string]string{}, need: map[string]map[string]int{}, prepping: map[string]string{},
 		recovered: map[string]bool{}, ranks: map[string]int{},
-		builds: map[string]system.StepLease{}, shared: map[string]string{}, unbuilt: map[string]bool{},
-		asks: map[string]map[string]bool{}, asked: map[string]string{}, refused: map[string]refusal{},
+		builds: map[string]system.StepLease{},
+		asks:   map[string]map[string]bool{}, asked: map[string]string{}, refused: map[string]refusal{},
 		noDaemon: map[string]string{}, away: map[string]*daemonWait{}, awayTold: map[string]bool{}, failed: map[string]string{}}
 }
 
@@ -186,15 +173,13 @@ func (p *pipeline) provision(ctx context.Context, l system.StepLease) error {
 }
 
 // StartStep starts a step's command, or holds it until it can start.
-// An IMAGE_BUILD lease runs in the request's container with BuildKit of its
-// own (qits-3959), and on the node's shared builder, a platform-owned lease
-// on qits-system (qits-3379), only where the container has none. A
+// An image build runs in the request's container (startBuild). A
 // preparer command that names no target (a release image's push,
 // qits-4259) runs in the preparer of the target that holds its request's
 // volume.
 func (p *pipeline) StartStep(ctx context.Context, l system.StepLease) (system.Lease, error) {
 	if l.ImageBuild != nil {
-		return p.startOwn(ctx, l)
+		return p.startBuild(ctx, l)
 	}
 	if err := credentialInContainer(l); err != nil {
 		return system.Lease{}, err
@@ -379,11 +364,19 @@ func (p *pipeline) containerFor(ctx context.Context, l system.StepLease, replace
 	return c, nil
 }
 
-// preparerSyncer is implemented by targets that pin and periodically refresh
-// the standing release preparer's image digest (systemtarget.Target).
-type preparerSyncer interface {
-	SyncPreparer(ctx context.Context, busy bool) error
-	PreparerPendingUpdate() bool
+// syncPreparer has the preparers looked at that wait to be exchanged, and in which nothing
+// runs now: nothing starts there before. They are looked at without it too, only later.
+func (p *pipeline) syncPreparer(ctx context.Context) error {
+	t, ok := p.t.(interface {
+		SyncPreparer(ctx context.Context) error
+	})
+	if !ok {
+		return nil
+	}
+	if err := t.SyncPreparer(ctx); err != nil {
+		p.s.log().Warn("the preparers could not be looked after; they are looked at again", "error", err)
+	}
+	return nil
 }
 
 // errWaitContainer: the request's container runs another image.
@@ -399,13 +392,13 @@ var errWaitMove = errors.New("its node holds as many requests as it builds at on
 // one has a place.
 var errWaitPlace = errors.New("its node holds as many requests as it builds at once, and no other node has a free place; the request keeps its volume and waits in the queue for the first place")
 
-// nodeFull is the detail of a container qits-system refused because its
+// nodeFull is the detail of a container internal/nodehome refused because its
 // node is full.
 const nodeFull = "its node holds as many requests as it builds at once"
 
 // resumeElsewhere answers a request that resumed (its container ended for
 // an approval or the idle cap, so it counted on no node) onto a node that is full again
-// (qits-4037): qits-system refused its container there. It never runs over
+// (qits-4037): internal/nodehome refused its container there. It never runs over
 // the node's bound: it moves to a node with a free place, by the rule
 // every move keeps (qits-4022, the moves on their way counted). With none it
 // does not begin to move (qits-4373): it counts on no node, so it keeps its
@@ -444,11 +437,11 @@ func (p *pipeline) moveOrWait(ctx context.Context, v store.ReleaseVolume, rooms 
 
 // placeAgain is nil when the request may ask for a container on its node:
 // it counts there still, or a place there is free for it (placesFor); else
-// it moves or waits (moveOrWait). qits-system keeps the node's bound itself,
+// it moves or waits (moveOrWait). internal/nodehome keeps the node's bound itself,
 // and may count a container that still ends, so one never refused asks it
-// when the node is full. What qits-system cannot know is that a free place is
+// when the node is full. What internal/nodehome cannot know is that a free place is
 // kept for another: then the request is refused here, with a container that
-// ends at once (insert), as it is when qits-system refuses it, so the store
+// ends at once (insert), as it is when internal/nodehome refuses it, so the store
 // says that it waits (ListPlaceWaiters).
 func (p *pipeline) placeAgain(ctx context.Context, v store.ReleaseVolume, insert func() (store.ReleaseContainer, error)) error {
 	if p.s.System == nil || v.TargetID == nil {
@@ -503,7 +496,7 @@ func (p *pipeline) moveOff(ctx context.Context, v store.ReleaseVolume) error {
 	if p.s.System == nil || v.TargetID == nil {
 		return p.askMove(ctx, v, nil)
 	}
-	rooms, free, err := p.s.roomsAndPlaces(ctx, v.RequestID, *v.TargetID)
+	rooms, free, err := p.s.roomsAndPlaces(ctx, v.RequestID)
 	if err != nil {
 		return err
 	}
@@ -514,7 +507,7 @@ func (p *pipeline) moveOff(ctx context.Context, v store.ReleaseVolume) error {
 // room; nil when none has one.
 func (p *pipeline) freePlace(ctx context.Context, v store.ReleaseVolume, rooms []system.Room, free map[string]int) *string {
 	// qits-4173: only a node that reports what release.yml requires; a
-	// plan not read names none, and qits-system places it by its
+	// plan not read names none, and internal/nodehome places it by its
 	// requires when it is held again.
 	requires, err := p.s.requiresOf(ctx, v.RequestID)
 	if err != nil {
@@ -542,7 +535,7 @@ func (p *pipeline) askMove(ctx context.Context, v store.ReleaseVolume, to *strin
 var errWaitPreparer = errors.New("the preparer of the target waits to start; the request's container starts after it")
 
 // preparerWaits says whether the preparer of targetID waits for a place
-// on its target (QUEUED; qits-system queues it while the target has no
+// on its target (QUEUED; internal/nodehome queues it while the target has no
 // memory for it, also while it is replaced with a newer image).
 //
 // The preparer comes first, and request containers yield to it
@@ -560,7 +553,7 @@ func (p *pipeline) preparerWaits(ctx context.Context, targetID, workKey string) 
 	if targetID == "" {
 		return false, nil
 	}
-	c, err := p.preparerOf(ctx, targetID, workKey)
+	c, err := p.t.Preparer(ctx, targetID)
 	if err != nil {
 		return false, err
 	}
@@ -610,27 +603,11 @@ func (p *pipeline) tryNow(ctx context.Context, l system.StepLease) (system.Lease
 	var c target.Container
 	var err error
 	if l.Place == apigen.ReleaseStepPlacePreparer.String() {
-		// Counted before it asks whether an update waits, so that
-		// syncPreparer, which looks the other way round, never replaces the
-		// preparer under a command it did not see.
-		p.mu.Lock()
-		p.starting++
-		p.mu.Unlock()
-		defer func() {
-			p.mu.Lock()
-			p.starting--
-			p.mu.Unlock()
-		}()
-		if syncer, ok := p.t.(preparerSyncer); ok && syncer.PreparerPendingUpdate() {
-			// The pass puts it once nothing runs in a preparer.
-			out.Detail = p.updateDetail()
-			return out, nil
-		}
 		if err := p.provision(ctx, l); err != nil {
 			out.Detail = err.Error()
 			return out, nil
 		}
-		c, err = p.preparerOf(ctx, l.TargetID, l.WorkKey)
+		c, err = p.t.Preparer(ctx, l.TargetID)
 	} else {
 		c, err = p.container(ctx, l)
 	}
@@ -745,7 +722,7 @@ func (p *pipeline) tryNow(ctx context.Context, l system.StepLease) (system.Lease
 			}
 			switch {
 			case errors.Is(err, target.ErrFixed):
-				// An older qits-system's preparer: its fixed limit holds
+				// A preparer of fixed memory: its limit holds
 				// every command it runs.
 				fixed = true
 			case errors.As(err, &never) && never.Nowhere && runs == 0:
@@ -869,8 +846,7 @@ func (p *pipeline) tryNow(ctx context.Context, l system.StepLease) (system.Lease
 		}
 		return out, nil
 	}
-	if system.Lost(err) || system.Permanent(err) || ctx.Err() != nil {
-		// qits-system's, asked for the node's shared builder (qits-5338).
+	if ctx.Err() != nil {
 		return out, err
 	}
 	if err != nil {
@@ -880,7 +856,7 @@ func (p *pipeline) tryNow(ctx context.Context, l system.StepLease) (system.Lease
 		// target never answered may run; the next ask finds it (Target.Run).
 		p.s.logTransient(transientCommandStart+l.OwnerRef,
 			"a command did not start; it is asked again",
-			"a command has not started after retries; check the target step daemon and qits-system",
+			"a command has not started after retries; check the step daemon of its container",
 			"command", l.OwnerRef, "container", c.ID, "error", err)
 		out.Detail, out.OnNode = clip(startFailedWait+err.Error()), true
 		return out, nil
@@ -1074,7 +1050,7 @@ func (p *pipeline) recover(ctx context.Context, containerID, workKey string, for
 	found := map[string]int{}
 	for _, run := range runs {
 		// A command's lease id is its owner ref; an IMAGE_BUILD lease's is
-		// qits-system's, and runs in no request container.
+		// internal/nodehome's, and runs in no request container.
 		if run.LeaseID == nil || run.MemoryMb == nil || !stepOwnerRef.MatchString(*run.LeaseID) ||
 			run.State != apigen.ReleaseStepStateLeased.String() && run.State != apigen.ReleaseStepStateRunning.String() && run.State != apigen.ReleaseStepStateEnding.String() ||
 			at.of(run) != apigen.ReleaseStepPlaceContainer.String() {
@@ -1386,7 +1362,7 @@ func (p *pipeline) waitingIn(containerID string) int {
 const anyTarget = "*"
 
 // asksMore says whether c's ask waits: it waits for a place, or asks for
-// more release memory than qits-system holds for it (HeldMB, else
+// more release memory than internal/nodehome holds for it (HeldMB, else
 // GrantedMB). A grant its runner has not applied yet waits for no memory
 // of the target, and does not count.
 func asksMore(c target.Container) bool {
@@ -1441,7 +1417,7 @@ func idleWait(c target.Container, runs int) bool {
 
 // keptMB is the release memory c keeps (qits-4219): peak (what runs in it,
 // and the most one command waiting for it needs beside that) when it
-// gives back, else what qits-system holds for it now, so its next command
+// gives back, else what internal/nodehome holds for it now, so its next command
 // that fits under that starts at once. It never comes to less than peak,
 // and the caller never grows c to it: only an ask above it is cut. A container that
 // nodes-control has asks for no more than peak: its home keeps the rest (KeepsItself).
@@ -1454,7 +1430,7 @@ func keptMB(c target.Container, peak int, give bool) int {
 
 // resize asks for mb of release memory for c, unless c asks for mb
 // already: a resize that changes nothing is never sent (qits-4153). Each
-// one qits-system takes wakes every reader of its lease events, this
+// one internal/nodehome takes wakes every reader of its lease events, this
 // service's next pass too.
 func (p *pipeline) resize(ctx context.Context, c target.Container, mb int) (target.Container, error) {
 	if c.RequestedMB == mb {
@@ -1463,29 +1439,16 @@ func (p *pipeline) resize(ctx context.Context, c target.Container, mb int) (targ
 	return p.t.Resize(ctx, c.ID, mb)
 }
 
-// preparerOf is the preparer on targetID that the request of workKey uses: during the move
-// to nodes-control a node may have two (qits-5342).
-func (p *pipeline) preparerOf(ctx context.Context, targetID, workKey string) (target.Container, error) {
-	if t, ok := p.t.(interface {
-		PreparerOf(ctx context.Context, targetID, workKey string) (target.Container, error)
-	}); ok {
-		return t.PreparerOf(ctx, targetID, workKey)
-	}
-	return p.t.Preparer(ctx, targetID)
-}
-
-// preparerID is the preparer that runs on targetID, for the request of workKey. While one in a
-// lease is exchanged Preparer may name none, and what ran in it is still read there. The other
-// one that the node may have is never meant: it does not know the command, which would run a
-// second time.
-func (p *pipeline) preparerID(ctx context.Context, targetID, workKey string) (string, error) {
-	c, err := p.preparerOf(ctx, targetID, workKey)
+// preparerID is the preparer that runs on targetID. While it is exchanged Preparer may name
+// none, and what ran in it is still read there.
+func (p *pipeline) preparerID(ctx context.Context, targetID string) (string, error) {
+	c, err := p.t.Preparer(ctx, targetID)
 	if err != nil || c.ID != "" {
 		return c.ID, err
 	}
 	cs, err := p.t.Preparers(ctx)
 	for _, o := range cs {
-		if o.TargetID == targetID && o.Home == c.Home {
+		if o.TargetID == targetID {
 			return o.ID, nil
 		}
 	}
@@ -1539,7 +1502,7 @@ func (p *pipeline) where(ctx context.Context, ref string) (string, error) {
 		if on == "" {
 			return "", nil
 		}
-		return p.preparerID(ctx, on, v.WorkKey)
+		return p.preparerID(ctx, on)
 	}
 	row, err := q.LiveContainer(ctx, run.RequestID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && row.ContainerID == nil {
@@ -1563,67 +1526,14 @@ func (p *pipeline) FindStep(ctx context.Context, ownerRef string) (system.Lease,
 		p.mu.Unlock()
 		return l, found, nil
 	}
-	if found || err != nil {
-		return l, found, err
-	}
-	return p.findLease(ctx, ownerRef)
-}
-
-// findLease is the live lease of ownerRef at qits-system. A request whose containers are at
-// nodes-control has none there, so nobody is asked for it (qits-5960).
-func (p *pipeline) findLease(ctx context.Context, ownerRef string) (system.Lease, bool, error) {
-	if p.leaseless(ctx, ownerRef) {
-		return system.Lease{}, false, nil
-	}
-	return p.System.FindStep(ctx, ownerRef)
-}
-
-// leaseless says whether ownerRef is of a step or an image of a request at nodes-control.
-func (p *pipeline) leaseless(ctx context.Context, ownerRef string) bool {
-	q, request := p.s.queries(), ""
-	if m := stepOwnerRef.FindStringSubmatch(ownerRef); m != nil {
-		id, _ := strconv.ParseInt(m[1], 10, 64)
-		if run, err := q.GetStepRun(ctx, id); err == nil {
-			request = run.RequestID
-		}
-	} else if b, err := q.GetImageBuild(ctx, ownerRef); err == nil {
-		request = b.RequestID
-	}
-	if request == "" {
-		return false
-	}
-	v, err := q.GetVolume(ctx, request)
-	return err == nil && atNodes(v)
-}
-
-// atNodes says whether the request has its volume, and so all its containers, at nodes-control:
-// there it is a directory.
-func atNodes(v store.ReleaseVolume) bool { return strings.HasPrefix(text(v.VolumeName), "/") }
-
-// OwnLeases lists only IMAGE_BUILD leases owned by this service: exec commands
-// end with their step, and standing RELEASE containers are the barrier pass's.
-func (p *pipeline) OwnLeases(ctx context.Context) ([]system.Lease, error) {
-	all, err := p.System.OwnLeases(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var out []system.Lease
-	for _, l := range all {
-		if l.SlotType == "IMAGE_BUILD" {
-			out = append(out, l)
-		}
-	}
-	return out, nil
+	return l, found, err
 }
 
 // Step reads a step's command, starting a held one that can start now.
-// Real qits-system lease IDs (IMAGE_BUILD) delegate to the underlying System.
+// Any other id is one of a lease of qits-system, from before (qits-6002): there is none.
 func (p *pipeline) Step(ctx context.Context, ref string) (system.Lease, bool, error) {
 	if !execRef(ref) {
-		return p.System.Step(ctx, ref)
-	}
-	if id, ok := p.sharedOf(ref); ok {
-		return p.sharedStep(ctx, ref, id)
+		return system.Lease{}, false, nil
 	}
 	p.mu.Lock()
 	l, held := p.pending[ref]
@@ -1692,18 +1602,9 @@ func (p *pipeline) Step(ctx context.Context, ref string) (system.Lease, bool, er
 	return p.ownExited(ctx, cid, ref, runs)
 }
 
-// EndStep stops a step's command, or ends an IMAGE_BUILD lease.
+// EndStep stops a step's command.
 func (p *pipeline) EndStep(ctx context.Context, ref, reason string) error {
 	if !execRef(ref) {
-		return p.System.EndStep(ctx, ref, reason)
-	}
-	if id, ok := p.sharedOf(ref); ok {
-		if err := p.System.EndStep(ctx, id, reason); err != nil {
-			return err
-		}
-		p.mu.Lock()
-		delete(p.shared, ref)
-		p.mu.Unlock()
 		return nil
 	}
 	p.mu.Lock()
@@ -1752,22 +1653,13 @@ func (p *pipeline) forgetExited(ref string) {
 }
 
 // Seekable says whether ref's log cursor is a byte offset: a command's, read
-// in its container (target.Log), not a shared builder's lease.
-func (p *pipeline) Seekable(ref string) bool {
-	if !execRef(ref) {
-		return false
-	}
-	_, shared := p.sharedOf(ref)
-	return !shared
-}
+// in its container (target.Log).
+func (p *pipeline) Seekable(ref string) bool { return execRef(ref) }
 
-// LogPage reads a command's log, or an IMAGE_BUILD lease's log page.
+// LogPage reads a command's log.
 func (p *pipeline) LogPage(ctx context.Context, ref, after string) (system.LogPage, error) {
 	if !execRef(ref) {
-		return p.System.LogPage(ctx, ref, after)
-	}
-	if id, ok := p.sharedOf(ref); ok {
-		return p.System.LogPage(ctx, id, after)
+		return system.LogPage{}, fmt.Errorf("%w: %s ran in a lease of qits-system, which this service no longer reads", system.ErrNoLog, ref)
 	}
 	cid, err := p.where(ctx, ref)
 	if err != nil {
@@ -2007,10 +1899,10 @@ func (p *pipeline) survey(ctx context.Context, cs []target.Container, unread boo
 		add(anyTarget, "")
 	case len(volumes) > 0:
 		var free map[string]int
-		if p.System != nil {
-			_, free, err = p.s.roomsAndPlaces(ctx, "", "")
+		if p.Places != nil {
+			_, free, err = p.s.roomsAndPlaces(ctx, "")
 		}
-		if p.System == nil || err != nil {
+		if p.Places == nil || err != nil {
 			add(anyTarget, "")
 		}
 		for _, v := range volumes {
@@ -2070,7 +1962,7 @@ func (p *pipeline) barriers(ctx context.Context) error {
 	if err != nil {
 		p.s.logTransient(transientPreparers,
 			"the preparers could not be read; their memory is given back on a later pass",
-			"the preparers have not been readable from qits-system; check qits-system health",
+			"the preparers have not been readable; check nodes-control",
 			"error", err)
 		unread = true
 	} else {
@@ -2092,7 +1984,7 @@ func (p *pipeline) barriers(ctx context.Context) error {
 		if err != nil {
 			p.s.logTransient(transientContainer+*row.ContainerID,
 				"a request's container could not be read",
-				"a request's container has not been readable from qits-system; check qits-system and the target runner",
+				"a request's container has not been readable; check nodes-control",
 				"container", *row.ContainerID, "error", err)
 			continue
 		}
@@ -2116,7 +2008,7 @@ func (p *pipeline) barriers(ctx context.Context) error {
 		if err := p.recover(ctx, c.ID, v.WorkKey, true); err != nil {
 			p.s.logTransient(transientContainerMem+c.ID,
 				"the memory of a request's container could not be read back; none is given back",
-				"the memory of a request's container has not been readable back from qits-system; check qits-system and the target runner",
+				"the memory of a request's container has not been readable back; check nodes-control",
 				"container", c.ID, "error", err)
 			continue
 		}
