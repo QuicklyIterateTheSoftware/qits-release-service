@@ -140,7 +140,7 @@ func (l leases) Online(context.Context) (map[string]time.Time, error) {
 	for id, at := range l.f.online {
 		out[id] = at
 	}
-	return out, nil
+	return out, l.f.down
 }
 
 func (l leases) BeginImageBuild(_ context.Context, id, build, image string) (string, string, error) {

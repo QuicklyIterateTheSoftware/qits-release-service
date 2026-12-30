@@ -437,9 +437,15 @@ func (n *atNodesControl) moves(id, node string) {
 
 // A step that others leave no room for on its node goes elsewhere, also after a step that
 // passed there, and not back (qlana-rr-255).
-func TestAStepThatOthersLeaveNoRoomForMoves(t *testing.T) {
+func TestAStepThatOthersLeaveNoRoomForMoves(t *testing.T) { movesForOthers(t, false) }
+
+// The same while qits-system answers nothing (qits-5960).
+func TestAStepMovesWithoutQitsSystem(t *testing.T) { movesForOthers(t, true) }
+
+func movesForOthers(t *testing.T, silent bool) {
 	f := newFixture(t)
 	n := f.useNodes(20000)
+	n.silent.Store(silent)
 	gate := filepath.Join(t.TempDir(), "go")
 	steps := strings.Replace(stepsWith("while [ ! -f "+gate+" ]; do sleep 0.05; done"), "memory: 100", "memory: 6000", 1)
 	f.repo.Commit("main", ".config/qits/release-steps.yml", steps)

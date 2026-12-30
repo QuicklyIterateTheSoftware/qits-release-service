@@ -3,6 +3,7 @@ package checkout_test
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -181,5 +182,38 @@ func TestOnlyLeasesWaitForQitsSystem(t *testing.T) {
 	n.until("the first one is ready", func() bool { n.clock.add(time.Second); return f.all(leased.ID, checkout.Ready)() })
 	if len(f.sys.holds) != 1 {
 		t.Errorf("qits-system held %q", f.sys.holds)
+	}
+}
+
+// A step in a lease that waits for memory makes no request move while nobody says what its node
+// has: also not to a listed node with room.
+func TestALeasedRequestDoesNotMoveOnAGuess(t *testing.T) {
+	f := newFixture(t)
+	n := f.useNodes(20000)
+	n.list()
+	n.boxes.Capacity = 4000
+	gate := filepath.Join(t.TempDir(), "go")
+	steps := strings.Replace(stepsWith("while [ ! -f "+gate+" ]; do sleep 0.05; done"), "memory: 100", "memory: 1500", 1)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", steps)
+	r, _ := f.folded()
+	n.until("fetch runs", f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateRunning.String()))
+	if on := n.nodeOf(r.ID); on != "target-1" {
+		t.Fatalf("it runs on %q", on)
+	}
+	n.boxes.Take(3950)
+	touch(t, gate)
+	n.until("build waits", func() bool {
+		return f.stepIs(r.ID, "build", apigen.ReleaseStepStateLeased.String())() &&
+			strings.Contains(detail(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build").Detail), "memory")
+	})
+	n.list("target-2")
+	n.silent.Store(true)
+	for range 90 {
+		n.clock.add(10 * time.Second)
+		n.look()
+		f.pass()
+	}
+	if on := n.nodeOf(r.ID); on != "target-1" {
+		t.Errorf("it moved to %q", on)
 	}
 }

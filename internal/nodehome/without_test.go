@@ -51,6 +51,9 @@ func TestListedNodesWithoutQitsSystem(t *testing.T) {
 	e.api.Maintain(n1, nil)
 	e.pass(time.Minute)
 	e.first.take()
+	if on, err := e.Containers().Online(ctx); err != nil {
+		t.Errorf("which nodes are there: %v, %v", on, err)
+	}
 	if names, err := e.Targets().TargetNames(ctx); err != nil || names[n1] != "ws-proof" {
 		t.Errorf("the names: %v, %v", names, err)
 	}
