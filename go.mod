@@ -12,7 +12,7 @@ require (
 	golang.org/x/mod v0.41.0
 	gopkg.in/yaml.v3 v3.0.1
 	qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261227.122355
-	qits.wohlben.eu/qits-deployments-goservice-golden-masters v0.20261230.22134
+	qits.wohlben.eu/qits-deployments-goservice-golden-masters v0.20261230.63149
 	qits.wohlben.eu/qits-events-golden-masters v0.20261228.192007
 	qits.wohlben.eu/qits-eventstream-golib v0.20261229.91918
 	qits.wohlben.eu/qits-githost-golden-masters v0.20261229.211010
@@ -22,7 +22,7 @@ require (
 	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261230.13923
 	qits.wohlben.eu/qits-system-golden-masters v0.20261229.233724
 	qits.wohlben.eu/qits-system-golib v0.20261229.212538
-	qits.wohlben.eu/qits-workspaces-golden-masters v0.20261230.10832
+	qits.wohlben.eu/qits-workspaces-golden-masters v0.20261230.55053
 	software.sslmate.com/src/go-pkcs12 v0.8.0
 )
 
