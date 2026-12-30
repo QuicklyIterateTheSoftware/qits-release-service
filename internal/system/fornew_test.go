@@ -37,6 +37,29 @@ func TestForNew(t *testing.T) {
 	}
 }
 
+// A node of qits-system says only how much memory it has for releases in all: a step that needs
+// more would wait there for good (qits-5342).
+func TestForNewLeavesOutALeaseNodeThatIsTooSmall(t *testing.T) {
+	proof := system.Room{Name: "ws-proof", FreeMB: 17000, TotalMB: 17000, CPUs: 12}
+	busy := system.Room{Name: "workstation", FreeMB: 9000, TotalMB: 45000, FitsMB: 40000, SizeMB: 44000, CPUs: 24, Work: 5, BeginsMB: 2048}
+	unknown := system.Room{Name: "unknown", FreeMB: 100}
+	for _, c := range []struct {
+		name    string
+		largest int
+		rooms   []system.Room
+		want    []string
+	}{
+		{"larger than all its memory", 20000, []system.Room{proof, busy}, []string{"workstation"}},
+		{"just as large", 17000, []system.Room{proof, busy}, []string{"ws-proof", "workstation"}},
+		{"how much it has is not known", 20000, []system.Room{proof, unknown}, []string{"unknown"}},
+		{"too large for every node: its step says so", 50000, []system.Room{proof, busy}, []string{"ws-proof", "workstation"}},
+	} {
+		if got := names(system.ForNew(c.rooms, nil, c.largest)); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 func names(rooms []system.Room) (out []string) {
 	for _, r := range rooms {
 		out = append(out, r.Name)

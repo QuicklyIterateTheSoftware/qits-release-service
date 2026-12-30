@@ -108,16 +108,16 @@ every call reaches qits-system as before and nodes-control is asked nothing abou
   in requests of 4 CPUs: the requests there, or the node's load when that is more (CPUs busy and all work
   waiting for the disk, rounded to whole requests, with the requests that began and do not show in it yet). So
   an idle node of 24 CPUs gets two requests before an idle one of 12 gets its first. A node whose load is not
-  known comes after those where it is; when none has the memory now, the most free memory decides. A request's
-  container is asked for with 2048 MB, the size of its `/go-tmp`, whatever its first step needs
-  (`room.BeginMB`): a new request gets no node without that much free, one that waits for memory does not move
-  there, and when no node can ever have it, its step fails and says so. The moves of requests that have a
-  place already still go by free memory, and while the list is empty qits-system chooses. A node takes none
-  while its CPUs are 90 % busy or all its work waits for the disk half of the time, while it is in maintenance
-  or quarantined in either home (the windows of qits-system are not known to nodes-control), while its health
-  check at nodes-control fails (`health`, which counts as a quarantine: what runs goes on), and when two
-  requests began there that its load does not show yet: the figures have to be newer than their beginning by
-  about 20 seconds.
+  known comes after those where it is; when none has the memory now, the most free memory decides. A node that
+  never has the memory for the largest step is left out while another has it. A request's container is asked
+  for with 2048 MB, the size of its `/go-tmp`, whatever its first step needs (`room.BeginMB`): a new request
+  gets no node without that much free, one that waits for memory does not move there, and when no node can
+  ever have it, its step fails and says so. The moves of requests that have a place already still go by free
+  memory, and while the list is empty qits-system chooses. A node takes none while its CPUs are 90 % busy or
+  all its work waits for the disk half of the time, while it is in maintenance or quarantined in either home
+  (the windows of qits-system are not known to nodes-control), while its health check at nodes-control fails
+  (`health`, which counts as a quarantine: what runs goes on), and when two requests began there that its load
+  does not show yet: the figures have to be newer than their beginning by about 20 seconds.
 - **A container** (`containers.go`) is written down with its id before it is asked for, so that one whose
   answer was lost is found. One that is gone, or was started anew, is asked for again under a new id with
   the same files. Three that fail in a row fail the step.

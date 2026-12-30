@@ -622,7 +622,7 @@ func mostRoomFor(rooms []system.Room, from string, needMB int, requires []string
 }
 
 // largeEnough leaves out the nodes that are too small for the largest step of the repository of
-// workKey, as its latest requests asked (qits-5342). Only the nodes of nodes-control say it.
+// workKey, as its latest requests asked (qits-5342).
 func (s *Service) largeEnough(ctx context.Context, workKey string, rooms []system.Room, requires []string) []system.Room {
 	return system.LargeEnough(rooms, requires, s.largestStep(ctx, workKey, rooms))
 }
@@ -630,7 +630,7 @@ func (s *Service) largeEnough(ctx context.Context, workKey string, rooms []syste
 // largestStep is the most memory, in MB, that a step of the request is expected to need; 0
 // when it is not known, or when no node says how much one step can have there.
 func (s *Service) largestStep(ctx context.Context, workKey string, rooms []system.Room) int {
-	if !slices.ContainsFunc(rooms, func(r system.Room) bool { return r.FitsMB > 0 }) {
+	if !slices.ContainsFunc(rooms, func(r system.Room) bool { return r.FitsMB > 0 || r.TotalMB > 0 }) {
 		return 0
 	}
 	mb, err := s.queries().LargestStepMemory(ctx, workKey)

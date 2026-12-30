@@ -334,7 +334,13 @@ func ForNew(rooms []Room, requires []string, largestMB int) []Room {
 // begin, even when no other release request is there. When no node that could take the request is large enough, all stay:
 // its step says so then.
 func LargeEnough(rooms []Room, requires []string, largestMB int) []Room {
-	fits := func(r Room) bool { return r.FitsMB == 0 || r.FitsMB >= max(largestMB, r.BeginsMB) }
+	fits := func(r Room) bool {
+		if r.FitsMB == 0 {
+			// A node of qits-system: a step that needs more than all its memory waits there for good.
+			return r.TotalMB == 0 || r.TotalMB >= largestMB
+		}
+		return r.FitsMB >= max(largestMB, r.BeginsMB)
+	}
 	if !slices.ContainsFunc(rooms, func(r Room) bool { return fits(r) && (r.Away == "" || r.Held) && r.Reports(requires) }) {
 		return rooms
 	}
