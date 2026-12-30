@@ -689,3 +689,79 @@ func TestTwoProcessesAtOnce(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 }
+
+// MemoryFree reports how many more requests fit by the memory rule alone,
+// ignoring the load rule (qits-6014): positive when a node is only busy by
+// load with free memory, and 0 when full by memory or away.
+func TestRoomMemoryFree(t *testing.T) {
+	roomOf := func(t *testing.T, e *env, id string) system.Room {
+		t.Helper()
+		rooms, err := e.Places().Room(t.Context())
+		e.ok(err)
+		for _, r := range rooms {
+			if r.TargetID == id {
+				return r
+			}
+		}
+		t.Fatalf("node %s not in rooms %+v", id, rooms)
+		return system.Room{}
+	}
+
+	t.Run("busy by load with memory room", func(t *testing.T) {
+		e := setup(t)
+		e.list("ws-proof")
+		e.busy(n1, 95)
+		r := roomOf(t, e, n1)
+		if r.Away != "" || r.RequestsFree != 0 || r.MemoryFree <= 0 {
+			t.Errorf("got %+v; want Away==\"\", RequestsFree==0, MemoryFree>0", r)
+		}
+	})
+
+	t.Run("busy by unseen begins with memory room", func(t *testing.T) {
+		e := setup(t)
+		e.list("ws-proof")
+		e.hold("rel-1")
+		e.hold("rel-2")
+		r := roomOf(t, e, n1)
+		if r.Away != "" || r.RequestsFree != 0 || r.MemoryFree <= 0 {
+			t.Errorf("got %+v; want Away==\"\", RequestsFree==0, MemoryFree>0", r)
+		}
+	})
+
+	t.Run("full by memory", func(t *testing.T) {
+		e := setup(t)
+		e.list("ws-proof")
+		_, err := e.api.Put(t.Context(), "other", nodescontrol.Request{Node: n1, MemoryMB: 18000})
+		e.ok(err)
+		r := roomOf(t, e, n1)
+		if r.Away != "" || r.RequestsFree != 0 || r.MemoryFree != 0 {
+			t.Errorf("got %+v; want Away==\"\", RequestsFree==0, MemoryFree==0", r)
+		}
+	})
+
+	t.Run("busy by load and full by memory", func(t *testing.T) {
+		e := setup(t)
+		e.list("ws-proof")
+		_, err := e.api.Put(t.Context(), "other", nodescontrol.Request{Node: n1, MemoryMB: 18000})
+		e.ok(err)
+		e.busy(n1, 95)
+		r := roomOf(t, e, n1)
+		if r.Away != "" || r.RequestsFree != 0 || r.MemoryFree != 0 {
+			t.Errorf("got %+v; want Away==\"\", RequestsFree==0, MemoryFree==0", r)
+		}
+	})
+
+	t.Run("away or in maintenance", func(t *testing.T) {
+		e := setup(t)
+		e.list("ws-proof")
+		e.api.Away(n1, true)
+		if r := roomOf(t, e, n1); r.Away == "" || r.RequestsFree != 0 || r.MemoryFree != 0 {
+			t.Errorf("away: got %+v; want Away!=\"\", RequestsFree==0, MemoryFree==0", r)
+		}
+		e.api.Away(n1, false)
+		e.api.Maintain(n1, &nodescontrol.Maintenance{})
+		if r := roomOf(t, e, n1); r.Away == "" || r.RequestsFree != 0 || r.MemoryFree != 0 {
+			t.Errorf("maintenance: got %+v; want Away!=\"\", RequestsFree==0, MemoryFree==0", r)
+		}
+	})
+}

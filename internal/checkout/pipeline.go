@@ -436,13 +436,13 @@ func (p *pipeline) moveOrWait(ctx context.Context, v store.ReleaseVolume, rooms 
 }
 
 // placeAgain is nil when the request may ask for a container on its node:
-// it counts there still, or a place there is free for it (placesFor); else
-// it moves or waits (moveOrWait). internal/nodehome keeps the node's bound itself,
-// and may count a container that still ends, so one never refused asks it
-// when the node is full. What internal/nodehome cannot know is that a free place is
-// kept for another: then the request is refused here, with a container that
-// ends at once (insert), as it is when internal/nodehome refuses it, so the store
-// says that it waits (ListPlaceWaiters).
+// it counts there still, its node is away or unlisted (left to Start / s.open),
+// or a place there is free for it (placesFor); else it moves or waits
+// (moveOrWait). An approved request (READY or RELEASED) goes on at its node
+// whenever it fits by the memory rule (MemoryFree > 0, qits-6014), ignoring the
+// load rule; a non-approved one obeys both rules (free[own] > 0). When a request
+// is refused for the first time, a container that ends at once (insert) records
+// that it waits (ListPlaceWaiters).
 func (p *pipeline) placeAgain(ctx context.Context, v store.ReleaseVolume, insert func() (store.ReleaseContainer, error)) error {
 	if p.s.System == nil || v.TargetID == nil {
 		return nil
@@ -463,9 +463,21 @@ func (p *pipeline) placeAgain(ctx context.Context, v store.ReleaseVolume, insert
 		return err
 	}
 	own := *v.TargetID
-	open := slices.ContainsFunc(rooms, func(r system.Room) bool { return r.TargetID == own && r.RequestsFree > 0 })
+	at := slices.IndexFunc(rooms, func(r system.Room) bool { return r.TargetID == own })
+	if at < 0 || rooms[at].Away != "" {
+		return nil
+	}
+	req, err := p.s.queries().GetRequest(ctx, v.RequestID)
+	if err != nil {
+		return err
+	}
+	approved := req.State == requests.Ready || req.State == requests.Released
+	canResume := free[own] > 0
+	if approved {
+		canResume = max(rooms[at].RequestsFree, rooms[at].MemoryFree) > 0
+	}
 	switch {
-	case free[own] > 0, !refused && !open:
+	case canResume:
 		return nil
 	case !refused:
 		row, err := insert()

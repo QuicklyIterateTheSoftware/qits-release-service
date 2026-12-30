@@ -23,6 +23,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/releasefiles"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
@@ -943,4 +944,237 @@ func (w *warnings) String() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.b.String()
+}
+
+// roomOf returns the current system.Room for node.
+func (n *atNodesControl) roomOf(node string) system.Room {
+	n.f.t.Helper()
+	rooms, err := n.home.Places().Room(n.f.ctx)
+	if err != nil {
+		n.f.t.Fatal(err)
+	}
+	for _, r := range rooms {
+		if r.TargetID == node {
+			return r
+		}
+	}
+	n.f.t.Fatalf("node %s not in rooms %+v", node, rooms)
+	return system.Room{}
+}
+
+// endForApproval waits until r's container ends while waiting for approval.
+func (n *atNodesControl) endForApproval(r store.ReleaseRequest) {
+	n.f.t.Helper()
+	n.until("the container ends for approval", func() bool {
+		n.clock.add(30 * time.Second)
+		cs, err := n.f.q.ListContainersOfRequest(n.f.ctx, r.ID)
+		return err == nil && len(cs) > 0 && cs[0].State == system.Ended
+	})
+}
+
+// publishShim installs a publish-artifacts shim so Publish can finish without
+// a live artifact store.
+func (f *fixture) publishShim() {
+	f.t.Helper()
+	f.sys.shim = f.t.TempDir()
+	shim := "#!/bin/sh\nif [ \"$1\" = publish-artifacts ]; then\n" +
+		"  echo \"$QITS_STEP_NONCE \"'qits-release-publish: {\"artifacts\":[{\"id\":\"a1\",\"type\":\"go\",\"name\":\"qits-x\",\"version\":\"" + relGo + "\",\"outcome\":\"published\"}]}'\n" +
+		"  exit 0\nfi\nexec " + filepath.Join(binDir(f.t), "qits-release-service") + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(f.sys.shim, "qits-release-service"), []byte(shim), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// foldGoForApproval folds a Go release request in state FOLDED with a build
+// step so it acquires a container that can later end for approval.
+func (f *fixture) foldGoForApproval() (store.ReleaseRequest, string) {
+	f.t.Helper()
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	r := f.open(requests.Pending)
+	f.repo.Commit(r.FoldBranch, ".config/qits/release.yml", goRelease)
+	f.repo.Commit(r.FoldBranch, "golib/go.mod", "module qits.example.org/qits-x\n\ngo 1.27\n")
+	sha := f.fold(r, requests.Folded, map[string]string{"golib/x.go": "package x\n"})
+	return f.request(r.ID), sha
+}
+
+// An approved release whose container ended for approval resumes and publishes
+// on its own busy node when memory is free, without waiting or moving to
+// another node (qits-6014).
+func TestApprovedReleaseResumesOnBusyNode(t *testing.T) {
+	f := newFixture(t)
+	f.s.Releases = tagReads{gitGithost: f.gh}
+	f.publishShim()
+	n := f.useNodes(20000)
+	f.s.Gates.(*gates).approval = true
+
+	r, sha := f.foldGoForApproval()
+	n.until("the fold is ready", f.all(r.ID, checkout.Ready))
+	if on := n.nodeOf(r.ID); on != "target-1" {
+		t.Fatalf("fold ran on %q", on)
+	}
+	n.endForApproval(r)
+
+	// Make target-1 busy by load (another running request + high CPU/IO wait)
+	// while keeping plenty of memory free.
+	gate := filepath.Join(t.TempDir(), "go")
+	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(stepsWith("while [ ! -f "+gate+" ]; do sleep 0.05; done"), "memory: 1\n    timeout: 60", "memory: 1000\n    timeout: 6000", 1))
+	busy, _ := f.folded()
+	n.until("busy request runs on target-1", func() bool {
+		return n.nodeOf(busy.ID) == "target-1" && slices.ContainsFunc(f.steps(busy.ID), func(s checkout.StepView) bool {
+			return s.State == apigen.ReleaseStepStateRunning && s.MemoryMb != nil && *s.MemoryMb == 1000
+		})
+	})
+	n.api.Waits("target-1", 43, 33)
+	if rm := n.roomOf("target-1"); rm.RequestsFree != 0 || rm.MemoryFree <= 0 {
+		t.Fatalf("target-1 room = %+v; want RequestsFree==0 and MemoryFree>0", rm)
+	}
+
+	// Approve and publish r: it must stay on target-1 and pass without moving to target-2.
+	f.s.Gates.(*gates).approval = false
+	f.setState(r.ID, requests.Released, &sha)
+	rel := f.released(r, sha, true)
+	r = f.request(r.ID)
+	var out requests.PublishOutcome
+	n.until("the publish phase ends", func() bool {
+		var err error
+		if out, err = f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
+			t.Fatal(err)
+		}
+		return out.State != requests.PhasePending
+	})
+	if out.State != requests.PhasePassed || n.nodeOf(r.ID) != "target-1" {
+		t.Fatalf("on %q: %+v\n%s", n.nodeOf(r.ID), out, f.describe())
+	}
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An approved release whose container ended still obeys the memory rule when
+// its node is full by memory; once memory frees up (even while the node is
+// still busy by the load rule), it resumes on its own node (qits-6014).
+func TestApprovedReleaseObeysMemoryRule(t *testing.T) {
+	f := newFixture(t)
+	f.s.Releases = tagReads{gitGithost: f.gh}
+	f.publishShim()
+	n := f.useNodes(20000)
+	n.list("target-1")
+	f.s.Gates.(*gates).approval = true
+
+	r, sha := f.foldGoForApproval()
+	n.until("the fold is ready", f.all(r.ID, checkout.Ready))
+	if on := n.nodeOf(r.ID); on != "target-1" {
+		t.Fatalf("fold ran on %q", on)
+	}
+	n.endForApproval(r)
+
+	// Start another running request so target-1 is at work, then fill memory and make it busy.
+	gate := filepath.Join(t.TempDir(), "go")
+	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(stepsWith("while [ ! -f "+gate+" ]; do sleep 0.05; done"), "memory: 1\n    timeout: 60", "memory: 1000\n    timeout: 6000", 1))
+	busy, _ := f.folded()
+	n.until("busy request runs on target-1", func() bool {
+		return n.nodeOf(busy.ID) == "target-1" && slices.ContainsFunc(f.steps(busy.ID), func(s checkout.StepView) bool {
+			return s.State == apigen.ReleaseStepStateRunning && s.MemoryMb != nil && *s.MemoryMb == 1000
+		})
+	})
+	if _, err := n.api.Put(f.ctx, "other-t1", nodescontrol.Request{Node: "target-1", MemoryMB: 16000}); err != nil {
+		t.Fatal(err)
+	}
+	n.api.Waits("target-1", 43, 33)
+	if rm := n.roomOf("target-1"); rm.RequestsFree != 0 || rm.MemoryFree != 0 {
+		t.Fatalf("target-1 room = %+v; want RequestsFree==0 and MemoryFree==0", rm)
+	}
+
+	// Approve and ask to publish: while memory is full, r must wait on its volume.
+	f.s.Gates.(*gates).approval = false
+	f.setState(r.ID, requests.Released, &sha)
+	rel := f.released(r, sha, true)
+	r = f.request(r.ID)
+	var out requests.PublishOutcome
+	for range 6 {
+		var err error
+		if out, err = f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
+			t.Fatal(err)
+		}
+		n.look()
+		f.pass()
+		n.clock.add(10 * time.Second)
+	}
+	if out.State != requests.PhasePending || !f.waitsOnItsVolume(r.ID)() || n.nodeOf(r.ID) != "target-1" {
+		t.Fatalf("while full by memory: out=%+v waits=%v node=%q\n%s", out, f.waitsOnItsVolume(r.ID)(), n.nodeOf(r.ID), f.describe())
+	}
+
+	// Free memory while keeping target-1 busy by load: r must now resume and publish on target-1.
+	if _, err := n.api.GiveUp(f.ctx, "other-t1"); err != nil {
+		t.Fatal(err)
+	}
+	if rm := n.roomOf("target-1"); rm.RequestsFree != 0 || rm.MemoryFree <= 0 {
+		t.Fatalf("after freeing memory: target-1 room = %+v; want RequestsFree==0 and MemoryFree>0", rm)
+	}
+	n.until("the publish phase ends", func() bool {
+		var err error
+		if out, err = f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
+			t.Fatal(err)
+		}
+		return out.State != requests.PhasePending
+	})
+	if out.State != requests.PhasePassed || n.nodeOf(r.ID) != "target-1" {
+		t.Fatalf("after freeing memory: on %q: %+v\n%s", n.nodeOf(r.ID), out, f.describe())
+	}
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A non-approved request (FOLDED) whose container ended still obeys the load
+// rule on a busy node: it waits on its volume while busy and resumes once the
+// load clears (qits-6014).
+func TestNonApprovedRequestObeysLoadRuleOnResume(t *testing.T) {
+	f := newFixture(t)
+	n := f.useNodes(20000)
+	n.list("target-1")
+	f.s.Gates.(*gates).approval = true
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+
+	r, _ := f.folded()
+	n.until("the fold is ready", f.all(r.ID, checkout.Ready))
+	if on := n.nodeOf(r.ID); on != "target-1" {
+		t.Fatalf("fold ran on %q", on)
+	}
+	n.endForApproval(r)
+
+	// Start another running request and make target-1 busy by load with memory room.
+	gate := filepath.Join(t.TempDir(), "go")
+	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(stepsWith("while [ ! -f "+gate+" ]; do sleep 0.05; done"), "memory: 1\n    timeout: 60", "memory: 1000\n    timeout: 6000", 1))
+	busy, _ := f.folded()
+	n.until("busy request runs on target-1", func() bool {
+		return n.nodeOf(busy.ID) == "target-1" && slices.ContainsFunc(f.steps(busy.ID), func(s checkout.StepView) bool {
+			return s.State == apigen.ReleaseStepStateRunning && s.MemoryMb != nil && *s.MemoryMb == 1000
+		})
+	})
+	n.api.Waits("target-1", 43, 33)
+	if rm := n.roomOf("target-1"); rm.RequestsFree != 0 || rm.MemoryFree <= 0 {
+		t.Fatalf("target-1 room = %+v; want RequestsFree==0 and MemoryFree>0", rm)
+	}
+
+	// Trigger a new fold while r is still FOLDED (not approved).
+	f.fold(f.request(r.ID), requests.Folded, map[string]string{"resume.txt": "x"})
+	for range 6 {
+		n.look()
+		f.pass()
+		n.clock.add(10 * time.Second)
+	}
+	if !f.waitsOnItsVolume(r.ID)() || n.nodeOf(r.ID) != "target-1" {
+		t.Fatalf("non-approved request did not wait on busy node: waits=%v node=%q\n%s", f.waitsOnItsVolume(r.ID)(), n.nodeOf(r.ID), f.describe())
+	}
+
+	// Once load clears, r resumes and finishes on target-1.
+	n.api.Waits("target-1", 1, 1)
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n.until("the new fold is ready", f.all(r.ID, checkout.Ready))
+	if on := n.nodeOf(r.ID); on != "target-1" {
+		t.Errorf("resumed on %q, want target-1", on)
+	}
 }

@@ -192,9 +192,13 @@ type Room struct {
 	FreeMB       int
 	Detail       string
 	RequestsFree int
+	// MemoryFree is how many more release requests fit on the node by the
+	// memory rule alone, ignoring the load rule (qits-6014): 0 when the node
+	// is full by memory or away.
+	MemoryFree int
 	// Away says why it takes no request at all now, whatever it has free: it
 	// is not connected, quarantined or in maintenance. "" when it is there.
-	// RequestsFree is 0 then.
+	// RequestsFree and MemoryFree are 0 then.
 	Away string
 	// Held says that it is connected and yet takes nothing, because it is
 	// quarantined or in maintenance: a request on it may move off.
