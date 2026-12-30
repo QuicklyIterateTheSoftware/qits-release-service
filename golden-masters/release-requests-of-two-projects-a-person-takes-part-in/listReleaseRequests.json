@@ -1,0 +1,236 @@
+{
+  "requests": [
+    {
+      "qualifiedId": "csa-rr-2",
+      "projectSlug": "contract",
+      "repoName": "contract-suite-app",
+      "backingBranch": "rel/csa-rr-2/fold",
+      "sources": [
+        {
+          "kind": "BRANCH",
+          "name": "main",
+          "ref": "refs/heads/main",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "addedByAgentId": null,
+          "feature": false,
+          "explicitJoin": false,
+          "headSha": null
+        },
+        {
+          "kind": "BRANCH",
+          "name": "ticket/qits-12",
+          "ref": "refs/heads/ticket/qits-12",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "addedByAgentId": null,
+          "feature": true,
+          "explicitJoin": false,
+          "headSha": null
+        }
+      ],
+      "priority": "MEDIUM",
+      "mergedSha": null,
+      "state": "PENDING",
+      "detail": null,
+      "conflict": null,
+      "queuedBehindQualifiedId": null,
+      "queuedNextQualifiedId": null,
+      "featureFreeze": {
+        "features": 1,
+        "threshold": 3,
+        "frozen": false,
+        "source": "PLATFORM"
+      },
+      "participants": [
+        "00000000-0000-4000-8000-0000000000aa",
+        "a-person"
+      ],
+      "participantDetails": [
+        {
+          "name": "00000000-0000-4000-8000-0000000000aa",
+          "agentId": null
+        },
+        {
+          "name": "a-person",
+          "agentId": null
+        }
+      ],
+      "automatic": false,
+      "sourceMoves": [],
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "attemptStartedAt": "2026-01-01T00:00:00Z",
+      "attemptFinishedAt": null,
+      "releaseSeconds": null,
+      "p95ReleaseSeconds": 1800,
+      "timing": {
+        "elapsedSeconds": 0,
+        "activeStartedAt": "2026-01-01T00:00:00Z",
+        "steps": []
+      },
+      "qualityGates": [],
+      "buildVerdict": null,
+      "approvalRequired": false,
+      "approvalState": null,
+      "approvedBy": null,
+      "approvedByAgentId": null,
+      "approvedAt": null,
+      "approvalNote": null,
+      "approvalRequirements": [],
+      "version": null,
+      "releasedSha": null,
+      "mergedToMainAt": null,
+      "retryable": false,
+      "deployHold": false,
+      "deployHoldBy": null,
+      "deployHoldByAgentId": null,
+      "deployHoldAt": null,
+      "deployHoldReason": null,
+      "release": null,
+      "pipeline": null,
+      "queue": {
+        "group": "WAITING",
+        "position": null,
+        "reason": "Waits for its fold.",
+        "predictedStartAt": null,
+        "predictedFinishAt": null
+      },
+      "placement": {
+        "node": null,
+        "volume": null,
+        "containerId": null,
+        "containerState": null,
+        "memoryMb": null,
+        "requestedMb": null,
+        "stepRunId": null,
+        "phase": null,
+        "step": null,
+        "since": null,
+        "tests": null,
+        "wait": "FOLD",
+        "waitNode": null,
+        "detail": "Waits for its fold."
+      },
+      "now": "FOLD: Waits for its fold."
+    },
+    {
+      "qualifiedId": "sec-rr-1",
+      "projectSlug": "second",
+      "repoName": "second-service",
+      "backingBranch": "rel/sec-rr-1/fold",
+      "sources": [
+        {
+          "kind": "BRANCH",
+          "name": "main",
+          "ref": "refs/heads/main",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "addedByAgentId": null,
+          "feature": false,
+          "explicitJoin": false,
+          "headSha": null
+        },
+        {
+          "kind": "BRANCH",
+          "name": "ticket/qits-12",
+          "ref": "refs/heads/ticket/qits-12",
+          "implicit": false,
+          "priority": "MEDIUM",
+          "addedBy": "a-person",
+          "addedByAgentId": null,
+          "feature": true,
+          "explicitJoin": false,
+          "headSha": null
+        }
+      ],
+      "priority": "MEDIUM",
+      "mergedSha": null,
+      "state": "WITHDRAWN",
+      "detail": null,
+      "conflict": null,
+      "queuedBehindQualifiedId": null,
+      "queuedNextQualifiedId": null,
+      "featureFreeze": {
+        "features": 1,
+        "threshold": 3,
+        "frozen": false,
+        "source": "PLATFORM"
+      },
+      "participants": [
+        "00000000-0000-4000-8000-0000000000aa",
+        "a-person"
+      ],
+      "participantDetails": [
+        {
+          "name": "00000000-0000-4000-8000-0000000000aa",
+          "agentId": null
+        },
+        {
+          "name": "a-person",
+          "agentId": null
+        }
+      ],
+      "automatic": false,
+      "sourceMoves": [],
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "attemptStartedAt": "2026-01-01T00:00:00Z",
+      "attemptFinishedAt": null,
+      "releaseSeconds": null,
+      "p95ReleaseSeconds": null,
+      "timing": {
+        "elapsedSeconds": null,
+        "activeStartedAt": null,
+        "steps": []
+      },
+      "qualityGates": [],
+      "buildVerdict": null,
+      "approvalRequired": false,
+      "approvalState": null,
+      "approvedBy": null,
+      "approvedByAgentId": null,
+      "approvedAt": null,
+      "approvalNote": null,
+      "approvalRequirements": [],
+      "version": null,
+      "releasedSha": null,
+      "mergedToMainAt": null,
+      "retryable": false,
+      "deployHold": false,
+      "deployHoldBy": null,
+      "deployHoldByAgentId": null,
+      "deployHoldAt": null,
+      "deployHoldReason": null,
+      "release": null,
+      "pipeline": null,
+      "queue": {
+        "group": "FINISHED",
+        "position": null,
+        "reason": null,
+        "predictedStartAt": null,
+        "predictedFinishAt": null
+      },
+      "placement": {
+        "node": null,
+        "volume": null,
+        "containerId": null,
+        "containerState": null,
+        "memoryMb": null,
+        "requestedMb": null,
+        "stepRunId": null,
+        "phase": null,
+        "step": null,
+        "since": null,
+        "tests": null,
+        "wait": null,
+        "waitNode": null,
+        "detail": null
+      },
+      "now": null
+    }
+  ]
+}

@@ -50,7 +50,7 @@ func TestTheListOfSeveralProjects(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			one, err := s.ListAcross(ctx, []string{p}, "", state, limit)
+			one, err := s.ListAcross(ctx, []string{p}, "", "", state, limit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -64,11 +64,11 @@ func TestTheListOfSeveralProjects(t *testing.T) {
 				}
 			}
 		}
-		all, err := s.ListAcross(ctx, nil, "", state, limit)
+		all, err := s.ListAcross(ctx, nil, "", "", state, limit)
 		if err != nil {
 			t.Fatal(err)
 		}
-		both, err := s.ListAcross(ctx, []string{"other", "p1"}, "", state, limit)
+		both, err := s.ListAcross(ctx, []string{"other", "p1"}, "", "", state, limit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -112,7 +112,7 @@ func TestTheListOfSeveralProjects(t *testing.T) {
 	}
 	// The places of the same projects are the list's, and those of one its own.
 	for _, projects := range [][]string{nil, {"p2"}, {"p1", "p2"}} {
-		list, err := s.ListAcross(ctx, projects, "", "", 0)
+		list, err := s.ListAcross(ctx, projects, "", "", "", 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -137,7 +137,7 @@ func TestTheListOfSeveralProjects(t *testing.T) {
 	if _, err := env.Deps.DB.Exec(ctx, `update release_request set state = 'WITHDRAWN' where state <> 'FINALIZED'`); err != nil {
 		t.Fatal(err)
 	}
-	if all, err := s.ListAcross(ctx, nil, "", "all", 0); err != nil || len(all) != requests.ProjectEndedLimit {
+	if all, err := s.ListAcross(ctx, nil, "", "", "all", 0); err != nil || len(all) != requests.ProjectEndedLimit {
 		t.Fatalf("%d ended ones, %v", len(all), err)
 	}
 }
@@ -158,7 +158,7 @@ func TestTheListOfSeveralProjectsSendsEachQueryOnce(t *testing.T) {
 	s.DB = pool
 	for _, projects := range [][]string{nil, {"p1", "p2"}} {
 		counted.count = map[string]int{}
-		if list, err := s.ListAcross(ctx, projects, "", "", 0); err != nil || len(list) < 12 {
+		if list, err := s.ListAcross(ctx, projects, "", "", "", 0); err != nil || len(list) < 12 {
 			t.Fatal(len(list), err)
 		}
 		for name, n := range counted.count {
@@ -179,7 +179,7 @@ func TestAnAgentsListOverNamedProjects(t *testing.T) {
 	takesPart(t, env, "seed-", "tok-workspace-agent-01a2aa21-3f3d-7a48-x")
 	list := func(projects ...string) map[string]requests.View {
 		t.Helper()
-		views, err := s.ListAcross(ctx, projects, agent, "", 0)
+		views, err := s.ListAcross(ctx, projects, agent, "", "", 0)
 		if err != nil {
 			t.Fatal(err)
 		}

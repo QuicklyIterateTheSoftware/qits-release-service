@@ -580,7 +580,11 @@ func text(p *string) string {
 }
 
 func (a API) listProjectReleaseRequests(ctx context.Context, call apigen.ListProjectReleaseRequestsCall) (none apigen.ListProjectReleaseRequestsAnswer, _ error) {
-	l := requests.ProjectList{State: call.State(), Last: false, Repository: "", Agent: strings.TrimSpace(call.Agent()), Limit: 0}
+	participant := strings.TrimSpace(call.Participant())
+	if participant == "" && call.HasParticipant() {
+		return none, &requests.Problem{Status: http.StatusBadRequest, Message: "participant names a participant: a user's subject or stored principal. Leave it out for every release request."}
+	}
+	l := requests.ProjectList{State: call.State(), Last: false, Repository: "", Agent: strings.TrimSpace(call.Agent()), Participant: participant, Limit: 0}
 	var err error
 	if l.Last, err = flag(ctx, "last"); err != nil {
 		return none, err
@@ -653,11 +657,15 @@ func (a API) listReleaseRequests(ctx context.Context, call apigen.ListReleaseReq
 	if agent == "" && call.HasAgent() { // a caller's mistake, not every request
 		return none, &requests.Problem{Status: http.StatusBadRequest, Message: "agent names an agent: its id, or the name of a long-running one. Leave it out for every release request."}
 	}
+	participant := strings.TrimSpace(call.Participant())
+	if participant == "" && call.HasParticipant() {
+		return none, &requests.Problem{Status: http.StatusBadRequest, Message: "participant names a participant: a user's subject or stored principal. Leave it out for every release request."}
+	}
 	projects, err := a.Requests.ResolveProjects(ctx, call.Project())
 	if err != nil {
 		return none, err
 	}
-	v, err := a.Requests.ListAcross(ctx, projects, agent, call.State(), n)
+	v, err := a.Requests.ListAcross(ctx, projects, agent, participant, call.State(), n)
 	if err != nil {
 		return none, err
 	}

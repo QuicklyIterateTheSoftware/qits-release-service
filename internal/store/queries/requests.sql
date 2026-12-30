@@ -73,6 +73,17 @@ where (@every_project::bool or r.project_id = any(@projects::text[]) or r.projec
           from release_request s where s.project_slug is not null)))
 order by r.updated_at desc, r.id;
 
+-- name: ListParticipantRequests :many
+-- The projects' requests a participant takes part in, by stored principal
+-- (such as a user's qits-idp subject UUID), most recently changed first.
+select * from release_request r
+where (@every_project::bool or r.project_id = any(@projects::text[]) or r.project_slug = any(@projects::text[]))
+  and exists (
+    select 1 from release_request_participant p
+    where p.request_id = r.id
+      and lower(p.principal) = lower(@participant::text))
+order by r.updated_at desc, r.id;
+
 -- name: ListProjectLastReleases :many
 -- Each repository's last release request (qits-4011): its newest request in
 -- an open state, else its newest released one that carries a version. A

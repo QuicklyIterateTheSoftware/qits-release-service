@@ -3677,6 +3677,7 @@ paths:
           repository: {completes: "repositories list"}
           state: {}
           agent: {}
+          participant: {}
           limit: {}
           last: {}
         output:
@@ -3690,7 +3691,12 @@ paths:
             type: string
         - name: agent
           in: query
-          description: "Only the requests this agent takes part in: it opened or joined them, or added a branch. The agent's id at qits-workspaces, or the name of a long-running agent, of any project. An agent that takes part in none, or that nobody knows, has an empty list. Not with last."
+          description: "Only the requests this agent takes part in: it opened or joined them, or added a branch. The agent's id at qits-workspaces, or the name of a long-running agent, of any project. An agent that takes part in none, or that nobody knows, has an empty list. Not with last or participant."
+          schema:
+            type: string
+        - name: participant
+          in: query
+          description: "Only the requests this participant takes part in: by stored principal (such as a user's qits-idp subject UUID). A participant that takes part in none has an empty list. Not with last or agent."
           schema:
             type: string
         - name: last
@@ -3775,7 +3781,12 @@ paths:
               type: string
         - name: agent
           in: query
-          description: "Only the requests this agent takes part in: it opened or joined them, or added a branch. The agent's id at qits-workspaces, or the name of a long-running agent, of any project. An agent that takes part in none, or that nobody knows, has an empty list. Left out: every request."
+          description: "Only the requests this agent takes part in: it opened or joined them, or added a branch. The agent's id at qits-workspaces, or the name of a long-running agent, of any project. An agent that takes part in none, or that nobody knows, has an empty list. Left out: every request. Not with participant."
+          schema:
+            type: string
+        - name: participant
+          in: query
+          description: "Only the requests this participant takes part in: by stored principal (such as a user's qits-idp subject UUID). A participant that takes part in none has an empty list. Left out: every request. Not with agent."
           schema:
             type: string
         - name: limit

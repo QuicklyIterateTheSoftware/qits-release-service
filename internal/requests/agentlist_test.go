@@ -126,7 +126,7 @@ func TestListOfAnAgentInAllProjects(t *testing.T) {
 	takesPart(t, env, there, token)
 	list := func(agent, state string, limit int) []requests.View {
 		t.Helper()
-		views, err := s.ListAcross(ctx, nil, agent, state, limit)
+		views, err := s.ListAcross(ctx, nil, agent, "", state, limit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -177,8 +177,37 @@ func TestListOfAnAgentInAllProjects(t *testing.T) {
 	}
 	for agent, state := range map[string]string{"": "nonsense", "builder": "nonsense"} {
 		var p *requests.Problem
-		if _, err := s.ListAcross(ctx, nil, agent, state, 0); !errors.As(err, &p) || p.Status != http.StatusBadRequest {
+		if _, err := s.ListAcross(ctx, nil, agent, "", state, 0); !errors.As(err, &p) || p.Status != http.StatusBadRequest {
 			t.Fatalf("agent %q, state %q: %v", agent, state, err)
 		}
+	}
+}
+
+func TestListOfAParticipantInAllProjects(t *testing.T) {
+	env, s, gh := setup(t)
+	const personID = "00000000-0000-4000-8000-0000000000aa"
+	here := open(t, s, branch(gh, "ticket/qits-1")).Request.ID
+	env.Githost.AddRepository(testkit.Repo{ID: "n1", ProjectID: "p2", ProjectSlug: "names", Name: "names-service", ShortSlug: "svc"})
+	env.Githost.Push("n1", "ticket/names-1")
+	asked, err := s.Open(ctx, "n1", "ticket/names-1", "", system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	there := asked.Request.ID
+	takesPart(t, env, there, personID)
+	views, err := s.ListAcross(ctx, nil, "", strings.ToUpper(personID), "all", 0)
+	if err != nil || !slices.Equal(ids(views), []string{there}) {
+		t.Fatalf("participant across all: %v %v", ids(views), err)
+	}
+	takesPart(t, env, here, personID)
+	if got, err := s.ListProject(ctx, "names", requests.ProjectList{State: "all", Participant: personID}); err != nil || !slices.Equal(ids(got), []string{there}) {
+		t.Fatalf("participant in one project: %v %v", ids(got), err)
+	}
+	var p *requests.Problem
+	if _, err := s.ListAcross(ctx, nil, "builder", personID, "all", 0); !errors.As(err, &p) || p.Status != http.StatusBadRequest {
+		t.Fatalf("agent + participant: %v", err)
+	}
+	if _, err := s.ListProject(ctx, "names", requests.ProjectList{Last: true, Participant: personID}); !errors.As(err, &p) || p.Status != http.StatusBadRequest {
+		t.Fatalf("last + participant: %v", err)
 	}
 }

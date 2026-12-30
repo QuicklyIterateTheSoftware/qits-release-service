@@ -192,6 +192,9 @@ type ProjectList struct {
 	// Agent is the only agent whose requests to list, those it takes part in:
 	// its id, or the name of a long-running agent, of any project.
 	Agent string
+	// Participant is the only participant whose requests to list, by stored
+	// principal (such as a user's qits-idp subject UUID).
+	Participant string
 	// Limit keeps the first ones of the list; 0 keeps all.
 	Limit int
 }
@@ -243,6 +246,9 @@ func (s *Service) ListProject(ctx context.Context, project string, l ProjectList
 		if l.Agent != "" {
 			return nil, refuse(http.StatusBadRequest, "last takes no agent: it is each repository's last release request.")
 		}
+		if l.Participant != "" {
+			return nil, refuse(http.StatusBadRequest, "last takes no participant: it is each repository's last release request.")
+		}
 		all, err := s.LastReleases(ctx, project)
 		if err != nil {
 			return nil, err
@@ -256,6 +262,9 @@ func (s *Service) ListProject(ctx context.Context, project string, l ProjectList
 		if err != nil {
 			return nil, err
 		}
+		if l.Agent != "" && l.Participant != "" {
+			return nil, refuse(http.StatusBadRequest, "agent and participant exclude each other.")
+		}
 		if l.Repository != "" {
 			recentFinalized = false
 		}
@@ -264,6 +273,10 @@ func (s *Service) ListProject(ctx context.Context, project string, l ProjectList
 		case l.Agent != "":
 			rows, err = s.queries().ListAgentRequests(ctx, store.ListAgentRequestsParams{
 				Projects: []string{project}, SubjectStart: agentSubjectStart(l.Agent), Agent: l.Agent, Subjects: s.standingSubjects(ctx, l.Agent)})
+			rows = slices.DeleteFunc(rows, func(r store.ReleaseRequest) bool { return l.Repository != "" && r.RepoID != l.Repository })
+		case l.Participant != "":
+			rows, err = s.queries().ListParticipantRequests(ctx, store.ListParticipantRequestsParams{
+				Projects: []string{project}, Participant: l.Participant})
 			rows = slices.DeleteFunc(rows, func(r store.ReleaseRequest) bool { return l.Repository != "" && r.RepoID != l.Repository })
 		case l.Repository != "":
 			rows, err = s.queries().ListRepositoryRequests(ctx, l.Repository)
@@ -280,7 +293,7 @@ func (s *Service) ListProject(ctx context.Context, project string, l ProjectList
 		switch {
 		case l.Limit > 0:
 			wanted = l.Limit
-		case l.Repository == "" && l.Agent == "":
+		case l.Repository == "" && l.Agent == "" && l.Participant == "":
 			wanted = ProjectEndedLimit
 		}
 		if views, err = s.render(ctx, s.queries(), keepEnded(rows, wanted, l.Limit > 0), false, nil); err != nil {
@@ -300,9 +313,12 @@ func (s *Service) ListProject(ctx context.Context, project string, l ProjectList
 // projects together. Without a limit it answers at most the ProjectEndedLimit
 // newest ended ones.
 //
-// With an agent and no project (qits-5418) each request has its place in the
-// queue of its own project.
-func (s *Service) ListAcross(ctx context.Context, projects []string, agent, state string, limit int) ([]View, error) {
+// With an agent or participant and no project (qits-5418) each request has its
+// place in the queue of its own project.
+func (s *Service) ListAcross(ctx context.Context, projects []string, agent, participant, state string, limit int) ([]View, error) {
+	if agent != "" && participant != "" {
+		return nil, refuse(http.StatusBadRequest, "agent and participant exclude each other.")
+	}
 	keep, recentFinalized, err := stateFilter(state)
 	if err != nil {
 		return nil, err
@@ -310,13 +326,20 @@ func (s *Service) ListAcross(ctx context.Context, projects []string, agent, stat
 	projects = append([]string{}, projects...)
 	over := &oneQueue{projects}
 	var rows []store.ReleaseRequest
-	if agent != "" {
+	switch {
+	case agent != "":
 		if len(projects) == 0 {
 			over = nil
 		}
 		rows, err = s.queries().ListAgentRequests(ctx, store.ListAgentRequestsParams{
 			Projects: projects, EveryProject: len(projects) == 0, SubjectStart: agentSubjectStart(agent), Agent: agent, Subjects: s.standingSubjects(ctx, agent)})
-	} else {
+	case participant != "":
+		if len(projects) == 0 {
+			over = nil
+		}
+		rows, err = s.queries().ListParticipantRequests(ctx, store.ListParticipantRequestsParams{
+			Projects: projects, EveryProject: len(projects) == 0, Participant: participant})
+	default:
 		rows, err = s.queries().ListProjectRequests(ctx, store.ListProjectRequestsParams{
 			Projects: projects, EveryProject: len(projects) == 0, States: keep, Finalized: finalizedWith(recentFinalized)})
 	}

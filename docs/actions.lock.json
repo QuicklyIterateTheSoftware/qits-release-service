@@ -695,6 +695,12 @@
         },
         {
           "names": [
+            "--participant"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
             "--project"
           ],
           "type": "string",

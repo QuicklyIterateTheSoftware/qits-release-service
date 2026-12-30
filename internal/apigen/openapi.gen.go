@@ -3992,7 +3992,7 @@ func (c ListProjectReleaseRequestsCall) HasRepository() bool {
 // Agent is the query parameter agent. Only the requests this agent takes part in: it opened
 // or joined them, or added a branch. The agent's id at qits-workspaces, or the name of a
 // long-running agent, of any project. An agent that takes part in none, or that nobody knows,
-// has an empty list. Not with last.
+// has an empty list. Not with last or participant.
 func (c ListProjectReleaseRequestsCall) Agent() string {
 	return c.isListProjectReleaseRequestsCall.Text("query", "agent")
 }
@@ -4000,6 +4000,18 @@ func (c ListProjectReleaseRequestsCall) Agent() string {
 // HasAgent reports whether the call has the parameter agent, be it empty.
 func (c ListProjectReleaseRequestsCall) HasAgent() bool {
 	return c.isListProjectReleaseRequestsCall.Given("query", "agent")
+}
+
+// Participant is the query parameter participant. Only the requests this participant takes
+// part in: by stored principal (such as a user's qits-idp subject UUID). A participant that
+// takes part in none has an empty list. Not with last or agent.
+func (c ListProjectReleaseRequestsCall) Participant() string {
+	return c.isListProjectReleaseRequestsCall.Text("query", "participant")
+}
+
+// HasParticipant reports whether the call has the parameter participant, be it empty.
+func (c ListProjectReleaseRequestsCall) HasParticipant() bool {
+	return c.isListProjectReleaseRequestsCall.Given("query", "participant")
 }
 
 // Last is the query parameter last. true lists each repository's last release request
@@ -4093,7 +4105,7 @@ func (c ListReleaseRequestsCall) Project() []string {
 // Agent is the query parameter agent. Only the requests this agent takes part in: it opened
 // or joined them, or added a branch. The agent's id at qits-workspaces, or the name of a
 // long-running agent, of any project. An agent that takes part in none, or that nobody knows,
-// has an empty list. Left out: every request.
+// has an empty list. Left out: every request. Not with participant.
 func (c ListReleaseRequestsCall) Agent() string {
 	return c.isListReleaseRequestsCall.Text("query", "agent")
 }
@@ -4101,6 +4113,18 @@ func (c ListReleaseRequestsCall) Agent() string {
 // HasAgent reports whether the call has the parameter agent, be it empty.
 func (c ListReleaseRequestsCall) HasAgent() bool {
 	return c.isListReleaseRequestsCall.Given("query", "agent")
+}
+
+// Participant is the query parameter participant. Only the requests this participant takes
+// part in: by stored principal (such as a user's qits-idp subject UUID). A participant that
+// takes part in none has an empty list. Left out: every request. Not with agent.
+func (c ListReleaseRequestsCall) Participant() string {
+	return c.isListReleaseRequestsCall.Text("query", "participant")
+}
+
+// HasParticipant reports whether the call has the parameter participant, be it empty.
+func (c ListReleaseRequestsCall) HasParticipant() bool {
+	return c.isListReleaseRequestsCall.Given("query", "participant")
 }
 
 // Limit is the query parameter limit. At most this many requests, the first of the list's
