@@ -129,7 +129,7 @@
       "contents": {
         "content": {
           "applicationName": "contract-app",
-          "detail": "[manifest unknown]",
+          "detail": "[the registry has no image registry.qits.wohlben.eu/qits/contract-app:2026.101.120000 (MANIFEST_UNKNOWN)]",
           "finishedAt": "2026-01-01T00:00:00Z",
           "status": "IMAGE_MISSING",
           "version": "2026.101.120000"

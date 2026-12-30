@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/nodehome"
+	"qits.wohlben.eu/qits-release-service/internal/nodehome/nodehometest"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
@@ -459,17 +461,39 @@ func TestTheTurnOfAnotherService(t *testing.T) {
 func TestAStepReadsNoResources(t *testing.T) {
 	e := small(t, 10000)
 	a := e.request("rel-a")
+	// The loop reads the resources too, and what it serves a step finds taken. So it is held
+	// at its next look, before it serves: what is read then is read by a step.
+	var hold atomic.Bool
+	held, goOn := make(chan struct{}), make(chan struct{})
+	e.api.Before = func(call, _ string) error {
+		if call == "resources" && hold.CompareAndSwap(true, false) {
+			close(held)
+			<-goOn
+		}
+		return nil
+	}
 	ctx, stop := context.WithCancel(t.Context())
-	defer stop()
 	done := make(chan struct{})
 	go func() { defer close(done); e.Run(ctx) }()
-	for range 100 {
-		if e.api.Count("get") > 0 && e.get(a).State == target.Running {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
+	defer func() { stop(); close(goOn); <-done }()
+	stream := func() bool {
+		n := e.api.Count("get")
+		e.get(a)
+		return e.api.Count("get") == n
 	}
-	time.Sleep(300 * time.Millisecond)
+	for i := 0; !stream(); i++ {
+		if i == 100 {
+			t.Fatal("the stream did not come")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	hold.Store(true)
+	e.api.Refuse(nodehometest.Service) // wakes the loop, and changes nothing else
+	select {
+	case <-held:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the loop did not look")
+	}
 	e.resize(a, 1000)
 	n := e.api.Count("resources")
 	for mb := 1100; mb < 2000; mb += 100 {
@@ -477,12 +501,9 @@ func TestAStepReadsNoResources(t *testing.T) {
 			t.Errorf("%+v", c)
 		}
 	}
-	// The loop may look once meanwhile.
-	if more := e.api.Count("resources") - n; more > 2 {
+	if more := e.api.Count("resources") - n; more > 0 {
 		t.Errorf("nine steps read the resources %d times", more)
 	}
-	stop()
-	<-done
 }
 
 // With the live stream nobody has to ask: what becomes free is given on at once, and the

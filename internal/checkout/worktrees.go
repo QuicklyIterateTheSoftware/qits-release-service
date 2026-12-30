@@ -384,11 +384,7 @@ func (s *Service) stepsOf(ctx context.Context, r store.ReleaseRequest, sha, kind
 				if !build && st.Owner == dsl.OwnerPlatform && st.Name == dsl.DeployedPactsStep {
 					continue
 				}
-				// When a platform image builder is wired, archetype/repo buildkit publish
-				// steps run as platform-owned IMAGE_BUILD leases (s.images) rather than
-				// in-container buildctl scripts (qits-3379). Platform-owned buildkit
-				// export steps (export sourcemaps, export daemon) still run here.
-				if kind == apigen.ReleaseWorktreeKindRelease.String() && ph.Phase == dsl.Publish && st.Buildkit && st.Owner != dsl.OwnerPlatform && s.Builds != nil {
+				if ph.Phase == dsl.Publish && !s.runsAtRelease(st) {
 					continue
 				}
 				steps = append(steps, st)

@@ -230,11 +230,11 @@ func parseStep(source string, phase Phase, n *yaml.Node, override bool) (Step, e
 	}
 	allowed := []string{"name", "image", "user", "timeout", "memory", "key", "buildkit", "check-outputs", "script"}
 	if override {
-		allowed = append(allowed, "before", "after")
+		allowed = append(allowed, "before", "after", "writes")
 	} else {
-		allowed = append(allowed, "requires")
+		allowed = append(allowed, "requires", "only-when-declared", "makes")
 	}
-	var memoryNode, keyNode, buildkitNode, checkNode *yaml.Node
+	var memoryNode, keyNode, buildkitNode, checkNode, madeNode, onlyNode *yaml.Node
 	err := eachKey(source, n, allowed, func(key string, k, v *yaml.Node) error {
 		var err error
 		switch key {
@@ -269,6 +269,15 @@ func parseStep(source string, phase Phase, n *yaml.Node, override bool) (Step, e
 			s.After, err = str(source, v, "after")
 		case "requires":
 			s.Requires, err = stepRequires(source, v)
+		case "only-when-declared":
+			onlyNode = k
+			s.OnlyWhenDeclared, err = boolean(source, v, "only-when-declared")
+		case "makes":
+			madeNode = k
+			s.Makes, err = makes(source, v)
+		case "writes":
+			madeNode = k
+			s.Writes, err = writes(source, v)
 		}
 		return err
 	})
@@ -312,8 +321,83 @@ func parseStep(source string, phase Phase, n *yaml.Node, override bool) (Step, e
 	if checkNode != nil && phase != Build {
 		return s, errAt(source, checkNode, "%s: check-outputs: is for build steps only", where)
 	}
+	if madeNode != nil && phase != Publish {
+		return s, errAt(source, madeNode, "%s: %s: is for publish steps only: a release stages what they leave", where, madeNode.Value)
+	}
+	if s.OnlyWhenDeclared && len(s.Makes) == 0 {
+		return s, errAt(source, onlyNode, "%s: only-when-declared: needs makes:, which names the artifacts' types", where)
+	}
 	return s, nil
 }
+
+// makeTypes are the types of release.yml's artifacts whose files a release
+// stages.
+var makeTypes = []string{"maven", "npm", "go", "daemon", "docs", "apk"}
+
+// makes reads an archetype step's makes: (qits-5801).
+func makes(source string, v *yaml.Node) ([]Makes, error) {
+	const example = "makes: is a list of what the step makes, for example [{ type: npm, file: declared, sbom: sbom.json }]"
+	if v.Kind != yaml.SequenceNode || len(v.Content) == 0 {
+		return nil, errAt(source, v, example)
+	}
+	var out []Makes
+	for _, n := range v.Content {
+		if n.Kind != yaml.MappingNode {
+			return nil, errAt(source, n, example)
+		}
+		var m Makes
+		err := eachKey(source, n, []string{"type", "file", "sbom"}, func(key string, k, v *yaml.Node) error {
+			s, err := str(source, v, key)
+			if err != nil {
+				return err
+			}
+			switch {
+			case key == "type" && !slices.Contains(makeTypes, s):
+				return errAt(source, v, "makes: type: %q is no type a release stages; they are %s", s, strings.Join(makeTypes, ", "))
+			case key == "type":
+				m.Type = s
+				return nil
+			case s != MakesDeclared && !worktreePath(strings.TrimPrefix(s, "{path}/")):
+				return errAt(source, v, "makes: %s: is %q or a clean path in the worktree, got %q", key, MakesDeclared, s)
+			case key == "file":
+				m.File = s
+			default:
+				m.Sbom = s
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		if m.Type == "" || m.File == "" && m.Sbom == "" {
+			return nil, errAt(source, n, "makes: an entry needs type: and file: or sbom:")
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+// writes reads a repository step's writes: (qits-5801).
+func writes(source string, v *yaml.Node) ([]string, error) {
+	if v.Kind != yaml.SequenceNode || len(v.Content) == 0 {
+		return nil, errAt(source, v, "writes: is a list of the files the step leaves in the worktree, for example [golib/.sbom/sbom.json]")
+	}
+	var out []string
+	for _, n := range v.Content {
+		if n.Kind != yaml.ScalarNode || !worktreePath(strings.ReplaceAll(n.Value, VersionMark, "0")) {
+			return nil, errAt(source, n, "writes: %q is no clean path in the worktree, relative and without ..; the release's version is written %s", n.Value, VersionMark)
+		}
+		if slices.Contains(out, n.Value) {
+			return nil, errAt(source, n, "writes: names %q twice", n.Value)
+		}
+		out = append(out, n.Value)
+	}
+	return out, nil
+}
+
+// worktreePath says whether p is a clean path inside the worktree and not the
+// worktree itself.
+func worktreePath(p string) bool { return p != "." && cleanRelPath(p) }
 
 // stepRequires reads an archetype step's requires: (qits-4188), the
 // capabilities release.yml's requires: must list for the step to be in the

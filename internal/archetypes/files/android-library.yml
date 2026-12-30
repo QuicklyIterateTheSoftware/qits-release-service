@@ -106,6 +106,7 @@ publish:
   - name: bind aar
     memory: 4000
     timeout: 1800
+    makes: [{ type: maven, file: declared, sbom: declared }]
     script: |
       : "${QITS_VERSION:?this step was told no QITS_VERSION}"
       : "${QITS_ANDROID_PACKAGE:?release.yml declares no android-library: { package, javapkg, androidapi }, so there is nothing to bind}"

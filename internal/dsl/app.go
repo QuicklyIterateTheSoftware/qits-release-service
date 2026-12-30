@@ -97,6 +97,7 @@ func WithAppImage(p Plan) Plan {
 			b.MemoryMB, b.LimitMB = AppBundleMB, AppBundleMB
 			if maps {
 				b.Script = "export QITS_APP_SOURCEMAPS=1\n" + b.Script
+				b.Makes = sourcemapsMade
 			}
 			b.Script += "cat > " + path.Join(AppImageDir, "Dockerfile") + " <<'QITS_DOCKERFILE'\n" + string(AppDockerfile) + "QITS_DOCKERFILE\n"
 			// After the repository's own steps, before the platform's.

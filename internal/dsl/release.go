@@ -58,6 +58,8 @@ type ReleaseFacts struct {
 	// android-library archetype binds with gomobile; nil when the file
 	// says nothing.
 	AndroidLibrary *AndroidLibrary
+	// ArtifactTypes are the types of artifacts:, each once.
+	ArtifactTypes []string
 	// Slots are the refused top-level keys the file declares, in document
 	// order. ReadRelease returns them together with its refusal.
 	Slots []string
@@ -187,6 +189,9 @@ func ReadRelease(content []byte) (ReleaseFacts, error) {
 		f.RoutesFrom = strings.TrimRight(strings.TrimSpace(rt.From), "/")
 	}
 	for _, a := range doc.Artifacts {
+		if t := strings.TrimSpace(a.Type); !slices.Contains(f.ArtifactTypes, t) {
+			f.ArtifactTypes = append(f.ArtifactTypes, t)
+		}
 		switch strings.TrimSpace(a.Type) {
 		case "docs":
 			if strings.HasPrefix(strings.TrimSpace(a.Name), "@sourcemaps/") {

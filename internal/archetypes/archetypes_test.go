@@ -67,9 +67,11 @@ func TestEveryArchetypeParsesAndComposes(t *testing.T) {
 // QITS_GOLDEN_UPDATE=true it writes the golden.
 // goldenReleases are the plans beyond each archetype's bare one that have
 // a golden file: a release.yml that changes which steps an archetype
-// brings (qits-4188: android-app with requires: [kvm]).
+// brings (qits-4188: android-app with requires: [kvm]; qits-5801: go-service
+// with a Go module).
 var goldenReleases = map[string]string{
 	"android-app-kvm": "archetype: android-app\nrequires: [kvm]\n",
+	"go-service-go":   "archetype: go-service\nartifacts:\n  - { type: docker, name: qits/x, sbom: .sbom/sbom.json }\n  - { type: go, name: x-golib, path: golib, sbom: golib/.sbom/sbom.json }\n",
 	"app-provided":    "archetype: app\nartifacts:\n  - { type: docker, name: qits/x }\n  - { type: docs, name: \"@sourcemaps/x\" }\n",
 }
 
@@ -751,10 +753,7 @@ func TestRequiresReachesThePlan(t *testing.T) {
 // module prefix: the domain's, or the one the step is told (qits-4823).
 func TestGoModulesArePublishedUnderTheModulePrefix(t *testing.T) {
 	const told = "QITS_GO_MODULE_PREFIX=qits.sources.example"
-	for _, c := range []struct{ archetype, step, artifacts string }{
-		{"go-library", "publish modules", ""},
-		{"go-service", "publish image", "  - { type: docker, name: qits/qits-demo, sbom: .sbom/image.json }\n"},
-	} {
+	for _, c := range []struct{ archetype, step string }{{"go-library", "publish modules"}, {"go-service", "SBOMs of the Go modules"}} {
 		for _, r := range []struct {
 			module, refused string // refused is "" for a pass
 			env             []string
@@ -764,7 +763,7 @@ func TestGoModulesArePublishedUnderTheModulePrefix(t *testing.T) {
 			{"qits.sources.example/qits-demo", "", []string{told}},
 			{"qits.example.test/qits-demo", "is published as qits.sources.example/qits-demo", []string{told}},
 		} {
-			release := "archetype: " + c.archetype + "\nartifacts:\n" + c.artifacts + "  - { type: go, name: qits-demo, path: ., sbom: .sbom/sbom.json }\n"
+			release := "archetype: " + c.archetype + "\nartifacts:\n  - { type: go, name: qits-demo, path: ., sbom: .sbom/sbom.json }\n"
 			a, err := Load(c.archetype)
 			if err != nil {
 				t.Fatal(err)
@@ -795,6 +794,72 @@ func TestGoModulesArePublishedUnderTheModulePrefix(t *testing.T) {
 				t.Errorf("%s, %s, %v: %v, want %q:\n%s", c.archetype, r.module, r.env, err, want, out)
 			}
 		}
+	}
+}
+
+// The step for Go modules is in a go-service's plan only when release.yml
+// declares one, and a release runs it: it is no buildkit step (qits-5801).
+func TestAGoServicesModuleStepIsThereOnlyForAModule(t *testing.T) {
+	const step = "SBOMs of the Go modules"
+	of := func(artifacts string) (found []dsl.PlanStep) {
+		plan, err := Plan([]byte("archetype: go-service\nartifacts:\n  - { type: docker, name: qits/x, sbom: .sbom/sbom.json }\n"+artifacts), nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range plan.Phases[len(plan.Phases)-1].Steps {
+			if s.Name == step {
+				found = append(found, s)
+			}
+		}
+		return found
+	}
+	if got := of("  - { type: npm, name: \"@qits/x\", sbom: sbom.json }\n"); got != nil {
+		t.Errorf("without a Go module: %+v", got)
+	}
+	got := of("  - { type: go, name: x-golib, path: golib, sbom: golib/.sbom/sbom.json }\n")
+	if len(got) != 1 || got[0].Buildkit || got[0].MemoryMB != 1000 || strings.Contains(got[0].Script, "@go-") {
+		t.Errorf("with a Go module: %+v", got)
+	}
+	if strings.Contains(got[0].Script, "go build") || strings.Count(goModuleSboms, goBuildLine) != 1 {
+		t.Error("the line of go-library's build is not left out of the step")
+	}
+}
+
+// Each recipe says what it makes of the types it is for (qits-5801): a type
+// left out turns the build of each repository that declares one red.
+func TestTheRecipesSayWhatTheyMake(t *testing.T) {
+	target := "{path}/target/sbom.json"
+	for name, want := range map[string][]dsl.Makes{
+		"android-app":     {{Type: "apk", File: dsl.MakesDeclared}},
+		"android-library": {{Type: "maven", File: dsl.MakesDeclared, Sbom: dsl.MakesDeclared}},
+		"app":             nil,
+		"cli":             nil,
+		"daemon":          {{Type: "maven", File: dsl.MakesDeclared, Sbom: target}},
+		"go-library":      {{Type: "go", Sbom: dsl.MakesDeclared}},
+		"go-service":      {{Type: "go", Sbom: dsl.MakesDeclared}},
+		"java-service":    {{Type: "maven", File: dsl.MakesDeclared, Sbom: target}},
+		"maven-library":   {{Type: "maven", File: dsl.MakesDeclared, Sbom: target}},
+		"npm-library":     {{Type: "npm", File: dsl.MakesDeclared, Sbom: "sbom.json"}, {Type: "docs", File: "storybook-static"}},
+		"oci":             nil,
+		"spa-frontend":    nil,
+	} {
+		a, err := Load(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []dsl.Makes
+		for _, s := range a.Steps[dsl.Publish] {
+			if s.Buildkit && s.Makes != nil {
+				t.Errorf("%s: %q makes something, and a release does not run it", name, s.Name)
+			}
+			got = append(got, s.Makes...)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s makes %+v, want %+v", name, got, want)
+		}
+	}
+	if len(want) != 12 {
+		t.Errorf("%d recipes; say here what a new one makes", len(want))
 	}
 }
 

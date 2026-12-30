@@ -9,7 +9,8 @@
 // Converge brings a node's builder to what is wanted, one process at a time. The
 // container's id is stored before nodes-control is asked for it, and the same request
 // with the same id changes nothing there, so a lost answer or a crash is repaired by
-// asking again. builds.go gives builds the builder, clean.go cleans its store.
+// asking again. builds.go gives builds the builder, clean.go cleans its store,
+// warm.go fills it ahead of time.
 package imagebuilder
 
 import (
@@ -112,10 +113,14 @@ type Service struct {
 	once      sync.Once
 	kick      chan struct{}
 	cleanKick chan struct{}
+	warmKick  chan struct{}
 
 	mu       sync.Mutex
 	pinsRead time.Time
 	free     map[string]freeSpace
+	// warm is the images that were unpacked ahead of time, by container (warmed).
+	warm    map[string]map[string]time.Time
+	basesMu sync.Mutex
 }
 
 func (s *Service) log() *slog.Logger {
@@ -135,7 +140,9 @@ func (s *Service) now() time.Time {
 func (s *Service) q() *store.Queries { return store.Open(s.DB) }
 
 func (s *Service) init() {
-	s.once.Do(func() { s.kick, s.cleanKick = make(chan struct{}, 1), make(chan struct{}, 1) })
+	s.once.Do(func() {
+		s.kick, s.cleanKick, s.warmKick = make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1)
+	})
 }
 
 func poke(ch chan struct{}) {
@@ -148,11 +155,12 @@ func poke(ch chan struct{}) {
 // Kick has every builder looked at now.
 func (s *Service) Kick() { s.init(); poke(s.kick) }
 
-// Run looks at every builder every Interval, and cleans the stores beside it, until
-// ctx ends. A clean-up may take minutes and holds up neither a build nor this.
+// Run looks at every builder every Interval, and cleans and fills the stores beside
+// it, until ctx ends. A clean-up may take minutes and holds up neither a build nor this.
 func (s *Service) Run(ctx context.Context) {
 	s.init()
 	go s.loop(ctx, s.cleanKick, "the stores of the image builders could not be looked at", s.CleanOwed)
+	go s.loop(ctx, s.warmKick, "the base images of the image builders could not be looked at", s.WarmUp)
 	s.loop(ctx, s.kick, "the image builders could not be looked at", s.Converge)
 }
 

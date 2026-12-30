@@ -79,6 +79,12 @@ type PlanStep struct {
 	// when the plan decides it (the daemon SBOM export); "" for the
 	// export's fixed one.
 	OutputDir string
+	// Makes and Writes are what a publish step leaves for the release to
+	// stage (Step). Replaced is what the archetype's step made that this step
+	// of the repository took the place of: nothing of it is taken over.
+	Makes    []Makes
+	Writes   []string
+	Replaced []Makes
 }
 
 // Ref names the step.
@@ -119,6 +125,10 @@ type Inputs struct {
 	// build and publish step of the archetype and the repository gets its
 	// values as variables (AndroidLibrary.Exports).
 	AndroidLibrary *AndroidLibrary
+	// ArtifactTypes are the types of release.yml's artifacts. An archetype
+	// step with only-when-declared: is in the plan only when one of them is a
+	// type it makes (qits-5801).
+	ArtifactTypes []string
 }
 
 // Compose makes the plan of a repository: its archetype (nil for none) and
@@ -139,9 +149,10 @@ func Compose(arch *Archetype, over *Overrides, in Inputs) (Plan, error) {
 		var steps []PlanStep
 		if arch != nil {
 			for _, s := range arch.Steps[phase] {
-				if !in.provides(s.Requires) {
+				if !in.provides(s.Requires) || s.OnlyWhenDeclared && !in.declares(s.Makes) {
 					// release.yml does not require what the step needs
-					// (qits-4188): the plan is the one without it.
+					// (qits-4188), or declares nothing it makes (qits-5801):
+					// the plan is the one without it.
 					continue
 				}
 				steps = append(steps, resolve(phase, s, defaults, OwnerArchetype, arch.Source))
@@ -218,12 +229,18 @@ func (in Inputs) provides(need []string) bool {
 	return true
 }
 
+// declares says whether release.yml declares an artifact of a type in made.
+func (in Inputs) declares(made []Makes) bool {
+	return slices.ContainsFunc(made, func(m Makes) bool { return slices.Contains(in.ArtifactTypes, m.Type) })
+}
+
 func resolve(phase Phase, s Step, d Defaults, owner Owner, source string) PlanStep {
 	p := PlanStep{
 		Phase: phase, Name: s.Name, Owner: owner, Source: source,
 		Image: first(s.Image, d.Image, DefaultImage), User: first(s.User, d.User, DefaultUser),
 		TimeoutSeconds: firstInt(s.TimeoutSeconds, d.TimeoutSeconds, DefaultTimeoutSeconds),
 		Key:            s.Key, Buildkit: s.Buildkit, CheckOutputs: s.CheckOutputs, Script: s.Script,
+		Makes: s.Makes, Writes: s.Writes,
 	}
 	if phase.Leased() || phase == Dependencies && s.MemoryMB > 0 {
 		// A dependency step may ask for memory (a large pnpm install);
@@ -249,6 +266,7 @@ func override(phase Phase, steps []PlanStep, over *Overrides, d Defaults) ([]Pla
 			if phase.Leased() && s.MemoryMB == 0 {
 				p.MemoryMB, p.LimitMB = steps[i].MemoryMB, steps[i].LimitMB
 			}
+			p.Replaced = steps[i].Makes
 			steps[i] = p
 			continue
 		}

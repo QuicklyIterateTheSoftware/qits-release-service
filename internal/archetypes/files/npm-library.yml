@@ -152,6 +152,7 @@ publish:
   - name: publish package
     memory: 6000
     timeout: 1800
+    makes: [{ type: npm, file: declared, sbom: sbom.json }, { type: docs, file: storybook-static }]
     script: |
       qits_domain=${QITS_DOMAIN:?this step was told no QITS_DOMAIN}
       npm_hosted_url="https://registry.qits.$qits_domain/artifacts/npm/npm/"

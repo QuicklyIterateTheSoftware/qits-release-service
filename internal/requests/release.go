@@ -1560,6 +1560,9 @@ func (s *Service) announceSoftware(ctx context.Context, r store.ReleaseRequest, 
 			e.DeployHold = ptr(true)
 		}
 		_ = s.Events.Publish(ctx, events.NameSoftwareRelease, at, e)
+		if p.Type == "docker" && s.ImagePublished != nil {
+			s.ImagePublished(ctx, p.Name, rel.Version)
+		}
 	}
 }
 
