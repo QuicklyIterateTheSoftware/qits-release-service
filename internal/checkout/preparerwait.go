@@ -80,7 +80,13 @@ func (p *pipeline) syncPreparer(ctx context.Context) error {
 		if errors.Is(err, target.ErrUpdateWaits) {
 			return nil // for half a minute at most; the next pass asks again
 		}
-		p.s.log().Warn("standing release preparer image could not be synced; a later pass tries again", "error", err)
+		// Every pass tries, twice: it is said once, and once more when it lasts.
+		switch said := p.s.transient.has(transientPreparerSync); {
+		case p.s.transient.fail(transientPreparerSync, p.s.now(), p.s.transientGrace()):
+			p.s.log().Warn("the standing release preparers' image has not been synced for a while; check qits-system and the registry", "error", err)
+		case !said:
+			p.s.log().Info("the standing release preparers' image could not be synced; each pass tries again", "error", err)
+		}
 		return nil
 	}
 	if err := syncer.SyncPreparer(ctx, true); err != nil {
@@ -93,6 +99,9 @@ func (p *pipeline) syncPreparer(ctx context.Context) error {
 		p.wait = updateWait{}
 	}
 	p.mu.Unlock()
+	if !due {
+		p.s.transient.ok(transientPreparerSync)
+	}
 	if !due || starts {
 		return nil
 	}
@@ -109,6 +118,7 @@ func (p *pipeline) syncPreparer(ctx context.Context) error {
 	if err := syncer.SyncPreparer(ctx, false); err != nil {
 		return failed(err)
 	}
+	p.s.transient.ok(transientPreparerSync)
 	p.mu.Lock()
 	p.synced = true
 	replaced := pending && !syncer.PreparerPendingUpdate()

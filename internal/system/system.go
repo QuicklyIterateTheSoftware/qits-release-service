@@ -334,18 +334,24 @@ type Client struct {
 const LogTimeout = 2 * time.Minute
 
 // New is a Client for the qits-system opts names (leases.New). Its log
-// reads wait up to LogTimeout; every other call keeps the client's timeout.
+// reads wait up to LogTimeout; every other call keeps the client's timeout. While
+// qits-system takes calls and answers none, most of them fail at once (silence.go).
 func New(opts leases.Options) (*Client, error) {
 	if opts.Client == nil {
 		opts.Client = httpx.NewClient(opts.Tokens)
 	}
+	given := *opts.Client
+	quiet := &silence{after: noAnswerIn}
+	if given.Timeout > 0 {
+		quiet.after = min(quiet.after, given.Timeout*9/10)
+	}
+	opts.Client = guarded(given, quiet, false)
 	c, err := leases.New(opts)
 	if err != nil {
 		return nil, err
 	}
-	slow := *opts.Client
-	slow.Timeout = max(slow.Timeout, LogTimeout)
-	opts.Client = &slow
+	given.Timeout = max(given.Timeout, LogTimeout)
+	opts.Client = guarded(given, quiet, true)
 	logs, err := leases.New(opts)
 	if err != nil {
 		return nil, err
