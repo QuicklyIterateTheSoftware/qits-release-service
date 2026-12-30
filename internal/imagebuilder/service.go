@@ -44,6 +44,9 @@ const (
 	// exchangePatience is how long an exchange waits for a moment without builds;
 	// then no new build starts in the builder, and it is exchanged after the last.
 	exchangePatience = time.Hour
+	// exchangeWait is how long image builds wait for a builder that is requested anew.
+	// Then they build without it: it may not come back.
+	exchangeWait = 5 * time.Minute
 	// refusedWait is the wait after a refusal or a start.
 	refusedWait = time.Minute
 	// requestedWait is how long a container that nodes-control does not know may
@@ -373,7 +376,7 @@ func (s *Service) put(ctx context.Context, r store.ReleaseImageBuilder, req node
 		return s.refused(ctx, r, "the builder could not be requested", err)
 	}
 	s.log().Info("an image builder was requested", "node", r.NodeName, "container", r.ContainerID, "generation", c.Generation, "memory_mb", req.MemoryMB)
-	if err := q.AcceptImageBuilder(ctx, store.AcceptImageBuilderParams{NodeID: r.NodeID, ContainerID: r.ContainerID, RequestHash: hash(req),
+	if err := q.AcceptImageBuilder(ctx, store.AcceptImageBuilderParams{Now: s.now(), NodeID: r.NodeID, ContainerID: r.ContainerID, RequestHash: hash(req),
 		Socket: len(req.SharedVolumes) > 0, State: c.State, Problem: clip(deref(c.Problem))}); err != nil {
 		return err
 	}
@@ -391,7 +394,7 @@ func (s *Service) refused(ctx context.Context, r store.ReleaseImageBuilder, what
 	q := s.q()
 	s.log().Warn("nodes-control did not do what an image builder needs; it is asked again", "node", r.NodeName, "what", what, "error", err)
 	if nodescontrol.Refused(err) && r.Exchanging {
-		if err := q.SetImageBuilderExchanging(ctx, store.SetImageBuilderExchangingParams{NodeID: r.NodeID, ContainerID: r.ContainerID, Exchanging: false}); err != nil {
+		if err := q.SetImageBuilderExchanging(ctx, store.SetImageBuilderExchangingParams{NodeID: r.NodeID, ContainerID: r.ContainerID, Exchanging: false, Now: s.now()}); err != nil {
 			return err
 		}
 	}
@@ -445,7 +448,7 @@ func (s *Service) mayExchange(ctx context.Context, r store.ReleaseImageBuilder) 
 		if now.Exchanging || !ready && s.now().Sub(*r.WantedSince) < settleTime+exchangePatience {
 			return nil
 		}
-		return q.SetImageBuilderExchanging(ctx, store.SetImageBuilderExchangingParams{NodeID: r.NodeID, ContainerID: r.ContainerID, Exchanging: true})
+		return q.SetImageBuilderExchanging(ctx, store.SetImageBuilderExchangingParams{NodeID: r.NodeID, ContainerID: r.ContainerID, Exchanging: true, Now: s.now()})
 	})
 	return ready && err == nil, err
 }

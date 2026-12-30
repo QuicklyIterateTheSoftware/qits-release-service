@@ -279,8 +279,14 @@ func (s *Service) warmed(containerID, image string, until time.Time) {
 	s.warm[containerID][image] = until
 }
 
-// warmUp unpacks image. A build goes first: when one begins this ends, and goes on once
-// the builder is free. What is unpacked by then stays, and what both need BuildKit does
+// changing says whether the builder is to be exchanged. It is so for settleTime before the
+// exchange, which would end what runs in it.
+func changing(r store.ReleaseImageBuilder) bool {
+	return r.Exchanging || r.RequestHash == nil || r.WantedHash != nil && *r.WantedHash != *r.RequestHash
+}
+
+// warmUp unpacks image. A build goes first, and so does an exchange of the builder: when
+// one begins this ends, and goes on once the builder is free. What is unpacked by then stays, and what both need BuildKit does
 // once, for the build.
 func (s *Service) warmUp(ctx context.Context, node, containerID, image string) error {
 	release, ok, err := pglock.For(s.DB).Try(ctx, "image-builder-warm:"+node)
@@ -296,14 +302,19 @@ func (s *Service) warmUp(ctx context.Context, node, containerID, image string) e
 		return err
 	}
 	// After the clean-up, which reads what the last build used off the times.
-	if r.ContainerID != containerID || !usable(r) || r.CleanAskedAt != nil || s.short(ctx, r) != "" {
+	if r.ContainerID != containerID || !usable(r) || changing(r) || r.CleanAskedAt != nil || s.short(ctx, r) != "" {
 		return nil
 	}
 	if open, err := s.q().CountOpenSharedBuilds(ctx, containerID); err != nil || open > 0 {
 		return err
 	}
 	run, cancel := context.WithCancel(ctx)
-	var yielded atomic.Bool
+	var yielded atomic.Pointer[string]
+	yield := func(why string) { yielded.Store(&why); cancel() }
+	exchanged := func(ctx context.Context) bool {
+		now, err := s.q().GetImageBuilder(ctx, node)
+		return err == nil && (now.ContainerID != containerID || changing(now) || *now.RequestHash != *r.RequestHash)
+	}
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		tick := time.NewTicker(s.yieldPoll())
@@ -315,8 +326,11 @@ func (s *Service) warmUp(ctx context.Context, node, containerID, image string) e
 			case <-tick.C:
 			}
 			if open, err := s.q().CountOpenSharedBuilds(run, containerID); err == nil && open > 0 {
-				yielded.Store(true)
-				cancel()
+				yield("a build began")
+				return
+			}
+			if exchanged(run) {
+				yield("the builder is exchanged")
 				return
 			}
 		}
@@ -325,12 +339,16 @@ func (s *Service) warmUp(ctx context.Context, node, containerID, image string) e
 	out, _, err := s.commandFor(run, warmWait, containerID, "warm", warmScript, map[string]string{"QITS_BUILDER_IMAGE": image})
 	cancel()
 	wg.Wait()
+	if err != nil && ctx.Err() == nil && yielded.Load() == nil && exchanged(ctx) {
+		// It was quicker than the look above.
+		yield("the builder is exchanged")
+	}
 	took := s.now().Sub(began).Round(100 * time.Millisecond)
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
-	case err != nil && yielded.Load():
-		s.log().Info("a base image is unpacked later, as a build began", "node", r.NodeName, "image", image, "after", took.String())
+	case err != nil && yielded.Load() != nil:
+		s.log().Info("a base image is unpacked later", "node", r.NodeName, "image", image, "after", took.String(), "why", *yielded.Load())
 		return nil
 	case err != nil:
 		s.warmed(containerID, image, s.now().Add(warmRetry))
