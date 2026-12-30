@@ -1,0 +1,1797 @@
+{
+  "formatVersion": 3,
+  "application": "qits-release",
+  "entities": [
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.BranchDelivery",
+      "table": "branch_delivery",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getBranchDeliveries",
+          "method": "GET",
+          "path": "/release/api/branch-deliveries",
+          "dto": "BranchDeliveries",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getBranchFamily",
+          "method": "GET",
+          "path": "/release/api/branch-deliveries/family",
+          "dto": "BranchFamily",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.DaemonSigningKey",
+      "table": "daemon_signing_key",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getDaemonSigningKeys",
+          "method": "GET",
+          "path": "/release/api/signing-keys/daemon",
+          "dto": "DaemonSigningKeysDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "retireDaemonSigningKey",
+          "method": "DELETE",
+          "path": "/release/api/signing-keys/daemon/{fingerprint}",
+          "dto": null,
+          "kind": null,
+          "cardinality": "single"
+        },
+        {
+          "operationId": "rotateDaemonSigningKey",
+          "method": "POST",
+          "path": "/release/api/signing-keys/daemon",
+          "dto": "DaemonSigningKeyDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseApproval",
+      "table": "release_approval",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "approveReleaseRequest",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approve",
+          "dto": "Response22",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "declineReleaseRequest",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/decline",
+          "dto": "Response20",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getProjectReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/{ref}",
+          "dto": "ProjectReleaseRequest",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "dto": "Response19",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listReleaseRequestApprovals",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approvals",
+          "dto": "Response23",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseApprovalNotice",
+      "table": "release_approval_notice",
+      "marking": "technical",
+      "reason": "Bookkeeping of approval-waiting notices already emitted so each is sent once; no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseApprovalReading",
+      "table": "release_approval_reading",
+      "marking": "technical",
+      "reason": "Cached reading of approval requirements per fold so evaluations do not repeat; no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseApprovalRequirement",
+      "table": "release_approval_requirement",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getProjectReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/{ref}",
+          "dto": "ProjectReleaseRequest",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "dto": "Response19",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequestApprovalEligibility",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approval-eligibility",
+          "dto": "Response24",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listReleaseRequestApprovals",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approvals",
+          "dto": "Response23",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseAutomation",
+      "table": "release_automation",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getProjectReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/{ref}",
+          "dto": "ProjectReleaseRequest",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "dto": "Response19",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listReleaseRequestAutomations",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/automations",
+          "dto": "ReleaseAutomationsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "rerunReleaseRequestAutomation",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/automations/{kind}/runs",
+          "dto": "AutomationRun",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "waiveReleaseRequestAutomations",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/automations/waivers",
+          "dto": "Response14",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseAutomationAsk",
+      "table": "release_automation_ask",
+      "marking": "technical",
+      "reason": "Queued automation asks waiting to be claimed and executed; bookkeeping no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseAutomationFold",
+      "table": "release_automation_fold",
+      "marking": "technical",
+      "reason": "Tracks which fold SHA each automation ran against so reruns know when to re-execute; bookkeeping no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseAutomationWaiver",
+      "table": "release_automation_waiver",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listReleaseRequestAutomations",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/automations",
+          "dto": "ReleaseAutomationsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "waiveReleaseRequestAutomations",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/automations/waivers",
+          "dto": "Response14",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseBuildVerdict",
+      "table": "release_build_verdict",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getProjectReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/{ref}",
+          "dto": "ProjectReleaseRequest",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "dto": "Response19",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequestPipelines",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/pipelines",
+          "dto": "ReleaseCheckoutPipelinesDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseContainer",
+      "table": "release_container",
+      "marking": "technical",
+      "reason": "Active and ended step container leases managed by the checkout runner; bookkeeping no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseDaemonStep",
+      "table": "release_daemon_step",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getProjectReleaseStep",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/steps/{stepRunId}",
+          "dto": "ReleaseProjectStepRunAnswerDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseStep",
+          "method": "GET",
+          "path": "/release/api/steps/{stepRunId}",
+          "dto": "ReleaseProjectStepRunAnswerDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listProjectReleaseSteps",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/steps",
+          "dto": "ReleaseProjectStepRunsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listReleaseSteps",
+          "method": "GET",
+          "path": "/release/api/steps",
+          "dto": "ReleaseProjectStepRunsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseDaemonToken",
+      "table": "release_daemon_token",
+      "marking": "technical",
+      "reason": "Short-lived bearer tokens authenticating step daemons to the release service; no API hands them out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseDependencyBump",
+      "table": "release_dependency_bump",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listReleaseRequestDependencyChanges",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/dependency-changes",
+          "dto": "ReleaseRequestDependencyChangesDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseDeployedPact",
+      "table": "release_deployed_pacts",
+      "marking": "technical",
+      "reason": "Cached snapshot of deployed consumer pacts used during parity and contract checks; no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseFlakyTicket",
+      "table": "release_flaky_ticket",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listFlakyTests",
+          "method": "GET",
+          "path": "/release/api/flaky-tests",
+          "dto": "ProjectFlakyTestsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listProjectFlakyTests",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/flaky-tests",
+          "dto": "ProjectFlakyTestsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseGate",
+      "table": "release_gate",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getProjectReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/{ref}",
+          "dto": "ProjectReleaseRequest",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "dto": "Response19",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequestApprovalEligibility",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approval-eligibility",
+          "dto": "Response24",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseImageBuild",
+      "table": "release_image_build",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequestBuilds",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/builds",
+          "dto": "ReleaseRequestBuildsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseImageBuildLog",
+      "table": "release_image_build_log",
+      "marking": "technical",
+      "reason": "Line-by-line container image build output stored for inspection; no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": false,
+      "backupExcludedReason": "ephemeral container image build logs, not needed to run or restore releases",
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseImageBuilder",
+      "table": "release_image_builder",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "deleteImageBuilder",
+          "method": "DELETE",
+          "path": "/release/api/image-builders/{node}",
+          "dto": "ImageBuildersDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listImageBuilders",
+          "method": "GET",
+          "path": "/release/api/image-builders",
+          "dto": "ImageBuildersDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "putImageBuilder",
+          "method": "PUT",
+          "path": "/release/api/image-builders/{node}",
+          "dto": "ImageBuildersDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseImageBuilderKey",
+      "table": "release_image_builder_key",
+      "marking": "technical",
+      "reason": "Internal credentials and keys for image builder nodes; no API hands them out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseImagePin",
+      "table": "release_image_pins",
+      "marking": "technical",
+      "reason": "Cached image digest pins recorded during build and publish; bookkeeping no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseJob",
+      "table": "release_job",
+      "marking": "technical",
+      "reason": "Internal pipeline job execution records driving step scheduling; bookkeeping no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseJoblessMove",
+      "table": "release_jobless_move",
+      "marking": "technical",
+      "reason": "Bookkeeping of source branch moves that did not require a pipeline job; no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseNode",
+      "table": "release_node",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listPlacementNodes",
+          "method": "GET",
+          "path": "/release/api/placement-nodes",
+          "dto": "PlacementNodesDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listReleaseNodes",
+          "method": "GET",
+          "path": "/release/api/nodes",
+          "dto": "ReleaseNodesDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "putPlacementNodes",
+          "method": "PUT",
+          "path": "/release/api/placement-nodes",
+          "dto": "PlacementNodesDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseNodeCommand",
+      "table": "release_node_command",
+      "marking": "technical",
+      "reason": "Queued maintenance and cleanup commands sent to release nodes; bookkeeping no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseNodeContainer",
+      "table": "release_node_container",
+      "marking": "technical",
+      "reason": "Inventory of containers tracked on release nodes for cleanup and accounting; bookkeeping no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseNodeDirectory",
+      "table": "release_node_directory",
+      "marking": "technical",
+      "reason": "Inventory of working directories tracked on release nodes for cleanup; bookkeeping no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseNodeMemory",
+      "table": "release_node_memory",
+      "marking": "technical",
+      "reason": "Observed memory availability and reservations on release nodes for step scheduling; bookkeeping no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseNodeStanding",
+      "table": "release_node_standing",
+      "marking": "technical",
+      "reason": "Standing checkout state on release nodes for warm build reuse; bookkeeping no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseNodeVolume",
+      "table": "release_node_volume",
+      "marking": "technical",
+      "reason": "Inventory of build volumes tracked on release nodes for cleanup; bookkeeping no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseParityAction",
+      "table": "release_parity_action",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "fileParityTicket",
+          "method": "POST",
+          "path": "/release/api/projects/{projectId}/parity/tickets",
+          "dto": "ParityActionDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getProjectParity",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/parity",
+          "dto": "ProjectParityDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "ignoreParityEntry",
+          "method": "POST",
+          "path": "/release/api/projects/{projectId}/parity/ignores",
+          "dto": "ParityActionDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleasePipeline",
+      "table": "release_pipeline",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequestPipelines",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/pipelines",
+          "dto": "ReleaseCheckoutPipelinesDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "rerunReleasePipelinePhase",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/pipeline/{phase}/rerun",
+          "dto": "Response16",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleasePreparerSpec",
+      "table": "release_preparer_spec",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getReleasePreparers",
+          "method": "GET",
+          "path": "/release/api/preparers",
+          "dto": "ReleasePreparersDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseQueueWait",
+      "table": "release_queue_wait",
+      "marking": "technical",
+      "reason": "Recorded queue wait durations for release-time metrics; bookkeeping no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseRelease",
+      "table": "release_release",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getProjectReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/{ref}",
+          "dto": "ProjectReleaseRequest",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "dto": "Response19",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequestArtifacts",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/artifacts",
+          "dto": "ReleaseArtifactsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listProjectLastReleases",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/last-releases",
+          "dto": "Response12",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listProjectReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests",
+          "dto": "Response12",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/release-requests",
+          "dto": "Response12",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listRepositoryReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests",
+          "dto": "Response18",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseReport",
+      "table": "release_report",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequestChangedCoverage",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/test-report/changed-coverage",
+          "dto": "ReleaseRequestChangedCoverageDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequestReports",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/reports",
+          "dto": "ReleaseRequestReportsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequestTestReport",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/test-report",
+          "dto": "ReleaseRequestTestReportDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequestTestReportDetails",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/test-report/details",
+          "dto": "ReleaseRequestTestReportDetailsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "putStepReport",
+          "method": "PUT",
+          "path": "/release/api/step-report",
+          "dto": null,
+          "kind": null,
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseReportTest",
+      "table": "release_report_test",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": false,
+      "backupExcludedReason": "history of individual test results, nothing needs it to run",
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequestTest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/test-report/tests/{position}",
+          "dto": "ReleaseRequestTestDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequestTestReportDetails",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/test-report/details",
+          "dto": "ReleaseRequestTestReportDetailsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listReleaseRequestTests",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/test-report/tests",
+          "dto": "ReleaseRequestTestsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseReportTotal",
+      "table": "release_report_totals",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequestReports",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/reports",
+          "dto": "ReleaseRequestReportsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequestTestReport",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/test-report",
+          "dto": "ReleaseRequestTestReportDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequestTestReportDetails",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/test-report/details",
+          "dto": "ReleaseRequestTestReportDetailsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseRequest",
+      "table": "release_request",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "createReleaseRequest",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests",
+          "dto": "Response21",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getProjectReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/{ref}",
+          "dto": "ProjectReleaseRequest",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "dto": "Response19",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequestByRef",
+          "method": "GET",
+          "path": "/release/api/release-requests/{ref}",
+          "dto": "ProjectReleaseRequest",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listProjectReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests",
+          "dto": "Response12",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/release-requests",
+          "dto": "Response12",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listRepositoryReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests",
+          "dto": "Response18",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "relocateReleaseRequest",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/relocate",
+          "dto": "ReleaseRequestRelocationDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "setReleaseRequestDeployHold",
+          "method": "PUT",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/deploy-hold",
+          "dto": "SetReleaseRequestDeployHoldResponse",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "streamReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/live",
+          "dto": null,
+          "kind": null,
+          "cardinality": "single"
+        },
+        {
+          "operationId": "withdrawReleaseRequest",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/withdraw",
+          "dto": "Response13",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseRequestFold",
+      "table": "release_request_fold",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getProjectReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/{ref}",
+          "dto": "ProjectReleaseRequest",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "dto": "Response19",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequestChangeDiff",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/changes/diff",
+          "dto": "CommitFileDiffDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequestCheckout",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/checkout",
+          "dto": "ReleaseCheckoutDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequestContractChanges",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/changes/contracts",
+          "dto": "ReleaseRequestContractChangesDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequestSubmoduleChangeDiff",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/changes/submodule/diff",
+          "dto": "CommitFileDiffDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequestSubmoduleChanges",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/changes/submodule",
+          "dto": "SubmoduleChangesDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listReleaseRequestChanges",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/changes",
+          "dto": "ReleaseRequestChangesDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listReleaseRequestCommits",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/commits",
+          "dto": "ReleaseRequestCommitsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseRequestParticipant",
+      "table": "release_request_participant",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getProjectReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/{ref}",
+          "dto": "ProjectReleaseRequest",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "dto": "Response19",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listProjectReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests",
+          "dto": "Response12",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/release-requests",
+          "dto": "Response12",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseRequestReport",
+      "table": "release_request_report",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequestReports",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/reports",
+          "dto": "ReleaseRequestReportsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequestTestReport",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/test-report",
+          "dto": "ReleaseRequestTestReportDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseRequestSource",
+      "table": "release_request_source",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "addReleaseRequestSource",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/sources",
+          "dto": "Response25",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "createReleaseRequest",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests",
+          "dto": "Response21",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getProjectReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/{ref}",
+          "dto": "ProjectReleaseRequest",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "dto": "Response19",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "moveReleaseRequestSource",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/sources/move",
+          "dto": "MoveReleaseRequestSourceResponse",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "setReleaseSourcePriority",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/sources/priority",
+          "dto": "Response15",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseRequestSourceMove",
+      "table": "release_request_source_move",
+      "marking": "technical",
+      "reason": "Audit log of source branch moves between release requests; bookkeeping no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseRerun",
+      "table": "release_rerun",
+      "marking": "technical",
+      "reason": "Recorded step and phase reruns for release-time metrics; bookkeeping no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseSharedBuild",
+      "table": "release_shared_build",
+      "marking": "technical",
+      "reason": "Deduplication records for shared image builds across release requests; bookkeeping no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseStepLog",
+      "table": "release_step_log",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": false,
+      "backupExcludedReason": "ephemeral step log output, nothing needs it to run",
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequestStepLog",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/log",
+          "dto": "ReleaseStepLogPageDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseStepMemory",
+      "table": "release_step_memory",
+      "marking": "technical",
+      "reason": "Historical step memory measurements used to size future build containers; bookkeeping no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseStepRun",
+      "table": "release_step_run",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "cancelReleaseRequestStep",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/cancel",
+          "dto": "ReleaseProjectStepRunAnswerDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getProjectReleaseStep",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/steps/{stepRunId}",
+          "dto": "ReleaseProjectStepRunAnswerDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequestSteps",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/steps",
+          "dto": "ReleaseStepRunsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseStep",
+          "method": "GET",
+          "path": "/release/api/steps/{stepRunId}",
+          "dto": "ReleaseProjectStepRunAnswerDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listPlacesOfReleaseRequests",
+          "method": "GET",
+          "path": "/release/api/release-requests/places",
+          "dto": "ReleaseRequestPlacesDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listProjectReleaseSteps",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/steps",
+          "dto": "ReleaseProjectStepRunsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listReleaseRequestPlaces",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/places",
+          "dto": "ReleaseRequestPlacesDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listReleaseSteps",
+          "method": "GET",
+          "path": "/release/api/steps",
+          "dto": "ReleaseProjectStepRunsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "rerunReleaseRequestStep",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/steps/{stepRunId}/rerun",
+          "dto": "ReleaseStepRerunDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseTestFailure",
+      "table": "release_test_failure",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": false,
+      "backupExcludedReason": "per-test failure history for flaky detection, nothing needs it to run",
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listFlakyTests",
+          "method": "GET",
+          "path": "/release/api/flaky-tests",
+          "dto": "ProjectFlakyTestsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listProjectFlakyTests",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/flaky-tests",
+          "dto": "ProjectFlakyTestsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseTestPass",
+      "table": "release_test_pass",
+      "marking": "technical",
+      "reason": "Per-test pass history used alongside release_test_failure to detect flakiness; no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": false,
+      "backupExcludedReason": "per-test pass history for flaky detection, nothing needs it to run",
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseThread",
+      "table": "release_thread",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listReleaseRequestThreads",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/threads",
+          "dto": "ReleaseThreadsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "setReleaseRequestThreadResolved",
+          "method": "PUT",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/threads/{threadId}/resolved",
+          "dto": "ReleaseThreadDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "startReleaseRequestThread",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/threads",
+          "dto": "ReleaseThreadDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseThreadComment",
+      "table": "release_thread_comment",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "addReleaseRequestThreadComment",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/threads/{threadId}/comments",
+          "dto": "ReleaseThreadCommentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "editReleaseRequestThreadComment",
+          "method": "PATCH",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/threads/{threadId}/comments/{commentId}",
+          "dto": "ReleaseThreadCommentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listReleaseRequestThreads",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/threads",
+          "dto": "ReleaseThreadsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "startReleaseRequestThread",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/threads",
+          "dto": "ReleaseThreadDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseThreadCommentRead",
+      "table": "release_thread_comment_read",
+      "marking": "technical",
+      "reason": "Per-reader read watermarks on review thread comments; bookkeeping no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseUpstreamOverride",
+      "table": "release_upstream_override",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getProjectReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/projects/{projectId}/release-requests/{ref}",
+          "dto": "ProjectReleaseRequest",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "dto": "Response19",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "overrideReleaseRequestUpstream",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/upstream-overrides",
+          "dto": "Response17",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseUsage",
+      "table": "release_usage",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequestUsage",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/usage",
+          "dto": "ReleaseRequestUsageDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseVolume",
+      "table": "release_volume",
+      "marking": "technical",
+      "reason": "Standing build volumes managed by the checkout runner; bookkeeping no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseWorktree",
+      "table": "release_worktree",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequestCheckout",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/checkout",
+          "dto": "ReleaseCheckoutDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.RepositoryCounter",
+      "table": "repository_counter",
+      "marking": "technical",
+      "reason": "Monotonic per-repository counter allocating release request sequence numbers; no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.SealingCheck",
+      "table": "sealing_check",
+      "marking": "technical",
+      "reason": "Records of signing-key sealing verification checks; bookkeeping no API hands it out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-release-service/internal/store.SigningKey",
+      "table": "signing_key",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "createSigningKey",
+          "method": "POST",
+          "path": "/release/api/signing-keys/android",
+          "dto": "SigningKeyDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "exportSigningKey",
+          "method": "POST",
+          "path": "/release/api/signing-keys/android/export",
+          "dto": "SigningKeyExportDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getSigningKey",
+          "method": "GET",
+          "path": "/release/api/signing-keys/android",
+          "dto": "SigningKeyDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "importSigningKey",
+          "method": "PUT",
+          "path": "/release/api/signing-keys/android/keystore",
+          "dto": "SigningKeyDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    }
+  ]
+}

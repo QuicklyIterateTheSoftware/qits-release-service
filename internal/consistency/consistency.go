@@ -110,6 +110,17 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 		}
 		refusal += access
 	}
+	backups, backupRefusal, err := backupOf(root)
+	if err != nil {
+		fmt.Fprintln(stderr, "qits-release: the consistency check cannot read the fold:", err)
+		return 1
+	}
+	if backupRefusal != "" {
+		if refusal != "" {
+			refusal += "; "
+		}
+		refusal += backupRefusal
+	}
 	if refusal != "" {
 		fmt.Fprintln(stderr, "qits-release: this fold is refused: "+refusal)
 		return 1
@@ -123,6 +134,9 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "qits-release: no endpoints.yml: nothing public to check for its access")
 	} else {
 		fmt.Fprintln(stdout, "qits-release: every https endpoint says its access")
+	}
+	if backups > 0 {
+		fmt.Fprintln(stdout, "qits-release: every backup declaration is valid")
 	}
 	return 0
 }
