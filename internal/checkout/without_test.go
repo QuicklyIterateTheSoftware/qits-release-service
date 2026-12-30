@@ -2,6 +2,7 @@ package checkout_test
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -158,6 +159,16 @@ func TestOnlyLeasesWaitForQitsSystem(t *testing.T) {
 	n.silent.Store(true)
 	here, _ := f.folded()
 	n.until("the second one runs", f.stepIs(here.ID, "fetch", apigen.ReleaseStepStateRunning.String()))
+	// Only what may have a lease is looked for there.
+	unstarted := func(id string) string {
+		return fmt.Sprintf("step-%d-1", f.step(id, apigen.ReleaseWorktreeKindFold.String(), "build").ID)
+	}
+	if _, found, err := f.s.System.FindStep(f.ctx, unstarted(here.ID)); found || err != nil {
+		t.Errorf("a step on a listed node: %v, %v", found, err)
+	}
+	if _, _, err := f.s.System.FindStep(f.ctx, unstarted(leased.ID)); err == nil {
+		t.Error("a step in a lease is not found, though nobody said so")
+	}
 	first := n.nodeOf(here.ID)
 	n.away(first)
 	other := "target-2"
@@ -215,5 +226,9 @@ func TestALeasedRequestDoesNotMoveOnAGuess(t *testing.T) {
 	}
 	if on := n.nodeOf(r.ID); on != "target-1" {
 		t.Errorf("it moved to %q", on)
+	}
+	var to *string
+	if err := f.s.DB.QueryRow(f.ctx, "select move_to from release_volume where request_id = $1", r.ID).Scan(&to); err != nil || to != nil {
+		t.Errorf("it is to move to %v, %v: %s", to, err, detail(f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build").Detail))
 	}
 }

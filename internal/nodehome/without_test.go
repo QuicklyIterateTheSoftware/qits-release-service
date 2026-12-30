@@ -39,6 +39,9 @@ func TestListedNodesWithoutQitsSystem(t *testing.T) {
 	if read, err := e.Reads().Preparers(ctx); !system.IsPartial(err) || len(read) != 1 {
 		t.Errorf("the preparers as read: %+v, %v", read, err)
 	}
+	if said := e.first.take(); len(said) > 2 {
+		t.Errorf("without any time gone it was asked %q", said)
+	}
 	// A maintenance at nodes-control keeps releases away without qits-system.
 	e.api.Maintain(n1, &nodescontrol.Maintenance{})
 	e.pass(time.Minute)
