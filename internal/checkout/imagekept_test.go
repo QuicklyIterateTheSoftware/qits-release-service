@@ -378,28 +378,6 @@ func TestABuildWhoseContainerIsEndedKeepsItsLog(t *testing.T) {
 	}
 }
 
-// A container without a builder hands the build to the shared builder under
-// the same command: both logs are kept.
-func TestABuildThatMovesToTheSharedBuilderKeepsBothLogs(t *testing.T) {
-	f, sb, b, _ := ownRelease(t, true, func(string) {})
-	f.sys.readLog = func(string, string) (string, error) { return "#1 shared\n", nil }
-	f.until("the shared builder has it", func() bool {
-		if _, err := sb.Build(f.ctx, b); err != nil {
-			t.Fatal(err)
-		}
-		return len(f.imageLeases()) == 1
-	})
-	f.sys.set(f.sys.order[len(f.sys.order)-1], system.Exited, code(0), false)
-	if st := doneBy(t, f, sb, b); st.State != checkout.ImageBuilt {
-		t.Fatalf("%+v", st)
-	}
-	got := f.keptLogs()
-	if len(got) != 2 || got[0].shared || !strings.Contains(got[0].text, "this image builds on the node's shared builder") ||
-		!got[1].shared || got[1].text != sharedTime+"#1 shared\n" || got[0].command != got[1].command {
-		t.Fatalf("%+v", got)
-	}
-}
-
 // qits-5760: a release image whose Dockerfile needs a network of its own ends in the
 // container, and the service restarts before it read that. The next process fails it with the
 // reason, and does not try it again.

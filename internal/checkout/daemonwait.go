@@ -325,7 +325,7 @@ func (p *pipeline) daemonAway(ctx context.Context, w target.DaemonWatch, c daemo
 	}
 	if c.row == nil {
 		p.s.log().Warn("the step daemon of a node's preparer is not connected; the preparer commands of every request on the node wait for it, and qits-release does not end a preparer",
-			append(attrs, "waiting", strings.Join(p.named(ctx, c.waiting), ", "), "way out", "qits targets leases end "+c.id)...)
+			append(attrs, "waiting", strings.Join(p.named(ctx, c.waiting), ", "), "way out", "qits nodes containers give-up "+c.id)...)
 		return nil
 	}
 	p.s.log().Warn("the step daemon of a request's container is not connected; the container is not ended, as a step may still run in it",

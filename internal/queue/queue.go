@@ -244,7 +244,7 @@ func waitOf(r Row) *string {
 		return r.Step.Detail
 	}
 	if r.Step.State == apigen.ReleaseStepStateStarting.String() {
-		return ptr("Asking for its lease.")
+		return ptr("Asking for its container.")
 	}
 	return ptr("Waiting for a target with room for it.")
 }

@@ -70,7 +70,7 @@ func (s *Service) neverStarted(ctx context.Context, w *store.ReleaseWorktree, ru
 	if target == "" && run.TargetID != nil {
 		target = *run.TargetID
 	}
-	why := "its lease was granted and never started on " + target
+	why := "its container was asked for and never started on " + target
 	s.end(ctx, l.ID, why)
 	if run.StartTimeouts >= MaxStartRetries {
 		return false, s.fail(ctx, w, run, FailNotStarted, fmt.Sprintf("%s (%d times, %s each)", why, run.StartTimeouts+1, s.startTimeout()))
@@ -136,7 +136,7 @@ func (s *Service) overran(ctx context.Context, w *store.ReleaseWorktree, run sto
 		}
 	}
 	s.end(ctx, l.ID, why)
-	return s.fail(ctx, w, run, FailTimeout, why+"; its lease was ended"+tail)
+	return s.fail(ctx, w, run, FailTimeout, why+"; it was ended"+tail)
 }
 
 // end ends a lease. A failure is logged only: the step's state never

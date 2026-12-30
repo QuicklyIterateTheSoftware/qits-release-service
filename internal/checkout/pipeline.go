@@ -1618,7 +1618,7 @@ func (p *pipeline) EndStep(ctx context.Context, ref, reason string) error {
 		if err := p.withdraw(ctx, ref); err != nil {
 			return err
 		}
-		if l.Place != apigen.ReleaseStepPlacePreparer.String() && strings.HasPrefix(reason, "its lease was granted and never started") {
+		if l.Place != apigen.ReleaseStepPlacePreparer.String() && strings.HasPrefix(reason, "its container was asked for and never started") {
 			if c, err := p.container(ctx, l); err == nil && c.State == target.Starting {
 				return p.endContainer(ctx, c.ID, reason)
 			}
@@ -1629,7 +1629,7 @@ func (p *pipeline) EndStep(ctx context.Context, ref, reason string) error {
 	if err != nil || cid == "" {
 		return err
 	}
-	if strings.HasPrefix(reason, "its lease was granted and never started") {
+	if strings.HasPrefix(reason, "its container was asked for and never started") {
 		if c, err := p.t.Get(ctx, cid); err == nil && c.State == target.Starting {
 			return p.endContainer(ctx, cid, reason)
 		}

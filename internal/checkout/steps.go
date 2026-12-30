@@ -961,7 +961,7 @@ func (s *Service) follow(ctx context.Context, r store.ReleaseRequest, v store.Re
 	if l.Never {
 		return true, s.never(ctx, w, run, l)
 	}
-	why := "its lease is " + l.State + " without a verdict"
+	why := "its container is " + l.State + " without a verdict"
 	if l.Detail != "" {
 		why += ": " + l.Detail
 	}
@@ -1046,7 +1046,7 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 			patience = exitedLogPatience
 		}
 		if s.now().Sub(*run.ExitedAt) < patience {
-			run.Detail = ptr(clip("It exited; its log is read again before its lease ends: " + logErr.Error()))
+			run.Detail = ptr(clip("It exited; its log is read again before its container ends: " + logErr.Error()))
 			return true, s.saveStep(ctx, run)
 		}
 	}
@@ -1322,7 +1322,7 @@ func (s *Service) verdict(ctx context.Context, r store.ReleaseRequest, w *store.
 	}
 	// The log was read above, before the lease ends and its container goes.
 	if logErr != nil {
-		why += "; its log cannot be read here (" + logErr.Error() + "); its lease was ended all the same"
+		why += "; its log cannot be read here (" + logErr.Error() + "); it was ended all the same"
 	} else {
 		current := run.Generation == w.Generation && w.State != Left
 		if heap && current && mayHeapAgain(run) {

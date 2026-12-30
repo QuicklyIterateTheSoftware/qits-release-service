@@ -166,7 +166,7 @@ func TestALeaseThatNeverStarts(t *testing.T) {
 		f.pass()
 	}
 	s = f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
-	if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "its lease was granted and never started on target-1") ||
+	if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "its container was asked for and never started on target-1") ||
 		f.failure(s.ID) != checkout.FailNotStarted || len(f.sys.leaseList()) != 3 {
 		t.Fatalf("%+v %s", s, f.failure(s.ID))
 	}
@@ -439,7 +439,7 @@ func TestALogThatNeverComesStillEndsTheLease(t *testing.T) {
 	f.pass()
 	s = f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
 	if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "its log cannot be read here") ||
-		!strings.Contains(detail(s.Detail), "its lease was ended all the same") {
+		!strings.Contains(detail(s.Detail), "it was ended all the same") {
 		t.Fatalf("%+v %s", s, detail(s.Detail))
 	}
 	if f.sys.endCount(*s.LeaseID) != 1 {

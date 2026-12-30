@@ -512,7 +512,7 @@ func TestAPreparerWithoutItsDaemonIsLeft(t *testing.T) {
 	if len(before) == 0 || len(after) != len(before) || after[0].ID != before[0].ID || after[0].State != target.Running {
 		t.Fatalf("%+v %+v", before, after)
 	}
-	if n := w.count("the step daemon of a node's preparer is not connected"); n != 1 || w.count("the preparer (container "+after[0].ID) != 1 {
+	if n := w.count("the step daemon of a node's preparer is not connected"); n != 1 || w.count("qits nodes containers give-up "+after[0].ID) != 1 {
 		t.Fatalf("%d warnings", n)
 	}
 }

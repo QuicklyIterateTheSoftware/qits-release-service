@@ -74,7 +74,7 @@ func TestComputeOrdersAsTheSchedulerRuns(t *testing.T) {
 	if r := p.Places[3].Reason; r == nil || *r != "Waiting: target ws has 4000 of 10000 MB free" {
 		t.Errorf("a lease's wait: %v", r)
 	}
-	if r := p.Places[6].Reason; r == nil || *r != "Asking for its lease." {
+	if r := p.Places[6].Reason; r == nil || *r != "Asking for its container." {
 		t.Errorf("a step asking for its lease: %v", r)
 	}
 	if r := p.Places[1].Reason; r == nil || *r != "Waits for build/test, the step before it." {

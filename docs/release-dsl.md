@@ -534,7 +534,7 @@ first process (`internal/target/daemontarget`, qits-5338):
     the idle ones give back all but the floor to it; none is ended for it.
   - Limits, from the times in the store:
     - A container granted on a target that does not start within `QITS_RELEASE_STEP_START_TIMEOUT`
-      is ended and asked for again, twice at most. Then the step fails with "its lease was granted
+      is ended and asked for again, twice at most. Then the step fails with "its container was asked for
       and never started on <target>".
     - A command that runs longer than its step's `timeout:` (plus 1 minute) is cancelled, and the
       step fails. The container goes on.

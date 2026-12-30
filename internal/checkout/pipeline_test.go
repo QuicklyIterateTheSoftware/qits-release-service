@@ -497,7 +497,7 @@ func TestAContainerThatNeverStarts(t *testing.T) {
 		f.pass()
 	}
 	s := f.step(id, apigen.ReleaseWorktreeKindFold.String(), firstInContainer)
-	if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "its lease was granted and never started on target-1") {
+	if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "its container was asked for and never started on target-1") {
 		t.Fatalf("%+v", s)
 	}
 	if tgt.Starts() != checkout.MaxStartRetries+1 {
