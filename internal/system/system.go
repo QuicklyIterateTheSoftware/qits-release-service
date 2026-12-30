@@ -5,6 +5,7 @@
 package system
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -284,13 +285,56 @@ type Room struct {
 	// SizeMB is the most that one step can ever have there: the memory of the node less what
 	// always runs on it for releases, whatever others use. 0 when it is not known.
 	SizeMB int
+	// Work is how much the node has to do, counted in release requests: those that are there,
+	// or its load when that is more (room.Facts.Work). CPUs is its size, 0 when either is not
+	// known (qits-5342).
+	Work, CPUs int
+	// BeginsMB is what a request's container is asked for with there, however little its step
+	// needs (room.BeginMB); 0 at qits-system.
+	BeginsMB int
 }
 
-// LargeEnough leaves out the nodes where a step of largestMB does not fit even when no other
-// release request is there. When no node that could take the request is large enough, all stay:
+// begins says whether a request could begin there with the memory that is free now.
+func (r Room) begins() bool { return r.FreeMB >= r.BeginsMB }
+
+// ForNew are the nodes for a new release request whose largest step needs largestMB, the best
+// first: the least work per CPU with the new one, and with as much of it the most free memory.
+// A node whose work is not known (0 CPUs) comes after those where it is. One that does not have
+// the memory for the largest step now comes last, by its free memory alone.
+//
+// A node where it could not even begin now is left out, as another may be free first; when it
+// can never begin on any node they stay, and its first step says so.
+func ForNew(rooms []Room, requires []string, largestMB int) []Room {
+	ever := slices.ContainsFunc(rooms, func(r Room) bool {
+		return r.Reports(requires) && (r.BeginsMB == 0 || r.SizeMB == 0 || r.SizeMB >= r.BeginsMB)
+	})
+	out := slices.DeleteFunc(slices.Clone(LargeEnough(rooms, requires, largestMB)), func(r Room) bool {
+		return !r.Reports(requires) || ever && !r.begins()
+	})
+	fits := func(r Room) bool { return r.FreeMB >= max(1, largestMB, r.BeginsMB) }
+	slices.SortStableFunc(out, func(a, b Room) int {
+		order := 0
+		switch {
+		case fits(a) && fits(b):
+			order = cmp.Compare((a.Work+1)*b.CPUs, (b.Work+1)*a.CPUs)
+			if a.CPUs == 0 || b.CPUs == 0 {
+				order = cmp.Compare(b.CPUs, a.CPUs)
+			}
+		case fits(a):
+			return -1
+		case fits(b):
+			return 1
+		}
+		return cmp.Or(order, cmp.Compare(b.FreeMB, a.FreeMB), cmp.Compare(a.Name, b.Name))
+	})
+	return out
+}
+
+// LargeEnough leaves out the nodes where a step of largestMB does not fit, or its request cannot
+// begin, even when no other release request is there. When no node that could take the request is large enough, all stay:
 // its step says so then.
 func LargeEnough(rooms []Room, requires []string, largestMB int) []Room {
-	fits := func(r Room) bool { return r.FitsMB == 0 || r.FitsMB >= largestMB }
+	fits := func(r Room) bool { return r.FitsMB == 0 || r.FitsMB >= max(largestMB, r.BeginsMB) }
 	if !slices.ContainsFunc(rooms, func(r Room) bool { return fits(r) && (r.Away == "" || r.Held) && r.Reports(requires) }) {
 		return rooms
 	}

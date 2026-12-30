@@ -147,3 +147,23 @@ func TestAStepWaitsForAnotherRelease(t *testing.T) {
 		t.Errorf("once it is back: %+v", c)
 	}
 }
+
+// The words of a step that never fits stay the same for a minute too, while the figures move.
+func TestTheWordsOfAStepThatNeverFitsStay(t *testing.T) {
+	e := laptop(t)
+	a := e.request("rel-a")
+	e.api.Others(n1, 100)
+	first := e.never(a, 9000)
+	e.pass(20 * time.Second)
+	e.api.Others(n1, 300)
+	if again := e.never(a, 9000); first == nil || again == nil || again.Detail != first.Detail {
+		t.Errorf("%+v, then %+v", first, again)
+	}
+	e.pass(time.Minute)
+	if later := e.never(a, 9000); later == nil || !strings.Contains(later.Detail, "use 300 MB") {
+		t.Errorf("%+v", later)
+	}
+	if other := e.never(a, 9500); other == nil || !strings.Contains(other.Detail, "9500 MB") {
+		t.Errorf("%+v", other)
+	}
+}

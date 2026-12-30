@@ -229,6 +229,29 @@ func TestARequestWaitingForAFullKvmNodeHoldsOnlyThatNodeUp(t *testing.T) {
 	}
 }
 
+// qits-5342: when a request behind one that waits is given its node here, it is the one with
+// the least work for its size, as a hold that names no node takes, not the one with the most
+// free memory.
+func TestARequestBehindOneThatWaitsGoesWhereTheLeastWorkIs(t *testing.T) {
+	f := newFixture(t)
+	onNodes(t, f, 2)
+	f.clock()
+	f.sys.reportsOn(map[string][]string{"target-2": {"kvm"}})
+	f.sys.bound(on(1, 0, 1))
+	f.sys.rooms = func(bool) []system.Room {
+		return []system.Room{
+			{TargetID: "target-1", Name: "workstation", FreeMB: 25000, Work: 4, CPUs: 24},
+			{TargetID: "target-2", Name: "laptop", FreeMB: 5000, CPUs: 12, Capabilities: []string{"kvm"}},
+			{TargetID: "target-3", Name: "ws-proof", FreeMB: 17000, CPUs: 12},
+		}
+	}
+	_, plain := f.kvmAndPlain(1)
+	f.pass()
+	if at := f.heldOn(plain[0]); at != "target-3" {
+		t.Fatalf("the request behind is on %q: %+v", at, f.view(plain[0]).Volume)
+	}
+}
+
 // qits-4378: a place that frees on the laptop within the pass, after the
 // request that waits for it was refused, goes to no request behind it: not to
 // one that could run anywhere, nor to one that requires kvm too.

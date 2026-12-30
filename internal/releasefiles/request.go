@@ -18,6 +18,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/imagebuilder"
 	"qits.wohlben.eu/qits-release-service/internal/nodehome"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
+	"qits.wohlben.eu/qits-release-service/internal/room"
 	"qits.wohlben.eu/qits-release-service/internal/stepdaemon"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/target/daemontarget"
@@ -35,8 +36,6 @@ const (
 
 	goCachePath = "/caches/go"
 	goTmpPath   = "/go-tmp"
-	// goTmpMB bounds it; the largest build measured used 0.85 GB (qits-5474).
-	goTmpMB = 2048
 	// statusPath is where the step daemon reads that steps wait for the mirror (qits-5518).
 	statusPath = "/run/qits-node-mirror"
 	// shmMB is for the browsers of tests, which stand still with Docker's 64 MB (qits-5317).
@@ -314,7 +313,7 @@ func RequestOf(a Ask, m nodescontrol.ReportedMirror, registry string, gitObjects
 		Entrypoint: []string{"/bin/sh"}, Command: []string{"-c", requestCommand}, Environment: env,
 		Init: true, DropCapabilities: true, ImageBuilds: ownBuilder, NoNewPrivileges: !ownBuilder,
 		Job: true, SwapMB: max(swapMB, largestMB), SharedMemoryMB: shmMB,
-		Tmpfs:         []nodescontrol.Tmpfs{{Path: goTmpPath, SizeMB: goTmpMB}},
+		Tmpfs:         []nodescontrol.Tmpfs{{Path: goTmpPath, SizeMB: room.BeginMB}},
 		SharedVolumes: shared(a.NodeID, m),
 		Directories:   []nodescontrol.Directory{{Source: Directory(a.WorkKey), Path: dsl.VolumeRoot}, {Source: Directory(a.WorkKey), Path: work}},
 	}

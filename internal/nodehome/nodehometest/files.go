@@ -8,6 +8,7 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/nodehome"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
+	"qits.wohlben.eu/qits-release-service/internal/room"
 )
 
 // Files stands in for the files of the requests (nodehome.Files): a request with a tmpfs,
@@ -44,7 +45,7 @@ func (f *Files) Request(_ context.Context, a nodehome.Ask) (nodescontrol.Request
 	delete(env, "TOKEN")
 	env["QITS_RELEASE_NO_RUNNER_BUILDER"] = "1"
 	return nodescontrol.Request{Consumer: "qits-release", Reference: a.OwnerRef, Image: a.Spec.Image, User: a.Spec.User, Environment: env, Job: true,
-		Secrets: map[string]string{"TOKEN": a.Spec.Env["TOKEN"]}, Tmpfs: []nodescontrol.Tmpfs{{Path: "/tmp", SizeMB: 2048}},
+		Secrets: map[string]string{"TOKEN": a.Spec.Env["TOKEN"]}, Tmpfs: []nodescontrol.Tmpfs{{Path: "/tmp", SizeMB: room.BeginMB}},
 		Directories: []nodescontrol.Directory{{Source: nodehome.Directory(a.WorkKey), Path: "/work/" + a.WorkKey}}}, nil
 }
 

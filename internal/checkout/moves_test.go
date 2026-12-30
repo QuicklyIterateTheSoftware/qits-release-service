@@ -442,6 +442,43 @@ func TestARequestMovesOnlyToANodeWithRoomForItsNextStep(t *testing.T) {
 	noExecTwice(t, tgt)
 }
 
+// The step needs 1500 MB and the other nodes have 1780 MB free, but a request's container is
+// asked for with 2048 MB there: moved, it would not begin (qits-5342).
+func TestARequestMovesOnlyWhereItCanBegin(t *testing.T) {
+	f := newFixture(t)
+	tgt := onNodes(t, f, 2)
+	c := f.clock()
+	tgt.Take(3000)
+	f.repo.Commit("main", ".config/qits/release-steps.yml", "build:\n"+
+		"  - name: compile\n    memory: 1500\n    script: 'echo compile-ran'\n")
+	r, _ := f.folded()
+	f.until("compile waits for memory", f.compileWaits(r.ID))
+	others := func(free int) {
+		f.sys.mu.Lock()
+		defer f.sys.mu.Unlock()
+		f.sys.rooms = func(bool) []system.Room {
+			return []system.Room{
+				{TargetID: "target-1", Name: "workstation", FreeMB: tgt.Free("target-1")},
+				{TargetID: "target-2", Name: "laptop", FreeMB: free, BeginsMB: 2048},
+				{TargetID: "target-3", Name: "ws-proof", FreeMB: free, BeginsMB: 2048},
+			}
+		}
+	}
+	others(1780)
+	for range 30 {
+		c.add(20 * time.Second)
+		f.pass()
+	}
+	if v := f.view(r.ID).Volume; *v.TargetName != "target-1" {
+		t.Fatalf("moved to where it cannot begin: %+v\n%s", v, f.describe())
+	}
+	others(2048)
+	f.until("held on another node", func() bool {
+		v := f.view(r.ID).Volume
+		return v.State.String() == apigen.ReleaseVolumeStateHeld.String() && v.TargetName != nil && *v.TargetName != "target-1"
+	})
+}
+
 // A request whose step just began to wait is not moved, however much room
 // the others have: it moves only once that step waited MoveWait
 // (qits-3997). Its node frees up within the minute, and it finishes there.

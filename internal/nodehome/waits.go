@@ -69,6 +69,8 @@ func why(rooms []system.Room, requires []string) string {
 			out = append(out, r.Name+": "+r.Away)
 		case !r.Reports(requires):
 			out = append(out, fmt.Sprintf("%s: it does not have %s", r.Name, strings.Join(requires, ", ")))
+		case r.RequestsFree > 0 && r.FreeMB < r.BeginsMB:
+			out = append(out, fmt.Sprintf("%s: %d MB are free, and a request begins with %d MB", r.Name, r.FreeMB, r.BeginsMB))
 		case r.Detail != "":
 			out = append(out, r.Name+": "+r.Detail)
 		default:

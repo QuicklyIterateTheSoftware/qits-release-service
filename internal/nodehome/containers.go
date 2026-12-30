@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
+	"qits.wohlben.eu/qits-release-service/internal/room"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
@@ -125,7 +126,7 @@ func (s *Service) create(ctx context.Context, v store.ReleaseNodeVolume, spec ta
 		return row{}, nil, err
 	}
 	made := req
-	req.Node, req.MemoryMB, req.Secrets, req.RegistryLogin = v.NodeID, idleMB, nil, nil
+	req.Node, req.MemoryMB, req.Secrets, req.RegistryLogin = v.NodeID, room.BeginMB, nil, nil
 	for _, t := range req.Tmpfs {
 		// One that is larger than the memory is refused; its first step may use it.
 		req.MemoryMB = max(req.MemoryMB, t.SizeMB)
@@ -271,7 +272,7 @@ func (s *Service) request(ctx context.Context, r row, spec target.Spec, made *no
 	}
 	// nodes-control stored nothing of it.
 	s.dropLogin(ctx, req.RegistryLogin)
-	return s.refused(ctx, r, req.MemoryMB, p)
+	return s.refused(ctx, r, req.MemoryMB, spec.Requires, p)
 }
 
 func (s *Service) dropLogin(ctx context.Context, l *nodescontrol.RegistryLogin) {
@@ -327,7 +328,7 @@ func (s *Service) waitsItsTurn(ctx context.Context, r row, spec target.Spec, mb 
 // refused writes down what nodes-control answered instead of taking a container of mb. When
 // another process had it taken meanwhile, the answer is old and changes nothing: its step may
 // run already.
-func (s *Service) refused(ctx context.Context, r row, mb int, p *nodescontrol.Problem) (row, error) {
+func (s *Service) refused(ctx context.Context, r row, mb int, requires []string, p *nodescontrol.Problem) (row, error) {
 	now := s.now()
 	hold := store.HoldNodeContainerParams{Now: now, ContainerID: r.ContainerID}
 	never := ""
@@ -335,6 +336,9 @@ func (s *Service) refused(ctx context.Context, r row, mb int, p *nodescontrol.Pr
 	case nodescontrol.CodeNoSpace:
 		if len(p.Maintenance) == 0 {
 			hold.RoomMb = new(int32(mb))
+			if never = s.neverBegins(ctx, r, mb, requires); never != "" {
+				s.log().Warn("a release request can begin on no node", "container", r.ContainerID, "reason", never)
+			}
 		}
 	case nodescontrol.CodeNodeUnfit:
 		// While the node is away, look decides what becomes of the request.
@@ -377,6 +381,18 @@ func (s *Service) refused(ctx context.Context, r row, mb int, p *nodescontrol.Pr
 	// The others there give back what they do not ask for.
 	s.poke()
 	return s.again(ctx, r, nil)
+}
+
+// neverBegins says why a container that is asked for with mb can begin on no node, whatever
+// else ends there; "" when it can on one, or when that is not known.
+func (s *Service) neverBegins(ctx context.Context, r row, mb int, requires []string) string {
+	if _, has, known := s.usable(ctx, r.NodeID, resourcesFor); !known || has.always() >= mb {
+		return ""
+	}
+	if anywhere, all := s.largestMB(ctx, requires); !all || anywhere > 0 {
+		return ""
+	}
+	return fmt.Sprintf("no node can ever give a release request the %d MB that its container begins with (%s)", mb, s.neverFits(r.ContainerID, mb, r.NodeID, r.NodeName))
 }
 
 // there says whether nodes-control hears from a node; false also when it does not answer.

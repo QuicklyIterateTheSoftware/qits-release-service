@@ -101,7 +101,7 @@ func (a ask) needs() int {
 type limits struct {
 	set    time.Time
 	needed []need
-	// words are what waitsFor said last.
+	// words are what waitsFor or neverFits said last.
 	words   string
 	wordsMB int
 	wordsAt time.Time
@@ -496,7 +496,7 @@ func (s *Service) resize(ctx context.Context, id, node, name string, preparer bo
 			most, r, known = s.usable(ctx, node, 0)
 		}
 		if known && mb > most {
-			never := &target.NeverFitsError{Detail: s.neverFits(mb, node, name, r), MostMB: max(1, min(most, r.besideOthers())), Node: name, Others: mb <= r.always()}
+			never := &target.NeverFitsError{Detail: s.neverFits(id, mb, node, name), MostMB: max(1, min(most, r.besideOthers())), Node: name, Others: mb <= r.always()}
 			if anywhere, all := s.largestMB(ctx, requires); all && mb > anywhere {
 				never.Nowhere = true
 				never.Detail = fmt.Sprintf("no node can give one step %d MB; the largest one has %d MB for it (%s)", mb, anywhere, never.Detail)

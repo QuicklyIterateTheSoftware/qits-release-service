@@ -1,7 +1,6 @@
 package nodehome
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -139,9 +138,7 @@ func (s *Service) hold(ctx context.Context, workKey, targetID string, force bool
 	if err != nil {
 		return system.Volume{}, err
 	}
-	rooms = system.LargeEnough(rooms, requires, int(largest))
-	rooms = slices.DeleteFunc(rooms, func(r system.Room) bool { return r.Away != "" || r.RequestsFree <= 0 || !r.Reports(requires) })
-	slices.SortStableFunc(rooms, func(a, b system.Room) int { return cmp.Compare(b.FreeMB, a.FreeMB) })
+	rooms = slices.DeleteFunc(system.ForNew(rooms, requires, int(largest)), func(r system.Room) bool { return r.Away != "" || r.RequestsFree <= 0 })
 	var busy error = system.ErrTargetsBusy
 	for _, r := range rooms {
 		var got system.Volume
@@ -299,7 +296,10 @@ func (s *Service) rooms(ctx context.Context, imageBuild bool) ([]system.Room, fa
 	}
 	for i, r := range rooms {
 		if !placed.Listed[r.TargetID] {
-			rooms[i].RequestsFree = max(0, r.RequestsFree-len(placed.HeldMB[r.TargetID]))
+			// Those that are still in containers of nodes-control there.
+			elsewhere := len(placed.HeldMB[r.TargetID])
+			rooms[i].RequestsFree = max(0, r.RequestsFree-elsewhere)
+			rooms[i].Work, rooms[i].CPUs = f.Work(r.TargetID, r.Provisioned+elsewhere)
 		}
 	}
 	list, err := s.List(ctx)
@@ -324,6 +324,7 @@ func (s *Service) rooms(ctx context.Context, imageBuild bool) ([]system.Room, fa
 			r.MostMB, r.FitsMB = max(1, most), max(1, last.besideOthers())
 			r.FreeMB = min(r.FreeMB, r.FitsMB)
 		}
+		r.Work, r.CPUs = f.Work(n.NodeID, r.Provisioned)
 		rooms[at] = r
 	}
 	return rooms, out, unknown
@@ -354,7 +355,7 @@ func withSpare(n *room.NodesControl, spare map[string]int64) {
 // requests (RequestsAtOnce 0), so none is moved off for being one too many.
 func listedRoom(f room.Facts, t system.ReleaseTarget, capabilities []string, owed int, standing standing) system.Room {
 	n := f.At(t)
-	r := system.Room{TargetID: t.ID, Name: t.Name, Detail: text(n.Detail), RequestsFree: int(n.Fits), Provisioned: int(n.Running), Capabilities: slices.Clone(capabilities)}
+	r := system.Room{TargetID: t.ID, Name: t.Name, Detail: text(n.Detail), RequestsFree: int(n.Fits), Provisioned: int(n.Running), Capabilities: slices.Clone(capabilities), BeginsMB: room.BeginMB}
 	if f.NodesControl.KVM[t.ID] && !slices.Contains(r.Capabilities, "kvm") {
 		r.Capabilities = append(r.Capabilities, "kvm")
 	}
@@ -394,8 +395,8 @@ func listedRoom(f room.Facts, t system.ReleaseTarget, capabilities []string, owe
 	return r
 }
 
-// largestMB is the most that one step can have on any node when nothing else runs there,
-// and known whether every node said it.
+// largestMB is the most that one step can have on any node when nothing else runs there, 0
+// when its request can begin on none, and known whether every node said it.
 func (s *Service) largestMB(ctx context.Context, requires []string) (mb int, known bool) {
 	rooms, _, err := s.rooms(ctx, false)
 	if err != nil {
@@ -426,6 +427,9 @@ func (s *Service) largestMB(ctx context.Context, requires []string) (mb int, kno
 			// What others use there now comes back: that is a reason to wait or to move, and
 			// never one to fail.
 			total -= standing.of(r.TargetID).mb
+			if total < r.BeginsMB {
+				total = 0
+			}
 		}
 		mb = max(mb, total)
 	}
