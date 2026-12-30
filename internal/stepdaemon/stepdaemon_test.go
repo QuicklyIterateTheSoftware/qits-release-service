@@ -659,7 +659,7 @@ func TestScrubAndCredentials(t *testing.T) {
 
 func TestIsSecret(t *testing.T) {
 	for k, want := range map[string]bool{"API_TOKEN": true, "GIT_PASSWORD": true, "NPM_AUTH": true, "AUTH_HEADER": true,
-		"PRIVATE_KEY": true, "TOKENIZER": false, "PATH": false, "KEY": false, "AUTHOR": false} {
+		"PRIVATE_KEY": true, "QITS_DAEMON_SIGNING_KEY": true, "TOKENIZER": false, "PATH": false, "KEY": false, "AUTHOR": false} {
 		if IsSecret(k) != want {
 			t.Errorf("IsSecret(%s) != %v", k, want)
 		}

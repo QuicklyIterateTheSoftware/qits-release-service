@@ -409,6 +409,13 @@ func (s *Service) start(ctx context.Context, r store.ReleaseRequest, v store.Rel
 		} else if skipped {
 			return false, s.finish(ctx, run, apigen.ReleaseStepStateSkipped.String(), "Skipped: the stage step was skipped, so there is no record of what it staged to publish.")
 		}
+		if failure, err := s.daemonSignHold(ctx, r, *w, run); errors.Is(err, errUnreachable) {
+			return true, s.wait(ctx, run, clip("Waiting for the githost to read the release manifest: "+err.Error()))
+		} else if err != nil {
+			return false, s.fail(ctx, w, run, FailPlan, err.Error())
+		} else if failure != "" {
+			return false, s.fail(ctx, w, run, FailStep, failure)
+		}
 	}
 	if isSignApk(step) {
 		// qits-4187: an APK is signed only with the platform's key; with
@@ -518,7 +525,7 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 	extra, err := s.toolEnv(ctx, r, run, step)
 	if err == nil {
 		for _, of := range []func(context.Context, store.ReleaseRequest, store.ReleaseStepRun, dsl.PlanStep) (map[string]string, error){
-			s.automationEnv, s.checkEnv, s.releaseEnv, s.releaseCommitEnv, s.depsEnv, s.signEnv, s.deployedPactsEnv, s.foreignEnv, s.reportEnv} {
+			s.automationEnv, s.checkEnv, s.releaseEnv, s.releaseCommitEnv, s.depsEnv, s.signEnv, s.daemonSignEnv, s.deployedPactsEnv, s.foreignEnv, s.reportEnv} {
 			var more map[string]string
 			if more, err = of(ctx, r, run, step); err != nil {
 				break

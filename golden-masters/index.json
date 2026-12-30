@@ -3675,6 +3675,96 @@
       ]
     },
     {
+      "name": "no daemon signing key",
+      "slug": "no-daemon-signing-key",
+      "params": {},
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getDaemonSigningKeys",
+          "method": "GET",
+          "path": "/release/api/signing-keys/daemon",
+          "status": 200,
+          "file": "no-daemon-signing-key/getDaemonSigningKeys.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "rotateDaemonSigningKey",
+          "method": "POST",
+          "path": "/release/api/signing-keys/daemon",
+          "status": 201,
+          "file": "no-daemon-signing-key/rotateDaemonSigningKey.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.createdAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "SigningKeyCreated"
+          ],
+          "events": [
+            {
+              "name": "SigningKeyCreated",
+              "file": "no-daemon-signing-key/rotateDaemonSigningKey.SigningKeyCreated.json",
+              "frozen": {
+                "ids": [],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a rotated daemon signing key",
+      "slug": "a-rotated-daemon-signing-key",
+      "params": {
+        "activeFingerprint": "6a3803d5f059902a1c6dafbc9ba4729212f7caac08634cc3ae76b27529f03827",
+        "previousFingerprint": "34750f98bd59fcfc946da45aaabe933be154a4b5094e1c4abf42866505f3c97e"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getDaemonSigningKeys",
+          "method": "GET",
+          "path": "/release/api/signing-keys/daemon",
+          "status": 200,
+          "file": "a-rotated-daemon-signing-key/getDaemonSigningKeys.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.keys[0].createdAt",
+              "$.keys[1].createdAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "retireDaemonSigningKey",
+          "method": "DELETE",
+          "path": "/release/api/signing-keys/daemon/{previousFingerprint}",
+          "status": 204,
+          "file": "a-rotated-daemon-signing-key/retireDaemonSigningKey.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a project whose mirrored apps released parity reports",
       "slug": "a-project-whose-mirrored-apps-released-parity-reports",
       "params": {

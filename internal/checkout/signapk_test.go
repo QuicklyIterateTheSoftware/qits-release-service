@@ -2,6 +2,7 @@ package checkout_test
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
 	"strings"
 	"testing"
@@ -17,13 +18,16 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
 
-// fakeKeys is the platform's signing key as the sign step reads it.
+// fakeKeys is the platform's signing keys as the sign and publish steps read them.
 type fakeKeys struct {
-	keystore    []byte
-	password    string
-	fingerprint string
-	none        bool
-	unsealed    int
+	keystore       []byte
+	password       string
+	fingerprint    string
+	none           bool
+	unsealed       int
+	daemonKey      ed25519.PrivateKey
+	daemonErr      error
+	daemonUnsealed int
 }
 
 func (k *fakeKeys) Get(context.Context) (signingkeys.Key, error) {
@@ -39,6 +43,17 @@ func (k *fakeKeys) Unseal(context.Context) ([]byte, string, string, error) {
 	}
 	k.unsealed++
 	return k.keystore, k.password, k.fingerprint, nil
+}
+
+func (k *fakeKeys) UnsealDaemonKey(context.Context) (ed25519.PrivateKey, string, error) {
+	if k.daemonErr != nil {
+		return nil, "", k.daemonErr
+	}
+	if len(k.daemonKey) == 0 {
+		return nil, "", signingkeys.ErrNoKey
+	}
+	k.daemonUnsealed++
+	return k.daemonKey, signingkeys.DaemonFingerprint(k.daemonKey.Public().(ed25519.PublicKey)), nil
 }
 
 const (
@@ -226,4 +241,117 @@ func TestTheSignStepRunsAlone(t *testing.T) {
 	if got := window(src, later); got != "" {
 		t.Fatalf("the window stayed held after the sign step: %q", got)
 	}
+}
+
+const (
+	signedDaemonRelease = "archetype: go-library\nartifacts:\n" +
+		"  - { type: daemon, name: public-ingress-linux-amd64, path: amd64 }\n" +
+		"  - { type: daemon, name: public-ingress-linux-arm64, path: arm64 }\n"
+	unsignedDaemonRelease = "archetype: go-library\nartifacts:\n" +
+		"  - { type: daemon, name: qits-demo-daemon }\n"
+)
+
+func daemonReleaseUntil(t *testing.T, f *fixture, releaseYML, what string, done func(requests.PublishOutcome) bool) {
+	t.Helper()
+	f.s.Releases = tagReads{gitGithost: f.gh}
+	f.s.Builds = &fakeImages{state: checkout.ImageState{State: checkout.ImageBuilt, Digest: fakeDigest}}
+	r := f.open(requests.Pending)
+	sha := f.fold(r, requests.Released, map[string]string{".config/qits/release.yml": releaseYML})
+	rel := f.released(r, sha, true)
+	seen := map[string]bool{}
+	f.until(what, func() bool {
+		out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if done(out) {
+			return true
+		}
+		for _, s := range f.steps(r.ID) {
+			if s.LeaseID == nil || seen[*s.LeaseID] || s.State.String() != apigen.ReleaseStepStateLeased.String() && s.State.String() != apigen.ReleaseStepStateStarting.String() && s.State.String() != apigen.ReleaseStepStateRunning.String() {
+				continue
+			}
+			if s.Phase == string(dsl.Publish) && s.Step == dsl.PublishArtifactsStep {
+				continue
+			}
+			seen[*s.LeaseID] = true
+			if s.Phase == string(dsl.Publish) && s.Step == dsl.StageArtifactsStep {
+				f.sys.logs[*s.LeaseID] = f.sys.bind(*s.LeaseID, `qits-release-staged: {"files":{}}`+"\n")
+			}
+			f.sys.set(*s.LeaseID, system.Exited, code(0), false)
+		}
+		return false
+	})
+}
+
+func TestDaemonSigningKeyOnlyForPublishArtifactsWithSignableDaemon(t *testing.T) {
+	t.Run("signable daemon receives key as secret file on publish-artifacts only", func(t *testing.T) {
+		f := newFixture(t)
+		seed := make([]byte, ed25519.SeedSize)
+		for i := range seed {
+			seed[i] = byte(i + 1)
+		}
+		keys := &fakeKeys{daemonKey: ed25519.NewKeyFromSeed(seed)}
+		f.s.SigningKeys = keys
+		var pubLease system.StepLease
+		daemonReleaseUntil(t, f, signedDaemonRelease, "publish-artifacts asks for its lease", func(requests.PublishOutcome) bool {
+			for _, l := range f.sys.leaseList() {
+				if stepOfLease(l) == "publish/"+dsl.PublishArtifactsStep {
+					pubLease = l
+					return true
+				}
+			}
+			return false
+		})
+		if !pubLease.SecretFiles {
+			t.Fatal("publish-artifacts must receive secrets as files")
+		}
+		if got, want := pubLease.Env[dsl.DaemonSigningKeyEnv], base64.StdEncoding.EncodeToString(seed); got != want {
+			t.Fatalf("QITS_DAEMON_SIGNING_KEY = %q, want %q", got, want)
+		}
+		for _, l := range f.sys.leaseList() {
+			if name := stepOfLease(l); name != "publish/"+dsl.PublishArtifactsStep {
+				if _, ok := l.Env[dsl.DaemonSigningKeyEnv]; ok {
+					t.Errorf("non-publish step %s received %s", name, dsl.DaemonSigningKeyEnv)
+				}
+			}
+		}
+	})
+
+	t.Run("unsigned daemon does not receive signing key", func(t *testing.T) {
+		f := newFixture(t)
+		seed := make([]byte, ed25519.SeedSize)
+		f.s.SigningKeys = &fakeKeys{daemonKey: ed25519.NewKeyFromSeed(seed)}
+		var pubLease system.StepLease
+		daemonReleaseUntil(t, f, unsignedDaemonRelease, "publish-artifacts asks for its lease", func(requests.PublishOutcome) bool {
+			for _, l := range f.sys.leaseList() {
+				if stepOfLease(l) == "publish/"+dsl.PublishArtifactsStep {
+					pubLease = l
+					return true
+				}
+			}
+			return false
+		})
+		if _, ok := pubLease.Env[dsl.DaemonSigningKeyEnv]; ok {
+			t.Fatalf("unrelated daemon release received %s", dsl.DaemonSigningKeyEnv)
+		}
+	})
+
+	t.Run("fails closed before leasing publish-artifacts when no daemon key exists", func(t *testing.T) {
+		f := newFixture(t)
+		f.s.SigningKeys = &fakeKeys{daemonErr: signingkeys.ErrSealingKeyMissing}
+		var out requests.PublishOutcome
+		daemonReleaseUntil(t, f, signedDaemonRelease, "publish phase fails closed", func(o requests.PublishOutcome) bool {
+			out = o
+			return o.State != requests.PhasePending
+		})
+		if out.State != requests.PhaseFailed || !strings.Contains(out.Detail, checkout.NoDaemonSigningKey) {
+			t.Fatalf("publish outcome = %+v\n%s", out, f.describe())
+		}
+		for _, l := range f.sys.leaseList() {
+			if stepOfLease(l) == "publish/"+dsl.PublishArtifactsStep {
+				t.Fatal("publish-artifacts was leased despite missing daemon signing key")
+			}
+		}
+	})
 }

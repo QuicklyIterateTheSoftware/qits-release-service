@@ -52,6 +52,11 @@ func TestRunChecksTheSealingKey(t *testing.T) {
 	if _, _, fingerprint, err := keys.Unseal(ctx); err != nil || fingerprint != k.CertificateSha256 {
 		t.Fatalf("the stored key changed: %v", err)
 	}
+	// Startup with a sealing key also auto-bootstrapped an active Ed25519 daemon signing key.
+	daemonKeys, err := keys.ListDaemonKeys(ctx)
+	if err != nil || len(daemonKeys.Keys) != 1 || !daemonKeys.Keys[0].Active || daemonKeys.Keys[0].CreatedBy != "system" {
+		t.Fatalf("auto-bootstrapped daemon key: %+v, %v", daemonKeys, err)
+	}
 
 	t.Setenv("QITS_RELEASE_SEALING_KEY", "")
 	_, stop = serve(t)

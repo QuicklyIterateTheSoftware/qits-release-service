@@ -10,7 +10,7 @@ import (
 var (
 	secretSegments = map[string]bool{"TOKEN": true, "SECRET": true, "PASSWORD": true, "PASSWD": true,
 		"CREDENTIAL": true, "CREDENTIALS": true, "APIKEY": true, "AUTHORIZATION": true}
-	keyQualifiers = map[string]bool{"API": true, "PRIVATE": true}
+	keyQualifiers = map[string]bool{"API": true, "PRIVATE": true, "SIGNING": true}
 	nonAlnum      = regexp.MustCompile(`[^A-Z0-9]+`)
 )
 

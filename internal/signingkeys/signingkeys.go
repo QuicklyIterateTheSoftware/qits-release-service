@@ -14,6 +14,7 @@ package signingkeys
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -90,6 +91,9 @@ type Service struct {
 	// Generate makes a new key; nil: Generate with KeyBits. Tests make
 	// smaller or fixed ones.
 	Generate func(domain string, now time.Time) (Keystore, error)
+	// GenerateDaemon makes a new Ed25519 daemon signing key; nil uses crypto/rand.
+	// Tests supply deterministic keys.
+	GenerateDaemon func() (ed25519.PrivateKey, error)
 }
 
 // Key is what is shown of a stored key: never the key itself.

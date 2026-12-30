@@ -191,6 +191,10 @@ var Routes = []Route{
 	op(apigen.OpCreateSigningKey, admins...),
 	op(apigen.OpImportSigningKey, admins...),
 	op(apigen.OpExportSigningKey, admins...),
+	// The daemon release-signing keys (qits-6018).
+	op(apigen.OpGetDaemonSigningKeys, Admin, AdminAgent, Agent, System),
+	op(apigen.OpRotateDaemonSigningKey, admins...),
+	op(apigen.OpRetireDaemonSigningKey, admins...),
 }
 
 // Roles lets the callers of an operation's roles in, then serves what then makes

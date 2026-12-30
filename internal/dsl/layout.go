@@ -224,6 +224,7 @@ var StepEnv = []string{
 	"QITS_APK_VERSION_CODE",                                            // publish only: the release's Android versionCode (apkversion.FromCalver)
 	AndroidKeystoreEnv + "_FILE", AndroidKeystorePasswordEnv + "_FILE", // sign apk only: the platform's keystore (base64) and password, as secret files (qits-4187)
 	AndroidCertificateEnv, SignApkPathsEnv, // sign apk only: the stored certificate SHA-256, the apk artifacts' paths
+	DaemonSigningKeyEnv + "_FILE", // publish-artifacts only: the Ed25519 daemon signing seed (base64), as a secret file (qits-6018)
 	"QITS_IMAGE_REPOSITORY",                                                                              // the image namespace (qits)
 	"QITS_MAVEN_REPOSITORY_URL", "QITS_MAVEN_CENTRAL_URL", "QITS_NPM_REGISTRY_URL", "QITS_NPM_PROXY_URL", // reads, may name the node's mirror
 	"GOPROXY", "GONOSUMDB", "GOAUTH",

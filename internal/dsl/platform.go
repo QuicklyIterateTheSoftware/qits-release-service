@@ -246,6 +246,11 @@ const (
 	// SignApkPathsEnv are the worktree paths of the release.yml's apk
 	// artifacts, one per line.
 	SignApkPathsEnv = "QITS_SIGN_APK_PATHS"
+	// DaemonSigningKeyEnv is the active Ed25519 daemon release-signing key's
+	// 32-byte seed in standard base64, handed to publish-artifacts only as a
+	// 0400 secret file (QITS_DAEMON_SIGNING_KEY_FILE) when the release declares
+	// a signable Linux daemon artifact (qits-6018).
+	DaemonSigningKeyEnv = "QITS_DAEMON_SIGNING_KEY"
 )
 
 // SignApk is the release worktree's signing step (qits-4187): zipalign,

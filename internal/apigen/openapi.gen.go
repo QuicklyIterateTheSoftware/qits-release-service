@@ -1551,8 +1551,8 @@ type APIError struct {
 	// The refusal's name, where callers tell it from others: NO_SUCH_RELEASE_REQUEST,
 	// NO_SUCH_STEP_RUN, NO_SUCH_TEST, TEST_REPORT_REPLACED, TEST_REPORT_PRUNED,
 	// GITHOST_UNAVAILABLE, UNKNOWN_NODE, INVALID_MEMORY, NODES_UNAVAILABLE, or the signing key's
-	// sealing-key-missing, no-signing-key, signing-key-exists, signing-key-differs,
-	// confirm-mismatch, invalid-keystore.
+	// sealing-key-missing, no-signing-key, active-signing-key, signing-key-exists,
+	// signing-key-differs, confirm-mismatch, invalid-keystore.
 	Code string `json:"code,omitempty"`
 	// The code of a refusal the Java services named this way.
 	Error string `json:"error,omitempty"`
@@ -3366,6 +3366,26 @@ type SigningKeyExportDto struct {
 	Password          string                   `json:"password"`
 	Alias             SigningKeyExportDtoAlias `json:"alias"`
 	CertificateSha256 string                   `json:"certificateSha256"`
+}
+
+// DaemonSigningKeyDto: One Ed25519 daemon release-signing public key (qits-6018); never the
+// private seed.
+type DaemonSigningKeyDto struct {
+	// 64 lowercase hex characters of SHA-256 of the 32-byte raw Ed25519 public key.
+	Fingerprint string `json:"fingerprint"`
+	// 44-character standard base64 of the 32-byte raw Ed25519 public key.
+	PublicKey string `json:"publicKey"`
+	// True for the single key currently used to sign new daemon releases.
+	Active    bool      `json:"active"`
+	CreatedAt time.Time `json:"createdAt"`
+	// The principal name that generated the key ("system" when auto-bootstrapped).
+	CreatedBy string `json:"createdBy"`
+}
+
+// DaemonSigningKeysDto: Non-retired Ed25519 daemon release-signing public keys, active key
+// first (qits-6018).
+type DaemonSigningKeysDto struct {
+	Keys []DaemonSigningKeyDto `json:"keys"`
 }
 
 // SubmoduleChangesDto is the document's schema.
@@ -8744,6 +8764,115 @@ func ExportSigningKey503(body APIError) ExportSigningKeyAnswer {
 	return ExportSigningKeyAnswer{apicall.JSON(503, body)}
 }
 
+// OpGetDaemonSigningKeys is the operation getDaemonSigningKeys.
+var OpGetDaemonSigningKeys = apicall.Operation{ID: "getDaemonSigningKeys", Pattern: "GET /release/api/signing-keys/daemon"}
+
+// GetDaemonSigningKeysCall is a call of getDaemonSigningKeys.
+type GetDaemonSigningKeysCall struct{ isGetDaemonSigningKeysCall apicall.Call }
+
+// GetDaemonSigningKeysAnswer is an answer of getDaemonSigningKeys. Only the functions below make one.
+type GetDaemonSigningKeysAnswer struct{ isGetDaemonSigningKeysAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetDaemonSigningKeysAnswer) With(name, value string) GetDaemonSigningKeysAnswer {
+	return GetDaemonSigningKeysAnswer{a.isGetDaemonSigningKeysAnswer.With(name, value)}
+}
+
+// GetDaemonSigningKeys200 answers 200. OK
+func GetDaemonSigningKeys200(body DaemonSigningKeysDto) GetDaemonSigningKeysAnswer {
+	return GetDaemonSigningKeysAnswer{apicall.JSON(200, body)}
+}
+
+// GetDaemonSigningKeys401 answers 401. Not Authorized
+func GetDaemonSigningKeys401() GetDaemonSigningKeysAnswer {
+	return GetDaemonSigningKeysAnswer{apicall.Empty(401)}
+}
+
+// GetDaemonSigningKeys403 answers 403. Not Allowed
+func GetDaemonSigningKeys403() GetDaemonSigningKeysAnswer {
+	return GetDaemonSigningKeysAnswer{apicall.Empty(403)}
+}
+
+// OpRotateDaemonSigningKey is the operation rotateDaemonSigningKey.
+var OpRotateDaemonSigningKey = apicall.Operation{ID: "rotateDaemonSigningKey", Pattern: "POST /release/api/signing-keys/daemon"}
+
+// RotateDaemonSigningKeyCall is a call of rotateDaemonSigningKey.
+type RotateDaemonSigningKeyCall struct{ isRotateDaemonSigningKeyCall apicall.Call }
+
+// RotateDaemonSigningKeyAnswer is an answer of rotateDaemonSigningKey. Only the functions below make one.
+type RotateDaemonSigningKeyAnswer struct{ isRotateDaemonSigningKeyAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a RotateDaemonSigningKeyAnswer) With(name, value string) RotateDaemonSigningKeyAnswer {
+	return RotateDaemonSigningKeyAnswer{a.isRotateDaemonSigningKeyAnswer.With(name, value)}
+}
+
+// RotateDaemonSigningKey201 answers 201. Created
+func RotateDaemonSigningKey201(body DaemonSigningKeyDto) RotateDaemonSigningKeyAnswer {
+	return RotateDaemonSigningKeyAnswer{apicall.JSON(201, body)}
+}
+
+// RotateDaemonSigningKey401 answers 401. Not Authorized
+func RotateDaemonSigningKey401() RotateDaemonSigningKeyAnswer {
+	return RotateDaemonSigningKeyAnswer{apicall.Empty(401)}
+}
+
+// RotateDaemonSigningKey403 answers 403. Not Allowed
+func RotateDaemonSigningKey403() RotateDaemonSigningKeyAnswer {
+	return RotateDaemonSigningKeyAnswer{apicall.Empty(403)}
+}
+
+// RotateDaemonSigningKey503 answers 503. sealing-key-missing
+func RotateDaemonSigningKey503(body APIError) RotateDaemonSigningKeyAnswer {
+	return RotateDaemonSigningKeyAnswer{apicall.JSON(503, body)}
+}
+
+// OpRetireDaemonSigningKey is the operation retireDaemonSigningKey.
+var OpRetireDaemonSigningKey = apicall.Operation{ID: "retireDaemonSigningKey", Pattern: "DELETE /release/api/signing-keys/daemon/{fingerprint}"}
+
+// RetireDaemonSigningKeyCall is a call of retireDaemonSigningKey.
+type RetireDaemonSigningKeyCall struct{ isRetireDaemonSigningKeyCall apicall.Call }
+
+// Fingerprint is the path parameter fingerprint. The key's 64-character lowercase hex SHA-256
+// fingerprint.
+func (c RetireDaemonSigningKeyCall) Fingerprint() string {
+	return c.isRetireDaemonSigningKeyCall.Text("path", "fingerprint")
+}
+
+// RetireDaemonSigningKeyAnswer is an answer of retireDaemonSigningKey. Only the functions below make one.
+type RetireDaemonSigningKeyAnswer struct{ isRetireDaemonSigningKeyAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a RetireDaemonSigningKeyAnswer) With(name, value string) RetireDaemonSigningKeyAnswer {
+	return RetireDaemonSigningKeyAnswer{a.isRetireDaemonSigningKeyAnswer.With(name, value)}
+}
+
+// RetireDaemonSigningKey204 answers 204. Retired
+func RetireDaemonSigningKey204() RetireDaemonSigningKeyAnswer {
+	return RetireDaemonSigningKeyAnswer{apicall.Empty(204)}
+}
+
+// RetireDaemonSigningKey401 answers 401. Not Authorized
+func RetireDaemonSigningKey401() RetireDaemonSigningKeyAnswer {
+	return RetireDaemonSigningKeyAnswer{apicall.Empty(401)}
+}
+
+// RetireDaemonSigningKey403 answers 403. Not Allowed
+func RetireDaemonSigningKey403() RetireDaemonSigningKeyAnswer {
+	return RetireDaemonSigningKeyAnswer{apicall.Empty(403)}
+}
+
+// RetireDaemonSigningKey404 answers 404. no-signing-key: unknown or already retired
+func RetireDaemonSigningKey404(body APIError) RetireDaemonSigningKeyAnswer {
+	return RetireDaemonSigningKeyAnswer{apicall.JSON(404, body)}
+}
+
+// RetireDaemonSigningKey409 answers 409. active-signing-key: the active key cannot be
+// retired; rotate first
+func RetireDaemonSigningKey409(body APIError) RetireDaemonSigningKeyAnswer {
+	return RetireDaemonSigningKeyAnswer{apicall.JSON(409, body)}
+}
+
 // OpPutStepReport is the operation putStepReport.
 var OpPutStepReport = apicall.Operation{ID: "putStepReport", Pattern: "PUT /release/api/step-report"}
 
@@ -9329,6 +9458,15 @@ type SigningKeysEndpoints interface {
 	// ExportSigningKey answers POST /release/api/signing-keys/android/export.
 	// Export the Android signing key
 	ExportSigningKey(ctx context.Context, call ExportSigningKeyCall) (ExportSigningKeyAnswer, error)
+	// GetDaemonSigningKeys answers GET /release/api/signing-keys/daemon.
+	// Trusted daemon release-signing public keys
+	GetDaemonSigningKeys(ctx context.Context, call GetDaemonSigningKeysCall) (GetDaemonSigningKeysAnswer, error)
+	// RotateDaemonSigningKey answers POST /release/api/signing-keys/daemon.
+	// Rotate the daemon release-signing key
+	RotateDaemonSigningKey(ctx context.Context, call RotateDaemonSigningKeyCall) (RotateDaemonSigningKeyAnswer, error)
+	// RetireDaemonSigningKey answers DELETE /release/api/signing-keys/daemon/{fingerprint}.
+	// Retire a non-active daemon release-signing key
+	RetireDaemonSigningKey(ctx context.Context, call RetireDaemonSigningKeyCall) (RetireDaemonSigningKeyAnswer, error)
 }
 
 // RegisterSigningKeys registers them on mux, each behind gate. fail is the body of a 500.
@@ -9349,6 +9487,18 @@ func RegisterSigningKeys(mux apicall.Mux, h SigningKeysEndpoints, gate apicall.G
 	mux.Handle(OpExportSigningKey.Pattern, gate(OpExportSigningKey, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ExportSigningKey(ctx, ExportSigningKeyCall{c})
 		return a.isExportSigningKeyAnswer, err
+	}, options...)))
+	mux.Handle(OpGetDaemonSigningKeys.Pattern, gate(OpGetDaemonSigningKeys, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetDaemonSigningKeys(ctx, GetDaemonSigningKeysCall{c})
+		return a.isGetDaemonSigningKeysAnswer, err
+	}, options...)))
+	mux.Handle(OpRotateDaemonSigningKey.Pattern, gate(OpRotateDaemonSigningKey, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.RotateDaemonSigningKey(ctx, RotateDaemonSigningKeyCall{c})
+		return a.isRotateDaemonSigningKeyAnswer, err
+	}, options...)))
+	mux.Handle(OpRetireDaemonSigningKey.Pattern, gate(OpRetireDaemonSigningKey, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.RetireDaemonSigningKey(ctx, RetireDaemonSigningKeyCall{c})
+		return a.isRetireDaemonSigningKeyAnswer, err
 	}, options...)))
 }
 

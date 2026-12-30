@@ -460,6 +460,9 @@ func signingKeys(ctx context.Context, cfg config.Config, pool *db.Pool, pub *eve
 	if err := keys.CheckSealing(ctx); err != nil {
 		return nil, err
 	}
+	if _, _, err := keys.EnsureDaemonKey(ctx, "system"); err != nil {
+		return nil, err
+	}
 	return keys, nil
 }
 

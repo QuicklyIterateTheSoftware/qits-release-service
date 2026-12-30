@@ -378,3 +378,18 @@ func (a API) ImportSigningKey(ctx context.Context, call apigen.ImportSigningKeyC
 func (a API) ExportSigningKey(ctx context.Context, call apigen.ExportSigningKeyCall) (apigen.ExportSigningKeyAnswer, error) {
 	return calls.Refusals[apigen.ExportSigningKeyAnswer]{400: apigen.ExportSigningKey400, 404: apigen.ExportSigningKey404, 503: apigen.ExportSigningKey503}.In(ctx, a.Log)(a.exportSigningKey(ctx, call))
 }
+
+// GetDaemonSigningKeys answers GET /release/api/signing-keys/daemon.
+func (a API) GetDaemonSigningKeys(ctx context.Context, call apigen.GetDaemonSigningKeysCall) (apigen.GetDaemonSigningKeysAnswer, error) {
+	return calls.Refusals[apigen.GetDaemonSigningKeysAnswer]{}.In(ctx, a.Log)(a.getDaemonSigningKeys(ctx, call))
+}
+
+// RotateDaemonSigningKey answers POST /release/api/signing-keys/daemon.
+func (a API) RotateDaemonSigningKey(ctx context.Context, call apigen.RotateDaemonSigningKeyCall) (apigen.RotateDaemonSigningKeyAnswer, error) {
+	return calls.Refusals[apigen.RotateDaemonSigningKeyAnswer]{503: apigen.RotateDaemonSigningKey503}.In(ctx, a.Log)(a.rotateDaemonSigningKey(ctx, call))
+}
+
+// RetireDaemonSigningKey answers DELETE /release/api/signing-keys/daemon/{fingerprint}.
+func (a API) RetireDaemonSigningKey(ctx context.Context, call apigen.RetireDaemonSigningKeyCall) (apigen.RetireDaemonSigningKeyAnswer, error) {
+	return calls.Refusals[apigen.RetireDaemonSigningKeyAnswer]{404: apigen.RetireDaemonSigningKey404, 409: apigen.RetireDaemonSigningKey409}.In(ctx, a.Log)(a.retireDaemonSigningKey(ctx, call))
+}

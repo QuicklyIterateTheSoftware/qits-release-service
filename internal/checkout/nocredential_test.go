@@ -21,7 +21,7 @@ import (
 // never the value, so a token of the machine the tests run on is printed
 // by no test.
 const probeScript = `h() { printf '%s' "$1" | sha256sum | cut -c1-64; }
-for k in QITS_TOKEN QITS_TOKEN_SUBJECT QITS_ANDROID_KEYSTORE_SECRET QITS_ANDROID_KEYSTORE_PASSWORD QITS_IMAGE_BUILD_REGISTRY_AUTH QITS_IMAGE_BUILD_GIT_TOKEN; do
+for k in QITS_TOKEN QITS_TOKEN_SUBJECT QITS_ANDROID_KEYSTORE_SECRET QITS_ANDROID_KEYSTORE_PASSWORD QITS_DAEMON_SIGNING_KEY QITS_IMAGE_BUILD_REGISTRY_AUTH QITS_IMAGE_BUILD_GIT_TOKEN; do
   eval "v=\${$k:-}"
   if [ -n "$v" ]; then echo "probe-env: $k $(h "$v")"; fi
 done
@@ -109,7 +109,7 @@ func TestARepositoryStepFindsNoPlatformCredential(t *testing.T) {
 			t.Errorf("%s: a request container's command asked for secret files", ran.ExecID)
 		}
 		for _, k := range []string{"QITS_TOKEN", "QITS_TOKEN_SUBJECT", dsl.AndroidKeystoreEnv, dsl.AndroidKeystorePasswordEnv,
-			checkout.RegistryAuthEnv, checkout.GitTokenEnv} {
+			dsl.DaemonSigningKeyEnv, checkout.RegistryAuthEnv, checkout.GitTokenEnv} {
 			if _, has := ran.Env[k]; has {
 				t.Errorf("%s: a request container's command carries %s", ran.ExecID, k)
 			}

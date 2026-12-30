@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/base64"
@@ -201,6 +202,20 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "qits-release: this step was told no domain, no token or not this release's worktree")
 		return 2
 	}
+	var daemonKey ed25519.PrivateKey
+	if HasSignableDaemon(m) {
+		rawKey := tool.Secret(getenv, EnvDaemonSigningKey)
+		if rawKey == "" {
+			fmt.Fprintln(stderr, "qits-release: release declares signable daemon artifact(s) but QITS_DAEMON_SIGNING_KEY is not set; refusing to publish unsigned binaries")
+			return 1
+		}
+		var kerr error
+		daemonKey, kerr = parseDaemonSigningKey(rawKey)
+		if kerr != nil {
+			fmt.Fprintln(stderr, "qits-release:", kerr)
+			return 1
+		}
+	}
 	work, err := os.MkdirTemp(tmpDir, "qits-publish-")
 	if err != nil {
 		fmt.Fprintln(stderr, "qits-release: no directory of its own:", err)
@@ -225,7 +240,7 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "qits-release: this step was told no record of the release's earlier publish attempts:", err)
 		return 2
 	}
-	r := registry{base: registryBase(domain), token: token, log: stderr, ctx: ctx, earlier: earlier, record: stdout, bound: tool.Bound(getenv), getenv: getenv}
+	r := registry{base: registryBase(domain), token: token, log: stderr, ctx: ctx, earlier: earlier, record: stdout, bound: tool.Bound(getenv), getenv: getenv, daemonSigningKey: daemonKey}
 	var summary Summary
 	doneGroup := map[string]bool{}
 	for i, a := range m.Artifacts {
@@ -391,6 +406,9 @@ type registry struct {
 	// getenv is the step's environment: the apk versionCode
 	// (apkversion.Env) and what apksigner runs with.
 	getenv func(string) string
+	// daemonSigningKey is the active Ed25519 private key for signing
+	// *-linux-{amd64,arm64} daemon binaries (qits-6018).
+	daemonSigningKey ed25519.PrivateKey
 }
 
 // env reads the step's environment; "" when it was given none.

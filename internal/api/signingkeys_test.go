@@ -143,3 +143,107 @@ func TestSigningKeyImportAndNoSealingKey(t *testing.T) {
 		}
 	}
 }
+
+const daemonKeyPath = "/release/api/signing-keys/daemon"
+
+func TestDaemonSigningKeyDoors(t *testing.T) {
+	t.Run("a person", func(t *testing.T) {
+		env := testkit.Start(t)
+		daemonSigningKeyDoors(t, env, client{t, env, env.Idp.MintWith(t, map[string]any{"preferred_username": "alice", "credential_type": "cli"}, "qits:admin")}, "alice")
+	})
+	t.Run("an admin agent", func(t *testing.T) {
+		env := testkit.Start(t)
+		daemonSigningKeyDoors(t, env, adminAgent(t, env, "p1"), "agent:"+foxID)
+	})
+}
+
+func daemonSigningKeyDoors(t *testing.T, env *testkit.Env, admin client, name string) {
+	agent := client{t, env, env.Idp.MintWith(t, map[string]any{"project": "*"}, "qits:agent")}
+	sys := client{t, env, env.Idp.Mint(t, "qits:system")}
+
+	// Empty list before any key exists; readable by agent and system.
+	for _, reader := range []client{admin, agent, sys} {
+		code, body := reader.do("GET", daemonKeyPath, "")
+		keys, _ := body["keys"].([]any)
+		if code != http.StatusOK || len(keys) != 0 {
+			t.Fatalf("empty GET: %d %v", code, body)
+		}
+	}
+	// Desk and desk-admin are refused on GET; agent, desk, desk-admin are refused on POST/DELETE.
+	for _, role := range []string{"qits:desk", "qits:desk-admin"} {
+		c := client{t, env, env.Idp.Mint(t, role)}
+		if code, body := c.do("GET", daemonKeyPath, ""); code != http.StatusForbidden {
+			t.Errorf("GET %s as %s: %d %v", daemonKeyPath, role, code, body)
+		}
+	}
+	for _, role := range []string{"qits:agent", "qits:desk", "qits:desk-admin"} {
+		c := client{t, env, env.Idp.Mint(t, role)}
+		for _, call := range [][2]string{{"POST", daemonKeyPath}, {"DELETE", daemonKeyPath + "/0000"}} {
+			if code, body := c.do(call[0], call[1], ""); code != http.StatusForbidden {
+				t.Errorf("%s %s as %s: %d %v", call[0], call[1], role, code, body)
+			}
+		}
+	}
+
+	// First rotation creates active key k1.
+	code, k1 := admin.do("POST", daemonKeyPath, "")
+	if code != http.StatusCreated || k1["active"] != true || k1["createdBy"] != name {
+		t.Fatalf("rotate 1: %d %v", code, k1)
+	}
+	fp1, _ := k1["fingerprint"].(string)
+	pub1, _ := k1["publicKey"].(string)
+	if len(fp1) != 64 || len(pub1) != 44 {
+		t.Fatalf("unexpected fp/pub: %q / %q", fp1, pub1)
+	}
+	if got := env.Bus.Of(events.NameSigningKeyCreated); len(got) != 1 || got[0].Payload != (events.SigningKeyCreated{
+		Kind: "daemon", CertificateSha256: fp1, Source: "generated", CreatedBy: name}) {
+		t.Fatalf("created events: %+v", got)
+	}
+
+	// Second rotation creates active key k2 and keeps k1 as verify-only.
+	code, k2 := admin.do("POST", daemonKeyPath, "")
+	if code != http.StatusCreated || k2["active"] != true {
+		t.Fatalf("rotate 2: %d %v", code, k2)
+	}
+	fp2, _ := k2["fingerprint"].(string)
+	if fp2 == fp1 {
+		t.Fatal("rotation returned the same fingerprint")
+	}
+
+	// GET returns active key first, then non-active trusted key.
+	code, body := sys.do("GET", daemonKeyPath, "")
+	keys, _ := body["keys"].([]any)
+	if code != http.StatusOK || len(keys) != 2 {
+		t.Fatalf("GET after rotate: %d %v", code, body)
+	}
+	first := keys[0].(map[string]any)
+	second := keys[1].(map[string]any)
+	if first["fingerprint"] != fp2 || first["active"] != true || second["fingerprint"] != fp1 || second["active"] != false {
+		t.Fatalf("unexpected key order: %v", keys)
+	}
+
+	// Retiring the active key is refused with 409 active-signing-key.
+	if code, body := admin.do("DELETE", daemonKeyPath+"/"+fp2, ""); code != http.StatusConflict || body["code"] != "active-signing-key" {
+		t.Fatalf("retire active: %d %v", code, body)
+	}
+	// Retiring the non-active key succeeds with 204.
+	if code, body := admin.do("DELETE", daemonKeyPath+"/"+fp1, ""); code != http.StatusNoContent {
+		t.Fatalf("retire non-active: %d %v", code, body)
+	}
+	// Retiring again or unknown returns 404 no-signing-key.
+	if code, body := admin.do("DELETE", daemonKeyPath+"/"+fp1, ""); code != http.StatusNotFound || body["code"] != "no-signing-key" {
+		t.Fatalf("retire again: %d %v", code, body)
+	}
+	if code, body := admin.do("DELETE", daemonKeyPath+"/deadbeef", ""); code != http.StatusNotFound || body["code"] != "no-signing-key" {
+		t.Fatalf("retire unknown: %d %v", code, body)
+	}
+
+	// Without sealing key: GET still works; POST returns 503 sealing-key-missing.
+	env.Deps.SigningKeys.Sealer = nil
+	if code, body := sys.do("GET", daemonKeyPath, ""); code != http.StatusOK {
+		t.Fatalf("GET without sealer: %d %v", code, body)
+	}
+	if code, body := admin.do("POST", daemonKeyPath, ""); code != http.StatusServiceUnavailable || body["code"] != "sealing-key-missing" {
+		t.Fatalf("POST without sealer: %d %v", code, body)
+	}
+}

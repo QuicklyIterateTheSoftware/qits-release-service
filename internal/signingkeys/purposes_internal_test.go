@@ -11,9 +11,10 @@ import (
 // when signed with that one key.
 func TestThePurposesAreTheTextsTheKeyWasSealedUnder(t *testing.T) {
 	for got, want := range map[string]string{
-		purposeKeystore: "signing_key/android/keystore",
-		purposePassword: "signing_key/android/password",
-		purposeCheck:    "sealing_check",
+		purposeKeystore:   "signing_key/android/keystore",
+		purposePassword:   "signing_key/android/password",
+		purposeDaemonSeed: "signing_key/daemon/seed",
+		purposeCheck:      "sealing_check",
 	} {
 		if got != want {
 			t.Errorf("purpose %q, want %q", got, want)

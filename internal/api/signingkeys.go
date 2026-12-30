@@ -68,6 +68,34 @@ func (a API) exportSigningKey(ctx context.Context, call apigen.ExportSigningKeyC
 	return apigen.ExportSigningKey200(e), nil
 }
 
+func (a API) getDaemonSigningKeys(ctx context.Context, _ apigen.GetDaemonSigningKeysCall) (none apigen.GetDaemonSigningKeysAnswer, _ error) {
+	ks, err := a.Keys.ListDaemonKeys(ctx)
+	if err != nil {
+		return none, keyProblem(err)
+	}
+	return apigen.GetDaemonSigningKeys200(ks), nil
+}
+
+func (a API) rotateDaemonSigningKey(ctx context.Context, _ apigen.RotateDaemonSigningKeyCall) (none apigen.RotateDaemonSigningKeyAnswer, _ error) {
+	k, err := a.Keys.RotateDaemonKey(ctx, requests.CallerFrom(ctx).AdminName())
+	if err != nil {
+		return none, keyProblem(err)
+	}
+	return apigen.RotateDaemonSigningKey201(k), nil
+}
+
+func (a API) retireDaemonSigningKey(ctx context.Context, call apigen.RetireDaemonSigningKeyCall) (none apigen.RetireDaemonSigningKeyAnswer, _ error) {
+	err := a.Keys.RetireDaemonKey(ctx, call.Fingerprint())
+	if errors.Is(err, signingkeys.ErrNoKey) {
+		return none, &requests.Problem{Status: http.StatusNotFound, Code: "no-signing-key",
+			Message: "No non-retired daemon signing key with that fingerprint is stored."}
+	}
+	if err != nil {
+		return none, keyProblem(err)
+	}
+	return apigen.RetireDaemonSigningKey204(), nil
+}
+
 // keyProblem answers the signing key's refusals with their codes.
 func keyProblem(err error) error {
 	problem := func(status int, code, message string) error {
@@ -83,6 +111,9 @@ func keyProblem(err error) error {
 			"qits-release has no sealing key (the secret setting QITS_RELEASE_SEALING_KEY), so it can neither store nor read a signing key.")
 	case errors.Is(err, signingkeys.ErrNoKey):
 		return problem(http.StatusNotFound, "no-signing-key", "No Android signing key is stored.")
+	case errors.Is(err, signingkeys.ErrActiveKey):
+		return problem(http.StatusConflict, "active-signing-key",
+			"The active daemon signing key cannot be retired; rotate to a new key first.")
 	case errors.As(err, &exists):
 		return problem(http.StatusConflict, "signing-key-exists",
 			"An Android signing key is stored already ("+exists.Stored+"); a signing key is never replaced.")

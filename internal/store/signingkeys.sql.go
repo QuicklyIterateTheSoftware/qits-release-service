@@ -10,6 +10,112 @@ import (
 	"time"
 )
 
+const activeDaemonSigningKey = `-- name: ActiveDaemonSigningKey :one
+select fingerprint, public_key, seed_sealed, active, created_at, created_by, retired_at from daemon_signing_key
+where active
+limit 1
+`
+
+func (q *Queries) ActiveDaemonSigningKey(ctx context.Context) (DaemonSigningKey, error) {
+	row := q.db.QueryRow(ctx, activeDaemonSigningKey)
+	var i DaemonSigningKey
+	err := row.Scan(
+		&i.Fingerprint,
+		&i.PublicKey,
+		&i.SeedSealed,
+		&i.Active,
+		&i.CreatedAt,
+		&i.CreatedBy,
+		&i.RetiredAt,
+	)
+	return i, err
+}
+
+const daemonSigningKeyByFingerprint = `-- name: DaemonSigningKeyByFingerprint :one
+select fingerprint, public_key, seed_sealed, active, created_at, created_by, retired_at from daemon_signing_key
+where fingerprint = $1
+`
+
+func (q *Queries) DaemonSigningKeyByFingerprint(ctx context.Context, fingerprint string) (DaemonSigningKey, error) {
+	row := q.db.QueryRow(ctx, daemonSigningKeyByFingerprint, fingerprint)
+	var i DaemonSigningKey
+	err := row.Scan(
+		&i.Fingerprint,
+		&i.PublicKey,
+		&i.SeedSealed,
+		&i.Active,
+		&i.CreatedAt,
+		&i.CreatedBy,
+		&i.RetiredAt,
+	)
+	return i, err
+}
+
+const deactivateDaemonSigningKeys = `-- name: DeactivateDaemonSigningKeys :exec
+update daemon_signing_key
+set active = false
+where active
+`
+
+func (q *Queries) DeactivateDaemonSigningKeys(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deactivateDaemonSigningKeys)
+	return err
+}
+
+const insertDaemonSigningKey = `-- name: InsertDaemonSigningKey :exec
+insert into daemon_signing_key (fingerprint, public_key, seed_sealed, active, created_at, created_by)
+values ($1, $2, decode($3::text, 'base64'), $4, $5, $6)
+`
+
+type InsertDaemonSigningKeyParams struct {
+	Fingerprint      string
+	PublicKey        string
+	SeedSealedBase64 string
+	Active           bool
+	CreatedAt        time.Time
+	CreatedBy        string
+}
+
+func (q *Queries) InsertDaemonSigningKey(ctx context.Context, arg InsertDaemonSigningKeyParams) error {
+	_, err := q.db.Exec(ctx, insertDaemonSigningKey,
+		arg.Fingerprint,
+		arg.PublicKey,
+		arg.SeedSealedBase64,
+		arg.Active,
+		arg.CreatedAt,
+		arg.CreatedBy,
+	)
+	return err
+}
+
+const insertDaemonSigningKeyIfNoActive = `-- name: InsertDaemonSigningKeyIfNoActive :execrows
+insert into daemon_signing_key (fingerprint, public_key, seed_sealed, active, created_at, created_by)
+values ($1, $2, decode($3::text, 'base64'), true, $4, $5)
+on conflict do nothing
+`
+
+type InsertDaemonSigningKeyIfNoActiveParams struct {
+	Fingerprint      string
+	PublicKey        string
+	SeedSealedBase64 string
+	CreatedAt        time.Time
+	CreatedBy        string
+}
+
+func (q *Queries) InsertDaemonSigningKeyIfNoActive(ctx context.Context, arg InsertDaemonSigningKeyIfNoActiveParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertDaemonSigningKeyIfNoActive,
+		arg.Fingerprint,
+		arg.PublicKey,
+		arg.SeedSealedBase64,
+		arg.CreatedAt,
+		arg.CreatedBy,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertSealingCheck = `-- name: InsertSealingCheck :exec
 insert into sealing_check (id, check_sealed, created_at)
 values (true, decode($1::text, 'base64'), $2)
@@ -55,6 +161,61 @@ func (q *Queries) InsertSigningKey(ctx context.Context, arg InsertSigningKeyPara
 		arg.CreatedAt,
 		arg.CreatedBy,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const listDaemonSigningKeys = `-- name: ListDaemonSigningKeys :many
+
+select fingerprint, public_key, seed_sealed, active, created_at, created_by, retired_at from daemon_signing_key
+where retired_at is null
+order by active desc, created_at desc, fingerprint asc
+`
+
+// Ed25519 daemon release-signing keys (qits-6018).
+func (q *Queries) ListDaemonSigningKeys(ctx context.Context) ([]DaemonSigningKey, error) {
+	rows, err := q.db.Query(ctx, listDaemonSigningKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DaemonSigningKey
+	for rows.Next() {
+		var i DaemonSigningKey
+		if err := rows.Scan(
+			&i.Fingerprint,
+			&i.PublicKey,
+			&i.SeedSealed,
+			&i.Active,
+			&i.CreatedAt,
+			&i.CreatedBy,
+			&i.RetiredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const retireDaemonSigningKey = `-- name: RetireDaemonSigningKey :execrows
+update daemon_signing_key
+set retired_at = $1
+where fingerprint = $2 and not active and retired_at is null
+`
+
+type RetireDaemonSigningKeyParams struct {
+	RetiredAt   *time.Time
+	Fingerprint string
+}
+
+func (q *Queries) RetireDaemonSigningKey(ctx context.Context, arg RetireDaemonSigningKeyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, retireDaemonSigningKey, arg.RetiredAt, arg.Fingerprint)
 	if err != nil {
 		return 0, err
 	}

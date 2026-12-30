@@ -1001,7 +1001,7 @@ components:
           type: string
         code:
           type: string
-          description: "The refusal's name, where callers tell it from others: NO_SUCH_RELEASE_REQUEST, NO_SUCH_STEP_RUN, NO_SUCH_TEST, TEST_REPORT_REPLACED, TEST_REPORT_PRUNED, GITHOST_UNAVAILABLE, UNKNOWN_NODE, INVALID_MEMORY, NODES_UNAVAILABLE, or the signing key's sealing-key-missing, no-signing-key, signing-key-exists, signing-key-differs, confirm-mismatch, invalid-keystore."
+          description: "The refusal's name, where callers tell it from others: NO_SUCH_RELEASE_REQUEST, NO_SUCH_STEP_RUN, NO_SUCH_TEST, TEST_REPORT_REPLACED, TEST_REPORT_PRUNED, GITHOST_UNAVAILABLE, UNKNOWN_NODE, INVALID_MEMORY, NODES_UNAVAILABLE, or the signing key's sealing-key-missing, no-signing-key, active-signing-key, signing-key-exists, signing-key-differs, confirm-mismatch, invalid-keystore."
         error:
           type: string
           description: "The code of a refusal the Java services named this way."
@@ -2867,6 +2867,35 @@ components:
           enum: [qits-release]
         certificateSha256:
           type: string
+    DaemonSigningKeyDto:
+      type: object
+      description: "One Ed25519 daemon release-signing public key (qits-6018); never the private seed."
+      required: [fingerprint, publicKey, active, createdAt, createdBy]
+      properties:
+        fingerprint:
+          type: string
+          description: "64 lowercase hex characters of SHA-256 of the 32-byte raw Ed25519 public key."
+        publicKey:
+          type: string
+          description: "44-character standard base64 of the 32-byte raw Ed25519 public key."
+        active:
+          type: boolean
+          description: "True for the single key currently used to sign new daemon releases."
+        createdAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+          description: "The principal name that generated the key (\"system\" when auto-bootstrapped)."
+    DaemonSigningKeysDto:
+      type: object
+      description: "Non-retired Ed25519 daemon release-signing public keys, active key first (qits-6018)."
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            $ref: "#/components/schemas/DaemonSigningKeyDto"
     SubmoduleChangesDto:
       type: object
       required: [path, repositoryName, name, oldSha, newSha, commits, files, truncated, detail]
@@ -8626,6 +8655,96 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "503":
           description: "sealing-key-missing"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Signing Keys
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:system
+  /release/api/signing-keys/daemon:
+    get:
+      summary: Trusted daemon release-signing public keys
+      description: "Non-retired Ed25519 daemon release-signing public keys (qits-6018), active key first, then remaining trusted keys newest-first. Public keys only; answered without QITS_RELEASE_SEALING_KEY."
+      operationId: getDaemonSigningKeys
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DaemonSigningKeysDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+        - Signing Keys
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:agent
+            - qits:system
+    post:
+      summary: Rotate the daemon release-signing key
+      description: "Generates a new active Ed25519 daemon release-signing keypair (qits-6018), demoting any previous active key to verify-only (trusted until retired), and publishes SigningKeyCreated. 503 sealing-key-missing without QITS_RELEASE_SEALING_KEY."
+      operationId: rotateDaemonSigningKey
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DaemonSigningKeyDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "503":
+          description: "sealing-key-missing"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Signing Keys
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:system
+  /release/api/signing-keys/daemon/{fingerprint}:
+    delete:
+      summary: Retire a non-active daemon release-signing key
+      description: "Marks a non-active Ed25519 daemon release-signing key retired (qits-6018), removing it from the trusted public keys list. 409 active-signing-key if the key is currently active; 404 no-signing-key if unknown or already retired."
+      operationId: retireDaemonSigningKey
+      parameters:
+        - name: fingerprint
+          in: path
+          required: true
+          description: "The key's 64-character lowercase hex SHA-256 fingerprint."
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Retired
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "no-signing-key: unknown or already retired"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "active-signing-key: the active key cannot be retired; rotate first"
           content:
             application/json:
               schema:

@@ -26,6 +26,16 @@ type BranchDelivery struct {
 	DeletedCommit *string
 }
 
+type DaemonSigningKey struct {
+	Fingerprint string
+	PublicKey   string
+	SeedSealed  []byte
+	Active      bool
+	CreatedAt   time.Time
+	CreatedBy   string
+	RetiredAt   *time.Time
+}
+
 type ReleaseApproval struct {
 	ID           string
 	RequestID    string

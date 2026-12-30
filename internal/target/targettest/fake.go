@@ -1046,7 +1046,7 @@ func isSecret(key string) bool {
 		return (r < 'A' || r > 'Z') && (r < '0' || r > '9')
 	})
 	for i, seg := range segs {
-		if secretSegments[seg] || i > 0 && seg == "KEY" && (segs[i-1] == "API" || segs[i-1] == "PRIVATE") ||
+		if secretSegments[seg] || i > 0 && seg == "KEY" && (segs[i-1] == "API" || segs[i-1] == "PRIVATE" || segs[i-1] == "SIGNING") ||
 			seg == "AUTH" && i+1 < len(segs) && segs[i+1] == "HEADER" {
 			return true
 		}

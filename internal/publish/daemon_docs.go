@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -273,6 +274,10 @@ func normalizeSha256(raw string) (string, bool) {
 
 func (r registry) publishDaemon(a Artifact, m Manifest, files map[string][]byte, hash string, log io.Writer) (Published, error) {
 	p := Published{ID: a.ID, Type: TypeDaemon, Name: a.Name, Version: m.Version}
+	component, arch, signable := SignableDaemon(a.Name)
+	if signable && len(r.daemonSigningKey) != ed25519.PrivateKeySize {
+		return p, fmt.Errorf("daemon %s requires signing but no daemon signing key is available", a.Name)
+	}
 	url := r.base + "/artifacts/daemons/" + a.Name + "/" + m.Version
 	status, _, answer, err := r.doWithHeaders(http.MethodPut, url, files[a.ID+".bin"], "application/octet-stream", nil)
 	if err != nil {
@@ -283,6 +288,11 @@ func (r registry) publishDaemon(a Artifact, m Manifest, files map[string][]byte,
 		p.Outcome = OutcomePublished
 		fmt.Fprintf(log, "qits-release: published daemon %s %s\n", a.Name, m.Version)
 		r.recordStored(Stored{Type: TypeDaemon, Name: a.Name, Version: m.Version, Digest: hash})
+		if signable {
+			if err := r.publishDaemonSig(a, m.Version, hash, arch, component, log); err != nil {
+				return p, err
+			}
+		}
 		return p, r.sbom(a, m.Version, files)
 	case http.StatusConflict:
 		hStatus, hdr, _, herr := r.doWithHeaders(http.MethodHead, url, nil, "", nil)
@@ -296,6 +306,7 @@ func (r registry) publishDaemon(a Artifact, m Manifest, files map[string][]byte,
 		if !ok {
 			stored, ok = normalizeSha256(hdr.Get("ETag"))
 		}
+		signedDigest := hash
 		if ok && stored != hash {
 			// A native daemon binary is not byte-for-byte reproducible, so
 			// a retry of this release rebuilds other bytes than the ones an
@@ -305,14 +316,23 @@ func (r registry) publishDaemon(a Artifact, m Manifest, files map[string][]byte,
 			if !mine {
 				return p, fmt.Errorf("daemon %s@%s already holds other bytes: store has %s, local is %s, and no earlier publish attempt of this release is on record as storing them; never overwritten", a.Name, m.Version, stored, hash)
 			}
+			signedDigest = stored
 			fmt.Fprintf(log, "qits-release: daemon %s@%s: the store holds %s from an earlier attempt of this release (%s); keeping those bytes, this attempt's rebuild %s is not uploaded\n", a.Name, m.Version, stored, why, hash)
 		} else if !ok {
+			if signable {
+				return p, fmt.Errorf("daemon %s@%s already exists and HEAD returned no comparable digest; cannot sign unknown stored bytes", a.Name, m.Version)
+			}
 			fmt.Fprintf(log, "qits-release: warning: daemon %s@%s already exists and HEAD returned no comparable digest\n", a.Name, m.Version)
 		}
 		if ok && stored == hash {
 			// These bytes, so on record as this release's: the answer to
 			// their upload may have been lost, and a rerun rebuilds others.
 			r.recordStored(Stored{Type: TypeDaemon, Name: a.Name, Version: m.Version, Digest: hash})
+		}
+		if signable {
+			if err := r.publishDaemonSig(a, m.Version, signedDigest, arch, component, log); err != nil {
+				return p, err
+			}
 		}
 		p.Outcome = OutcomePresent
 		if err := r.sbom(a, m.Version, files); err != nil {
