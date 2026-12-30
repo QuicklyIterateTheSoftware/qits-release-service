@@ -52,7 +52,9 @@ func lackingBorrowed(t *testing.T, path string, lacks func(node string, made int
 		v := f.view(r.ID).Volume
 		return v != nil && v.TargetName != nil && *v.TargetName == "target-2"
 	})
-	f.sys.bound(map[string]int{"target-1": 0, "target-2": 1, "target-3": 1})
+	// fakeSystem counts held volumes even when their container ended, so allow 2
+	// places to keep the node open for a replacement container.
+	f.sys.bound(map[string]int{"target-1": 0, "target-2": 2, "target-3": 2})
 	return f, r.ID, func(node string) int { return int(made[node[len(node)-1]-'0'].Load()) }
 }
 

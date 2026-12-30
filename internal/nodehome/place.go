@@ -282,6 +282,9 @@ func listedRoom(f room.Facts, t system.Node, owed int, standing standing) system
 			r.Away = r.Detail
 		}
 	}
+	if r.Away == "" {
+		r.MemoryFree = max(0, int(n.AtMost-n.Running))
+	}
 	for _, res := range f.NodesControl.Resources {
 		if res.NodeID == t.ID && res.ContainerMemory != nil {
 			r.TotalMB = int(res.ContainerMemory.UsableBytes >> 20)

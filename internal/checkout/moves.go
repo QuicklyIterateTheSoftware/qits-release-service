@@ -1021,6 +1021,9 @@ func (s *Service) countsOnNode(ctx context.Context, v store.ReleaseVolume, live 
 		return false, err
 	}
 	for _, c := range containers {
+		if text(c.Detail) == nodeFull && !c.CreatedAt.After(*v.HeldAt) {
+			continue
+		}
 		if !c.CreatedAt.Before(*v.HeldAt) {
 			return false, nil
 		}
