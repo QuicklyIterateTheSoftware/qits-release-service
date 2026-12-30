@@ -83,7 +83,7 @@ func (d *disk) age(path string, by time.Duration) {
 
 func (d *disk) env(key, id string) map[string]string {
 	return map[string]string{"QITS_FILES_ROOT": d.root, "QITS_FILES_GO": d.go_, "QITS_FILES_KEY": key, "QITS_FILES_ID": id, "QITS_FILES_STORE": storeOf(key),
-		"QITS_FILES_USER": fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "QITS_FILES_DAY": "20261229", "QITS_FILES_GO_MINUTES": "180", "QITS_FILES_STORE_MINUTES": "1440"}
+		"QITS_FILES_USER": fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "QITS_FILES_DAY": "20261229", "QITS_FILES_GO_MINUTES": "180", "QITS_FILES_STORE_MINUTES": "1440", "QITS_FILES_LINK_SECONDS": "30"}
 }
 
 func (d *disk) try(script string, env map[string]string) (string, error) {
@@ -153,6 +153,7 @@ func TestScriptsGoThroughNoLink(t *testing.T) {
 		"make: the directory":  {makeScript, func(d *disk) { d.link(d.out, d.root+"/"+key) }, true},
 		"make: its git store":  {makeScript, func(d *disk) { d.write(d.root+"/"+key+"/x", ""); d.link(d.out, d.root+"/"+key+"/git") }, true},
 		"make: the ended ones": {makeScript, func(d *disk) { d.link(d.out, d.root+"/.purged") }, true},
+		"make: its beginning":  {makeScript, func(d *disk) { d.link(d.out, d.root+"/.making") }, true},
 		"make: the stores":     {makeScript, func(d *disk) { d.link(d.out, d.root+"/.pnpm") }, false},
 		"make: the store":      {makeScript, func(d *disk) { d.write(d.root+"/.pnpm/x", ""); d.link(d.out+"/cache/pnpm", d.root+"/.pnpm/a") }, false},
 		"make: a version": {makeScript, func(d *disk) {
@@ -163,7 +164,11 @@ func TestScriptsGoThroughNoLink(t *testing.T) {
 			d.write(d.root+"/.pnpm/a/v11/x", "")
 			d.link(d.out+"/cache/pnpm/v11/files", d.root+"/.pnpm/a/v11/files")
 		}, false},
-		"move: the directory":    {moveScript, func(d *disk) { d.link(d.out, d.root+"/"+key) }, false},
+		"move: the directory": {moveScript, func(d *disk) { d.link(d.out, d.root+"/"+key) }, false},
+		"delete: a cut off make": {deleteScript, func(d *disk) {
+			d.write(d.root+"/.purged/"+key+"."+idA+"/x", "")
+			d.link(d.out, d.root+"/.making")
+		}, false},
 		"delete: the ended ones": {deleteScript, func(d *disk) { d.link(d.out, d.root+"/.purged") }, true},
 		"delete: the directory":  {deleteScript, func(d *disk) { d.write(d.root+"/.purged/x", ""); d.link(d.out, d.root+"/.purged/"+key+"."+idA) }, false},
 		"delete: links in it": {deleteScript, func(d *disk) {
@@ -376,6 +381,225 @@ func TestStoreIsHandedOn(t *testing.T) {
 		t.Errorf("one with a cache: %q", out)
 	}
 	d.wants(false, d.root+"/rel-a-rr-4/cache/pnpm")
+}
+
+// slowLinks has the scripts' cp stop: at "before" or "after" it made its links it writes
+// the file began and waits until the file goOn is there, or for the time given.
+func (d *disk) slowLinks(env map[string]string, stop string, seconds int) (began, goOn string) {
+	d.t.Helper()
+	bin := d.t.TempDir()
+	began, goOn = bin+"/began", bin+"/go-on"
+	real, err := exec.LookPath("cp")
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	wait := fmt.Sprintf(`: > %q; for i in $(seq %d); do [ ! -e %q ] || break; sleep 0.05; done`, began, seconds*20, goOn)
+	before, after := wait, ":"
+	if stop == "after" {
+		before, after = after, before
+	}
+	d.write(bin+"/cp", fmt.Sprintf("#!/bin/bash\n%s\n%q \"$@\" || exit\n%s\n", before, real, after))
+	if err := os.Chmod(bin+"/cp", 0o755); err != nil {
+		d.t.Fatal(err)
+	}
+	env["PATH"] = bin + ":" + os.Getenv("PATH")
+	return began, goOn
+}
+
+func waitFor(t *testing.T, path string) {
+	t.Helper()
+	for until := time.Now().Add(20 * time.Second); !there(path); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatalf("%s does not come", path)
+		}
+	}
+}
+
+// store hands on a store with the files, as a request that ended.
+func (d *disk) store(key, id string, files ...string) {
+	d.t.Helper()
+	entry := d.root + "/.purged/" + key + "." + id
+	for _, f := range files {
+		d.write(entry+"/cache/pnpm/v11/files/00/"+f, f)
+		d.hard(entry+"/cache/pnpm/v11/files/00/"+f, entry+"/fold/node_modules/"+f)
+	}
+	d.write(entry+"/cache/pnpm/v11/index.db", strings.Join(files, ","))
+	if out := d.run(deleteScript, key, id); out != "kept\ndeleted" {
+		d.t.Fatalf("the store was not handed on: %q", out)
+	}
+}
+
+// The preparer takes the first step of a request as soon as its directory is there, and a
+// step begins with making the caches that are missing. qlana-rr-263 lost the store by that.
+func TestTheFirstStepFindsTheStore(t *testing.T) {
+	d := newDisk(t)
+	d.store("rel-a-rr-1", idA, "used")
+	env := d.env("rel-a-rr-2", idB)
+	d.slowLinks(env, "after", 1)
+	at := d.root + "/rel-a-rr-2"
+	step := exec.Command("bash", "-c", `until [ -d "$0" ]; do sleep 0.01; done; ls -A "$0"; mkdir -p "$0/cache/npm" "$0/cache/pnpm"`, at)
+	var saw strings.Builder
+	step.Stdout = &saw
+	if err := step.Start(); err != nil {
+		t.Fatal(err)
+	}
+	out, err := d.try(makeScript, env)
+	if err != nil || strings.TrimSpace(out) != "made\nlinked" {
+		t.Errorf("made: %q, %v", out, err)
+	}
+	if err := step.Wait(); err != nil {
+		t.Error(err)
+	}
+	if saw.String() != "cache\ngit\n" {
+		t.Errorf("the first step saw %q, want the whole directory", saw.String())
+	}
+	if n := links(t, at+"/cache/pnpm/v11/files/00/used"); n != 2 {
+		t.Errorf("the file of the store has %d links, want 2", n)
+	}
+	d.wants(true, at+"/cache/npm", at+"/cache/pnpm/v11/index.db")
+	if left, _ := filepath.Glob(d.root + "/.[mp]*/*" + idB); len(left) != 0 {
+		t.Errorf("left: %v", left)
+	}
+}
+
+type result struct {
+	out string
+	err error
+}
+
+func (d *disk) start(script string, env map[string]string) chan result {
+	done := make(chan result, 1)
+	go func() { out, err := d.try(script, env); done <- result{strings.TrimSpace(out), err} }()
+	return done
+}
+
+func (d *disk) stillRuns(what string, done chan result) {
+	d.t.Helper()
+	select {
+	case r := <-done:
+		d.t.Fatalf("%s did not wait: %q, %v", what, r.out, r.err)
+	case <-time.After(500 * time.Millisecond):
+	}
+}
+
+// Another request of the repository ends, or the store grows old, while it is linked: the
+// new request has it whole, and the store changes after that.
+func TestAStoreIsLeftAloneWhileItIsLinked(t *testing.T) {
+	for _, stop := range []string{"before", "after"} {
+		t.Run(stop, func(t *testing.T) {
+			d := newDisk(t)
+			d.store("rel-a-rr-1", idA, "old", "both")
+			ended := d.root + "/.purged/rel-a-rr-3." + idA
+			for _, f := range []string{"new", "both"} {
+				d.write(ended+"/cache/pnpm/v11/files/00/"+f, f)
+				d.hard(ended+"/cache/pnpm/v11/files/00/"+f, ended+"/fold/node_modules/"+f)
+			}
+			d.write(ended+"/cache/pnpm/v11/index.db", "new,both")
+			d.age(d.root+"/.pnpm/a", 25*time.Hour)
+
+			env := d.env("rel-a-rr-2", idB)
+			began, goOn := d.slowLinks(env, stop, 20)
+			made := d.start(makeScript, env)
+			waitFor(t, began)
+			swept := d.start(sweepScript, d.env("rel-a-rr-3", idA))
+			d.stillRuns("the sweep", swept)
+			deleted := d.start(deleteScript, d.env("rel-a-rr-3", idA))
+			d.stillRuns("the end of a request", deleted)
+			d.write(goOn, "")
+
+			if r := <-made; r.err != nil || r.out != "made\nlinked" {
+				t.Errorf("made: %q, %v", r.out, r.err)
+			}
+			pnpm, stored := d.root+"/rel-a-rr-2/cache/pnpm/v11", d.root+"/.pnpm/a/v11"
+			d.wants(true, pnpm+"/files/00/old", pnpm+"/files/00/both")
+			if b, _ := os.ReadFile(pnpm + "/index.db"); string(b) != "old,both" {
+				t.Errorf("the index is of %q", b)
+			}
+			if r := <-swept; r.err != nil {
+				t.Errorf("swept: %q, %v", r.out, r.err)
+			}
+			if r := <-deleted; r.err != nil || r.out != "kept\ndeleted" {
+				t.Errorf("deleted: %q, %v", r.out, r.err)
+			}
+			d.wants(true, stored+"/files/00/new", stored+"/files/00/both")
+			d.wants(false, stored+"/files/00/old")
+		})
+	}
+}
+
+// While a store is handed on there may be none at its place: a new request waits for it.
+func TestANewRequestWaitsForTheStore(t *testing.T) {
+	d := newDisk(t)
+	d.store("rel-a-rr-1", idA, "used")
+	stores, err := os.Open(d.root + "/.pnpm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stores.Close()
+	if err := syscall.Flock(int(stores.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(d.root+"/.pnpm/a", d.root+"/.pnpm/.old"); err != nil {
+		t.Fatal(err)
+	}
+	made := d.start(makeScript, d.env("rel-a-rr-2", idB))
+	d.stillRuns("the new request", made)
+	if err := os.Rename(d.root+"/.pnpm/.old", d.root+"/.pnpm/a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(stores.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-made; r.err != nil || r.out != "made\nlinked" {
+		t.Errorf("made: %q, %v", r.out, r.err)
+	}
+}
+
+// Without the store the directory is made all the same, and nothing of a store is in it.
+func TestLinkingThatTakesTooLong(t *testing.T) {
+	d := newDisk(t)
+	d.store("rel-a-rr-1", idA, "used")
+	env := d.env("rel-a-rr-2", idB)
+	env["QITS_FILES_LINK_SECONDS"] = "1"
+	d.slowLinks(env, "after", 5)
+	if out, err := d.try(makeScript, env); err != nil || out != "made\nthe pnpm store of a was not linked\n" {
+		t.Errorf("made: %q, %v", out, err)
+	}
+	d.wants(true, d.root+"/rel-a-rr-2/git", d.root+"/.pnpm/a/v11/files/00/used")
+	d.wants(false, d.root+"/rel-a-rr-2/cache", d.root+"/.pnpm/.in.rel-a-rr-2."+idB)
+}
+
+// The keeper is exchanged while it makes a directory: none is there, and the next run
+// makes it whole. One that ended instead leaves nothing.
+func TestMakeGoesOnAfterItWasCutOff(t *testing.T) {
+	d := newDisk(t)
+	d.store("rel-a-rr-1", idA, "used")
+	env := d.env("rel-a-rr-2", idB)
+	began, _ := d.slowLinks(env, "after", 20)
+	cmd := exec.Command("bash", "-c", makeScript)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, began)
+	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	_ = cmd.Wait()
+	aside, in := d.root+"/.making/rel-a-rr-2."+idB, d.root+"/.pnpm/.in.rel-a-rr-2."+idB
+	d.wants(false, d.root+"/rel-a-rr-2")
+	d.wants(true, aside, in)
+	if out := d.run(makeScript, "rel-a-rr-2", idB); out != "made\nlinked" {
+		t.Errorf("once more: %q", out)
+	}
+	d.wants(true, d.root+"/rel-a-rr-2/cache/pnpm/v11/files/00/used")
+	d.wants(false, aside, in)
+
+	d.write(d.root+"/.making/rel-a-rr-3."+idA+"/git/x", "")
+	d.run(moveScript, "rel-a-rr-3", idA)
+	d.run(deleteScript, "rel-a-rr-3", idA)
+	d.wants(false, d.root+"/.making/rel-a-rr-3."+idA)
 }
 
 // A deletion may be cut off between any two steps.

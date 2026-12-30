@@ -38,11 +38,62 @@ entry=.purged/$key.$id
 // makeScript makes a request's directory with its git store, and gives it links to the
 // pnpm store of its repository (qits-5495). What is there stays. The files of the store
 // are linked, as pnpm links them into node_modules, and pnpm's index is copied, since
-// pnpm writes it. The store is put together aside and moved in whole; without one the
-// request downloads its packages.
+// pnpm writes it.
+//
+// The directory is put together aside and appears whole, with the store. The preparer
+// takes a request's first step once the directory is there, and every step makes the
+// caches that are missing: a store that came later found cache in its place, and the
+// request downloaded its packages (qits-5342). For the same reason one that is there
+// already gets no store.
+//
+// A lock on .pnpm keeps the stores as they are while they are linked: deleteScript and
+// sweepScript wait for it. Without a store, or when linking takes longer than a download,
+// the request downloads its packages.
 const makeScript = entryHead + `if [ -e "$entry" ] || [ -L "$entry" ]; then echo ended; exit 0; fi
+aside=.making/$key.$id store_in=.pnpm/.in.$key.$id linked=
+copy_store() (
+  set -e
+  own_directory .pnpm
+  rm -rf --one-file-system -- "$store_in"
+  exec 9< .pnpm
+  flock -s -w "$QITS_FILES_LINK_SECONDS" 9
+  if [ -L ".pnpm/$store" ] || [ ! -d ".pnpm/$store" ]; then exit 0; fi
+  to=$root/$store_in
+  mkdir -- "$to" "$to/pnpm"
+  cd -P -- ".pnpm/$store"
+  for v in v*; do
+    if [ -L "$v" ] || [ -L "$v/files" ] || [ ! -d "$v/files" ]; then continue; fi
+    mkdir -- "$to/pnpm/$v"
+    for f in "$v"/*; do
+      if [ -L "$f" ] || [ ! -f "$f" ]; then continue; fi
+      cat -- "$f" > "$to/pnpm/$f"
+      chown -h -- "$QITS_FILES_USER" "$to/pnpm/$f"
+    done
+    timeout --foreground "$QITS_FILES_LINK_SECONDS" cp -al -- "$v/files" "$to/pnpm/$v/"
+    chown -h -- "$QITS_FILES_USER" "$to/pnpm/$v"
+  done
+  chown -h -- "$QITS_FILES_USER" "$to" "$to/pnpm"
+)
+if [ ! -e "$key" ] && [ ! -L "$key" ]; then
+  own_directory .making
+  rm -rf --one-file-system -- "$aside"
+  mkdir -- "$aside" "$aside/git"
+  if [ -n "$store" ]; then
+    # Not "copy_store || ...": set -e would not count inside.
+    set +e; copy_store; st=$?; set -e
+    if [ "$st" != 0 ]; then
+      linked="the pnpm store of $store was not linked"
+    elif [ -d "$store_in" ]; then
+      mv -T -- "$store_in" "$aside/cache"
+      linked=linked
+    fi
+  fi
+  chown -h -- "$QITS_FILES_USER" "$aside" "$aside/git"
+  # It may have ended meanwhile.
+  if [ -e "$entry" ] || [ -L "$entry" ]; then rm -rf --one-file-system -- "$aside"; echo ended; exit 0; fi
+  mv -T -- "$aside" "$key"
+fi
 [ ! -L "$key" ] || refuse "$key is a link"
-[ -d "$key" ] || mkdir -- "$key"
 chown -h -- "$QITS_FILES_USER" "$key"
 cd -P -- "$key"
 [ "$(pwd -P)" = "$root/$key" ] || refuse "$key is somewhere else"
@@ -51,34 +102,9 @@ cd -P -- "$key"
 chown -h -- "$QITS_FILES_USER" git
 cd -P -- "$root"
 echo made
-link_store() (
-  set -e
-  own_directory .pnpm
-  from=.pnpm/$store aside=.pnpm/.in.$key.$id
-  if [ -L "$from" ] || [ ! -d "$from" ] || [ -e "$key/cache" ] || [ -L "$key/cache" ]; then exit 0; fi
-  rm -rf --one-file-system -- "$aside"
-  mkdir -- "$aside" "$aside/pnpm"
-  for v in "$from"/v*; do
-    if [ -L "$v" ] || [ -L "$v/files" ] || [ ! -d "$v/files" ]; then continue; fi
-    to=$aside/pnpm/${v##*/}
-    mkdir -- "$to"
-    for f in "$v"/*; do
-      if [ -L "$f" ] || [ ! -f "$f" ]; then continue; fi
-      cat -- "$f" > "$to/${f##*/}"
-      chown -h -- "$QITS_FILES_USER" "$to/${f##*/}"
-    done
-    cp -al -- "$v/files" "$to/"
-    chown -h -- "$QITS_FILES_USER" "$to"
-  done
-  chown -h -- "$QITS_FILES_USER" "$aside" "$aside/pnpm"
-  mv -T -- "$aside" "$key/cache"
-  echo linked
-)
-if [ -n "$store" ]; then
-  # Not "link_store || ...": set -e would not count inside.
-  set +e; link_store; st=$?; set -e
-  [ "$st" = 0 ] || echo "the pnpm store of $store was not linked"
-fi
+[ -z "$linked" ] || echo "$linked"
+# What a failed or cut off run left: last, as the first step does not wait for it.
+[ -L .pnpm ] || rm -rf --one-file-system -- "$store_in" || true
 `
 
 // moveScript takes an ended directory out of the way of a later one of the same name.
@@ -100,6 +126,9 @@ const deleteScript = entryHead + `hand_on() (
   at=.pnpm/$store mine=$entry/cache/pnpm
   if [ -L "$entry" ] || [ -L "$entry/cache" ] || [ -L "$mine" ] || [ ! -d "$mine" ]; then exit 0; fi
   if [ -z "$(find "$entry" -xdev -path "$entry/cache" -prune -o -path '*/node_modules/*' -type f -links +1 -print -quit)" ]; then exit 0; fi
+  # Requests that link the store now get it whole; the next ones get this one.
+  exec 9< .pnpm
+  flock -w 600 9
   rm -rf --one-file-system -- .pnpm/.old
   if [ -e "$at" ] || [ -L "$at" ]; then mv -T -- "$at" .pnpm/.old; fi
   mv -T -- "$mine" "$at"
@@ -113,6 +142,9 @@ if [ -n "$store" ]; then
   [ "$st" = 0 ] || echo "the pnpm store of $store was not handed on"
 fi
 rm -rf --one-file-system -- "$entry"
+# Of a make that was cut off.
+[ -L .pnpm ] || rm -rf --one-file-system -- ".pnpm/.in.$key.$id"
+[ -L .making ] || rm -rf --one-file-system -- ".making/$key.$id"
 echo deleted
 `
 
@@ -123,8 +155,11 @@ echo deleted
 const sweepScript = scriptHead + `if [ ! -L .pnpm ] && [ -d .pnpm ]; then
   cd -P -- .pnpm
   [ "$(pwd -P)" = "$root/.pnpm" ] || refuse '.pnpm is somewhere else'
-  find . -xdev -mindepth 1 -maxdepth 1 -mmin "+$QITS_FILES_STORE_MINUTES" -print0 |
+  exec 9< . # as in deleteScript
+  flock -w 600 9
+  find . -ignore_readdir_race -xdev -mindepth 1 -maxdepth 1 -mmin "+$QITS_FILES_STORE_MINUTES" -print0 |
     while IFS= read -r -d '' s; do rm -rf --one-file-system -- "$s"; printf 'store %q\n' "${s#./}"; done
+  exec 9<&-
 fi
 [[ $QITS_FILES_DAY =~ ^[0-9]{8}$ ]] || refuse "no day: $QITS_FILES_DAY"
 go=$(cd -P -- "$QITS_FILES_GO" && pwd -P)

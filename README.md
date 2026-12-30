@@ -270,7 +270,8 @@ qits-system's runner has. While no node is on the list it asks nobody for anythi
   whose next image cannot be pulled, and the preparer waits for no pull that way.
 - **The caches:** the pnpm store of an ended request becomes its repository's (`.pnpm/<prefix>`), without the files nobody
   uses, and the next request of the repository begins with links to it (qits-5495); a store that nobody handed on for a day
-  goes. Of the Go cache, a day goes 3 hours after it ended, and compiled results that nobody used for 3 hours (qits-5474).
+  goes. A request's directory is put together in `.making` and appears whole, with these links: the preparer takes the first
+  step as soon as it is there, and a store that came after that step was lost (qits-5342). Linking gets 30 seconds at most. Of the Go cache, a day goes 3 hours after it ended, and compiled results that nobody used for 3 hours (qits-5474).
 - **The node's image builder** is reached through a socket in the volume `qits-release-builder`, which such a container
   mounts read-only at `/builder`: it is on no network with the builder (also one that is requested while the builder is exchanged). All steps of all projects there see it, so it only
   leads to the builder's port with TLS (`internal/imagebuilder/socket.go`): who comes through it needs the certificate that
