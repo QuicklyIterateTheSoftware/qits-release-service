@@ -287,8 +287,16 @@ func (s *Service) warmUp(ctx context.Context, node, containerID, image string) e
 		return fmt.Errorf("after %s: %w", took, err)
 	}
 	s.warmed(containerID, image, time.Time{})
-	s.log().Info("a base image was unpacked ahead of time", "node", r.NodeName, "image", image, "took", took.String(), "layers", unpacked(out))
+	layers := unpacked(out)
+	s.log().Info("a base image was unpacked ahead of time", "node", r.NodeName, "image", image, "took", took.String(), "layers", layers)
 	poke(s.warmKick)
+	if layers == 0 {
+		return nil
+	}
+	// The version before it goes now, and not only after the next build.
+	if err := s.askClean(ctx, node); err != nil {
+		s.log().Warn("the clean-up after a new base image could not be asked for; the next build asks for one", "node", r.NodeName, "error", err)
+	}
 	return nil
 }
 
