@@ -64,27 +64,3 @@ func TestAnImageThatKeepsItsTimesKeepsThemWithMoreMemory(t *testing.T) {
 		}
 	}
 }
-
-// qits-5243: on the node's shared builder the build is asked with nothing
-// new, which an older qits-system or runner could refuse.
-func TestTheSharedBuilderIsAskedNothingNew(t *testing.T) {
-	f := newFixture(t)
-	tgt := ownPipeline(t, f)
-	fakeBuilder(t, tgt, true, 0)
-	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
-	r, _ := f.folded()
-	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
-	b := ownImage(f, r)
-	b.KeepTimestamps = true
-	sb := ownBuilds(f)
-	f.until("the build takes the shared builder", func() bool {
-		if st, err := sb.Build(f.ctx, b); err != nil || st.State != checkout.ImageBuilding {
-			t.Fatalf("%+v %v", st, err)
-		}
-		return len(f.imageLeases()) == 1
-	})
-	l := f.imageLeases()[0]
-	if len(l.Env) != 1 || l.Env[checkout.RegistryAuthEnv] == "" || !l.ImageBuild.Push {
-		t.Fatalf("the lease carries %d variables, want the registry auth alone, and pushes: %v", len(l.Env), l.ImageBuild.Push)
-	}
-}

@@ -12,45 +12,10 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
-	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/pglock"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
-	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
-	"qits.wohlben.eu/qits-system-golib/leases"
 )
-
-// liveLeases is qits-system's live stream, heard by every process that follows it.
-type liveLeases struct {
-	mu   sync.Mutex
-	open []leases.FollowOptions
-}
-
-func (l *liveLeases) FollowLeases(ctx context.Context, opts leases.FollowOptions) error {
-	l.mu.Lock()
-	l.open = append(l.open, opts)
-	l.mu.Unlock()
-	<-ctx.Done()
-	return nil
-}
-
-func (l *liveLeases) tell(c target.Container, states ...leases.LeaseState) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for _, state := range states {
-		limit := int64(c.GrantedMB) * leases.MB
-		for _, o := range l.open {
-			o.Lease(leases.Lease{ID: c.ID, SlotType: leases.SlotRelease, State: state, TargetID: c.TargetID,
-				ReleaseMemory: &c.GrantedMB, MemoryLimitBytes: &limit})
-		}
-	}
-}
-
-func (l *liveLeases) count() int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return len(l.open)
-}
 
 // passes counts the passes one Run made and says whether it waits now.
 type passes struct {
@@ -89,17 +54,14 @@ func (f *fixture) after(p *passes, wake func()) {
 
 // byWakes runs s as main does, but its ticker never comes: only a wake makes it pass. The first pass,
 // which Run makes on its own, is done when it returns.
-func (f *fixture) byWakes(l *liveLeases, s *checkout.Service) *passes {
+func (f *fixture) byWakes(s *checkout.Service) *passes {
 	f.t.Helper()
 	p := &passes{}
 	checkout.OnPassed(s, p.told)
 	ctx, cancel := context.WithCancel(f.ctx)
 	var wg sync.WaitGroup
 	f.t.Cleanup(func() { cancel(); wg.Wait() })
-	n := l.count()
 	wg.Go(func() { s.Run(ctx, time.Hour) })
-	wg.Go(func() { events.FollowLeases(ctx, l, events.LeaseOptions{OnWake: s.Kick, OnReleaseWake: func() {}}) })
-	f.within("the leases are followed", func() bool { return l.count() > n })
 	f.within("the first pass", func() bool { _, _, idle := p.count(); return idle })
 	return p
 }
@@ -134,9 +96,9 @@ func (f *fixture) runsOnce(tgt *targettest.Fake, id, step string) {
 	}
 }
 
-// A step starts on the live state alone: no event, no tick. One process or the two of a deployment, it
-// starts once, and no state that comes twice, late or wrong takes it back.
-func TestAStepStartsOnTheLiveLeaseAlone(t *testing.T) {
+// A step starts on a wake alone, as nodes-control tells of its container (internal/nodehome): no event,
+// no tick. One process or the two of a deployment, it starts once, and no further wake takes it back.
+func TestAStepStartsOnAWakeAlone(t *testing.T) {
 	parallel(t)
 	for name, processes := range map[string]int{"one process": 1, "two processes": 2} {
 		t.Run(name, func(t *testing.T) {
@@ -148,23 +110,28 @@ func TestAStepStartsOnTheLiveLeaseAlone(t *testing.T) {
 			f.until("the fetch waits for its container", func() bool {
 				return len(tgt.Requests()) == 1 && f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateLeased.String())()
 			})
-			l := &liveLeases{}
-			f.byWakes(l, f.s)
+			all := []*checkout.Service{f.s}
+			f.byWakes(f.s)
 			if processes == 2 {
 				f.restart()
-				f.byWakes(l, f.s)
+				f.byWakes(f.s)
+				all = append(all, f.s)
+			}
+			wake := func() {
+				for _, s := range all {
+					s.Kick()
+				}
 			}
 			tgt.Release()
 			time.Sleep(300 * time.Millisecond)
 			if !f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateLeased.String())() {
 				t.Fatalf("the fetch started before anything was told: %s", f.describe())
 			}
-			c := tgt.Requests()[0]
-			l.tell(c, leases.StateRunning)
+			wake()
 			f.within("the fetch runs", f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateRunning.String()))
 
 			for range 3 {
-				l.tell(c, leases.StateRunning, leases.StateQueued, leases.StateGranted, leases.StateExited, leases.StateEnded, leases.StateRunning)
+				wake()
 				time.Sleep(100 * time.Millisecond)
 			}
 			f.runsOnce(tgt, r.ID, "fetch")
@@ -200,7 +167,7 @@ func TestAStepStartsInTheFirstPassOfAnotherProcess(t *testing.T) {
 // over before the change, and hear nothing of it (qits-5591).
 func TestAWakeWhileTheLockIsTakenPassesOnceItIsFree(t *testing.T) {
 	f := newFixture(t)
-	p := f.byWakes(&liveLeases{}, f.s)
+	p := f.byWakes(f.s)
 	unlock, ok, err := pglock.For(f.s.DB).Try(f.ctx, "checkout-pass")
 	if err != nil || !ok {
 		t.Fatalf("the pass's lock: %v %v", ok, err)
@@ -215,8 +182,8 @@ func TestAWakeWhileTheLockIsTakenPassesOnceItIsFree(t *testing.T) {
 	f.within("the pass is made", func() bool { n, _, _ := p.count(); return n > made })
 }
 
-// A command that waits for memory starts once the limit is applied, as the stream tells it.
-func TestAStepStartsOnTheLiveLimitAlone(t *testing.T) {
+// A command that waits for memory starts once the limit is applied, on a wake alone.
+func TestACommandStartsOnAWakeOnceItsMemoryIsThere(t *testing.T) {
 	f := newFixture(t)
 	tgt := f.usePipeline(2)
 	f.repo.Commit("main", ".config/qits/release-steps.yml", strings.Replace(strings.Replace(stepsWith(waitForGo),
@@ -232,35 +199,30 @@ func TestAStepStartsOnTheLiveLimitAlone(t *testing.T) {
 		c := tgt.Requests()[0]
 		return c.RequestedMB == 1500 && c.GrantedMB < 1500
 	})
-	l := &liveLeases{}
-	p := f.byWakes(l, f.s)
-	f.after(p, func() { l.tell(tgt.Requests()[0], leases.StateRunning) }) // known, with the limit it had
+	p := f.byWakes(f.s)
+	f.after(p, f.s.Kick) // known, with the limit it had
 	tgt.Take(-1100)
 	time.Sleep(300 * time.Millisecond)
 	if f.stepIs(r.ID, "build", apigen.ReleaseStepStateRunning.String())() {
 		t.Fatal("the build started before anything was told")
 	}
-	c := tgt.Requests()[0]
-	c.GrantedMB = 1500
-	l.tell(c, leases.StateRunning)
+	f.s.Kick()
 	f.within("the build runs", f.stepIs(r.ID, "build", apigen.ReleaseStepStateRunning.String()))
 	f.runsOnce(tgt, r.ID, "build")
 }
 
-// A step that is cancelled, or whose fold is replaced, while its container's end is told stays what it is:
-// the end is no failure of the step, and starts nothing again.
-func TestALiveEndAgainstACancelAndANewFold(t *testing.T) {
+// A step that is cancelled, or whose fold is replaced, stays what it is however often a wake comes: the end
+// of its container is no failure of the step, and starts nothing again.
+func TestWakesAgainstACancelAndANewFold(t *testing.T) {
 	f, tgt, id := pipelined(t, 2, waitForGo)
 	f.until("the fetch runs", f.stepIs(id, "fetch", apigen.ReleaseStepStateRunning.String()))
 	run := f.step(id, apigen.ReleaseWorktreeKindFold.String(), "fetch")
-	c := tgt.Requests()[0]
-	l := &liveLeases{}
-	f.byWakes(l, f.s)
+	f.byWakes(f.s)
 
 	if _, err := f.s.Cancel(f.ctx, id, run.ID, "a person", "not wanted"); err != nil {
 		t.Fatal(err)
 	}
-	l.tell(c, leases.StateRunning, leases.StateExited, leases.StateEnding, leases.StateEnded, leases.StateRunning)
+	f.s.Kick()
 	time.Sleep(300 * time.Millisecond)
 	if n := commands(tgt, run.ID); n != 1 || f.failure(run.ID) != checkout.FailCancelled || f.step(id, apigen.ReleaseWorktreeKindFold.String(), "fetch").ID != run.ID {
 		t.Fatalf("%d commands, failed for %q: %s", n, f.failure(run.ID), f.describe())
@@ -272,7 +234,7 @@ func TestALiveEndAgainstACancelAndANewFold(t *testing.T) {
 		return func() bool { f.s.Kick(); return f.stepIs(id, "fetch", state)() }
 	}
 	f.within("the new fold's fetch runs", wakes(apigen.ReleaseStepStateRunning.String()))
-	l.tell(c, leases.StateEnding, leases.StateEnded, leases.StateExited)
+	f.s.Kick()
 	time.Sleep(300 * time.Millisecond)
 	f.runsOnce(tgt, id, "fetch")
 	if err := os.WriteFile(filepath.Join(f.sys.volume, "go"), nil, 0o600); err != nil {
@@ -281,20 +243,15 @@ func TestALiveEndAgainstACancelAndANewFold(t *testing.T) {
 	f.within("the new fold is ready", func() bool { f.s.Kick(); return f.all(id, checkout.Ready)() })
 }
 
-// A container that ended while nobody listened: the first connect after the start wakes the pass that
-// finds it, and the step runs again.
-func TestAnEndMissedOverARestartIsFoundOnTheFirstConnect(t *testing.T) {
+// A container that ended while nobody listened: the next wake finds it, and the step runs again.
+func TestAnEndMissedOverARestartIsFoundOnAWake(t *testing.T) {
 	f, tgt, id := pipelined(t, 2, waitForGo)
 	f.until("the fetch runs", f.stepIs(id, "fetch", apigen.ReleaseStepStateRunning.String()))
 	f.restart()
-	l := &liveLeases{}
-	f.byWakes(l, f.s) // its first pass finds the container alive
+	f.byWakes(f.s) // its first pass finds the container alive
 	tgt.Lose(tgt.Requests()[0].ID)
-	l.mu.Lock()
-	ready := l.open[0].Ready
-	l.mu.Unlock()
 	f.within("the fetch runs again", func() bool {
-		ready() // each connect wakes one pass
+		f.s.Kick()
 		return len(tgt.Requests()) == 2 && f.stepIs(id, "fetch", apigen.ReleaseStepStateRunning.String())()
 	})
 }

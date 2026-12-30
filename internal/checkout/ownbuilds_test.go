@@ -14,7 +14,6 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
-	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
@@ -230,84 +229,43 @@ func TestTwoRequestsBuildTheirImagesAtOnceEachInItsOwnContainer(t *testing.T) {
 	}
 }
 
-// qits-3959: where the request's container has no builder of its own (an
-// AppArmor host, an older runner), its first build exits 75 having built
-// nothing and goes to the shared builder; the container's next build goes
-// there at once.
-func TestAContainerWithoutABuilderSendsItsBuildsToTheSharedBuilder(t *testing.T) {
-	f := newFixture(t)
-	tgt := ownPipeline(t, f)
-	dir := fakeBuilder(t, tgt, true, 0)
-	f.repo.Commit("main", ".config/qits/release-steps.yml", `build:
-  - name: build image
-    memory: 4000
-    buildkit: true
-    script: 'echo unused'
-  - name: build daemon
-    memory: 4000
-    buildkit: true
-    script: 'echo unused'
-`)
-	r, _ := f.folded()
-	f.until("build image takes the shared builder", func() bool { return len(f.imageLeases()) == 1 })
-	l := f.imageLeases()[0]
-	if l.ImageBuild == nil || l.ImageBuild.Dockerfile != "Dockerfile" || l.MemoryMB != 4000 {
-		t.Fatalf("%+v", l)
+// tail is the stored end of a step's log.
+func (f *fixture) tail(id int64) string {
+	f.t.Helper()
+	run, err := f.q.GetStepRun(f.ctx, id)
+	if err != nil {
+		f.t.Fatal(err)
 	}
-	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build image")
-	id := f.sys.order[len(f.sys.order)-1]
-	f.sys.set(id, system.Exited, code(0), false)
-	f.until("build daemon takes the shared builder", func() bool { return len(f.imageLeases()) == 2 })
-	f.sys.set(f.sys.order[len(f.sys.order)-1], system.Exited, code(0), false)
-	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
-	own := 0
-	for _, ran := range tgt.Ran() {
-		if strings.Contains(ran.Script, checkout.OwnBuildScript) {
-			own++
-		}
-	}
-	if own != 1 {
-		t.Fatalf("%d own builds ran, want only the first (the container then is known to have none)", own)
-	}
-	if len(builds(t, dir, "args")) != 0 {
-		t.Fatal("an own build built without a builder")
-	}
-	if s.LeaseID == nil || !strings.HasPrefix(*s.LeaseID, "step-") {
-		t.Fatalf("the step follows its build by its own ref, not the shared lease's: %+v", s.LeaseID)
-	}
+	return detail(run.LogTail)
 }
 
-// qits-5760: a build whose Dockerfile needs a network of its own goes to the runner's builder
-// before it built anything, and is followed there after a restart. The container has a
-// builder nevertheless: its next build runs there.
-func TestABuildThatNeedsTheRunnerGoesThereAlone(t *testing.T) {
-	f := newFixture(t)
-	tgt := ownPipeline(t, f)
-	dir := fakeBuilder(t, tgt, false, 0)
-	f.repo.Commit("main", ".config/qits/release-steps.yml", `build:
-  - name: build image
-    memory: 4000
-    buildkit: true
-    script: 'echo unused'
-  - name: take the line out
-    memory: 500
-    script: 'echo "FROM scratch" > Dockerfile'
-  - name: build daemon
-    memory: 4000
-    buildkit: true
-    script: 'echo unused'
-`)
-	f.repo.Commit("main", "Dockerfile", "FROM scratch\nRUN --network=none true\n")
-	r, _ := f.folded()
-	f.until("build image takes the runner's builder", func() bool { return len(f.imageLeases()) == 1 })
-	if n := len(builds(t, dir, "args")); n != 0 {
-		t.Fatalf("%d builds ran in the container", n)
-	}
-	f.restart()
-	f.sys.set(f.sys.order[len(f.sys.order)-1], system.Exited, code(0), false)
-	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
-	if n, own := len(f.imageLeases()), len(builds(t, dir, "args")); n != 1 || own != 1 {
-		t.Fatalf("%d builds on the runner's builder and %d in the container, want one each", n, own)
+// Where the request's container has no builder of its own and its node none either, a build
+// fails and says why: nobody else could take it (qits-6002). The same for one whose Dockerfile
+// needs a network of its own, before anything is built.
+func TestABuildThatNoBuilderCanTakeFails(t *testing.T) {
+	parallel(t)
+	for name, c := range map[string]struct {
+		without          bool
+		dockerfile, want string
+	}{
+		"no builder":           {true, "FROM scratch\n", "this node has no other image builder for it"},
+		"a network of its own": {false, "FROM scratch\nRUN --network=none true\n", "Dockerfile line 2 has a step with a network of its own (RUN --network=none), which the image builders of this node cannot run"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			tgt := ownPipeline(t, f)
+			dir := fakeBuilder(t, tgt, c.without, 0)
+			f.repo.Commit("main", ".config/qits/release-steps.yml", buildImageSteps)
+			f.repo.Commit("main", "Dockerfile", c.dockerfile)
+			r, _ := f.folded()
+			f.until("the build fails", f.stepIs(r.ID, "build image", apigen.ReleaseStepStateFailed.String()))
+			if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build image"); !strings.Contains(f.tail(s.ID), c.want) {
+				t.Errorf("it says %q", f.tail(s.ID))
+			}
+			if n, own := len(f.imageLeases()), len(builds(t, dir, "args")); n != 0 || own != 0 {
+				t.Errorf("%d builds were asked for elsewhere and %d ran", n, own)
+			}
+		})
 	}
 }
 

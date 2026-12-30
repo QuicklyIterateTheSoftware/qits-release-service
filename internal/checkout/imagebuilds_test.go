@@ -159,7 +159,7 @@ func TestAFailedImageStaysFailedUntilANewGeneration(t *testing.T) {
 	}
 }
 
-// qits-3882: qits-system's permanent refusal of the lease is stored too.
+// qits-3882: a refusal for good is stored too.
 func TestARefusedImageBuildStaysFailedAcrossARestart(t *testing.T) {
 	f := newFixture(t)
 	r := f.open(requests.Pending)
@@ -167,7 +167,7 @@ func TestARefusedImageBuildStaysFailedAcrossARestart(t *testing.T) {
 	f.sys.startErr = system.Refusal("createLease", 422, "INVALID")
 	f.build(f.storedBuilds(), b, checkout.ImageFailed)
 	f.sys.startErr = nil
-	if st := f.build(f.storedBuilds(), b, checkout.ImageFailed); !strings.Contains(st.Detail, "refused the image build lease") {
+	if st := f.build(f.storedBuilds(), b, checkout.ImageFailed); !strings.Contains(st.Detail, "it cannot be built: ") {
 		t.Fatalf("%+v", st)
 	}
 	if n := len(f.imageLeases()); n != 0 || f.creds.liveCount() != 0 {

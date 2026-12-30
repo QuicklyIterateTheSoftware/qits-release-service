@@ -23,7 +23,6 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/releasefiles"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
-	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
@@ -31,19 +30,6 @@ import (
 
 // Releases whose containers are nodes-control's (qits-5342): the pipeline over
 // internal/nodehome, as main.go wires it.
-
-// firstHome is qits-system with the reads that the second home asks it for.
-type firstHome struct{ *fakeSystem }
-
-func (firstHome) ReleaseTargets(context.Context) ([]system.ReleaseTarget, error) {
-	var out []system.ReleaseTarget
-	for _, id := range []string{"target-1", "target-2", "target-3"} {
-		out = append(out, system.ReleaseTarget{ID: id, Name: id, Connected: true, AtOnce: 4, Free: 4})
-	}
-	return out, nil
-}
-func (firstHome) Uses(context.Context) ([]system.Use, error)           { return nil, nil }
-func (firstHome) Preparers(context.Context) ([]system.Preparer, error) { return nil, nil }
 
 // atNodesControl runs the commands of the containers at nodes-control in the fake target: one
 // box of it stands for each container.
@@ -54,13 +40,11 @@ type atNodesControl struct {
 	api   *nodehometest.NodesControl
 	files *nodehometest.Files
 	boxes *targettest.Fake
-	// own runs what is at nodes-control; the leases' commands run in boxes.
+	// own runs what is at nodes-control; what has no container there runs in boxes.
 	own   *targettest.Fake
 	clock *clock
 	mu    sync.Mutex
 	box   map[string]string
-	// silent: qits-system answers nothing (without_test.go).
-	silent atomic.Bool
 	// real is internal/releasefiles in the place of files (bothparts_test.go).
 	real *releasefiles.Service
 }
@@ -79,13 +63,12 @@ func (f *fixture) useNodes(usableMB int) *atNodesControl {
 			f.t.Fatal(err)
 		}
 	}
-	n.home = &nodehome.Service{DB: f.s.DB, QitsSystem: maybeSilent{firstHome{f.sys}, n}, Leases: silentLeases{boxes, n}, API: n.api, Files: n.files, Logger: f.s.Log, Now: n.clock.now,
+	n.home = &nodehome.Service{DB: f.s.DB, API: n.api, Files: n.files, Logger: f.s.Log, Now: n.clock.now,
 		Subject:   func(context.Context) (string, error) { return nodehometest.Service, nil },
 		TypicalMB: func(context.Context) (int, error) { return 2000, nil }}
 	n.Containers = n.home.Containers()
 	n.list("target-1", "target-2")
-	f.s.System = n.home.System()
-	f.s.UsePipeline(n, 2)
+	f.s.UsePipeline(n.home.Places(), n, 2)
 	return n
 }
 
@@ -154,7 +137,7 @@ func (n *atNodesControl) Cancel(ctx context.Context, id, exec string) error {
 	return on.Cancel(ctx, box, exec)
 }
 
-// look is a look of the second home.
+// look is a look at nodes-control.
 func (n *atNodesControl) look() {
 	n.f.t.Helper()
 	if n.real != nil {
@@ -193,7 +176,7 @@ func (n *atNodesControl) nodeOf(id string) string {
 	return ""
 }
 
-// A release runs at nodes-control from its first step to its last, with nothing in a lease,
+// A release runs at nodes-control from its first step to its last,
 // and leaves nothing behind.
 func TestAReleaseRunsAtNodesControl(t *testing.T) {
 	f := newFixture(t)
@@ -203,9 +186,6 @@ func TestAReleaseRunsAtNodesControl(t *testing.T) {
 	n.until("the request is ready", f.all(r.ID, checkout.Ready))
 	if on := n.nodeOf(r.ID); on != "target-1" {
 		t.Errorf("it ran on %q", on)
-	}
-	if len(f.sys.holds) != 0 {
-		t.Errorf("qits-system held %q", f.sys.holds)
 	}
 	f.setState(r.ID, requests.Withdrawn, nil)
 	n.until("its end", func() bool {
@@ -437,15 +417,9 @@ func (n *atNodesControl) moves(id, node string) {
 
 // A step that others leave no room for on its node goes elsewhere, also after a step that
 // passed there, and not back (qlana-rr-255).
-func TestAStepThatOthersLeaveNoRoomForMoves(t *testing.T) { movesForOthers(t, false) }
-
-// The same while qits-system answers nothing (qits-5960).
-func TestAStepMovesWithoutQitsSystem(t *testing.T) { movesForOthers(t, true) }
-
-func movesForOthers(t *testing.T, silent bool) {
+func TestAStepThatOthersLeaveNoRoomForMoves(t *testing.T) {
 	f := newFixture(t)
 	n := f.useNodes(20000)
-	n.silent.Store(silent)
 	gate := filepath.Join(t.TempDir(), "go")
 	steps := strings.Replace(stepsWith("while [ ! -f "+gate+" ]; do sleep 0.05; done"), "memory: 100", "memory: 6000", 1)
 	f.repo.Commit("main", ".config/qits/release-steps.yml", steps)
@@ -861,7 +835,7 @@ func TestAReleaseImageThatNeverEndsItsOwnBuildFailsAtNodesControl(t *testing.T) 
 		}
 		return st.State != checkout.ImageBuilding
 	})
-	if st.State != checkout.ImageFailed || !strings.Contains(st.Detail, "there is no runner's builder there") || len(lost) != 3 || len(f.imageLeases()) != 0 {
+	if st.State != checkout.ImageFailed || !strings.Contains(st.Detail, "each time ended without a result") || len(lost) != 3 || len(f.imageLeases()) != 0 {
 		t.Errorf("%+v after %d builds, and %d leases", st, len(lost), len(f.imageLeases()))
 	}
 }
@@ -884,78 +858,37 @@ func TestAStepWhoseContainerIsRefusedFailsAtOnce(t *testing.T) {
 	}
 }
 
-// Without its node on the list a request ends where it is, and a new one goes to a lease
-// (criterion 9).
-func TestANodeOffTheListSendsNewRequestsToLeases(t *testing.T) {
-	f := newFixture(t)
-	n := f.useNodes(20000)
-	gate := filepath.Join(t.TempDir(), "go")
-	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("while [ ! -f "+gate+" ]; do sleep 0.05; done"))
-	first, _ := f.folded()
-	n.until("fetch runs", f.stepIs(first.ID, "fetch", apigen.ReleaseStepStateRunning.String()))
-	n.list()
-	second, _ := f.folded()
-	n.until("the second one runs", f.stepIs(second.ID, "fetch", apigen.ReleaseStepStateRunning.String()))
-	if err := os.WriteFile(gate, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	n.until("both are ready", func() bool { return f.all(first.ID, checkout.Ready)() && f.all(second.ID, checkout.Ready)() })
-	if len(f.sys.holds) != 1 || f.sys.holds[0] != f.view(second.ID).Volume.WorkKey {
-		t.Errorf("qits-system held %q", f.sys.holds)
-	}
-}
-
 // A step that waits for long at nodes-control is in the log with its request, its name and the
-// reason: the first release there hung, and the log said nothing. In a lease it stays as it was.
+// reason: the first release there hung, and the log said nothing.
 func TestALongWaitIsInTheLog(t *testing.T) {
-	for _, listed := range []bool{true, false} {
-		f := newFixture(t)
-		w := f.logs(slog.LevelWarn)
-		n := f.useNodes(20000)
-		n.files.PrepareWaits = "its directory is being made"
-		if !listed {
-			n.list()
-			n.boxes.Queue = true
+	f := newFixture(t)
+	w := f.logs(slog.LevelWarn)
+	n := f.useNodes(20000)
+	n.files.PrepareWaits = "its directory is being made"
+	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
+	r, _ := f.folded()
+	n.until("a step waits", func() bool {
+		return n.nodeOf(r.ID) != "" && f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateLeased.String())()
+	})
+	if s := w.String(); strings.Contains(s, "waits for long") {
+		t.Errorf("at once: %s", s)
+	}
+	for range 14 {
+		n.clock.add(30 * time.Second)
+		n.look()
+		f.pass()
+	}
+	if !f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateLeased.String())() {
+		t.Fatalf("nothing waits\n%s", f.describe())
+	}
+	s := w.String()
+	for _, want := range []string{"waits for long", "request=" + r.QualifiedID, "build/fetch", "its directory is being made", "node=target-1"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("%q is not in %s", want, s)
 		}
-		f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
-		r, _ := f.folded()
-		waits := func() bool {
-			for _, s := range []string{"checkout", "fetch"} {
-				if f.stepIs(r.ID, s, apigen.ReleaseStepStateLeased.String())() {
-					return true
-				}
-			}
-			return false
-		}
-		n.until("a step waits", func() bool {
-			return n.nodeOf(r.ID) != "" && f.stepIs(r.ID, "fetch", apigen.ReleaseStepStateLeased.String())()
-		})
-		if s := w.String(); strings.Contains(s, "waits for long") {
-			t.Errorf("at once: %s", s)
-		}
-		for range 14 {
-			n.clock.add(30 * time.Second)
-			n.look()
-			f.pass()
-		}
-		if !waits() {
-			t.Fatalf("listed %v: nothing waits\n%s", listed, f.describe())
-		}
-		s := w.String()
-		if !listed {
-			if strings.Contains(s, "waits for long") {
-				t.Errorf("in a lease: %s", s)
-			}
-			continue
-		}
-		for _, want := range []string{"waits for long", "request=" + r.QualifiedID, "build/fetch", "its directory is being made", "node=target-1"} {
-			if !strings.Contains(s, want) {
-				t.Errorf("%q is not in %s", want, s)
-			}
-		}
-		if got := strings.Count(s, "waits for long"); got != 1 {
-			t.Errorf("it is there %d times", got)
-		}
+	}
+	if got := strings.Count(s, "waits for long"); got != 1 {
+		t.Errorf("it is there %d times", got)
 	}
 }
 

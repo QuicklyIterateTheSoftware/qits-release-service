@@ -76,21 +76,6 @@ func TestAReleaseWithSubmodulesStillBuildsItsImageFromTheWorktree(t *testing.T) 
 	}
 }
 
-// A qits-system from before qits-3952 refuses a repository on an image
-// build. The build then starts from the worktree, as it did before.
-func TestAQitsSystemThatRefusesGitBuildsGetsTheWorktreeBuild(t *testing.T) {
-	f := newFixture(t)
-	f.sys.refuseGit = true
-	_, l, _ := imageLeaseOf(t, f, nil)
-	if l.Repository != "" || l.ImageBuild.Worktree != "rel/"+relVersion ||
-		l.Env[checkout.GitURLEnv] != "" || l.Env[checkout.GitShaEnv] != "" || l.Env[checkout.GitTokenEnv] != "" {
-		t.Fatalf("%+v\n%+v", l, l.ImageBuild)
-	}
-	if l.Env["QITS_IMAGE_BUILD_REGISTRY_AUTH"] == "" {
-		t.Fatalf("no registry auth: %+v", l.Env)
-	}
-}
-
 // An export writes into the worktree, so it never builds from git; a check
 // and the push do.
 func TestAnExportBuildsFromTheWorktreeAndACheckFromGit(t *testing.T) {

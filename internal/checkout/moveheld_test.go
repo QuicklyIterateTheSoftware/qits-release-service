@@ -57,8 +57,8 @@ func holdable(t *testing.T, steps string) (*fixture, *targettest.Fake, *clock, *
 		return words
 	}
 	rooms := f.sys.rooms
-	f.sys.rooms = func(b bool) []system.Room {
-		out := rooms(b)
+	f.sys.rooms = func() []system.Room {
+		out := rooms()
 		if words, until := h.read(); words != "" {
 			out[0].FreeMB, out[0].Away, out[0].Detail, out[0].MaintenanceUntil = 0, words, words, until
 			out[0].Held = !strings.HasSuffix(words, " is not connected")
@@ -147,8 +147,8 @@ func TestARequestInMaintenanceWaitsForRoomElsewhere(t *testing.T) {
 	f.stays(c, r.ID, 10*time.Minute)
 	rooms := f.sys.rooms
 	f.sys.mu.Lock()
-	f.sys.rooms = func(b bool) []system.Room {
-		out := rooms(b)
+	f.sys.rooms = func() []system.Room {
+		out := rooms()
 		out[2].FreeMB = 0
 		return out
 	}

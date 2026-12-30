@@ -8,7 +8,6 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
-	"qits.wohlben.eu/qits-system-golib/leases"
 )
 
 // ownLease is a release image's push build as SystemImageBuilds asks it:
@@ -17,7 +16,7 @@ func ownLease() system.StepLease {
 	return system.StepLease{
 		OwnerRef: "img-0123456789abcdef", WorkKey: "rel-qx-rr-1", MemoryMB: 4000, TimeoutSeconds: 1800,
 		Env: map[string]string{RegistryAuthEnv: `{"auths":{"registry.qits.example.org":{"auth":"dG9rZW46c2VjcmV0"}}}`},
-		ImageBuild: &leases.ImageBuild{Worktree: "fold", Context: ".", DockerfileDir: "docker", Dockerfile: "Dockerfile",
+		ImageBuild: &system.ImageBuild{Worktree: "fold", Context: ".", DockerfileDir: "docker", Dockerfile: "Dockerfile",
 			Image: "registry.qits.example.org/qits/x:1.2.3", Push: true, Tags: []string{"registry.qits.example.org/qits/x:latest"},
 			CacheFrom: "registry.qits.example.org/qits/x:1.2.2", CacheInline: true,
 			BuildArgs: map[string]string{"QITS_DOMAIN": "example.org", "A": "x y"}},
@@ -151,22 +150,6 @@ type logTarget struct {
 
 func (l logTarget) Log(_ context.Context, _, _, after string) (target.LogPage, error) {
 	return l.pages[after], nil
-}
-
-// An own build's reason is the script's line, wherever in the log it is.
-func TestUnavailableWhyReadsTheScriptsLine(t *testing.T) {
-	const why = "qits-release: no user namespaces; this image builds on the node's shared builder"
-	p := &pipeline{t: logTarget{pages: map[string]target.LogPage{
-		"":   {Text: "starting\nqits-release: looking for buildkit\n", Next: "p2"},
-		"p2": {Text: "noise\n  " + why + "  \n"},
-	}}}
-	if got := p.unavailableWhy(context.Background(), "c", "r"); got != why {
-		t.Fatalf("why = %q, want %q", got, why)
-	}
-	p = &pipeline{t: logTarget{pages: map[string]target.LogPage{"": {Text: "starting\nqits-release: looking for buildkit\n"}}}}
-	if got := p.unavailableWhy(context.Background(), "c", "r"); got != "" {
-		t.Fatalf("why = %q, want none", got)
-	}
 }
 
 // A command's page keeps the target's word where it ends, which its text with

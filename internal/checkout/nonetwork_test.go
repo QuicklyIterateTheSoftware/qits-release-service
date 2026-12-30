@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// buildOf runs an image build of dockerfile. In the request's own builder and in one of
-// this service it can only fail, when it needs a network of its own.
+// buildOf runs an image build of dockerfile. In the request's own builder and in the
+// node's it can only fail, when it needs a network of its own.
 func buildOf(t *testing.T, dockerfile, builder string, env ...string) (code int, log, calls string) {
 	t.Helper()
 	calls = filepath.Join(t.TempDir(), "calls")
@@ -26,13 +26,10 @@ func buildOf(t *testing.T, dockerfile, builder string, env ...string) (code int,
 	return code, log, string(b)
 }
 
-const (
-	ourBuilder     = "tcp://nodes-1:1234"
-	runnersBuilder = "tcp://qits-system-runner-buildkitd-1:1234"
-)
+const ourBuilder = "tcp://nodes-1:1234"
 
-// qits-5760: neither the request's own builder nor one of this service may make a network,
-// so such a build goes to the runner's, and never starts elsewhere.
+// qits-5760: neither the request's own builder nor the node's may make a network, so such a
+// build never starts, and says which line is the reason and what to do.
 func TestABuildThatNeedsANetworkOfItsOwn(t *testing.T) {
 	t.Parallel()
 	const net, syntax = "RUN --network=none", "# syntax="
@@ -65,17 +62,17 @@ func TestABuildThatNeedsANetworkOfItsOwn(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			for _, builder := range []string{"", ourBuilder, "unix:///builder/buildkitd.sock", runnersBuilder} {
+			for _, builder := range []string{"", ourBuilder, "unix:///builder/buildkitd.sock"} {
 				code, log, calls := buildOf(t, c.dockerfile, builder)
-				if c.line == "" || builder == runnersBuilder {
+				if c.line == "" {
 					if code != 0 || calls != "built\n" || strings.Contains(log, "network of its own") {
 						t.Errorf("on %q: exit %d, %q:\n%s", builder, code, calls, log)
 					}
 					continue
 				}
-				if code != OwnBuildNeedsRunner || calls != "" || strings.Count(log, "\n") != 1 ||
+				if code != 1 || calls != "" || strings.Count(log, "\n") != 1 ||
 					!strings.HasPrefix(log, "qits-release: ./Dockerfile line "+c.line+" has ") || !strings.Contains(log, c.what+")") ||
-					!strings.HasSuffix(log, "; this image builds on the node's shared builder\n") {
+					!strings.Contains(log, "which the image builders of this node cannot run: take ") {
 					t.Errorf("on %q: exit %d, %q:\n%s", builder, code, calls, log)
 				}
 			}
@@ -83,57 +80,14 @@ func TestABuildThatNeedsANetworkOfItsOwn(t *testing.T) {
 	}
 }
 
-// A container of nodes-control has no runner's builder beside it.
-func TestABuildThatNeedsANetworkOfItsOwnFailsWithoutARunner(t *testing.T) {
-	t.Parallel()
-	for dockerfile, want := range map[string]string{
-		"FROM x\nRUN --network=none make\n": "qits-release: ./Dockerfile line 2 has a step with a network of its own (RUN --network=none), which the image builders of this node cannot run: take --network=none out, ",
-		"# syntax=x/y:1\nFROM x\n":          "qits-release: ./Dockerfile line 1 has a frontend image of its own (# syntax=x/y:1), which the image builders of this node cannot run: take the line out, ",
-	} {
-		for _, builder := range []string{"", ourBuilder} {
-			code, log, calls := buildOf(t, dockerfile, builder, NoRunnerBuilderEnv+"=1")
-			if code != 1 || calls != "" || !strings.HasPrefix(log, want) || strings.Contains(log, "runner") {
-				t.Errorf("on %q: exit %d, %q:\n%s", builder, code, calls, log)
-			}
-		}
-	}
-	if code, log, calls := buildOf(t, "FROM x\nRUN make\n", "", NoRunnerBuilderEnv+"=1"); code != 0 || calls != "built\n" {
-		t.Errorf("a plain one: exit %d:\n%s", code, log)
-	}
-}
-
-// The runner's builder went away, and the own one cannot take the build either.
-func TestABuildThatNeedsANetworkDoesNotFallBackToItsOwnBuilder(t *testing.T) {
-	t.Parallel()
-	r := newOwnBuildRun(t, OwnBuildScript, "", "QITS_IMAGE_BUILD_BUILDKIT_HOST="+runnersBuilder)
-	bin := strings.TrimPrefix(strings.SplitN(r.cmd.Env[0], ":", 2)[0], "PATH=")
-	for name, body := range map[string]string{"buildctl": "exit 1", "sleep": `[ "$1" = 1 ] || exec /bin/sleep "$@"`} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/bash\n"+body+"\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(strings.TrimPrefix(r.cmd.Env[1], "HOME="), "fold", "Dockerfile"), []byte("FROM x\nRUN --network=none make\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	if code, log := r.end(t); code != OwnBuildNeedsRunner || strings.Contains(log, "own BuildKit") {
-		t.Errorf("exit %d:\n%s", code, log)
-	}
-}
-
 // A frontend image that no line of the Dockerfile names, as with the argument
 // BUILDKIT_SYNTAX: the builder refuses it, and the own one could not run it.
-func TestAFrontendImageThatIsRefusedGoesToTheRunner(t *testing.T) {
+func TestAFrontendImageThatIsRefusedFails(t *testing.T) {
 	t.Parallel()
 	const refused = `echo "#1 on $on"; echo "error: failed to solve: 'some/frontend:1' is not an allowed gateway source" >&2; exit 1`
 	code, log, calls, _ := runOnBuilder(t, refused, builderKeys...)
-	if code != OwnBuildNeedsRunner || strings.Count(calls, " build --progress") != 1 || !strings.Contains(log, "frontend image") {
+	if code != 1 || strings.Count(calls, " build --progress") != 1 || !strings.Contains(log, "frontend image") || !strings.Contains(log, "build without it") {
 		t.Errorf("exit %d:\n%s", code, log)
-	}
-	if code, log, _, _ = runOnBuilder(t, refused, append([]string{NoRunnerBuilderEnv + "=1"}, builderKeys...)...); code != 1 || !strings.Contains(log, "build without it") {
-		t.Errorf("without a runner: exit %d:\n%s", code, log)
 	}
 }
 

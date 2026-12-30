@@ -27,7 +27,6 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
-	"qits.wohlben.eu/qits-system-golib/leases"
 )
 
 const (
@@ -1247,7 +1246,7 @@ func TestADaemonSbomPublishFailurePublishesOnARerun(t *testing.T) {
 				if l.SlotType != "IMAGE_BUILD" || done[id] {
 					continue
 				}
-				var ib *leases.ImageBuild
+				var ib *system.ImageBuild
 				for _, s := range f.sys.started {
 					if s.OwnerRef == l.OwnerRef && s.ImageBuild != nil {
 						ib = s.ImageBuild

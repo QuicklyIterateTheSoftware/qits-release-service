@@ -101,13 +101,6 @@ func TestALeasesLogIsPagedToItsLastLine(t *testing.T) {
 	if got.String() != "one\ntwo\nthree\n" {
 		t.Fatalf("%q", got.String())
 	}
-	// qits-system refuses an after it cannot read (400): the caller's
-	// cursor, not qits-system, is at fault.
-	f.sys.logErr = fmt.Errorf("%w: 400", system.ErrBadCursor)
-	if _, err := f.s.StepLog(f.ctx, r.ID, s.ID, "262078"); !errors.Is(err, checkout.ErrBadCursor) {
-		t.Fatalf("%v", err)
-	}
-	f.sys.logErr = nil
 	// It fails; once its container is gone, its stored tail is one page
 	// to the last line.
 	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 2, false)

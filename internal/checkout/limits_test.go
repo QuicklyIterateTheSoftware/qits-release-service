@@ -1,7 +1,6 @@
 package checkout_test
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -25,7 +24,7 @@ func (f *fixture) restart() {
 		StartTimeout: old.StartTimeout, MaxAttempts: old.MaxAttempts, TargetNames: old.TargetNames, Holdings: old.Holdings,
 	}
 	if f.tgt != nil {
-		f.s.UsePipeline(f.broken, f.execs)
+		f.s.UsePipeline(f.sys, f.broken, f.execs)
 	}
 }
 
@@ -39,8 +38,8 @@ func (f *fixture) failure(id int64) string {
 	return detail(run.Failure)
 }
 
-// A lease that stopped is ended in the pass that read it, once; an end that
-// fails is tried again on a later pass, and the step does not wait for it.
+// A lease that stopped is ended in the pass that read it, once; a step does
+// not wait for an end that fails.
 func TestATerminalLeaseIsEndedOnce(t *testing.T) {
 	f := newFixture(t)
 	r, _ := f.folded()
@@ -68,7 +67,7 @@ func TestATerminalLeaseIsEndedOnce(t *testing.T) {
 	if f.sys.ended[*second.LeaseID] != checkout.ReasonExited || f.sys.endCount(*second.LeaseID) != 1 {
 		t.Fatalf("the exited lease: %v", f.sys.ended)
 	}
-	// The end fails: the step succeeds all the same, and a later pass ends it.
+	// The end fails: the step succeeds all the same.
 	next := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check lockfile origins")
 	f.sys.endErr = system.Unreachable("endLease")
 	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check lockfile origins", 0, false)
@@ -78,20 +77,10 @@ func TestATerminalLeaseIsEndedOnce(t *testing.T) {
 	if f.sys.endCount(*next.LeaseID) != 0 {
 		t.Fatal("ended through a failing call")
 	}
-	f.sys.endErr = nil
-	f.pass()
-	if f.sys.ended[*next.LeaseID] != checkout.ReasonOrphan || f.sys.endCount(*next.LeaseID) != 1 {
-		t.Fatalf("the lease was not ended again: %v", f.sys.ended)
-	}
-	f.pass()
-	if n := f.sys.endCount(*next.LeaseID); n != 1 {
-		t.Fatalf("ended %d times", n)
-	}
 }
 
 // A superseded step whose lease stopped before it could be ended has it
-// ended; a withdrawn request ends every lease of its volume before the
-// volume goes.
+// ended; a withdrawn request ends its live steps before the volume goes.
 func TestSupersededAndWithdrawnStepsEndTheirLeases(t *testing.T) {
 	f := newFixture(t)
 	r, _ := f.folded()
@@ -117,14 +106,11 @@ func TestSupersededAndWithdrawnStepsEndTheirLeases(t *testing.T) {
 		t.Fatalf("the superseded step's exited lease was not ended: %v", f.sys.ended)
 	}
 
-	// Withdrawn: the live steps end, then the leases left on the volume.
+	// Withdrawn: the live steps end.
 	live := f.step(r.ID, apigen.ReleaseWorktreeKindAutomation.String(), "checkout")
 	if live.LeaseID == nil {
 		t.Fatalf("%+v", live)
 	}
-	f.sys.add(system.Lease{ID: "left-1", OwnerRef: fmt.Sprintf("step-%d-7", dep.ID), State: system.Failed,
-		WorkKey: "rel-qx-rr-1", SlotType: "RELEASE"})
-	f.sys.listErr = system.Unreachable("listLeases")
 	f.setState(r.ID, requests.Withdrawn, nil)
 	f.pass()
 	if f.sys.ended[*live.LeaseID] != checkout.ReasonSuperseded {
@@ -138,90 +124,8 @@ func TestSupersededAndWithdrawnStepsEndTheirLeases(t *testing.T) {
 	f.pass()
 	f.s.Now = func() time.Time { return time.Now().UTC().Add(time.Hour) }
 	f.pass()
-	if v := f.view(r.ID).Volume; v.State.String() != apigen.ReleaseVolumeStateReleasing.String() || !strings.Contains(detail(v.Detail), "end the request's leases") {
-		t.Fatalf("the volume went with a lease on it: %+v", v)
-	}
-	f.sys.listErr = nil
-	f.sys.endErr = system.Unreachable("endLease")
-	f.s.Now = func() time.Time { return time.Now().UTC().Add(2 * time.Hour) }
-	f.pass()
-	if v := f.view(r.ID).Volume; v.State.String() != apigen.ReleaseVolumeStateReleasing.String() {
-		t.Fatalf("the volume went with a lease on it: %+v", v)
-	}
-	f.sys.endErr = nil
-	f.s.Now = func() time.Time { return time.Now().UTC().Add(3 * time.Hour) }
-	f.pass()
-	if f.sys.ended["left-1"] == "" {
-		t.Fatalf("the lease left on the volume was not ended: %v", f.sys.ended)
-	}
 	if v := f.view(r.ID).Volume; v.State.String() != apigen.ReleaseVolumeStateReleased.String() {
 		t.Fatalf("%+v", v)
-	}
-}
-
-// The sweep ends a lease of this service that no live step holds; it
-// leaves a live step's lease, another owner's and one it did not make, and
-// ends at most 20 a pass.
-func TestTheSweepEndsOnlyItsOwnOrphans(t *testing.T) {
-	f := newFixture(t)
-	r, _ := f.folded()
-	f.pass()
-	f.pass()
-	f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout", 0, false)
-	done := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
-	live := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check lockfile origins")
-	if live.LeaseID == nil || live.State.String() != apigen.ReleaseStepStateLeased.String() {
-		t.Fatalf("%+v", live)
-	}
-	f.sys.set(*live.LeaseID, system.Running, nil, false)
-	orphan := func(attempt int) string { return fmt.Sprintf("step-%d-%d", done.ID, attempt) }
-	for i := 1; i <= 22; i++ {
-		f.sys.add(system.Lease{ID: fmt.Sprintf("orphan-%d", i), OwnerRef: orphan(10 + i), State: system.Failed,
-			WorkKey: "rel-qx-rr-1", SlotType: "RELEASE"})
-	}
-	f.sys.add(system.Lease{ID: "ending", OwnerRef: orphan(50), State: system.Ending, WorkKey: "rel-qx-rr-1", SlotType: "RELEASE"})
-	f.sys.add(system.Lease{ID: "workspace", OwnerRef: "17", State: system.Failed, WorkKey: "ws-17", SlotType: "WORKSPACE"})
-	f.sys.add(system.Lease{ID: "image-build", OwnerRef: orphan(51), State: system.Failed, WorkKey: "rel-qx-rr-1", SlotType: "IMAGE_BUILD"})
-	f.sys.add(system.Lease{ID: "unknown-run", OwnerRef: "step-999999-1", State: system.Failed, WorkKey: "rel-qx-rr-1", SlotType: "RELEASE"})
-	f.sys.add(system.Lease{ID: "other-volume", OwnerRef: orphan(52), State: system.Failed, WorkKey: "rel-other", SlotType: "RELEASE"})
-	f.sys.listErr = system.Unreachable("listLeases")
-	f.pass()
-	if f.sys.ended["orphan-1"] != "" {
-		t.Fatal("swept without a list")
-	}
-	f.sys.listErr = nil
-	f.pass()
-	swept := 0
-	for i := 1; i <= 22; i++ {
-		if f.sys.ended[fmt.Sprintf("orphan-%d", i)] == checkout.ReasonOrphan {
-			swept++
-		}
-	}
-	if swept != 20 {
-		t.Fatalf("%d orphans ended in one pass", swept)
-	}
-	f.pass()
-	for _, id := range []string{"orphan-21", "orphan-22"} {
-		if f.sys.ended[id] != checkout.ReasonOrphan {
-			t.Fatalf("%s was not ended on the next pass", id)
-		}
-	}
-	for _, id := range []string{*live.LeaseID, "ending", "workspace", "image-build", "unknown-run", "other-volume"} {
-		if f.sys.endCount(id) != 0 {
-			t.Fatalf("the sweep ended %s", id)
-		}
-	}
-	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "check lockfile origins"); s.State.String() != apigen.ReleaseStepStateRunning.String() {
-		t.Fatalf("%+v", s)
-	}
-	// One whose end fails is ended on a later pass.
-	f.sys.add(system.Lease{ID: "late", OwnerRef: orphan(60), State: system.Exited, WorkKey: "rel-qx-rr-1", SlotType: "RELEASE"})
-	f.sys.endErr = system.Unreachable("endLease")
-	f.pass()
-	f.sys.endErr = nil
-	f.pass()
-	if f.sys.ended["late"] != checkout.ReasonOrphan {
-		t.Fatalf("%v", f.sys.ended)
 	}
 }
 

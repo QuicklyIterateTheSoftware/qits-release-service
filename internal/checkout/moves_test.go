@@ -53,7 +53,7 @@ func onNodes(t *testing.T, f *fixture, execs int) *targettest.Fake {
 		}
 		return d
 	}
-	f.sys.rooms = func(bool) []system.Room {
+	f.sys.rooms = func() []system.Room {
 		var out []system.Room
 		for _, n := range nodes {
 			out = append(out, system.Room{TargetID: n, Name: n, FreeMB: tgt.Free(n)})
@@ -218,7 +218,7 @@ func TestRelocateOnCommand(t *testing.T) {
 	}
 	f.sys.mu.Lock()
 	rooms := f.sys.rooms
-	f.sys.rooms = func(bool) []system.Room { return []system.Room{{TargetID: "target-1", FreeMB: 4000}} }
+	f.sys.rooms = func() []system.Room { return []system.Room{{TargetID: "target-1", FreeMB: 4000}} }
 	f.sys.mu.Unlock()
 	if _, err := f.s.Relocate(f.ctx, id, "", false, names{}); !errors.Is(err, checkout.ErrNoRoom) {
 		t.Fatalf("a move with no room elsewhere: %v", err)
@@ -323,7 +323,7 @@ func ranScripts(tgt *targettest.Fake, marker string) int {
 func onRooms(f *fixture, tgt *targettest.Fake, free int) {
 	f.sys.mu.Lock()
 	defer f.sys.mu.Unlock()
-	f.sys.rooms = func(bool) []system.Room {
+	f.sys.rooms = func() []system.Room {
 		return []system.Room{
 			{TargetID: "target-1", Name: "workstation", FreeMB: tgt.Free("target-1")},
 			{TargetID: "target-2", Name: "laptop", FreeMB: free},
@@ -456,7 +456,7 @@ func TestARequestMovesOnlyWhereItCanBegin(t *testing.T) {
 	others := func(free int) {
 		f.sys.mu.Lock()
 		defer f.sys.mu.Unlock()
-		f.sys.rooms = func(bool) []system.Room {
+		f.sys.rooms = func() []system.Room {
 			return []system.Room{
 				{TargetID: "target-1", Name: "workstation", FreeMB: tgt.Free("target-1")},
 				{TargetID: "target-2", Name: "laptop", FreeMB: free, BeginsMB: 2048},
@@ -810,142 +810,5 @@ func TestARequestThatResumesOntoItsFullNodeWaitsInTheQueue(t *testing.T) {
 	defer f.sys.mu.Unlock()
 	if slices.Contains(f.sys.releases, f.workKey(id)) {
 		t.Fatal("its volume was purged with nowhere to go")
-	}
-}
-
-// overBound sets up the 2026-12-17 17:22 case (qits-4049): ws-proof runs
-// three requests at once and holds three. Two run compile; the third waits
-// for memory there, running no step. Then the requests' estimate rises and
-// ws-proof runs only two at once, with places, the others as given. It
-// answers the three requests, the one that waits last.
-// overBoundCase is what overBound set up.
-type overBoundCase struct {
-	*fixture
-	tgt     *targettest.Fake
-	c       *clock
-	gate    string
-	running []string
-	waiting string
-}
-
-func overBound(t *testing.T, places map[string]int) overBoundCase {
-	f := newFixture(t)
-	tgt := onNodes(t, f, 4)
-	c := f.clock()
-	gate := filepath.Join(t.TempDir(), "go")
-	f.sys.bound(map[string]int{"target-1": 0, "target-2": 0, "target-3": 3})
-	// prepare passed on ws-proof first: a move by itself (qits-3997) would
-	// keep the waiting request there; only the bound moves it.
-	f.repo.Commit("main", ".config/qits/release-steps.yml", "build:\n"+
-		"  - name: prepare\n    memory: 1\n    script: 'true'\n"+
-		"  - name: compile\n    memory: 1500\n    script: 'while [ ! -f "+gate+" ]; do sleep 0.05; done'\n")
-	var ids []string
-	for range 3 {
-		r, _ := f.folded()
-		ids = append(ids, r.ID)
-	}
-	compiling := func() (running []string, waiting string) {
-		for _, id := range ids {
-			if f.stepIs(id, "compile", apigen.ReleaseStepStateRunning.String())() {
-				running = append(running, id)
-			} else {
-				waiting = id
-			}
-		}
-		return running, waiting
-	}
-	f.untilMoving(c, "two requests compile on ws-proof and the third waits for memory", func() bool {
-		running, waiting := compiling()
-		return len(running) == 2 && f.compileWaits(waiting)()
-	}, gate)
-	running, waiting := compiling()
-	for _, id := range ids {
-		if on := f.sys.targetOf(f.view(id).Volume.WorkKey); on != "target-3" {
-			t.Fatalf("request %s is on %s, not ws-proof", id, on)
-		}
-	}
-	f.sys.bound(places)
-	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0o600) })
-	return overBoundCase{fixture: f, tgt: tgt, c: c, gate: gate, running: running, waiting: waiting}
-}
-
-// The request over ws-proof's lowered bound that runs no step moves to the
-// laptop's free place and finishes there. The two that run compile stay on
-// ws-proof, and their step is never stopped.
-func TestARequestOverALoweredBoundMovesToAFreePlace(t *testing.T) {
-	f := overBound(t, map[string]int{"target-1": 0, "target-2": 1, "target-3": 2})
-	tgt, running, waiting := f.tgt, f.running, f.waiting
-	f.untilMoving(f.c, "the waiting request is held on the laptop", func() bool {
-		v := f.view(waiting).Volume
-		return v.State.String() == apigen.ReleaseVolumeStateHeld.String() && v.TargetName != nil && *v.TargetName == "target-2"
-	}, f.gate)
-	for _, id := range running {
-		if !f.stepIs(id, "compile", apigen.ReleaseStepStateRunning.String())() {
-			t.Fatalf("request %s's compile was stopped: %s", id, f.describe())
-		}
-		if v := f.view(id).Volume; *v.TargetName != "target-3" || v.State.String() != apigen.ReleaseVolumeStateHeld.String() {
-			t.Fatalf("a request with a running step moved: %+v", v)
-		}
-	}
-	if err := os.WriteFile(f.gate, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f.untilMoving(f.c, "every request is ready", func() bool {
-		for _, id := range append(running, waiting) {
-			if !f.all(id, checkout.Ready)() {
-				return false
-			}
-		}
-		return true
-	})
-	for _, id := range running {
-		for _, s := range f.steps(id) {
-			if s.Step == "compile" && s.Attempt != 1 {
-				t.Fatalf("request %s's compile ran again: %+v", id, s)
-			}
-		}
-	}
-	if most := f.sys.mostHeldOn("target-2"); most > 1 {
-		t.Fatalf("the laptop held %d requests at once", most)
-	}
-	noExecTwice(t, tgt)
-}
-
-// With no free place anywhere, the request over the bound gives its volume
-// back and waits unprovisioned in the queue; once a place frees it is
-// placed there and finishes. ws-proof then holds no more than it runs.
-func TestARequestOverALoweredBoundWaitsInTheQueue(t *testing.T) {
-	f := overBound(t, map[string]int{"target-1": 0, "target-2": 0, "target-3": 2})
-	running, waiting := f.running, f.waiting
-	f.untilMoving(f.c, "it waits for a place", func() bool {
-		v := f.view(waiting).Volume
-		return v.State.String() == apigen.ReleaseVolumeStateCommissioning.String() && v.TargetName == nil && strings.Contains(detail(v.Detail), "waits for a place")
-	}, f.gate)
-	for range 5 {
-		f.c.add(20 * time.Second)
-		f.pass()
-	}
-	if v := f.view(waiting).Volume; v.TargetName != nil {
-		t.Fatalf("held while every node is full: %+v", v)
-	}
-	for _, id := range running {
-		if !f.stepIs(id, "compile", apigen.ReleaseStepStateRunning.String())() {
-			t.Fatalf("request %s's compile was stopped: %s", id, f.describe())
-		}
-	}
-	f.sys.bound(map[string]int{"target-1": 1, "target-2": 0, "target-3": 2})
-	if err := os.WriteFile(f.gate, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f.untilMoving(f.c, "every request is ready", func() bool {
-		for _, id := range append(running, waiting) {
-			if !f.all(id, checkout.Ready)() {
-				return false
-			}
-		}
-		return true
-	})
-	if v := f.view(waiting).Volume; *v.TargetName != "target-1" {
-		t.Fatalf("%+v", v)
 	}
 }

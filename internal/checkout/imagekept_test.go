@@ -401,9 +401,9 @@ func TestABuildThatMovesToTheSharedBuilderKeepsBothLogs(t *testing.T) {
 }
 
 // qits-5760: a release image whose Dockerfile needs a network of its own ends in the
-// container, and the service restarts before it asked for the runner's builder. The next
-// process goes there at once, and does not try the container again.
-func TestAReleaseImageThatNeedsTheRunnerIsNotTriedAgainAfterARestart(t *testing.T) {
+// container, and the service restarts before it read that. The next process fails it with the
+// reason, and does not try it again.
+func TestAReleaseImageThatNoBuilderCanTakeIsNotTriedAgainAfterARestart(t *testing.T) {
 	f := newFixture(t)
 	tgt := ownPipeline(t, f)
 	tgt.PageBytes = 256 << 10
@@ -419,18 +419,11 @@ func TestAReleaseImageThatNeedsTheRunnerIsNotTriedAgainAfterARestart(t *testing.
 	time.Sleep(3 * time.Second) // it exits, and nobody asks
 	f.restart()
 	sb := ownBuilds(f)
-	f.until("the runner's builder has it", func() bool {
-		if _, err := sb.Build(f.ctx, b); err != nil {
-			t.Fatal(err)
-		}
-		return len(f.imageLeases()) == 1
-	})
-	f.sys.set(f.sys.order[len(f.sys.order)-1], system.Exited, code(0), false)
-	if st := doneBy(t, f, sb, b); st.State != checkout.ImageBuilt {
+	if st := doneBy(t, f, sb, b); st.State != checkout.ImageFailed || !strings.Contains(st.Detail, "a network of its own") {
 		t.Fatalf("%+v", st)
 	}
-	if got := f.keptLogs(); len(got) != 2 || got[0].shared || !got[1].shared || got[0].command != got[1].command {
-		t.Fatalf("want one try in the container and one on the runner's builder: %+v", got)
+	if got := f.keptLogs(); len(got) != 1 {
+		t.Fatalf("want one try in the container: %+v", got)
 	}
 	if n := len(builds(t, dir, "args")); n != 0 {
 		t.Fatalf("%d builds ran in the container", n)

@@ -122,7 +122,7 @@ func TestAVolumeHoldThatFailsIsAskedAgain(t *testing.T) {
 	r, _ := f.folded()
 	f.pass()
 	v := f.view(r.ID).Volume
-	if v.State.String() != apigen.ReleaseVolumeStateCommissioning.String() || v.Attempts != 1 || !strings.Contains(detail(v.Detail), "asked again") {
+	if v.State.String() != apigen.ReleaseVolumeStateCommissioning.String() || v.Attempts != 1 || !strings.Contains(detail(v.Detail), "it is asked for again") {
 		t.Fatalf("%+v", v)
 	}
 	if len(f.view(r.ID).Worktrees) != 0 {
@@ -156,15 +156,15 @@ func TestAVolumeHoldThatFailsIsAskedAgain(t *testing.T) {
 	}
 }
 
-// A work key qits-system would refuse is never asked for.
-func TestAWorkKeyQitsSystemWouldRefuseIsNotAskedFor(t *testing.T) {
+// A work key that is no name for a directory is never asked for.
+func TestAWorkKeyThatIsNoNameIsNotAskedFor(t *testing.T) {
 	f := newFixture(t)
 	r := f.open(requests.Pending)
 	if _, err := f.s.DB.Exec(f.ctx, "update release_request set qualified_id = 'qx_rr_1' where id = $1", r.ID); err != nil {
 		t.Fatal(err)
 	}
 	f.pass()
-	if v := f.view(r.ID).Volume; v.State.String() != apigen.ReleaseVolumeStateCommissioning.String() || !strings.Contains(detail(v.Detail), "not one qits-system takes") || len(f.sys.holds) != 0 {
+	if v := f.view(r.ID).Volume; v.State.String() != apigen.ReleaseVolumeStateCommissioning.String() || !strings.Contains(detail(v.Detail), "is no name for a directory") || len(f.sys.holds) != 0 {
 		t.Fatalf("%+v %v", v, f.sys.holds)
 	}
 }
@@ -502,7 +502,7 @@ func TestALeaseRefusedOrUnanswered(t *testing.T) {
 	r, _ = g.folded()
 	g.pass()
 	s = g.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
-	if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "refused the step's lease") {
+	if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "The step was refused: ") {
 		t.Fatalf("%+v", s)
 	}
 	if w := g.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()); w.State.String() != checkout.Failed {
@@ -514,7 +514,7 @@ func TestALeaseRefusedOrUnanswered(t *testing.T) {
 	h.sys.existing, h.sys.hide = true, true
 	r, _ = h.folded()
 	h.pass()
-	if s := h.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); s.State.String() != apigen.ReleaseStepStateStarting.String() || !strings.Contains(detail(s.Detail), "lists none") {
+	if s := h.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); s.State.String() != apigen.ReleaseStepStateStarting.String() || !strings.Contains(detail(s.Detail), "it is not found") {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -557,7 +557,7 @@ func TestALostLeaseRunsAgainABoundedNumberOfTimes(t *testing.T) {
 	g.pass()
 	g.sys.hide = true
 	g.pass()
-	if s := g.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "holds its lease no more") {
+	if s := g.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "has the command no more") {
 		t.Fatalf("%+v", s)
 	}
 }

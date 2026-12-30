@@ -29,9 +29,26 @@ import (
 // daemontarget, hub and database. The preparers' commands run on the fake, as if
 // their daemon were always there.
 
+const (
+	stepLeased  = "LEASED"
+	stepRunning = "RUNNING"
+)
+
+// oneToken commissions the same token for every container.
+type oneToken struct {
+	t   *testing.T
+	idp *testkit.Idp
+}
+
+func (p oneToken) Commission(context.Context, string, string, map[string]string, []string, time.Duration) (idptokens.Issued, error) {
+	return idptokens.Issued{TokenID: "tok-1", Subject: "daemon-1", Token: p.idp.MintWith(p.t, map[string]any{"sub": "daemon-1"})}, nil
+}
+func (oneToken) Delete(context.Context, string) bool           { return true }
+func (oneToken) List(context.Context) ([]idptokens.Live, bool) { return nil, true }
+
 // eachToken commissions a token of its own for every container.
 type eachToken struct {
-	preparerTokens
+	oneToken
 	mu sync.Mutex
 	n  int
 }
@@ -44,7 +61,7 @@ func (e *eachToken) Commission(context.Context, string, string, map[string]strin
 	return idptokens.Issued{TokenID: "tok-" + sub, Subject: sub, Token: e.idp.MintWith(e.t, map[string]any{"sub": sub})}, nil
 }
 
-// nodeStates is the fixture's target with what qits-system says of its nodes.
+// nodeStates is the fixture's target with what nodes-control says of its nodes.
 type nodeStates struct {
 	*brokenTarget
 	mu    sync.Mutex
@@ -117,7 +134,7 @@ func newWaiting(t *testing.T) *waiting {
 	x.c = x.clock()
 	x.usePipeline(4)
 	x.nodes = &nodeStates{brokenTarget: x.broken, since: x.c.now().Add(-time.Hour)}
-	x.tokens = &eachToken{preparerTokens: preparerTokens{t, x.idp}}
+	x.tokens = &eachToken{oneToken: oneToken{t, x.idp}}
 	x.process()
 	x.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
 	r, _ := x.folded()
@@ -130,13 +147,13 @@ func newWaiting(t *testing.T) *waiting {
 func (x *waiting) process() {
 	x.t.Helper()
 	x.restart()
-	x.hub = &daemonhost.Hub{DB: x.s.DB, Preparers: x.broken.Preparers, Log: x.s.Log, Lifetime: x.t.Context(), Now: x.c.now}
+	x.hub = &daemonhost.Hub{DB: x.s.DB, Log: x.s.Log, Lifetime: x.t.Context(), Now: x.c.now}
 	mux := http.NewServeMux()
 	mux.Handle(daemonproto.Path, x.idp.Validator().Middleware()(x.hub))
 	srv := httptest.NewServer(mux)
 	x.t.Cleanup(srv.Close)
 	x.url = "ws" + strings.TrimPrefix(srv.URL, "http") + daemonproto.Path
-	x.s.UsePipeline(requestsOnly{&daemontarget.Target{Inner: x.nodes, Hub: x.hub, DB: x.s.DB, Tokens: x.tokens, Logger: x.s.Log,
+	x.s.UsePipeline(x.sys, requestsOnly{&daemontarget.Target{Inner: x.nodes, Hub: x.hub, DB: x.s.DB, Tokens: x.tokens, Logger: x.s.Log,
 		ToolsImage: x.s.ToolsImage, URL: "wss://door", Now: x.c.now, OfferWait: 200 * time.Millisecond}, x.broken, func() bool { return x.prepOff }}, 4)
 }
 
@@ -476,7 +493,7 @@ func TestAPreparerWithoutItsDaemonIsLeft(t *testing.T) {
 	x.c = x.clock()
 	x.usePipeline(4)
 	x.nodes = &nodeStates{brokenTarget: x.broken, since: x.c.now().Add(-time.Hour)}
-	x.tokens = &eachToken{preparerTokens: preparerTokens{t, x.idp}}
+	x.tokens = &eachToken{oneToken: oneToken{t, x.idp}}
 	x.process()
 	w := x.warnings()
 	r, _ := x.folded()
@@ -488,14 +505,14 @@ func TestAPreparerWithoutItsDaemonIsLeft(t *testing.T) {
 	})
 	before, _ := x.broken.Preparers(x.ctx)
 	x.passes(2 * time.Hour)
-	if !x.stepIs(r.ID, "checkout", stepLeased)() || !strings.Contains(checks(), "qits targets leases end") {
+	if !x.stepIs(r.ID, "checkout", stepLeased)() || !strings.Contains(checks(), "qits nodes containers give-up") {
 		t.Fatal(x.describe())
 	}
 	after, _ := x.broken.Preparers(x.ctx)
 	if len(before) == 0 || len(after) != len(before) || after[0].ID != before[0].ID || after[0].State != target.Running {
 		t.Fatalf("%+v %+v", before, after)
 	}
-	if n := w.count("the step daemon of a node's preparer is not connected"); n != 1 || w.count("qits targets leases end "+after[0].ID) != 1 {
+	if n := w.count("the step daemon of a node's preparer is not connected"); n != 1 || w.count("the preparer (container "+after[0].ID) != 1 {
 		t.Fatalf("%d warnings", n)
 	}
 }

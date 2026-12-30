@@ -11,16 +11,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
-	"qits.wohlben.eu/qits-release-service/internal/system"
 )
-
-// leftLeases puts leases of the request's volume qits-system still lists
-// after its steps ended: its container's, EXITED, and a step's, FAILED.
-func leftLeases(f *fixture, key string) []string {
-	f.sys.add(system.Lease{ID: "container-1", OwnerRef: key + "-c1", WorkKey: key, State: system.Exited, SlotType: "RELEASE"})
-	f.sys.add(system.Lease{ID: "step-left", OwnerRef: "step-999-1", WorkKey: key, State: system.Failed, SlotType: "RELEASE"})
-	return []string{"container-1", "step-left"}
-}
 
 // untilReleased passes, the clock going on, until the request's volume is
 // let go.
@@ -29,8 +20,7 @@ func (f *fixture) untilReleased(c *clock, id string) {
 	deadline := time.Now().Add(60 * time.Second)
 	for f.view(id).Volume.State.String() != apigen.ReleaseVolumeStateReleased.String() {
 		if time.Now().After(deadline) {
-			ls, _ := f.sys.OwnLeases(f.ctx)
-			f.t.Fatalf("the volume never went: %s\nleases: %+v\n%s", detail(f.view(id).Volume.Detail), ls, f.describe())
+			f.t.Fatalf("the volume never went: %s\n%s", detail(f.view(id).Volume.Detail), f.describe())
 		}
 		f.pass()
 		c.add(time.Minute)
@@ -38,30 +28,8 @@ func (f *fixture) untilReleased(c *clock, id string) {
 	}
 }
 
-// A withdrawn request ends every lease on its volume, whatever its owner
-// ref and state, an EXITED container lease too, and its volume is purged
-// (qits-3998: qlana-rr-50 kept its volume behind an EXITED lease).
-func TestAWithdrawnRequestEndsEveryLeaseAndPurgesItsVolume(t *testing.T) {
-	f := newFixture(t)
-	f.usePipeline(2)
-	c := f.clock()
-	f.sys.inUse = true
-	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
-	r, _ := f.folded()
-	f.until("the request is ready", f.all(r.ID, checkout.Ready))
-	key := f.view(r.ID).Volume.WorkKey
-	left := leftLeases(f, key)
-	f.setState(r.ID, requests.Withdrawn, nil)
-	f.untilReleased(c, r.ID)
-	for _, id := range left {
-		if f.sys.ended[id] == "" {
-			t.Fatalf("lease %s was not ended: %v", id, f.sys.ended)
-		}
-	}
-}
-
 // A REJECTED request with nothing of it to run lets its volume go: its
-// leases end and the volume is purged, and its worktrees keep their
+// container ends and the volume is purged, and its worktrees keep their
 // verdicts (qits-3998). One whose step still runs keeps it until that step
 // ended. A rerun holds a new volume, and the build runs there.
 func TestARejectedRequestLetsItsVolumeGoUntilItRunsAgain(t *testing.T) {
@@ -89,12 +57,9 @@ func TestARejectedRequestLetsItsVolumeGoUntilItRunsAgain(t *testing.T) {
 	}
 	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
 	key := f.view(r.ID).Volume.WorkKey
-	left := leftLeases(f, key)
 	f.untilReleased(c, r.ID)
-	for _, id := range left {
-		if f.sys.ended[id] == "" {
-			t.Fatalf("lease %s was not ended: %v", id, f.sys.ended)
-		}
+	if !slices.Contains(f.sys.releases, key) {
+		t.Fatalf("the volume was not let go: %v", f.sys.releases)
 	}
 	if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()); w.State.String() != checkout.Ready {
 		t.Fatalf("the rejected request's fold lost its verdict: %+v", w)

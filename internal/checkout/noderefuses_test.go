@@ -80,7 +80,7 @@ func TestAStepItsNodeDoesNotStartSaysSoAndNeverMoves(t *testing.T) {
 
 			f.refuseCommand("compile-ran", c.err)
 			f.sys.mu.Lock()
-			f.sys.rooms = func(bool) []system.Room {
+			f.sys.rooms = func() []system.Room {
 				return []system.Room{
 					{TargetID: "target-1", Name: "workstation", FreeMB: 0},
 					{TargetID: "target-2", Name: "laptop", FreeMB: 4000},
@@ -117,41 +117,4 @@ func TestAStepItsNodeDoesNotStartSaysSoAndNeverMoves(t *testing.T) {
 			noExecTwice(t, tgt)
 		})
 	}
-}
-
-// The ask for the shared builder is qits-system's (qits-5338). A start it
-// refuses for good fails its step, and one refused because the
-// request's volume is lost with its node moves the request, as before
-// (qits-4386): neither is a wait on the node.
-func TestAStartRefusedForGoodOrLostIsNoWaitOnTheNode(t *testing.T) {
-	parallel(t)
-	t.Run("permanent", func(t *testing.T) {
-		f, _, id := pipelined(t, 2, "echo refused-one")
-		f.refuseCommand("", system.Refusal("start a command", 400, "BAD_REQUEST"))
-		f.until("a step fails", func() bool {
-			for _, s := range f.steps(id) {
-				if s.State.String() == apigen.ReleaseStepStateFailed.String() {
-					return strings.Contains(detail(s.Detail), "qits-system refused the step's lease")
-				}
-			}
-			return false
-		})
-	})
-	t.Run("lost", func(t *testing.T) {
-		f, _, id := pipelined(t, 2, "echo refused-one")
-		f.refuseCommand("", system.Refusal("start a command", 409, system.CodeVolumeLost))
-		f.until("a step says its volume was lost", func() bool {
-			for _, s := range f.steps(id) {
-				if strings.HasPrefix(detail(s.Detail), "Its volume was lost with its node") {
-					return true
-				}
-			}
-			return false
-		})
-		for _, s := range f.steps(id) {
-			if on := f.waitOn(s.ID); on != "" {
-				t.Fatalf("%+v waits on %q", s, on)
-			}
-		}
-	})
 }

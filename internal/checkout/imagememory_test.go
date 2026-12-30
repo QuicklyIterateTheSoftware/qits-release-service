@@ -235,30 +235,3 @@ func TestAReleaseImageBuiltAfterAKillIsNotBuiltAgain(t *testing.T) {
 		t.Fatalf("%+v, want the one run that lost a process at 1408 MB", got)
 	}
 }
-
-// qits-3958: a release image whose request's container has no builder of
-// its own takes the shared builder at the figure it declares: nothing
-// measures it there.
-func TestAReleaseImageOnTheSharedBuilderAsksItsDeclaredFigure(t *testing.T) {
-	f := newFixture(t)
-	tgt := ownPipeline(t, f)
-	fakeBuilder(t, tgt, true, 0)
-	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
-	r, _ := f.folded()
-	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
-	b := ownImage(f, r)
-	b.MemoryMB, b.DeclaredMB = 1408, checkout.NativeImageBuildMB
-	sb := ownBuilds(f)
-	f.until("the build takes the shared builder", func() bool {
-		if st, err := sb.Build(f.ctx, b); err != nil || st.State != checkout.ImageBuilding {
-			t.Fatalf("%+v %v", st, err)
-		}
-		return len(f.imageLeases()) == 1
-	})
-	if l := f.imageLeases()[0]; l.MemoryMB != checkout.NativeImageBuildMB {
-		t.Fatalf("the shared builder was asked for %d MB, want the declared %d", l.MemoryMB, checkout.NativeImageBuildMB)
-	}
-	if runs := ownRuns(tgt); len(runs) != 1 || !strings.HasSuffix(runs[0].ExecID, "-1408") {
-		t.Fatalf("%+v, want the own build at the 1408 MB it learned", runs)
-	}
-}

@@ -73,8 +73,8 @@ func (f *fakeSystem) reportsOn(reports map[string][]string) {
 	defer f.mu.Unlock()
 	f.reports = reports
 	if rooms := f.rooms; rooms != nil {
-		f.rooms = func(imageBuild bool) []system.Room {
-			out := rooms(imageBuild)
+		f.rooms = func() []system.Room {
+			out := rooms()
 			for i := range out {
 				out[i].Capabilities = reports[out[i].TargetID]
 			}
@@ -238,7 +238,7 @@ func TestARequestBehindOneThatWaitsGoesWhereTheLeastWorkIs(t *testing.T) {
 	f.clock()
 	f.sys.reportsOn(map[string][]string{"target-2": {"kvm"}})
 	f.sys.bound(on(1, 0, 1))
-	f.sys.rooms = func(bool) []system.Room {
+	f.sys.rooms = func() []system.Room {
 		return []system.Room{
 			{TargetID: "target-1", Name: "workstation", FreeMB: 25000, Work: 4, CPUs: 24},
 			{TargetID: "target-2", Name: "laptop", FreeMB: 5000, CPUs: 12, Capabilities: []string{"kvm"}},

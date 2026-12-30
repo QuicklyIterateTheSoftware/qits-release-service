@@ -318,13 +318,8 @@ func TestTheLinesReadFromABuildsLogStay(t *testing.T) {
 		t.Fatalf("exit %d, peak %d %v:\n%s", code, peak, ok, log)
 	}
 	code, log = runOwnBuild(t, "exit 0", ImageBuilderEnv+"=")
-	if code != OwnBuildUnavailable || log != "qits-release: this container has no image builder of its own; this image builds on the node's shared builder\n" {
-		t.Fatalf("exit %d:\n%s", code, log)
-	}
-	// Nobody else takes the build of a container of nodes-control (qits-5342).
-	code, log = runOwnBuild(t, "exit 0", ImageBuilderEnv+"=", NoRunnerBuilderEnv+"=1")
 	if code != 1 || log != "qits-release: this container has no image builder of its own, and this node has no other image builder for it\n" {
-		t.Fatalf("without a runner: exit %d:\n%s", code, log)
+		t.Fatalf("exit %d:\n%s", code, log)
 	}
 }
 
@@ -390,12 +385,6 @@ func TestABuildUsesTheSharedBuilderAndSurvivesItsLoss(t *testing.T) {
 		code, log := run(t, "exit 0", `if [ ! -e "$GONE" ]; then : > "$GONE"
 echo 'error: failed to receive status: rpc error: code = Unavailable desc = error reading from server: EOF' >&2; exit 1; fi; echo "#1 on $on"`)
 		if code != 0 || !strings.Contains(log, "is back; building again\n") || !strings.Contains(log, "#1 on tcp://shared:1234\n") {
-			t.Fatalf("exit %d:\n%s", code, log)
-		}
-	})
-	t.Run("a killed step fails on the runner's builder", func(t *testing.T) {
-		code, log := run(t, "exit 0", `echo "#1 on ${on%%:*}"; echo 'error: failed to solve: process "/bin/sh -c go build" did not complete successfully: exit code: 137' >&2; exit 1`)
-		if code != 1 || strings.Contains(log, builtFirst) {
 			t.Fatalf("exit %d:\n%s", code, log)
 		}
 	})

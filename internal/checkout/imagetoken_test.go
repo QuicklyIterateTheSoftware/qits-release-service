@@ -25,11 +25,11 @@ type imageTokenFixture struct {
 	dir string
 }
 
-func newImageTokenFixture(t *testing.T, noBuilder bool) *imageTokenFixture {
+func newImageTokenFixture(t *testing.T) *imageTokenFixture {
 	t.Helper()
 	f := &imageTokenFixture{fixture: newFixture(t)}
 	tgt := ownPipeline(t, f.fixture)
-	f.dir = fakeBuilder(t, tgt, noBuilder, 0)
+	f.dir = fakeBuilder(t, tgt, false, 0)
 	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
 	r, _ := f.folded()
 	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
@@ -89,30 +89,6 @@ func (f *imageTokenFixture) noneLeft() {
 	}
 }
 
-// shared wants the one lease on the shared builder to run with a token that
-// lives, ends it, and wants the image built with it and no token left.
-func (f *imageTokenFixture) shared(sb *checkout.SystemImageBuilds) {
-	f.t.Helper()
-	f.until("the shared builder's lease is followed", func() bool {
-		st, err := sb.Build(f.ctx, f.b)
-		if err != nil || st.State != checkout.ImageBuilding {
-			f.t.Fatalf("%+v %v", st, err)
-		}
-		return len(f.imageLeases()) > 0 && f.row().LeaseID != nil
-	})
-	f.clock().add(checkout.OrphanAge + time.Second)
-	f.pass()
-	ls := f.imageLeases()
-	if len(ls) != 1 || !f.admits(ls[0].Env[checkout.RegistryAuthEnv]) {
-		f.t.Fatalf("%d leases on the shared builder, the first with a token that lives: %v", len(ls), f.admits(ls[0].Env[checkout.RegistryAuthEnv]))
-	}
-	f.sys.set(f.sys.order[len(f.sys.order)-1], system.Exited, code(0), false)
-	if st := doneBy(f.t, f.fixture, sb, f.b); st.State != checkout.ImageBuilt || len(f.imageLeases()) != 1 {
-		f.t.Fatalf("%+v, %d leases", st, len(f.imageLeases()))
-	}
-	f.noneLeft()
-}
-
 // startHook runs before each start asked of the system under it.
 type startHook struct {
 	system.System
@@ -137,7 +113,7 @@ func TestTwoProcessesHoldOneImagePush(t *testing.T) {
 	parallel(t)
 	for name, during := range map[string]bool{"before the old process's pass": false, "during the old process's pass": true} {
 		t.Run("asked anew "+name, func(t *testing.T) {
-			f := newImageTokenFixture(t, false)
+			f := newImageTokenFixture(t)
 			sb := ownBuilds(f.fixture)
 			f.broken.starved = func() bool { return true }
 			f.until("the old process holds the push", func() bool {
@@ -186,35 +162,11 @@ func TestTwoProcessesHoldOneImagePush(t *testing.T) {
 	}
 }
 
-// The start of a build on the shared builder whose answer never came: the
-// next ask, of the same process or of the one that replaced it, finds the
-// running build, which keeps its token.
-func TestASharedImageBuildWhoseAnswerNeverCameKeepsItsToken(t *testing.T) {
-	parallel(t)
-	for name, restart := range map[string]bool{"the same process": false, "a new process": true} {
-		t.Run(name, func(t *testing.T) {
-			f := newImageTokenFixture(t, true)
-			f.sys.answer = func() error { return errors.New("connection reset") }
-			sb := ownBuilds(f.fixture)
-			f.until("the shared builder builds", func() bool {
-				_, _ = sb.Build(f.ctx, f.b)
-				return len(f.imageLeases()) > 0
-			})
-			f.sys.answer = nil
-			if restart {
-				f.restart()
-				sb = ownBuilds(f.fixture)
-			}
-			f.shared(sb)
-		})
-	}
-}
-
-// A process is stopped after it stored the token of a build on the shared
-// builder and before it started it: the next one starts it with a token of
+// A process is stopped after it stored the token of a build and
+// before it started it: the next one starts it with a token of
 // its own, and none is left.
 func TestAnImageBuildCutOffBeforeItsStartLeavesNoToken(t *testing.T) {
-	f := newImageTokenFixture(t, true)
+	f := newImageTokenFixture(t)
 	ctx, cancel := context.WithCancel(f.ctx)
 	defer cancel()
 	sb := ownBuilds(f.fixture)
@@ -224,57 +176,18 @@ func TestAnImageBuildCutOffBeforeItsStartLeavesNoToken(t *testing.T) {
 		t.Fatal("no build was asked for")
 	}
 	f.restart()
-	f.shared(ownBuilds(f.fixture))
-}
-
-// A process that lost its lock is about to start a build on the shared
-// builder when another one asks for it anew: it does not start it with the
-// token the other one replaced.
-func TestAProcessThatLostItsLockStartsNoImageBuildWithAReplacedToken(t *testing.T) {
-	f := newImageTokenFixture(t, true)
-	sb := ownBuilds(f.fixture)
-	// The container is known to have no builder: the next ask goes to the
-	// shared one at once.
-	f.until("the own build found no builder", func() bool {
-		_, _ = sb.Build(f.ctx, f.b)
-		return len(f.imageLeases()) > 0
-	})
-	f.b.Name = "qits/y"
-	before := len(f.imageLeases())
-	old := ownBuilds(f.fixture)
-	fresh := ownBuilds(f.fixture)
-	cut, stop := context.WithCancel(f.ctx)
-	defer stop()
-	other := ownBuilds(f.fixture)
-	other.System = startHook{f.s.System, stop}
-	entered := false
-	old.System = startHook{f.s.System, func() {
-		if !entered {
-			entered = true
-			// The other process stores its token, and is not yet at its start.
-			_, _ = other.Build(cut, f.b)
-		}
-	}}
-	if st, err := old.Build(f.ctx, f.b); err != nil || st.State != checkout.ImageBuilding || !entered {
-		t.Fatalf("%+v %v, entered %v", st, err, entered)
+	builtBy(t, f.fixture, ownBuilds(f.fixture), f.b)
+	if n := len(ownRuns(f.tgt)); n != 1 {
+		t.Fatalf("%d builds ran, want 1", n)
 	}
-	if n := len(f.imageLeases()); n != before {
-		t.Fatalf("%d builds started with a replaced token", n-before)
-	}
-	if st, err := fresh.Build(f.ctx, f.b); err != nil || st.State != checkout.ImageBuilding {
-		t.Fatalf("%+v %v", st, err)
-	}
-	ls := f.imageLeases()
-	if len(ls) != before+1 || !f.admits(ls[before].Env[checkout.RegistryAuthEnv]) {
-		t.Fatalf("%d leases, want one more than %d, with a token that lives", len(ls), before)
-	}
+	f.noneLeft()
 }
 
 // A process is stopped once the preparer runs its push of an image and
 // before it stored that: the next one follows that push, with its token,
 // and neither builds nor pushes twice.
 func TestAnImagePushCutOffAfterItsStartIsTakenOver(t *testing.T) {
-	f := newImageTokenFixture(t, false)
+	f := newImageTokenFixture(t)
 	ctx, cancel := context.WithCancel(f.ctx)
 	defer cancel()
 	f.broken.after = func() error {
@@ -299,19 +212,15 @@ func TestAnImagePushCutOffAfterItsStartIsTakenOver(t *testing.T) {
 	f.noneLeft()
 }
 
-// Each ask of a build that the shared builder refuses for now, such as for
-// want of room, takes its token back: a long wait piles none up.
-func TestARefusedImageBuildPilesUpNoTokens(t *testing.T) {
-	f := newImageTokenFixture(t, true)
+// A build that cannot start for now, as while the node's builder is exchanged, piles up no
+// tokens however often it is asked for.
+func TestAnImageBuildThatWaitsPilesUpNoTokens(t *testing.T) {
+	f := newImageTokenFixture(t)
 	sb := ownBuilds(f.fixture)
-	f.sys.startErr = system.Refusal("createLease", 409, "NO_CAPACITY")
-	f.until("the shared builder refuses the build", func() bool {
-		_, err := sb.Build(f.ctx, f.b)
-		return system.Refused(err)
-	})
-	for range 5 {
-		if _, err := sb.Build(f.ctx, f.b); !system.Refused(err) {
-			t.Fatal(err)
+	f.broken.breakNext("RunBusy", 1<<20)
+	for range 6 {
+		if st, err := sb.Build(f.ctx, f.b); err != nil && !errors.Is(err, target.ErrNotReady) || st.State == checkout.ImageBuilt {
+			t.Fatal(st, err)
 		}
 	}
 	// The build's first ask, for its own container, keeps its token until the
@@ -319,6 +228,9 @@ func TestARefusedImageBuildPilesUpNoTokens(t *testing.T) {
 	if n := f.creds.liveCount(); n > 1 {
 		t.Fatalf("%d tokens live after refused starts, want 1 at most", n)
 	}
-	f.sys.startErr = nil
-	f.shared(sb)
+	f.broken.mu.Lock()
+	f.broken.fail["RunBusy"] = 0
+	f.broken.mu.Unlock()
+	builtBy(t, f.fixture, sb, f.b)
+	f.noneLeft()
 }

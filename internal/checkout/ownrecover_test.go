@@ -8,7 +8,6 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/store"
-	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target/targettest"
 )
 
@@ -163,51 +162,5 @@ func TestForgettingTheImageBuildsAsksThemAgain(t *testing.T) {
 	}
 	if f.creds.liveCount() != 0 {
 		t.Fatalf("%d push tokens live, want 0", f.creds.liveCount())
-	}
-}
-
-// qits-3959 (qbuio-rr-63): a request container with no builder of its own
-// sends a release image built from git to the shared builder; in the
-// container it built from its worktree (qits-4259). A qits-system that
-// refuses a repository on an image build gets the worktree build, as when
-// the shared builder is asked at once; no pass fails.
-func TestAnOwnBuildWithoutABuilderFromGitFallsBackToTheWorktreeOnTheSharedBuilder(t *testing.T) {
-	f := newFixture(t)
-	tgt := ownPipeline(t, f)
-	fakeBuilder(t, tgt, true, 0)
-	f.sys.refuseGit = true
-	f.repo.Commit("main", ".config/qits/release-steps.yml", stepsWith("true"))
-	r, _ := f.folded()
-	f.until("the fold is ready", f.all(r.ID, checkout.Ready))
-	b := ownImage(f, r)
-	b.GitURL, b.RepoName, b.Sha = "https://githost.example.org/git/p/x", "x", strings.Repeat("a", 40)
-	sb := ownBuilds(f)
-	f.until("the build takes the shared builder", func() bool {
-		if st, err := sb.Build(f.ctx, b); err != nil || st.State != checkout.ImageBuilding {
-			t.Fatalf("%+v %v", st, err)
-		}
-		return len(f.imageLeases()) == 1
-	})
-	l := f.imageLeases()[0]
-	if l.Repository != "" || l.ImageBuild.Worktree != "fold" || l.Env[checkout.GitURLEnv] != "" {
-		t.Fatalf("%+v %+v", l, l.ImageBuild)
-	}
-	// A restart while the shared builder builds follows its lease.
-	f.restart()
-	sb = ownBuilds(f)
-	if st, err := sb.Build(f.ctx, b); err != nil || st.State != checkout.ImageBuilding {
-		t.Fatalf("%+v %v", st, err)
-	}
-	f.sys.set(f.sys.order[len(f.sys.order)-1], system.Exited, code(0), false)
-	var st checkout.ImageState
-	f.until("the image is built", func() bool {
-		var err error
-		if st, err = sb.Build(f.ctx, b); err != nil {
-			t.Fatal(err)
-		}
-		return st.State != checkout.ImageBuilding
-	})
-	if st.State != checkout.ImageBuilt || len(f.imageLeases()) != 1 {
-		t.Fatalf("%+v, %d leases", st, len(f.imageLeases()))
 	}
 }

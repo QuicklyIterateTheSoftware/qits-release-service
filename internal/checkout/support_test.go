@@ -260,10 +260,9 @@ type fakeSystem struct {
 	// noCgroup is an empty directory: no cgroup, no /proc (stepEnv).
 	noCgroup string
 
-	holdErr, releaseErr, startErr, stepErr, endErr, findErr, logErr, listErr error
-	// unnamed is how many answers to a hold name no target (qits-4940): the
-	// volume is held. astray is how many asks after a held one name another.
-	unnamed, astray int
+	holdErr, releaseErr, startErr, stepErr, endErr, findErr, logErr error
+	// astray is how many asks after a held one name another target (qits-4940).
+	astray int
 	// readLog, when set, is what a read of lease id's whole log answers.
 	readLog func(id, log string) (string, error)
 	// existing makes StartStep answer LEASE_EXISTS once, with the lease
@@ -274,9 +273,6 @@ type fakeSystem struct {
 	answer func() error
 	// hide makes FindStep and Step not see a lease.
 	hide bool
-	// refuseGit refuses an image build that names a repository, as a
-	// qits-system from before qits-3952 does.
-	refuseGit bool
 	// inUse refuses to purge a volume a lease on its key still uses (not
 	// ENDING or ENDED), as qits-system does (qits-3998).
 	inUse bool
@@ -297,7 +293,7 @@ type fakeSystem struct {
 	// on is the target each key's volume was last held on by name
 	// (qits-3964); rooms answers Room, nil none.
 	on    map[string]string
-	rooms func(imageBuild bool) []system.Room
+	rooms func() []system.Room
 	// named are the targets the holds named, in order ("" for none).
 	named []string
 	// places is how many requests each node takes (qits-4022), as
@@ -578,10 +574,6 @@ func (f *fakeSystem) HoldVolumeOn(_ context.Context, key, target string, force b
 // answered is qits-system's answer for a volume it holds, as the client
 // reads it. Locked by the caller.
 func (f *fakeSystem) answered(key string) (system.Volume, error) {
-	if f.unnamed > 0 {
-		f.unnamed--
-		return system.Volume{}, system.ErrUnnamed
-	}
 	return f.heldVolume(key), nil
 }
 
@@ -623,7 +615,7 @@ func (f *fakeSystem) lose(key string) {
 // Room answers rooms, as qits-system's capacity read (qits-3964), with
 // the requests each node takes by places (qits-4022). Without rooms every
 // node has no MB free.
-func (f *fakeSystem) Room(_ context.Context, imageBuild bool) ([]system.Room, error) {
+func (f *fakeSystem) Room(context.Context) ([]system.Room, error) {
 	f.mu.Lock()
 	f.roomReads++
 	rooms := f.rooms
@@ -634,14 +626,14 @@ func (f *fakeSystem) Room(_ context.Context, imageBuild bool) ([]system.Room, er
 			out = append(out, system.Room{TargetID: n, Name: n})
 		}
 	} else {
-		out = rooms(imageBuild)
+		out = rooms()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for i := range out {
 		out[i].RequestsFree = max(0, f.placesLeft(out[i].TargetID))
 		if limit, ok := f.places[out[i].TargetID]; ok {
-			out[i].RequestsAtOnce, out[i].Provisioned = limit, limit-f.placesLeft(out[i].TargetID)
+			out[i].Provisioned = limit - f.placesLeft(out[i].TargetID)
 		}
 		if out[i].Away != "" {
 			out[i].RequestsFree = 0
@@ -680,9 +672,6 @@ func (f *fakeSystem) StartStep(_ context.Context, l system.StepLease) (system.Le
 	defer f.mu.Unlock()
 	if f.startErr != nil {
 		return system.Lease{}, f.startErr
-	}
-	if f.refuseGit && l.ImageBuild != nil && l.Repository != "" {
-		return system.Lease{}, system.Refusal("createLease", 400, "BAD_REQUEST")
 	}
 	f.n++
 	slotType := "RELEASE"
@@ -774,7 +763,7 @@ func (f *fixture) usePipeline(execs int) *targettest.Fake {
 	f.execs = execs
 	f.broken = &brokenTarget{Target: f.tgt, fail: map[string]int{}}
 	f.t.Cleanup(f.tgt.Stop)
-	f.s.UsePipeline(f.broken, execs)
+	f.s.UsePipeline(f.sys, f.broken, execs)
 	return f.tgt
 }
 
@@ -878,22 +867,6 @@ func (f *fakeSystem) EndStep(_ context.Context, id, reason string) error {
 		l.State = system.Ended
 	}
 	return nil
-}
-
-// OwnLeases lists the leases that are not ENDED, oldest first.
-func (f *fakeSystem) OwnLeases(context.Context) ([]system.Lease, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.listErr != nil {
-		return nil, f.listErr
-	}
-	var out []system.Lease
-	for _, id := range f.order {
-		if l := f.leases[id]; l.State != system.Ended {
-			out = append(out, *l)
-		}
-	}
-	return out, nil
 }
 
 // add puts a lease qits-system lists, as another call or service made it.

@@ -468,8 +468,8 @@ func (f *fakeSystem) away(target, why string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	rooms := f.rooms
-	f.rooms = func(b bool) []system.Room {
-		out := rooms(b)
+	f.rooms = func() []system.Room {
+		out := rooms()
 		for i := range out {
 			if out[i].TargetID == target {
 				out[i].FreeMB, out[i].Away = 0, why
@@ -490,8 +490,8 @@ func TestAPlaceOnANodeWithNoMemoryNowIsAPlace(t *testing.T) {
 	mover(t, f, c, on(0, 1, 1))
 	f.sys.mu.Lock()
 	rooms := f.sys.rooms
-	f.sys.rooms = func(b bool) []system.Room {
-		out := rooms(b)
+	f.sys.rooms = func() []system.Room {
+		out := rooms()
 		out[2].FreeMB = 0
 		return out
 	}

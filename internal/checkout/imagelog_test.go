@@ -257,7 +257,7 @@ func TestAnImageBuildsLogThatCannotBeRead(t *testing.T) {
 	away := system.Refusal("read", 409, "TARGET_UNAVAILABLE")
 	f.c.errs[pushA] = away
 	at = f.read(at, "", false, at)
-	f.read("", pushLine("qits/a", pushA)+"qits-release: the output cannot be read from qits-system now.\n", false, "image:"+pushA+":")
+	f.read("", pushLine("qits/a", pushA)+"qits-release: the output cannot be read now.\n", false, "image:"+pushA+":")
 	// Withheld for good: said once.
 	f.c.errs[pushA] = errWithheld
 	p, err := f.s.StepLog(f.ctx, f.r.ID, f.step, at)
