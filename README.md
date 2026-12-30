@@ -155,6 +155,9 @@ Steps for switching a node on:
 - **On:** the builder is requested within 15 seconds, and builds go to it once it runs. Until then, and
   whenever it is not usable (it is exchanged, stopped, or its node is away), a build goes where it went
   before: to the runner's builder on a node of `QITS_RELEASE_SHARED_BUILDERS`, else to its request's own.
+  Only a build in a container with the builder's socket waits while the builder is exchanged, up to 5 minutes
+  from the start of the exchange: its own builder has an empty store. Its step has not started then, so its time does not run.
+  An exchange comes with every new tools image, once no build runs, and keeps the store.
 - **Off:** new builds go back at once, those in the builder end there, then it is given up and
   its store is removed. Where nodes-control does not take the removal, the store stays on the node for a
   week as an orphan volume. Once it is being given up that is done to the end: a
@@ -200,7 +203,7 @@ Steps for switching a node on:
   first build. When: in a
   builder that does not have them, and after this service published a new version of one. One at a time on a
   node, only while no build runs there and no clean-up is owed. A build that begins ends it within seconds
-  and takes what is unpacked by then; it goes on afterwards. It runs in the builder that is there, within
+  and takes what is unpacked by then; it goes on afterwards. So does an exchange of the builder, as soon as it is due. It runs in the builder that is there, within
   its memory. The clean-up keeps these images, and one follows each that was unpacked, so that the version
   before it goes. One that fails is a line in the log and is tried again an
   hour later. The log says `a base image was unpacked ahead of time` with the image, how long it `took`, and
