@@ -49,13 +49,16 @@ func (c *Containers) Read(ctx context.Context) (Placed, NodesControl, error) {
 	if c.Now != nil {
 		now = c.Now
 	}
-	out := NodesControl{ReadAt: now(), Maintenance: map[string]nodescontrol.Maintenance{}, KVM: map[string]bool{}}
+	out := NodesControl{ReadAt: now(), Maintenance: map[string]nodescontrol.Maintenance{}, KVM: map[string]bool{}, Unwell: map[string]string{}}
 	out.Resources, out.Err = c.API.Resources(ctx)
 	both.Wait()
 	for _, n := range nodes {
 		out.KVM[n.ID] = n.Capabilities.KVM
 		if n.Maintenance != nil {
 			out.Maintenance[n.ID] = *n.Maintenance
+		}
+		if n.Health != nil {
+			out.Unwell[n.ID] = n.Health.Reason
 		}
 	}
 	for _, row := range rows {

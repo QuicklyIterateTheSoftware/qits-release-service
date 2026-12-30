@@ -54,3 +54,16 @@ func TestReads(t *testing.T) {
 		t.Errorf("nobody there: %v", err)
 	}
 }
+
+// A nodes-control of before nodes-145 has no health, and a node that is well has null.
+func TestTheHealthOfANode(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"id":"a"},{"id":"b","health":null},
+			{"id":"c","health":{"since":"2026-12-30T09:00:00Z","reason":"the disk is full","problems":[{"check":"disk","problem":"the disk is full"}]}}]`))
+	}))
+	defer s.Close()
+	got, err := nodescontrol.New(s.URL, token("t")).Nodes(t.Context())
+	if err != nil || len(got) != 3 || got[0].Health != nil || got[1].Health != nil || got[2].Health == nil || got[2].Health.Reason != "the disk is full" {
+		t.Errorf("%+v, %v", got, err)
+	}
+}

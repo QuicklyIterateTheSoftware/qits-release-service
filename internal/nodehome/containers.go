@@ -1,6 +1,7 @@
 package nodehome
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -341,6 +342,12 @@ func (s *Service) refused(ctx context.Context, r row, mb int, requires []string,
 			}
 		}
 	case nodescontrol.CodeNodeUnfit:
+		if why := s.unwell(ctx, r.NodeID); why != "" {
+			// It is waited for as a maintenance is, and moved off in time: the step does not fail.
+			// internal/checkout knows it by the last words (nodeHeld).
+			p.Message = "its health check at nodes-control fails: " + clip(why, 300) + "; the node " + r.NodeName + " is quarantined"
+			break
+		}
 		// While the node is away, look decides what becomes of the request.
 		hold.Unfit = s.there(ctx, r.NodeID)
 	case nodescontrol.CodeTooLarge, nodescontrol.CodeInvalidRequest, nodescontrol.CodeDirectoryRefused:
@@ -393,6 +400,20 @@ func (s *Service) neverBegins(ctx context.Context, r row, mb int, requires []str
 		return ""
 	}
 	return fmt.Sprintf("no node can ever give a release request the %d MB that its container begins with (%s)", mb, s.neverFits(r.ContainerID, mb, r.NodeID, r.NodeName))
+}
+
+// unwell is what nodes-control finds wrong with a node that is there, "" when that is nothing or it does not say.
+func (s *Service) unwell(ctx context.Context, node string) string {
+	nodes, err := s.API.Nodes(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, n := range nodes {
+		if n.ID == node && n.Health != nil {
+			return cmp.Or(n.Health.Reason, "it does not say why")
+		}
+	}
+	return ""
 }
 
 // there says whether nodes-control hears from a node; false also when it does not answer.

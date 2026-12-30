@@ -143,6 +143,14 @@ func TestANodeAtNodesControl(t *testing.T) {
 			f.NodesControl.Maintenance = map[string]nodescontrol.Maintenance{"n1": {Reason: ptr("kernel")}}
 			f.NodesControl.Memory[0].NewJobMB = nil
 		}, 0, 0, 0, "MAINTENANCE", "in maintenance: kernel"},
+		{"its health check fails at nodes-control", func(f *room.Facts) {
+			f.NodesControl.Unwell = map[string]string{"n1": "the disk has 3 GiB free"}
+			f.NodesControl.Memory[0].NewJobMB = nil
+		}, 0, 0, 0, "QUARANTINED", "fails: the disk has 3 GiB free"},
+		{"its health is old", func(f *room.Facts) {
+			f.NodesControl.Unwell = map[string]string{"n1": "the disk has 3 GiB free"}
+			f.NodesControl.Resources[0].State = "old"
+		}, 0, 0, 0, "UNKNOWN", "missing or too old"},
 		{"quarantined", func(f *room.Facts) { f.Targets[0].Quarantined = true }, 0, 0, 0, "QUARANTINED", "quarantined"},
 		{"its runner is not connected", func(f *room.Facts) { f.Targets[0].Connected = false }, 0, 5, 2, "", ""},
 		{"its mirror does not serve", func(f *room.Facts) { f.Placed.Unready = map[string]string{"n1": "its mirror does not serve"} }, 0, 0, 0, "AWAY", "its mirror does not serve"},

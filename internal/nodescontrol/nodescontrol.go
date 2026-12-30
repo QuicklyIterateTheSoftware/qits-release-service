@@ -160,6 +160,11 @@ type Maintenance struct {
 	Reason *string    `json:"reason"`
 }
 
+// Health says why a node gets no new containers now although it is there (section 14.14). It ends by itself.
+type Health struct {
+	Reason string `json:"reason"`
+}
+
 // Node is a target of qits-system as a node of the network, as far as this service reads it.
 type Node struct {
 	ID     string `json:"id"`
@@ -168,6 +173,8 @@ type Node struct {
 	JoinedAt *time.Time `json:"joinedAt"`
 	// Maintenance is what holds now, nil outside of any window.
 	Maintenance *Maintenance `json:"maintenance"`
+	// Health is nil while nothing is wrong, and from a nodes-control of before nodes-145.
+	Health *Health `json:"health"`
 	// Capabilities is what the machine can do.
 	Capabilities struct {
 		KVM bool `json:"kvm"`

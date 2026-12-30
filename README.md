@@ -114,7 +114,8 @@ every call reaches qits-system as before and nodes-control is asked nothing abou
   there, and when no node can ever have it, its step fails and says so. The moves of requests that have a
   place already still go by free memory, and while the list is empty qits-system chooses. A node takes none
   while its CPUs are 90 % busy or all its work waits for the disk half of the time, while it is in maintenance
-  or quarantined in either home (the windows of qits-system are not known to nodes-control), and when two
+  or quarantined in either home (the windows of qits-system are not known to nodes-control), while its health
+  check at nodes-control fails (`health`, which counts as a quarantine: what runs goes on), and when two
   requests began there that its load does not show yet: the figures have to be newer than their beginning by
   about 20 seconds.
 - **A container** (`containers.go`) is written down with its id before it is asked for, so that one whose

@@ -70,6 +70,7 @@ type machine struct {
 	// cpus is 0 while it is not known.
 	cpus        int
 	maintenance *nodescontrol.Maintenance
+	health      *nodescontrol.Health
 }
 
 type container struct {
@@ -131,6 +132,15 @@ func (n *NodesControl) KVM(id string) { n.change(id, func(m *machine) { m.kvm = 
 // Maintain begins a maintenance of a node, or ends it (nil).
 func (n *NodesControl) Maintain(id string, m *nodescontrol.Maintenance) {
 	n.change(id, func(o *machine) { o.maintenance = m })
+}
+
+// Unwell lets the health check of a node fail with a reason, or pass ("").
+func (n *NodesControl) Unwell(id, why string) {
+	n.change(id, func(m *machine) {
+		if m.health = nil; why != "" {
+			m.health = &nodescontrol.Health{Reason: why}
+		}
+	})
 }
 
 // Away takes a node away, or brings it back: then what was given up meanwhile goes.
@@ -277,6 +287,8 @@ func (n *NodesControl) put(id string, r nodescontrol.Request) (none nodescontrol
 			return none, problem(409, nodescontrol.CodeNoSpace, "no space available. The node "+m.name+" is in maintenance until 18:00Z")
 		case m.away:
 			return none, problem(409, nodescontrol.CodeNodeUnfit, "the node "+m.name+" cannot take it: it is away: its agent has not called for a minute")
+		case m.health != nil:
+			return none, problem(409, nodescontrol.CodeNodeUnfit, "the node "+m.name+" cannot take it: its health check fails: "+m.health.Reason)
 		}
 		if err := n.room(m, r.MemoryMB, 0); err != nil {
 			return none, err
@@ -475,7 +487,7 @@ func (n *NodesControl) Nodes(context.Context) (out []nodescontrol.Node, err erro
 		return nil, err
 	}
 	for _, m := range n.sorted() {
-		v := nodescontrol.Node{ID: m.id, Target: m.name, JoinedAt: new(n.Now()), Maintenance: m.maintenance}
+		v := nodescontrol.Node{ID: m.id, Target: m.name, JoinedAt: new(n.Now()), Maintenance: m.maintenance, Health: m.health}
 		v.Capabilities.KVM = m.kvm
 		out = append(out, v)
 	}
@@ -601,7 +613,7 @@ func (n *NodesControl) tell() {
 	var ms []nodescontrol.LiveNode
 	for _, m := range n.sorted() {
 		l := nodescontrol.LiveNode{ID: m.id, Target: m.name, Maintenance: m.maintenance}
-		if !m.away && m.maintenance == nil {
+		if !m.away && m.maintenance == nil && m.health == nil {
 			l.FreeMemoryMB = new(int64(max(0, n.free(m.id))))
 		}
 		for _, of := range n.Refused {
