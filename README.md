@@ -261,7 +261,7 @@ qits-system's runner has. While no node is on the list it asks nobody for anythi
   uses, and the next request of the repository begins with links to it (qits-5495); a store that nobody handed on for a day
   goes. Of the Go cache, a day goes 3 hours after it ended, and compiled results that nobody used for 3 hours (qits-5474).
 - **The node's image builder** is reached through a socket in the volume `qits-release-builder`, which such a container
-  mounts read-only at `/builder`: it is on no network with the builder. All steps of all projects there see it, so it only
+  mounts read-only at `/builder`: it is on no network with the builder (also one that is requested while the builder is exchanged). All steps of all projects there see it, so it only
   leads to the builder's port with TLS (`internal/imagebuilder/socket.go`): who comes through it needs the certificate that
   each build gets, as on the network. It needs a tools image that has `/builder` and a binary with the command
   `builder-socket`. Without that command there is no socket, and a build in such a container says that the shared builder does not answer, after

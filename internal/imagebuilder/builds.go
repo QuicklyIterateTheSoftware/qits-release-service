@@ -43,9 +43,18 @@ func (s *Service) Ready(ctx context.Context, node string) bool {
 	return err == nil && usable(r)
 }
 
-// HasSocket says whether containers of the node can build in its builder through the
-// socket.
+// HasSocket says whether a container that is requested now is to mount the socket of the
+// node's builder. It keeps what it gets then for as long as it lives, so also while the
+// builder is exchanged: while that one waits for its last builds, when it still has its
+// address, and while it comes back. The mount is the directory of a volume, not the file
+// in it: a container starts without the socket being there.
 func (s *Service) HasSocket(ctx context.Context, node string) bool {
+	r, err := s.q().GetImageBuilder(ctx, node)
+	return err == nil && r.Enabled && !r.Ending && r.RequestHash != nil && r.Socket && (r.Address != "" || s.comesBack(r))
+}
+
+// SocketReady says whether builds that come through the socket get the node's builder now.
+func (s *Service) SocketReady(ctx context.Context, node string) bool {
 	r, err := s.q().GetImageBuilder(ctx, node)
 	return err == nil && usable(r) && r.Socket
 }

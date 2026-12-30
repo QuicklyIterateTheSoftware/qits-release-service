@@ -96,6 +96,9 @@ where node_id = @node_id and container_id = @container_id;
 -- name: SeeImageBuilder :exec
 -- What nodes-control says of the container now. Without an address it keeps the one it has.
 -- While it waits after a refusal, the refusal is the problem.
+-- exchanging_since ends with any address, on purpose also with the old one of a builder that
+-- is to be exchanged and waits for its last builds. That can take an hour, and no build is to
+-- wait for it: the time counts from when the container is really away (AcceptImageBuilder).
 update release_image_builder
 set state = @state, address = coalesce(sqlc.narg('address')::text, address), problem = case when retry_at > @now::timestamptz then problem else @problem::text end,
     exchanging_since = case when coalesce(sqlc.narg('address')::text, address) = '' then exchanging_since end
