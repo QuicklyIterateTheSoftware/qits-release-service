@@ -62,8 +62,12 @@ const (
 const (
 	requestCommand = "cd " + dsl.VolumeRoot + " || exit\nexec 2>&1\nexec bash -c \"$" + daemontarget.StepEnv + "\"\n"
 	workCommand    = "cd " + WorkRoot + " || exit\nexec 2>&1\nexec bash -c \"$" + daemontarget.StepEnv + "\"\n"
-	// keeperCommand ensures go-cache is owned by the build user even when the root keeper creates it first.
-	keeperCommand = "chown " + User + ":" + User + " " + goCachePath + " 2>/dev/null || true\n" + workCommand
+	// keeperCommand makes /work traversable by the build user (nodes-agent creates the
+	// root-owned managed releases directory 0750 while preparers run as User and cd /work, qits-6048)
+	// and ensures go-cache is owned by the build user even when the root keeper creates it first.
+	keeperCommand = "chmod 0755 " + WorkRoot + " 2>/dev/null || true\n" +
+		"chown " + User + ":" + User + " " + goCachePath + " 2>/dev/null || true\n" +
+		workCommand
 )
 
 var workKeyRule = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,99}$`)

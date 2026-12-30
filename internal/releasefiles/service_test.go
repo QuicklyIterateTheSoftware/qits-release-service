@@ -402,6 +402,9 @@ func TestStandingContainersComeUp(t *testing.T) {
 	if k.User != "0" || k.DropCapabilities || k.Job || !slices.Equal(k.Directories, wantKeeperDirs) {
 		t.Errorf("the keeper is %s (dirs=%v)", k, k.Directories)
 	}
+	if len(k.Command) != 2 || !strings.Contains(k.Command[1], "chmod 0755 /work ") || !strings.Contains(k.Command[1], "chown 1001:1001 /caches/go ") {
+		t.Errorf("the keeper command does not set /work 0755 and /caches/go owner: %v", k.Command)
+	}
 	if !p.Job || p.User != "1001" || p.MemoryMB != 512 || p.SwapMB == 0 || !p.Init || !p.DropCapabilities || !p.NoNewPrivileges || p.ImageBuilds || p.Restart.Policy != "unless-stopped" ||
 		len(p.Tmpfs) != 0 || p.SharedMemoryMB != 0 {
 		t.Errorf("the preparer is %s", p)
