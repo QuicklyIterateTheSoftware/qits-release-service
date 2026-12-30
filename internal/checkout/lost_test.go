@@ -140,6 +140,10 @@ func TestAHeldVolumeIsNotMovedOnAnUnclearAnswer(t *testing.T) {
 		t.Fatalf("%+v", v)
 	}
 	ask(2)
+	// It names no qits-system, which holds nothing of a request (qits-6002).
+	if d := detail(f.view(id).Volume.Detail); !strings.Contains(d, "its volume is held on ") || !strings.HasSuffix(d, " now, not on target-1") {
+		t.Errorf("it says %q", d)
+	}
 	c.add(time.Minute)
 	f.pass()
 	f.sys.mu.Lock()

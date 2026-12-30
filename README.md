@@ -549,7 +549,8 @@ What a pass does:
    button) moves it on command, to a named node or the one with the most room and a free place; it
    is refused while a step runs, unless `force`, which makes the move once that step ended and
    starts no other step before. A named node that takes no more requests refuses it too (409
-   `NO_ROOM`), unless `force`, which moves it there all the same; force
+   `NO_ROOM`), unless `force`, which moves it there all the same; one that is not on the list of nodes
+   for releases refuses it always (409 `REQUEST_NOT_MOVABLE`). Force
    with a node named is for a person's own sign-in or an admin agent (403 for an ordinary agent, the desk or a service).
 2. **Worktrees.** On a new fold, the fold's worktree (`/workspace/fold`) moves to the fold commit,
    an automation's (`/workspace/auto/<kind>-<hash>`) only when the kind is owed a run. A

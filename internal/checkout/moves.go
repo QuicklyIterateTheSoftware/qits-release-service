@@ -158,7 +158,8 @@ type Targets interface {
 // runs refuses it (ErrStepRuns) unless force, which makes the move once the
 // step ended. A node named that takes no more requests refuses it
 // (ErrTargetFull, qits-4022) unless force, which moves the request there
-// past that bound. The move itself is made by the next pass (volumesMove).
+// past that bound; one that is not on the list of nodes for releases refuses
+// it always. The move itself is made by the next pass (volumesMove).
 func (s *Service) Relocate(ctx context.Context, requestID, target string, force bool, names Targets) (Relocation, error) {
 	q := s.queries()
 	v, err := q.GetVolume(ctx, requestID)
@@ -197,10 +198,14 @@ func (s *Service) Relocate(ctx context.Context, requestID, target string, force 
 		if err != nil {
 			return Relocation{}, err
 		}
-		if s.System != nil && (!force || len(requires) > 0) {
+		if s.System != nil {
 			rooms, free, err := s.roomsAndPlaces(ctx, requestID)
 			if err != nil {
 				return Relocation{}, err
+			}
+			// Not even force: nothing holds a request there, so the move would only throw its work away.
+			if !slices.ContainsFunc(rooms, func(r system.Room) bool { return r.TargetID == to }) {
+				return Relocation{}, fmt.Errorf("%w: %s is not on the list of nodes for releases", ErrNotMovable, nameOf(byID, to))
 			}
 			for _, r := range rooms {
 				if r.TargetID == to && r.Away != "" && !force {

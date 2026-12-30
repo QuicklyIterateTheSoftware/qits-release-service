@@ -37,12 +37,6 @@ func (s *Service) comesBack(r store.ReleaseImageBuilder) bool {
 	return r.Enabled && !r.Ending && r.ExchangingSince != nil && s.now().Sub(*r.ExchangingSince) < exchangeWait
 }
 
-// Ready says whether image builds on the node get its builder now.
-func (s *Service) Ready(ctx context.Context, node string) bool {
-	r, err := s.q().GetImageBuilder(ctx, node)
-	return err == nil && usable(r)
-}
-
 // HasSocket says whether a container that is requested now is to mount the socket of the
 // node's builder. It keeps what it gets then for as long as it lives, so also while the
 // builder is exchanged: while that one waits for its last builds, when it still has its

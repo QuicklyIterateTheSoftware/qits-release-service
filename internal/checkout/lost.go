@@ -95,7 +95,7 @@ func (s *Service) lostVolume(ctx context.Context, v store.ReleaseVolume) (lost b
 	case elsewhere(v, got):
 		// internal/nodehome holds another volume for the key than this one: the
 		// one this request filled is gone.
-		why = "qits-system holds the work key on " + got.TargetID + " now, not on " + text(v.TargetID)
+		why = "its volume is held on " + got.TargetID + " now, not on " + text(v.TargetID)
 	default:
 		return false, nil
 	}

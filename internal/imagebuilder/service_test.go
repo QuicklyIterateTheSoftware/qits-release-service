@@ -439,6 +439,12 @@ func (e *env) exec(q string, args ...any) {
 	e.must(err)
 }
 
+// ready says whether image builds on the node get its builder now.
+func (e *env) ready() bool {
+	r, err := store.Open(e.s.DB).GetImageBuilder(e.t.Context(), node)
+	return err == nil && r.Enabled && !r.Ending && r.RequestHash != nil && !r.Exchanging && r.Address != ""
+}
+
 func (e *env) row() store.ReleaseImageBuilder {
 	e.t.Helper()
 	r, err := store.Open(e.s.DB).GetImageBuilder(e.t.Context(), node)
@@ -454,7 +460,7 @@ func (e *env) up() string {
 	e.nodes.set(nodescontrol.StateRunning)
 	e.converge()
 	r := e.row()
-	if r.Address != "tcp://nodes-"+r.ContainerID+":1234" || !e.s.Ready(e.t.Context(), node) {
+	if r.Address != "tcp://nodes-"+r.ContainerID+":1234" || !e.ready() {
 		e.t.Fatalf("the builder is not up: %+v", r)
 	}
 	return r.Address
@@ -498,7 +504,7 @@ func TestANodeThatIsNotSwitchedOnIsLeftAsItIs(t *testing.T) {
 	// A container of no request, as a preparer, too.
 	e.alone("lease-9", "b1")
 	e.end("lease-1", "b1")
-	if len(e.nodes.calls) != 0 || len(e.daemon.scripts) != 0 || e.s.Ready(t.Context(), node) {
+	if len(e.nodes.calls) != 0 || len(e.daemon.scripts) != 0 || e.ready() {
 		t.Errorf("something was asked: %q", e.nodes.calls)
 	}
 }
@@ -577,7 +583,7 @@ func TestALostAnswerOrACrashIsRepairedWithTheSameId(t *testing.T) {
 			e.converge()
 			e.nodes.set(nodescontrol.StateRunning)
 			e.converge()
-			if live := e.nodes.live(); !slices.Equal(live, []string{id}) || !e.s.Ready(t.Context(), node) {
+			if live := e.nodes.live(); !slices.Equal(live, []string{id}) || !e.ready() {
 				t.Fatalf("there are the builders %q, want %s; %+v", live, id, e.row())
 			}
 			if g := e.nodes.containers[id].Generation; g != 1 {
@@ -605,7 +611,7 @@ func TestANodeThatIsAwayIsAskedNothing(t *testing.T) {
 	e.converge()
 	e.nodes.refuse["get"] = errors.New("no route")
 	e.converge()
-	if !e.s.Ready(t.Context(), node) || !strings.Contains(e.row().Problem, "no route") {
+	if !e.ready() || !strings.Contains(e.row().Problem, "no route") {
 		t.Errorf("without nodes-control the builder is %+v", e.row())
 	}
 }
@@ -619,7 +625,7 @@ func TestWithoutMemoryItIsAskedForAgain(t *testing.T) {
 	if n := e.nodes.count("put"); n != 1 {
 		t.Errorf("it was asked for %d times at once", n)
 	}
-	if r := e.row(); !strings.Contains(r.Problem, "no-space") || e.s.Ready(t.Context(), node) {
+	if r := e.row(); !strings.Contains(r.Problem, "no-space") || e.ready() {
 		t.Errorf("the builder is %+v", r)
 	}
 	delete(e.nodes.refuse, "put")
@@ -627,7 +633,7 @@ func TestWithoutMemoryItIsAskedForAgain(t *testing.T) {
 	e.converge()
 	e.nodes.set(nodescontrol.StateRunning)
 	e.converge()
-	if r := e.row(); !e.s.Ready(t.Context(), node) || r.Problem != "" {
+	if r := e.row(); !e.ready() || r.Problem != "" {
 		t.Errorf("the builder is %+v", r)
 	}
 }
@@ -641,7 +647,7 @@ func TestTheMemoryChangesWithoutARestart(t *testing.T) {
 	e.must(e.s.Enable(t.Context(), node, &mb, "somebody"))
 	e.nodes.refuse["memory"] = problem(409, nodescontrol.CodeNoSpace)
 	e.converge()
-	if r := e.row(); !e.s.Ready(t.Context(), node) || !strings.Contains(r.Problem, "memory") {
+	if r := e.row(); !e.ready() || !strings.Contains(r.Problem, "memory") {
 		t.Errorf("after a refusal the builder is %+v", r)
 	}
 	delete(e.nodes.refuse, "memory")
@@ -715,7 +721,7 @@ func TestARefusedUpdateLeavesTheBuilderInUse(t *testing.T) {
 	e.converge()
 	e.clock.pass(3 * time.Minute)
 	e.converge()
-	if r := e.row(); r.Exchanging || !e.s.Ready(t.Context(), node) || !strings.Contains(r.Problem, "node-unfit") {
+	if r := e.row(); r.Exchanging || !e.ready() || !strings.Contains(r.Problem, "node-unfit") {
 		t.Errorf("the builder is %+v", r)
 	}
 }
@@ -747,7 +753,7 @@ func TestABuilderThatEndedIsStartedAgain(t *testing.T) {
 	e.converge()
 	e.nodes.set(nodescontrol.StateRunning)
 	e.converge()
-	if !e.s.Ready(t.Context(), node) {
+	if !e.ready() {
 		t.Errorf("the builder is %+v", e.row())
 	}
 	// One that somebody stopped stays stopped.
@@ -815,7 +821,7 @@ func TestOffAndOnAgainBeforeTheEnd(t *testing.T) {
 	e.disable()
 	e.enable()
 	e.converge()
-	if e.row().ContainerID != id || !e.s.Ready(t.Context(), node) {
+	if e.row().ContainerID != id || !e.ready() {
 		t.Error("the builder went, though the node was switched on again")
 	}
 	// It was given up behind the setting's back.
@@ -826,7 +832,7 @@ func TestOffAndOnAgainBeforeTheEnd(t *testing.T) {
 	e.converge()
 	e.nodes.set(nodescontrol.StateRunning)
 	e.converge()
-	if live := e.nodes.live(); len(live) != 1 || live[0] == id || !e.s.Ready(t.Context(), node) {
+	if live := e.nodes.live(); len(live) != 1 || live[0] == id || !e.ready() {
 		t.Errorf("there are the builders %q", live)
 	}
 }

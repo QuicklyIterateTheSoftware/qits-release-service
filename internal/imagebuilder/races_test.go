@@ -134,7 +134,7 @@ func TestNoBuildGetsABuilderThatIsBeingGivenUp(t *testing.T) {
 	e.nodes.before["give up"] = func() {
 		delete(e.nodes.before, "give up")
 		e.enable()
-		if e.s.Ready(t.Context(), node) {
+		if e.ready() {
 			t.Error("it is usable while it is given up")
 		}
 		_, _, err = e.s.BeginImageBuild(t.Context(), "lease-1", "b1", "x")
@@ -150,7 +150,7 @@ func TestNoBuildGetsABuilderThatIsBeingGivenUp(t *testing.T) {
 	e.converge()
 	e.nodes.set(nodescontrol.StateRunning)
 	e.converge()
-	if live := e.nodes.live(); !e.nodes.givenUp[id] || len(live) != 1 || live[0] == id || live[0] != e.row().ContainerID || !e.s.Ready(t.Context(), node) {
+	if live := e.nodes.live(); !e.nodes.givenUp[id] || len(live) != 1 || live[0] == id || live[0] != e.row().ContainerID || !e.ready() {
 		t.Errorf("after switching on again there are %q; %+v", live, e.row())
 	}
 	if !slices.Contains(e.daemon.forgotten, id) {
@@ -193,7 +193,7 @@ func TestAStoppedBuilderStaysStopped(t *testing.T) {
 				e.clock.pass(3 * time.Minute)
 				e.converge()
 			}
-			if e.nodes.count("put") != 1 || e.nodes.count("start") != 0 || e.nodes.count("memory") != 0 || e.s.Ready(t.Context(), node) {
+			if e.nodes.count("put") != 1 || e.nodes.count("start") != 0 || e.nodes.count("memory") != 0 || e.ready() {
 				t.Errorf("somebody stopped it, and it was asked for: %q", e.nodes.calls)
 			}
 		})
@@ -219,7 +219,7 @@ func TestAnExchangeWhoseAnswerWasLostIsTakenBack(t *testing.T) {
 	e.converge()
 	e.nodes.set(nodescontrol.StateRunning)
 	e.converge()
-	if e.nodes.last.Image != old || e.nodes.count("put") != 3 || !e.s.Ready(t.Context(), node) {
+	if e.nodes.last.Image != old || e.nodes.count("put") != 3 || !e.ready() {
 		t.Errorf("the builder stays as it was exchanged: %q %+v", e.nodes.last.Image, e.row())
 	}
 }
@@ -273,7 +273,7 @@ func TestAnEndedBuilderIsExchangedAtOnce(t *testing.T) {
 	e.converge()
 	e.nodes.set(nodescontrol.StateRunning)
 	e.converge()
-	if e.nodes.count("put") != 2 || e.nodes.last.Image != e.image || !e.s.Ready(t.Context(), node) {
+	if e.nodes.count("put") != 2 || e.nodes.last.Image != e.image || !e.ready() {
 		t.Errorf("an ended builder is %+v, asked for with %q", e.row(), e.nodes.calls)
 	}
 }

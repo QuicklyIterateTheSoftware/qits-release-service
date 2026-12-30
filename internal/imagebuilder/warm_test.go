@@ -153,7 +153,7 @@ func TestAnUnpackingThatFailsHoldsUpNothing(t *testing.T) {
 	if log := e.logs.String(); strings.Count(log, "could not be unpacked ahead of time") != 3 {
 		t.Errorf("the log says %s", log)
 	}
-	if !e.s.Ready(t.Context(), node) {
+	if !e.ready() {
 		t.Error("the builder takes no builds")
 	}
 	e.daemon.fail = false
