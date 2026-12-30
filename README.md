@@ -1192,9 +1192,9 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   (one query per read); qits-system's leases (`GET /leases`, this service's own) are read once for
   every request of a read and kept 5 s, its targets' names a minute. When qits-system does not
   answer, the container's state is null and the rest stands. An ended request's fields are all
-  null. After a call that got no answer in time, further calls to qits-system fail at once for
-  10 s, and for 30 s when that repeats (`internal/system/silence.go`, qits-5960): what it did not
-  answer is unknown, never gone. One that refuses connections is asked each time.
+  null. After a call that got no answer in time, further calls to qits-system fail at once
+  until it answers a read that is tried every 10 s (`internal/system/silence.go`, qits-5960): what
+  it did not answer is unknown, never gone. One that refuses connections is asked each time.
 - **Release time (qits-3996).** Every request answer carries `releaseSeconds`: how long its latest
   attempt took, null while it runs. Each trigger starts it again: a fold that landed a commit, a
   QA, PUBLISH or DEPLOY rerun, a retry (`release_rerun`). It ends when main took the release, or

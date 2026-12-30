@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -15,18 +16,34 @@ import (
 
 // standIn is qits-system as a transport: it answers each list with an empty one, after takes.
 type standIn struct {
+	mu    sync.Mutex
 	takes time.Duration
 	fails error
 	asked int
 }
 
+func (q *standIn) is(takes time.Duration, fails error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.takes, q.fails = takes, fails
+}
+
+func (q *standIn) count() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.asked
+}
+
 func (q *standIn) RoundTrip(r *http.Request) (*http.Response, error) {
+	q.mu.Lock()
 	q.asked++
-	if q.fails != nil {
-		return nil, q.fails
+	takes, fails := q.takes, q.fails
+	q.mu.Unlock()
+	if fails != nil {
+		return nil, fails
 	}
 	select {
-	case <-time.After(q.takes):
+	case <-time.After(takes):
 	case <-r.Context().Done():
 		return nil, r.Context().Err()
 	case <-r.Cancel: //nolint:staticcheck // how http.Client ends a request of a transport that is not its own
@@ -45,25 +62,26 @@ func TestASilentQitsSystemIsNotAskedByEachCall(t *testing.T) {
 		// asks makes a call, which is to take that long, and to arrive or not.
 		asks := func(what string, ctx context.Context, takes time.Duration, arrives, answers bool) {
 			t.Helper()
-			before, at := q.asked, time.Now()
+			at := time.Now()
 			_, err := c.OwnLeases(ctx)
-			if took := time.Since(at); took != takes || (q.asked > before) != arrives || (err == nil) != answers {
-				t.Errorf("%s: it took %s, arrived %v, %v", what, took, q.asked > before, err)
+			arrived := err == nil || !strings.Contains(err.Error(), "asked again soon")
+			if took := time.Since(at); took != takes || arrived != arrives || (err == nil) != answers {
+				t.Errorf("%s: it took %s, arrived %v, %v", what, took, arrived, err)
 			}
 			if err != nil && (Lost(err) || Permanent(err)) {
 				t.Errorf("%s: a lease is judged by %v", what, err)
 			}
 		}
 		ctx := t.Context()
-		q.takes = 25 * time.Second
+		q.is(25*time.Second, nil)
 		asks("a slow answer", ctx, 25*time.Second, true, true)
 		asks("and the next", ctx, 25*time.Second, true, true)
 
 		// Neither one that is refused nor a caller that has no time says that it is silent.
-		q.fails = errors.New("connection refused")
+		q.is(0, errors.New("connection refused"))
 		asks("refused", ctx, 0, true, false)
 		asks("refused again", ctx, 0, true, false)
-		q.fails, q.takes = nil, time.Hour
+		q.is(time.Hour, nil)
 		hurry, stop := context.WithTimeout(ctx, time.Second)
 		defer stop()
 		asks("in a hurry", hurry, time.Second, true, false)
@@ -76,30 +94,51 @@ func TestASilentQitsSystemIsNotAskedByEachCall(t *testing.T) {
 			t.Error("a log")
 		}
 
+		// One hanging node is not a silent qits-system.
+		short, over := context.WithTimeout(ctx, 10*time.Second)
+		defer over()
+		if err := c.Leases.EndImageBuild(short, "l1", "b1"); err == nil {
+			t.Error("the end of an image build")
+		}
+
+		// Two that wait together are one silence.
+		go func() {
+			time.Sleep(time.Second)
+			_, _ = c.OwnLeases(ctx)
+		}()
 		asks("the first without an answer", ctx, 30*time.Second, true, false)
 		asks("in the pause", ctx, 0, false, false)
 		if _, err := c.LogPage(ctx, "l1", ""); err == nil || errors.Is(err, ErrNoLog) {
 			t.Errorf("a log in the pause: %v", err)
 		}
-		time.Sleep(firstPause)
-		asks("after it", ctx, 10*time.Second, true, false)
-		time.Sleep(nextPause - time.Second)
-		asks("in the longer pause", ctx, 0, false, false)
+		tried := func(what string, more int) {
+			t.Helper()
+			before := q.count()
+			asks(what, ctx, 0, false, false)
+			synctest.Wait()
+			asks(what+", beside it", ctx, 0, false, false)
+			if q.count() != before+more {
+				t.Errorf("%s: %d were tried", what, q.count()-before)
+			}
+		}
+		time.Sleep(pause + time.Second)
+		tried("after it", 1)
+		time.Sleep(trialTime + pause - time.Second)
+		tried("in the next pause", 0)
+		// It answers each time, but slower than some callers wait.
+		q.is(12*time.Second, nil)
 		time.Sleep(time.Second)
-		// While one asks, the others do not wait too.
-		time.AfterFunc(time.Second, func() { asks("beside the one that asks", ctx, 0, false, false) })
-		asks("after the longer one", ctx, 10*time.Second, true, false)
+		tried("after that", 1)
+		time.Sleep(12 * time.Second)
+		synctest.Wait()
+		asks("it answers", ctx, 12*time.Second, true, true)
 
-		time.Sleep(nextPause)
-		q.fails = errors.New("connection refused")
-		asks("it goes down", ctx, 0, true, false)
-		asks("it is down", ctx, 0, true, false)
-		q.fails, q.takes = nil, time.Hour
+		q.is(time.Hour, nil)
 		asks("silent once more", ctx, 30*time.Second, true, false)
-		time.Sleep(firstPause)
-		q.takes = 5 * time.Second
-		asks("it answers again", ctx, 5*time.Second, true, true)
-		q.takes = 25 * time.Second
-		asks("and has its time again", ctx, 25*time.Second, true, true)
+		q.is(0, errors.New("connection refused"))
+		time.Sleep(pause)
+		asks("it goes down", ctx, 0, false, false)
+		synctest.Wait()
+		asks("it is down", ctx, 0, true, false)
 	})
 }

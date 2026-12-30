@@ -341,17 +341,17 @@ func New(opts leases.Options) (*Client, error) {
 		opts.Client = httpx.NewClient(opts.Tokens)
 	}
 	given := *opts.Client
-	quiet := &silence{after: noAnswerIn}
+	quiet := &silence{after: noAnswerIn, trial: trialTime}
 	if given.Timeout > 0 {
-		quiet.after = min(quiet.after, given.Timeout*9/10)
+		quiet.after, quiet.trial = min(quiet.after, given.Timeout*9/10), given.Timeout
 	}
-	opts.Client = guarded(given, quiet, false)
+	opts.Client = guarded(given, quiet)
 	c, err := leases.New(opts)
 	if err != nil {
 		return nil, err
 	}
 	given.Timeout = max(given.Timeout, LogTimeout)
-	opts.Client = guarded(given, quiet, true)
+	opts.Client = guarded(given, quiet)
 	logs, err := leases.New(opts)
 	if err != nil {
 		return nil, err
