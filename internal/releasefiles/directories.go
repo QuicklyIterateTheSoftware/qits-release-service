@@ -22,6 +22,9 @@ const (
 	// storeUnused is the age at which the pnpm store of a repository without requests
 	// goes.
 	storeUnused = 24 * time.Hour
+	// linkWithin bounds the linking of a pnpm store: a request's first step waits for it,
+	// and a download of everything takes about as long.
+	linkWithin = 30 * time.Second
 	// goGrace is how long the Go cache of a day outlives it: longer than any step runs.
 	goGrace = 3 * time.Hour
 	// goUnused is the age at which a compiled result goes. Go renews the date of one it
@@ -46,7 +49,8 @@ func storeOf(workKey string) string {
 
 func directoryEnv(d store.ReleaseNodeDirectory) map[string]string {
 	return map[string]string{"QITS_FILES_ROOT": WorkRoot, "QITS_FILES_KEY": d.WorkKey, "QITS_FILES_ID": d.ID,
-		"QITS_FILES_STORE": storeOf(d.WorkKey), "QITS_FILES_USER": User + ":" + User}
+		"QITS_FILES_STORE": storeOf(d.WorkKey), "QITS_FILES_USER": User + ":" + User,
+		"QITS_FILES_LINK_SECONDS": strconv.Itoa(int(linkWithin.Seconds()))}
 }
 
 // standing is a standing container that takes commands now.
@@ -131,8 +135,7 @@ func notYet(what string, err error) error {
 }
 
 // make runs also for a directory that was made: one that is gone would fail every
-// container of the request. The pnpm store is linked the first time only, before anything
-// else is in there.
+// container of the request. The pnpm store is linked the first time only.
 func (s *Service) make(ctx context.Context, keeper string, d store.ReleaseNodeDirectory) error {
 	q, env := s.q(), directoryEnv(d)
 	if d.MadeAt != nil {
