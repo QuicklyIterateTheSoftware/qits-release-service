@@ -43,8 +43,6 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/projects"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
-	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
-	"qits.wohlben.eu/qits-system-golib/leasepact"
 )
 
 func TestMain(m *testing.M) {
@@ -293,7 +291,6 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		}),
 		githostPact(t),
 		idpTokensPact(t),
-		systemPact(t),
 		projectsPact(t),
 		artifactsPact(t),
 		deploymentsPact(t),
@@ -524,120 +521,6 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			}},
 	)
-}
-
-// systemCalls are the qits-system calls of internal/system, made through
-// qits-system-golib's leases client.
-var systemCalls = []leasepact.Call{
-	leasepact.HoldWorkVolume, leasepact.PurgeWorkVolume, leasepact.CreateLease, leasepact.ListLeases,
-	leasepact.GetLease, leasepact.EndLease, leasepact.LeaseLogPage,
-	// The pipeline's containers (internal/target/systemtarget, qits-3601);
-	// their steps run through the step daemon, not qits-system (qits-5338).
-	leasepact.ResizeLeaseMemory, leasepact.PutReleasePreparer, leasepact.GetReleasePreparer,
-	// The node's shared builder for a build in a request's container (qits-5338).
-	leasepact.BeginLeaseImageBuild, leasepact.EndLeaseImageBuild,
-	// The targets' names of the project-wide step reads (qits-3953).
-	leasepact.ListTargets,
-	// The room of each node, which a request waiting on a full node moves
-	// by (qits-3964).
-	leasepact.TargetCapacity,
-}
-
-// systemPact is this service's calls to qits-system (internal/system), one
-// row per call and state, each binding the fields the checkout reads. The
-// driver's pass (internal/checkout) makes every one of them.
-func systemPact(t *testing.T) contracts.ConsumerPact {
-	pass := contracts.OnSchedule("checkout.Service.Pass")
-	const exited = leasepact.ExitedReleaseLease
-	p := leasepact.Pact(t, systemgoldenmasters.FS,
-		// A request's volume, held when it opens; held again is no error.
-		leasepact.Row{Trigger: pass, State: leasepact.TargetOfferingReleaseMemory, Call: leasepact.HoldWorkVolume, Variant: "new",
-			Reads: []string{"workKey", "targetName", "volumeName"}},
-		leasepact.Row{Trigger: pass, State: leasepact.HeldReleaseWorkVolume, Call: leasepact.HoldWorkVolume, Variant: "held",
-			Reads: []string{"workKey", "targetName", "volumeName"}},
-		// Released when the request ends; the answer is not read.
-		leasepact.Row{Trigger: pass, State: leasepact.HeldReleaseWorkVolume, Call: leasepact.PurgeWorkVolume, Reads: []string{}},
-		// A step's lease, and the live lease of an owner ref whose create answer was lost.
-		leasepact.Row{Trigger: pass, State: leasepact.QueuedReleaseLease, Call: leasepact.CreateLease,
-			Reads: []string{"id", "ownerRef", "state"}},
-		// The same list finds the leases this service left (the sweep, and a
-		// volume that goes): their work key and slot say they are its steps'.
-		leasepact.Row{Trigger: pass, State: leasepact.QueuedReleaseLease, Call: leasepact.ListLeases,
-			Reads: []string{"$[*].id", "$[*].ownerRef", "$[*].state", "$[*].workKey", "$[*].slotType"}},
-		// A step's lease, followed to its verdict.
-		leasepact.Row{Trigger: pass, State: leasepact.QueuedReleaseLease, Call: leasepact.GetLease, Variant: "queued",
-			Reads: []string{"id", "ownerRef", "state", "detail"}},
-		leasepact.Row{Trigger: pass, State: leasepact.RunningReleaseLease, Call: leasepact.GetLease, Variant: "running",
-			Reads: []string{"id", "ownerRef", "state", "targetId"}},
-		leasepact.Row{Trigger: pass, State: exited, Call: leasepact.GetLease, Variant: "exited",
-			Reads: []string{"id", "ownerRef", "state", "targetId", "exitCode", "oomKilled"}},
-		// A failed step's log, read before its lease ends; and a page the
-		// step-log read API answers.
-		leasepact.Row{Trigger: pass, State: exited, Call: leasepact.LeaseLogPage},
-		leasepact.Row{Trigger: contracts.OnOperation("getReleaseRequestStepLog"), State: exited, Call: leasepact.LeaseLogPage},
-		// A superseded step's lease, and an exited one once read; only the id and state are read.
-		leasepact.Row{Trigger: pass, State: leasepact.RunningReleaseLease, Call: leasepact.EndLease, Variant: "superseded",
-			Reason: "superseded: a newer move of its worktree", Reads: []string{"id", "state"}},
-		leasepact.Row{Trigger: pass, State: exited, Call: leasepact.EndLease, Variant: "exited",
-			Reason: "the step exited; its verdict is read", Reads: []string{"id", "state"}},
-		// The pipeline's containers: the preparer and the request's lease,
-		// resized in place for each step (qits-3950). The steps themselves
-		// run through each container's step daemon (qits-5338).
-		leasepact.Row{Trigger: pass, State: leasepact.RunningReleaseLease, Call: leasepact.ResizeLeaseMemory,
-			Reads: []string{"id", "state", "releaseMemory"}},
-		// An image build asks for its node's shared builder before its step is
-		// offered to the step daemon, and says when it is over (qits-5338).
-		leasepact.Row{Trigger: pass, State: "a running release lease on a target with a shared builder", Call: leasepact.BeginLeaseImageBuild,
-			Reads: []string{"address"}},
-		leasepact.Row{Trigger: pass, State: "a running release lease on a target whose shared builder cannot be had", Call: leasepact.BeginLeaseImageBuild,
-			Variant: "own", Reads: []string{"detail"}},
-		leasepact.Row{Trigger: pass, State: "a running release lease on a target that takes no image build now", Call: leasepact.BeginLeaseImageBuild,
-			Variant: "refused"},
-		leasepact.Row{Trigger: pass, State: "a running release lease on a target without a shared builder", Call: leasepact.BeginLeaseImageBuild,
-			Variant: "unsupported"},
-		leasepact.Row{Trigger: contracts.OnSchedule("daemontarget.Target.RunBuildEnds"), State: "a running release lease on a target with a shared builder",
-			Call: leasepact.EndLeaseImageBuild, Reads: []string{}},
-		leasepact.Row{Trigger: pass, State: leasepact.StandingReleasePreparer, Call: leasepact.PutReleasePreparer,
-			Reads: []string{"ownerApp", "specHash", "leases[].id", "leases[].targetId", "leases[].state"}},
-		leasepact.Row{Trigger: pass, State: leasepact.StandingReleasePreparer, Call: leasepact.GetReleasePreparer,
-			Reads: []string{"ownerApp", "specHash", "leases[].id", "leases[].targetId", "leases[].pinTargetName", "leases[].state"}},
-		// The preparers' read answers each one's lease: its memory and start,
-		// never its spec (qits-4253). Its limit and what it waits for are read
-		// too, but null in the recorded lease, which the Go kit cannot bind.
-		leasepact.Row{Trigger: contracts.OnOperation("getReleasePreparers"), State: leasepact.StandingReleasePreparer, Call: leasepact.GetReleasePreparer,
-			Reads: []string{"leases[].id", "leases[].targetId", "leases[].pinTargetName", "leases[].state", "leases[].releaseMemory", "leases[].startedAt"}},
-		leasepact.Row{Trigger: contracts.OnOperation("getReleasePreparers"), State: leasepact.DeclaredTarget, Call: leasepact.ListTargets,
-			Reads: []string{"$[*].id", "$[*].name"}},
-		// A request's own container mounts its git store read-only
-		// (qits-3510).
-		leasepact.Row{Trigger: pass, State: leasepact.RunningReleaseLeaseWithReadOnlyGitStore, Call: leasepact.CreateLease,
-			Variant: "isolated", Reads: []string{"id", "ownerRef", "state"}},
-		// The project-wide step reads name each step's target (qits-3953).
-		leasepact.Row{Trigger: contracts.OnOperation("listProjectReleaseSteps"), State: leasepact.DeclaredTarget, Call: leasepact.ListTargets,
-			Reads: []string{"$[*].id", "$[*].name"}},
-		// A request waiting on a full node moves to one with room (qits-3964),
-		// and a free place (qits-4022).
-		leasepact.Row{Trigger: pass, State: leasepact.RunningReleaseLease, Call: leasepact.TargetCapacity,
-			Reads: []string{"targets[].name", "targets[].grantable", "targets[].detail"}},
-		leasepact.Row{Trigger: pass, State: "a target with a release lease", Call: leasepact.ListTargets,
-			Variant: "places", Reads: []string{"$[*].id", "$[*].name", "$[*].connected", "$[*].connectedSince", "$[*].quarantined", "$[*].maintenance.active", "$[*].releaseMemory.requestsFree"}},
-		// Which node a name is, when it is switched on for an image builder (qits-5760).
-		leasepact.Row{Trigger: contracts.OnOperation("putImageBuilder"), State: leasepact.DeclaredTarget, Call: leasepact.ListTargets,
-			Reads: []string{"$[*].id", "$[*].name"}},
-		// Which nodes take release requests, and how many (qits-5764).
-		leasepact.Row{Trigger: contracts.OnOperation("listReleaseNodes"), State: "a target with a release lease", Call: leasepact.ListTargets,
-			Variant: "nodes", Reads: []string{"$[*].id", "$[*].name", "$[*].connected", "$[*].quarantined", "$[*].maintenance.active",
-				"$[*].releaseMemory.requestsAtOnce", "$[*].releaseMemory.provisioned", "$[*].releaseMemory.requestsFree"}},
-		// The request reads say where each request runs (qits-3961): its
-		// node by name, and its container's lease, state and memory, from
-		// one list of this service's leases.
-		leasepact.Row{Trigger: contracts.OnOperation("listProjectReleaseRequests"), State: leasepact.DeclaredTarget, Call: leasepact.ListTargets,
-			Variant: "placement", Reads: []string{"$[*].id", "$[*].name"}},
-		leasepact.Row{Trigger: contracts.OnOperation("listProjectReleaseRequests"), State: leasepact.RunningReleaseLease, Call: leasepact.ListLeases,
-			Reads: []string{"$[*].id", "$[*].state", "$[*].workKey", "$[*].slotType", "$[*].targetId", "$[*].releaseMemory"}},
-	)
-	p.Provider = "qits-system-goservice"
-	return p
 }
 
 // githostPact is this service's calls to the githost (internal/githost), one
@@ -919,11 +802,25 @@ func TestOwnPacts(t *testing.T) {
 	}
 }
 
+// This service asks nothing of qits-system (qits-6002): it has neither its clients nor a pact
+// with it.
+func TestNothingIsAskedOfQitsSystem(t *testing.T) {
+	mod, err := os.ReadFile("../../go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(mod), "/qits-system-") {
+		t.Error("go.mod has a module of qits-system")
+	}
+	for _, p := range ownPacts(t) {
+		if strings.Contains(p.Provider, "qits-system") {
+			t.Errorf("there is a pact with %s", p.Provider)
+		}
+	}
+}
+
 // TestEveryCallHasAPact fails when the code makes a call no pact covers.
 func TestEveryCallHasAPact(t *testing.T) {
-	systemLib := leasepact.Library(systemCalls...)
-	systemLib.Provider = "qits-system-goservice"
-	contracts.Libraries = append(contracts.Libraries, systemLib)
 	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t), Report: contracts.ExcludedCallsFile, Excluded: map[string]string{
 		// Released poms (the BOMs a Maven module imports, qits-3888), read
 		// over the Maven repository layout from qits-artifacts' hosted

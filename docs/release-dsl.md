@@ -62,9 +62,9 @@ publish:      [ <step>, … ]
 | `timeout` | optional | Seconds, 1 to 7200. Default 1800. |
 | `memory` | build and publish: required; dependencies: optional | The step's memory lease in MB (4 GB is 4000), 1 to 64000. A dependency step without it runs under the fixed 1000 MB limit; a large pnpm or npm install asks for more (the archetypes ask 3000). Refused on checkout steps. |
 | `key` | dependencies: required | Lockfile globs. The step runs again only when they change. |
-| `buildkit` | build and publish | The step builds images through BuildKit. It is OWED: qits-system and the runner refuse a release lease that carries `BUILDKIT_HOST` (see "Image builds"). |
+| `buildkit` | build and publish | The step builds images through BuildKit. It is OWED: no container of a release gets a `BUILDKIT_HOST` (see "Image builds"). |
 | `check-outputs` | build | Outputs checked after the step: `entity-diagram`, `screenshot-baselines`, `cli-tapes`, `pacts-go`. |
-| `requires` | an archetype's steps only | A list of capabilities (`leases.Capabilities`, today only `kvm`). The step is in the plan only when `release.yml`'s `requires:` lists every one; otherwise the plan is exactly the one without it (qits-4188: android-app's `emulator tests`). A value qits-system does not know, one named twice, or anything but a non-empty list of names is refused naming the file and the line. `release-steps.yml` has no such key: a repository that wants a step just declares it. |
+| `requires` | an archetype's steps only | A list of capabilities (`dsl.Capabilities`, today only `kvm`). The step is in the plan only when `release.yml`'s `requires:` lists every one; otherwise the plan is exactly the one without it (qits-4188: android-app's `emulator tests`). A value not in it, one named twice, or anything but a non-empty list of names is refused naming the file and the line. `release-steps.yml` has no such key: a repository that wants a step just declares it. |
 | `makes` | an archetype's publish steps only | What the step makes of the artifacts of `release.yml`, by type (qits-5801): `[{ type: npm, file: declared, sbom: sbom.json }]`. `file:` is the package's file or directory and `sbom:` its SBOM; at least one is there. `declared` is where the release stages it from; else it is the one path the step writes, a directory with all in it, and `{path}` at the start of `sbom:` is the artifact's `path:`. The build checks it ("The files of a release" below). |
 | `only-when-declared` | an archetype's steps only | `true`: the step is in the plan only when `release.yml` declares an artifact of a type its `makes:` names (go-service's `SBOMs of the Go modules`). |
 | `writes` | publish steps of `release-steps.yml` only | The files the step leaves in the worktree for the release to stage, as clean paths in it: `[golib/.sbom/sbom.json]`. A directory stands for all in it. The release's version is written `<version>`. A step that replaces the archetype's takes nothing over from its `makes:`, so it says here what it writes. |
@@ -236,9 +236,8 @@ command line, in the volume or in a log. Every git call runs with no system or u
 its token. A process starts a held command only while the step still has the token it was given: during
 a deploy two processes may each have asked for the step.
 
-**The node's git mirror first** (qits-3377). Where the target keeps a git mirror, the runner gives a
-release lease `QITS_NODE_GIT_URL=http://<gateway>:47380/git/` while the mirror's git part is healthy
-and reached from the lease network. The checkout takes it only in that shape (any other value is
+**The node's git mirror first** (qits-3377). Where the node keeps a git mirror, a release container gets
+`QITS_NODE_GIT_URL=http://<gateway>:47380/git/`. The checkout takes it only in that shape (any other value is
 ignored and logged). It then fetches the worktree's branch — or the mirror's default branch where
 the mirror lacks it — from `<mirror>/git/<project>/<name>` into the store, before the githost fetch,
 with no credential, no redirect followed, a stall limit of 10 s and a total limit of 120 s. The
@@ -247,9 +246,8 @@ the node mirror, then M from the git host". A mirror that is down, slow, lacks t
 answers garbage costs only time. Objects are named by their content, so a mirror's extra objects
 change nothing that is checked out.
 
-**The store borrows the node mirror's objects** (qits-3545). A RELEASE lease names its repository
-(`repository: {projectId, name}`), and the runner mounts that repository's objects from the node git
-mirror read-only at `/qits-node-git/<project id>/<name>.git/objects` (`QITS_NODE_GIT_OBJECTS`); the
+**The store borrows the node mirror's objects** (qits-3545). A request's container has its repository's objects from the node git
+mirror mounted read-only at `/qits-node-git/<project id>/<name>.git/objects` (`QITS_NODE_GIT_OBJECTS`); the
 preparer gets the whole mirror at `/qits-node-git` (`QITS_NODE_GIT_MIRROR`), so the path is the same
 in both. The step is told the project's UUID in `QITS_CI_PROJECT_ID`. Where that path is a directory
 in the container, the checkout:
@@ -277,11 +275,10 @@ repository) and the store borrowed before, the store is made whole without the m
 
 The search reads the whole history, so it runs only here and at no ordinary checkout.
 
-A request's container that does not see a path the store borrows (one made while its runner
-updated, qits-4030) would fail every git read, on every rerun. Every step outside the preparer
+A request's container that does not see a path the store borrows (qits-4030) would fail every git read, on every rerun. Every step outside the preparer
 checks the store's `objects/info/alternates` lines under `/qits-node-git` first, and where one is
 not a directory it stops before its script (exit 76, `dsl.LacksBorrowedExit`), naming it. A line
-anywhere else is no mount of the runner's and is left to git. That is no failure of the step: its
+anywhere else is no mount of the node's mirror and is left to git. That is no failure of the step: its
 container ends and the step runs again in a new one. When a new container lacks them too, the
 request moves to a node with a free place, or with none it waits in the queue at its place. The
 count is kept on the step's runs (`borrow_retries`) and adds up over the move: the third time the
@@ -376,8 +373,8 @@ archetype: go-service
 requires: [kvm]
 ```
 
-- `requires:` is a list of capabilities, each one qits-system knows (`leases.Capabilities` in
-  qits-system-golib; today only `kvm`, a target whose runner reports `/dev/kvm`). A value it does
+- `requires:` is a list of capabilities, each one of `dsl.Capabilities`
+  (today only `kvm`, a node with `/dev/kvm`). A value it does
   not know, one named twice, or anything but a list of names is refused at planning, naming
   `release.yml` and its line, so a typo never reads as "runs anywhere". `requires: []` and no
   `requires:` ask for nothing.
@@ -387,26 +384,17 @@ requires: [kvm]
   (see "Steps") is there only when `release.yml` requires each of its capabilities, so
   `archetype: android-app` with `requires: [kvm]` gets the `emulator tests` build step and without
   it the plan it always had (qits-4188).
-- It goes on every RELEASE lease of the request (`leases.CreateLease.Requires`): each step's lease,
-  and with the `pipeline` runner the request's container, where every command of the request runs,
-  its own image builds and automations included. qits-system places such a lease only on a target
-  that reports the capability, and while none is connected the lease waits with the reason.
-- It does not go on an IMAGE_BUILD lease of the node's shared builder: an image build runs no step
-  of the repository's that could need the capability.
-- The request's work volume, which decides where every lease of it runs, is held with it too
-  (`PUT /work-volumes/{workKey}?requires=kvm`, read from the plan of the request's fold commit):
-  qits-system places the volume only on a target that reports every required capability. While
-  no connected target does, the request waits unprovisioned at its place in the queue, its
-  release timer paused, with the reason as its volume's detail ("No connected release target
-  reports kvm, which .config/qits/release.yml requires; this one waits for one."), and is asked
+- The request's place is chosen by it, read from the plan of the request's fold commit: only a node that
+  has every required capability takes the request, and its container gets it. While
+  no node does, the request waits unprovisioned at its place in the queue, its
+  release timer paused, with the reason as its volume's detail, and is asked
   again soon; it does not hold up the requests behind it. While the githost does not answer, no
   volume is held: it is asked again once it does. A plan that cannot be made still places the
   volume by its `release.yml`'s `requires:` (the request then fails at planning).
 - A move picks only a target that reports every required capability: one chosen by most room
-  (on command, after a wait for room, off a node over its bound, or when it resumes onto a full
+  (on command, after a wait for room, or when it resumes onto a full
   node) skips a target that does not, and one named on command that does not is refused, with
-  force too. A hold that names such a target anyway is refused by qits-system
-  (`CAPABILITY_UNSUPPORTED`) and the request is placed by qits-system instead.
+  force too.
 
 ## Pipelines, jobs and steps
 
@@ -480,25 +468,24 @@ as they ended there, its one `pipeline`, and its `pipelines`: the build attempts
 worktree, each with that move's jobs. A move that planned no step (its plan does not compose, its
 branch is no name a step takes) is an attempt with no jobs (`release_jobless_move`).
 
-Jobs are planned with every move. The containers are qits-system's leases
-(`internal/target/systemtarget`); the steps run through the step daemon that is each container's
-first process (`internal/target/daemontarget`, qits-5338), never as qits-system commands:
+Jobs are planned with every move. The containers are those of nodes-control
+(`internal/nodehome`); the steps run through the step daemon that is each container's
+first process (`internal/target/daemontarget`, qits-5338):
 
-- The preparer is the RELEASE lease qits-system keeps on each target from one spec (`PUT
-  /release-preparer`: the tools image); a request's container is a RELEASE lease of 0 MB. Both are
-  resized in place (`PUT /leases/{id}/memory`); a step is offered to the step daemon of either,
+- The preparer is a standing container on each listed node (`internal/releasefiles`); a request has a container
+  of its own. The memory limit of both is changed in place; a step is offered to the step daemon of either,
   under its attempt's key, which the daemon runs at most once (also after a restart of either
   side). A request's container runs the tools image alone: a step that names another image fails
   when it is planned, unless it is an image build or runs in the preparer.
   - The root of the volume is the variable `QITS_RELEASE_ROOT`, which the driver sets on every
-    step. No script names a root. It is `/workspace` in a RELEASE lease and in the request's
-    container, and `<root>/<work key>` in the preparer (qits-system-runner-daemon: `/work`). A
+    step. No script names a root. It is `/workspace` in the request's
+    container, and `/work/<work key>` in the preparer. A
     repository's own script reads the variable too.
   - The registries' read addresses (`QITS_MAVEN_*`, Google Maven's `QITS_MAVEN_GOOGLE_URL`
-    among them, `QITS_NPM_*`, `GOPROXY`, `GONOSUMDB`) are in the spec of the preparer and of each
+    among them, `QITS_NPM_*`, `GOPROXY`, `GONOSUMDB`) are in the environment of the preparer and of each
     request's container, never in a command's environment. A build in the request's own BuildKit
     gets each that is set as a build arg of the same name, unless the build names it itself.
-    The runner puts its node mirror's addresses in place of a spec's, and the node adds its own
+    Where the node has a mirror, they are the mirror's addresses, and the mirror adds its own
     bearer. A command that named the public addresses would override the node's, and get 401: a
     step has no token for the registries.
   - The preparer runs at most `QITS_RELEASE_PREPARER_EXECS` commands at once, for every request on
@@ -506,28 +493,23 @@ first process (`internal/target/daemontarget`, qits-5338), never as qits-system 
   - Release memory (qits-3950). A target's release memory is one budget for its preparer and every
     request's container. Each holds memory only while a command runs in it: before a command, its
     container is grown to what runs in it plus the command's `memory:` (1000 MB without one), and
-    the command starts once the runner applied that limit; after it, the container is given back
-    all but what still runs. Idle, qits-system holds each at a small floor
-    (`release.idle-memory`, 128 MB). A command that does not fit waits in qits-system's queue,
-    oldest first. One larger than the target's whole release memory waits for good, and its step
-    says so: raise the target's setting. A restarted runner gives back what no command uses.
+    the command starts once that limit is in force; after it, the container is given back
+    all but what still runs. Idle, each has a small floor (128 MB). A command that does not fit waits,
+    by priority, then by which request came first (README.md, "Release containers at nodes-control"). One that no
+    node could run fails at once and says so.
   - Requests ahead (qits-3950). A request's container is made with its first preparer command, so
-    it starts while the checkout runs. A target holds only as many requests as it runs at once;
-    when every target is full, qits-system answers the volume hold with `RELEASE_TARGETS_BUSY` and
-    the request waits, unprovisioned, asked again on every pass, the highest-priority request
-    first, then the oldest; no later one is asked while every target is busy.
-  - Run order (qits-3950). A request that started first runs to its end first. qits-system orders
-    every ask of a request (container growths, image builds) by the request's start, when its
+    it starts while the checkout runs. A request that no node takes now
+    waits, unprovisioned, asked again on every pass, the highest-priority request
+    first, then the oldest.
+  - Run order (qits-3950). A request that started first runs to its end first. Every ask of a
+    request for memory is ordered by the request's start, when its
     volume was held, whenever it is asked; and while the request runs it keeps what its next step
     may need, so no request that started later takes that in the gap between two of its steps. A
     request stops keeping it when its container ends (below), or while it idles at the floor.
-  - Priority (qits-3950). Every lease of a request goes at its priority, the highest of its
-    sources' (LOWEST 0 to BLOCKING 5), and qits-system orders by priority first, then by start.
+  - Priority (qits-3950). Every ask of a request goes at its priority, the highest of its
+    sources' (LOWEST 0 to BLOCKING 5): by priority first, then by start.
     A request of a higher priority does not wait for what a lower one keeps; a step that runs is
-    never stopped. When a request's priority changes, the pipeline re-ranks its live container
-    (`PUT /leases/{id}/priority`), and qits-system moves every live lease of the request to it.
-    It never makes a container; one that ended has nothing to re-rank. A qits-system-golib
-    without the call leaves re-ranking off until it is bumped.
+    never stopped. A changed priority counts from the next ask on.
   - A request has one container at a time, in the tools image (`QITS_RELEASE_TOOLS_IMAGE`: ci-slot
     with this service's binary), pinned once per request. It starts at 0 MB. A step waits, holding
     nothing, while its memory is not granted. That wait has no limit either.
@@ -1327,7 +1309,7 @@ JVM), so the preparer grows for it. A repository step can not take its name.
   `Signer #1 certificate SHA-256 digest` must be the stored fingerprint, or the release fails
   and the unsigned APK stays. Only then does the signed file replace the one at `path`. The
   decoded keystore and both secret files are removed when the step ends, whatever its outcome,
-  and the runner removes their directory.
+  and the step daemon removes their directory.
 - **No key.** With no key stored the release fails before the step asks for a lease: `no Android
   signing key: an admin runs qits signing-keys generate (or generates or imports one on the admin
   page /system/signing-keys), then the release is published again`. Without a sealing key
@@ -1391,49 +1373,20 @@ qits-3379 must provide, before they run:
   push left to a publish step that holds a token after the trust check; or a builder that pushes
   under a `rel-` tag with its own credential, scoped so a step cannot push anything else.
 - **The memory of the builder.** Open (owner decision), nothing chosen: (a) the builder stays
-  outside the pool, as today, and a `buildctl` step leases 1000 MB, which leaves image builds
-  unaccounted; (b) a builder per lease inside the step's container, its memory inside the lease,
-  which needs a user namespace the hardened step containers do not allow; (c) one builder whose
-  cap qits-system takes out of the release pool, each image build asking its share as a lease.
+  outside the pool, as today, and a `buildctl` step asks for 1000 MB, which leaves image builds
+  unaccounted; (b) a builder per request inside its container, its memory inside the container's.
 
 The other build steps need no network credential: they read only what the dependencies phase put
 on the volume.
 
-### Recommendation: a platform-owned build lease
-
-No step builds an image. qits-system runs the build in a lease of its own, with BuildKit outside
-every step container; this service asks for it, and the repository's code runs only inside BuildKit's
-`RUN` sandbox, which holds no credential.
-
-- **The lease kind.** A new slot type `IMAGE_BUILD` in qits-system's `POST /leases`, counted in MB
-  of release memory like `RELEASE` (the build's memory comes out of the same pool, so release
-  memory stays the one budget): `{slotType: "IMAGE_BUILD", ownerRef: "<request>-image-<version>-<name>",
-  projectId, workKey: "<request's volume key>", releaseMemory: <MB>, build: {repository: "<githost
-  id>", sha: "<release commit>", dockerfile: "<path in the tree>", image: "<registry>/<name>",
-  tags: ["<version>"]}}`. It answers a lease like the others: `GET /leases/{id}` gives the state
-  (`STARTING`, `RUNNING`, `SUCCEEDED`, `FAILED`) and, at `SUCCEEDED`, the pushed digest;
-  `GET /leases/{id}/log` the build's output (redacted by qits-system); `DELETE /leases/{id}` ends it.
-  `GET /leases?ownerRef=` finds it again after a restart, so asking twice adopts the running build.
-- **The context.** qits-system makes it itself: a tar of the tree at `sha`, read from the githost
-  (`GET /api/repositories/{id}/archive?ref=<sha>`, which the githost must add, or a fetch into a
-  fresh repository of the runner's), never the volume. What is built is the tag, byte for byte.
-- **The credentials.** The builder pulls bases from the gated registries and pushes to
-  `registry.qits.<domain>` with a credential qits-system mints for the lease, scoped to the one
-  image name and held in BuildKit's session, not in the build: no `RUN` line can read it, no
-  `--secret` is passed, `network: none` for `RUN` unless the Dockerfile asks for the proxy.
-- **The runner.** It must run `buildkitd` rootless per lease (or one shared daemon with a cap
-  qits-system takes out of the release pool), apply the lease's memory as the daemon's cgroup
-  limit, and report the digest. Until it does, qits-system refuses the slot type and this service
-  keeps image releases `BLOCKED`.
+### How an image is built
 
 This service's side is `checkout.ImageBuilds` (`internal/checkout/images.go`): the publish phase
 asks it for every declared `docker` artifact and every `buildkit` publish step, on every pass, with
 the same `ImageBuild` (request, volume key, version, repository, release commit, name, Dockerfile,
 memory). `BUILDING` keeps the phase pending, `FAILED` fails it, `BUILT` publishes the image and
 announces it; anything else keeps the phase `BLOCKED` with the builder's reason, which the request
-shows in `publishState` and `publishDetail`. The standing builder is `NoImageBuilds`, which answers
-"unavailable", so every image archetype (java-service, go-service, oci, daemon, cli) stays `BLOCKED`
-until qits-system offers the lease and a client for it replaces it.
+shows in `publishState` and `publishDetail`.
 
 **Where an image builds and who pushes it** (qits-3959, qits-4259). Every image build — a step's
 (`build image`, `build daemon`, the exports) and a release image's checks, build and SBOM export —
@@ -1459,9 +1412,7 @@ than the build made fails, and only a push that ran to its end makes the image `
 digest, as before. The push prints the digest it pushed (`QITS_IMAGE_DIGEST=`), and exits 0 only
 once every name answered the build's digest, which is stored with the push. So a push that exits
 0 and whose log cannot be read is `BUILT` with that stored digest: the step daemon withholds the log
-of a step that took a secret once it restarted (`target.ErrLogWithheld`; under qits-system's
-commands a runner upgrade during a large image's push did that to qwoeo-rr-30 and qprod-rr-40,
-qits-4267).
+of a step that took a secret once it restarted (`target.ErrLogWithheld`, qits-4267).
 A push that exits 0 with a readable log that names no digest fails, and says so. Whatever a build or
 push says, its image is `BUILT` only once the registry answers that it holds `<name>:<version>`, one
 `HEAD` for each image, and for a preparer's push at the digest it pushed (qits-5285). The publish step
@@ -1500,26 +1451,12 @@ project and repository, and deleted when it ends. A build's or push's token is s
 a process starts it only while the build still holds that token, and the next ask after one that was cut
 off finds the running build or push and keeps its token (qits-4733).
 
-Where the request's container has no builder of its own (the command exits 75), or the Dockerfile has
-`RUN --network=none` or `# syntax=`, which that builder cannot run (74, qits-5760), the build goes to
-the node's shared builder, an `IMAGE_BUILD` lease outside every request's container, with the
-lease's registry auth: it pushes there itself, at the memory it declares, as before qits-3959. A
-request whose containers are nodes-control's (qits-5342) has no such builder: there both fail, and the
-log says why.
+Where the request's container has no builder of its own and its node none either, or the Dockerfile has
+`RUN --network=none` or `# syntax=`, which no image builder of a node can run (qits-5760), the build fails, and
+the log says why and what to do (qits-6002: there is no other builder it could go to).
 
-**The context comes from the git host** (qits-3952), on the shared builder. A check and a push
-there build the release commit itself: the lease names the repository, and its spec names the address
-(`QITS_IMAGE_BUILD_GIT_URL`), the commit (`QITS_IMAGE_BUILD_GIT_SHA`) and the lease's own token
-(`QITS_IMAGE_BUILD_GIT_TOKEN`), and no worktree. The runner fetches that one commit into the build
-container's `/tmp` and builds there with the same context, Dockerfile, args and cache. The request's
-volume does not pin such a lease, so qits-system places it on any release target with builder room
-and release memory, and a burst of builds runs on every target at once. Two builds still use the
-worktree and so run on the volume's target: an export (it writes into the worktree), and every build
-of a commit with a `.gitmodules` (its submodules, and what the steps built in them, are only in the
-worktree). A qits-system that refuses a repository on an image build (one from before qits-3952)
-gets the worktree build instead. In the request's own container the same build uses the worktree
-(`QITS_IMAGE_BUILD_RELEASE_WORKTREE` names it beside the git address): the container holds no
-token to fetch the commit with (qits-4259).
+**The context** is the worktree of the release commit (`QITS_IMAGE_BUILD_RELEASE_WORKTREE`): the request's
+container holds no token to fetch the commit with (qits-4259).
 
 `SystemImageBuilds` keeps each image's outcome in Postgres (`release_image_build`, qits-3882): its
 lease, its push credential, its state and the pushed digest, per request, version, generation and

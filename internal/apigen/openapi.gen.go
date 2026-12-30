@@ -492,27 +492,26 @@ func (e *ReleaseQueueDtoGroup) UnmarshalText(text []byte) (err error) {
 }
 
 // ReleaseQueueDto: Where a release request or a step stands in the order the platform runs
-// work (qits-3953). group: RUNNING (a step of it runs now), NEXT (a step waits at qits-system
-// for a target or release memory, or for its turn on the target), WAITING (it waits for
-// something else: its pipeline's earlier step, the object store, a request ahead of it,
-// approval), STOPPED (it does not move by itself: a request that is REJECTED, CONFLICTED,
-// SOURCE_MISSING or FAILED and not tried again, qits-4976; or a step, qits-3973, that has not
-// started, whose request does not move by itself — REJECTED, CONFLICTED, SOURCE_MISSING,
-// FAILED or ended — and before which nothing of its pipeline runs or asks for its lease;
-// reason names the request's state and detail. A push folds the request again and makes new
-// steps; a QA rerun or an approval moves it on), FINISHED (ended). The list reads answer in
-// this order: RUNNING, then NEXT in the scheduler's order (qits-system grants release leases
-// by the request's priority, then the run that started first, then the oldest ask: qits-3950,
-// qits-3961), then WAITING, then STOPPED, then FINISHED newest first. position counts from 1
-// in NEXT across the whole answer, else null. predictedStartAt and predictedFinishAt come
-// from the median duration of the last five good runs of the same step of the same
-// repository; null when there is no such run.
+// work (qits-3953). group: RUNNING (a step of it runs now), NEXT (a step waits for a node or
+// its memory, or for its turn on the node), WAITING (it waits for something else: its
+// pipeline's earlier step, the object store, a request ahead of it, approval), STOPPED (it
+// does not move by itself: a request that is REJECTED, CONFLICTED, SOURCE_MISSING or FAILED
+// and not tried again, qits-4976; or a step, qits-3973, that has not started, whose request
+// does not move by itself — REJECTED, CONFLICTED, SOURCE_MISSING, FAILED or ended — and
+// before which nothing of its pipeline runs or asks for its memory; reason names the
+// request's state and detail. A push folds the request again and makes new steps; a QA rerun
+// or an approval moves it on), FINISHED (ended). The list reads answer in this order:
+// RUNNING, then NEXT in the scheduler's order (memory is given by the request's priority,
+// then the run that started first, then the oldest ask: qits-3950, qits-3961), then WAITING,
+// then STOPPED, then FINISHED newest first. position counts from 1 in NEXT across the whole
+// answer, else null. predictedStartAt and predictedFinishAt come from the median duration of
+// the last five good runs of the same step of the same repository; null when there is no such
+// run.
 type ReleaseQueueDto struct {
 	Group    ReleaseQueueDtoGroup `json:"group"`
 	Position *int32               `json:"position"`
-	// Why it is not running: the lease's wait (for example 'target workstation has 4000 of 10000
-	// MB free'), the step it waits for, or the request's gate. Null while it runs and once it
-	// ended.
+	// Why it is not running: what it waits for on its node (its memory, for example), the step it
+	// waits for, or the request's gate. Null while it runs and once it ended.
 	Reason            *string    `json:"reason"`
 	PredictedStartAt  *time.Time `json:"predictedStartAt"`
 	PredictedFinishAt *time.Time `json:"predictedFinishAt"`
@@ -605,28 +604,27 @@ func (e *ReleasePlacementDtoWait) UnmarshalText(text []byte) (err error) {
 
 // ReleasePlacementDto: Where an open release request runs and what it does there (qits-3961).
 // Flat: every field a value or null; every field is null once the request ended. The node is
-// the qits-system target that holds its work volume, else the one its running step or
-// container runs on. While a step runs, wait is null and phase, step and since name it; while
-// the request waits, wait is the kind of what it waits for and detail says it, and phase and
-// step name the step that waits, if one does. While a release image builds, step names that
-// build and stepRunId the publish artifacts step that waits for it, whose log read answers
-// the build's log (qits-5234). wait: MEMORY (release memory on waitNode, or on any node when
-// it is null), NODE (a node to hold its volume, place its container or start its command),
-// BUILDER (an image builder), PREPARER (its node's preparer), TURN (its turn in the
-// scheduler's queue), STEP (the step before it), REQUEST (a request it is queued behind),
-// FOLD, SOURCES (a source conflicts or is missing), BUILD (its build has not started), GATE
-// (a gate pending or failed), UPSTREAM (an upstream request in flight), APPROVAL (a person),
-// RELEASE, DEPLOY, PUSH (a push or rerun after a failure), RETRY (a failed release tried
-// again).
+// the one that holds its work volume, else the one its running step or container runs on.
+// While a step runs, wait is null and phase, step and since name it; while the request waits,
+// wait is the kind of what it waits for and detail says it, and phase and step name the step
+// that waits, if one does. While a release image builds, step names that build and stepRunId
+// the publish artifacts step that waits for it, whose log read answers the build's log
+// (qits-5234). wait: MEMORY (release memory on waitNode, or on any node when it is null),
+// NODE (a node to hold its volume, place its container or start its command), BUILDER (an
+// image builder), PREPARER (its node's preparer), TURN (its turn in the scheduler's queue),
+// STEP (the step before it), REQUEST (a request it is queued behind), FOLD, SOURCES (a source
+// conflicts or is missing), BUILD (its build has not started), GATE (a gate pending or
+// failed), UPSTREAM (an upstream request in flight), APPROVAL (a person), RELEASE, DEPLOY,
+// PUSH (a push or rerun after a failure), RETRY (a failed release tried again).
 type ReleasePlacementDto struct {
-	// The target's name at qits-system; null when not placed or not known.
+	// The node's name; null when not placed or not known.
 	Node *string `json:"node"`
 	// Its work volume's state; null while it has none.
 	Volume *ReleaseVolumeState `json:"volume"`
-	// Its live container's lease at qits-system.
+	// Its live container's id at nodes-control.
 	ContainerID *string `json:"containerId"`
-	// That lease's state (QUEUED, GRANTED, RUNNING, ENDING, …); null when it has none or
-	// qits-system did not answer.
+	// That container's state (QUEUED, GRANTED, RUNNING, ENDING, …); null when it has none or
+	// its state is not known.
 	ContainerState *string `json:"containerState"`
 	// The release memory its container holds now.
 	MemoryMb *int32 `json:"memoryMb"`
@@ -756,10 +754,10 @@ type CancelReleaseStep struct {
 }
 
 // ReleaseProjectStepRunDto: One step run with its request, repository and place in the queue
-// (qits-3953). memoryMb is what its lease asks for, memoryHeldMb what it holds now (memoryMb
-// while it runs, else 0). durationSeconds is finished minus started, or now minus started
-// while it runs. expectedSeconds is the median of the last five good runs of the same step of
-// the same repository.
+// (qits-3953). memoryMb is what it asks for, memoryHeldMb what it holds now (memoryMb while
+// it runs, else 0). durationSeconds is finished minus started, or now minus started while it
+// runs. expectedSeconds is the median of the last five good runs of the same step of the same
+// repository.
 type ReleaseProjectStepRunDto struct {
 	ID                 int64  `json:"id"`
 	RequestQualifiedID string `json:"requestQualifiedId"`
@@ -791,7 +789,7 @@ type ReleaseProjectStepRunDto struct {
 	State      ReleaseStepState  `json:"state"`
 	Attempt    int32             `json:"attempt"`
 	Queue      ReleaseQueueDto   `json:"queue"`
-	// The target's name as qits-system names it; null when not placed or not known.
+	// The node's name; null when not placed or not known.
 	TargetName   *string `json:"targetName"`
 	MemoryMb     *int32  `json:"memoryMb"`
 	MemoryHeldMb int32   `json:"memoryHeldMb"`
@@ -825,8 +823,8 @@ type ReleaseNodesDto struct {
 	Nodes []ReleaseNodeDto `json:"nodes"`
 }
 
-// ReleaseNodeDtoHome: Who gives a new release request its containers there: qits-system as
-// leases, or nodes-control.
+// ReleaseNodeDtoHome: Who gives a release request its containers there: always NODES_CONTROL.
+// QITS_SYSTEM is of older answers (qits-6002).
 type ReleaseNodeDtoHome struct{ isReleaseNodeDtoHome string }
 
 // The values of ReleaseNodeDtoHome. There are no others: the zero ReleaseNodeDtoHome is no value, and is not written.
@@ -867,10 +865,10 @@ func (e *ReleaseNodeDtoHome) UnmarshalText(text []byte) (err error) {
 }
 
 // ReleaseNodeDtoReason: Why it takes none; null while it takes one. AWAY: it is not there, or
-// takes no container now. NOT_OFFERED: it has no memory for releases. FULL: its requests, or
-// its memory, leave no room. BUSY: its CPUs or its disk are overloaded, or, at qits-system,
-// its memory or its CPUs take no more. UNKNOWN: a figure that decides it is not known or too
-// old, which never counts as room.
+// takes no container now. NOT_OFFERED: it is not on the list of nodes for releases, or has no
+// memory for them. FULL: its requests, or its memory, leave no room. BUSY: its CPUs or its
+// disk are overloaded. UNKNOWN: a figure that decides it is not known or too old, which never
+// counts as room.
 type ReleaseNodeDtoReason struct{ isReleaseNodeDtoReason string }
 
 // The values of ReleaseNodeDtoReason. There are no others: the zero ReleaseNodeDtoReason is no value, and is not written.
@@ -930,32 +928,31 @@ func (e *ReleaseNodeDtoReason) UnmarshalText(text []byte) (err error) {
 type ReleaseNodeDto struct {
 	// The node's name.
 	Node string `json:"node"`
-	// Who gives a new release request its containers there: qits-system as leases, or
-	// nodes-control.
+	// Who gives a release request its containers there: always NODES_CONTROL. QITS_SYSTEM is of
+	// older answers (qits-6002).
 	Home ReleaseNodeDtoHome `json:"home"`
 	// One more release request fits now: fits is not 0.
 	TakesRequests bool `json:"takesRequests"`
 	// Why it takes none; null while it takes one. AWAY: it is not there, or takes no container
-	// now. NOT_OFFERED: it has no memory for releases. FULL: its requests, or its memory, leave
-	// no room. BUSY: its CPUs or its disk are overloaded, or, at qits-system, its memory or its
-	// CPUs take no more. UNKNOWN: a figure that decides it is not known or too old, which never
-	// counts as room.
+	// now. NOT_OFFERED: it is not on the list of nodes for releases, or has no memory for them.
+	// FULL: its requests, or its memory, leave no room. BUSY: its CPUs or its disk are
+	// overloaded. UNKNOWN: a figure that decides it is not known or too old, which never counts
+	// as room.
 	Reason *ReleaseNodeDtoReason `json:"reason"`
 	// The reason in words.
 	Detail *string `json:"detail"`
-	// The release requests that have a place there now, of both homes, those that wait there for
-	// memory included.
+	// The release requests that have a place there now, those that wait there for memory
+	// included.
 	Running int32 `json:"running"`
 	// The release requests of the node that do nothing but wait for it now: for its memory, or
 	// for their turn there.
 	Waiting int32 `json:"waiting"`
 	// About how many it has room for at once, those that run included; 0 while it takes none
-	// however few run (AWAY, QUARANTINED, MAINTENANCE, NOT_OFFERED, UNKNOWN). At qits-system a
-	// fixed number; at nodes-control those that run and those that its free memory still fits.
+	// however few run (AWAY, QUARANTINED, MAINTENANCE, NOT_OFFERED, UNKNOWN). Those that run and
+	// those that its free memory still fits.
 	AtMost int32 `json:"atMost"`
-	// About how many more it takes now. At qits-system what its placement would admit; at
-	// nodes-control the free memory that this service may use there, less what the requests there
-	// are still expected to take, by the memory of a typical request.
+	// About how many more it takes now. The free memory that this service may use there, less
+	// what the requests there are still expected to take, by the memory of a typical request.
 	Fits int32 `json:"fits"`
 }
 
@@ -1019,8 +1016,8 @@ type PlacementNodeDto struct {
 
 // PlacementNodesRequest is the document's schema.
 type PlacementNodesRequest struct {
-	// The nodes, by their names at nodes-control. Empty or left out: every new release request
-	// gets leases of qits-system.
+	// The nodes, by their names at nodes-control. Empty or left out: no node takes a release, and
+	// every request that has no place yet waits.
 	Nodes []string `json:"nodes,omitempty"`
 }
 
@@ -1033,12 +1030,12 @@ type ReleasePreparersDto struct {
 // checks out code and runs the platform's own steps for every request there. An idle one is
 // RUNNING, holds 0 MB and has no commands.
 type ReleasePreparerDto struct {
-	// The target's name as qits-system names it; null when the target is gone or not known.
+	// The node's name; null when the target is gone or not known.
 	TargetName *string `json:"targetName"`
 	LeaseID    string  `json:"leaseId"`
-	// The lease's state at qits-system: QUEUED, GRANTED, RUNNING, ENDING, …
+	// The container's state: QUEUED, GRANTED, RUNNING, ENDING, …
 	State string `json:"state"`
-	// Why it is in that state, as qits-system says it.
+	// Why it is in that state.
 	Detail *string `json:"detail"`
 	// The release memory it holds now; 0 while idle or queued.
 	MemoryHeldMb int32 `json:"memoryHeldMb"`
@@ -1182,8 +1179,7 @@ func (e *ReleaseStepLogPageDtoSource) UnmarshalText(text []byte) (err error) {
 // ReleaseStepLogPageDto is the document's schema.
 type ReleaseStepLogPageDto struct {
 	StepRunID int64 `json:"stepRunId"`
-	// Whole lines, bearers redacted. A lease's own log (an image build) leads each with docker's
-	// RFC 3339 timestamp; a command's log carries none.
+	// Whole lines, bearers redacted. A command's log carries no timestamps.
 	Text string `json:"text"`
 	// More of the log follows this page now; next names it.
 	Truncated bool `json:"truncated"`
@@ -1399,10 +1395,9 @@ type ReleaseStepTestsDto struct {
 	FailedTests []string `json:"failedTests"`
 }
 
-// ReleaseStepRunDto: One step run. memoryMb is the release memory its lease asks for (0 for a
-// checkout or dependency step) and targetName the name of the target qits-system placed the
-// lease on; both are null until the step asks for its lease, or is placed, and the name also
-// when it is not known.
+// ReleaseStepRunDto: One step run. memoryMb is the memory it asks for (0 for a checkout or
+// dependency step) and targetName the name of its node; both are null until the step asks for
+// its memory, or is placed, and the name also when it is not known.
 type ReleaseStepRunDto struct {
 	ID         int64            `json:"id"`
 	WorktreeID int64            `json:"worktreeId"`
@@ -3557,7 +3552,7 @@ func ListReleaseNodes401() ListReleaseNodesAnswer { return ListReleaseNodesAnswe
 // ListReleaseNodes403 answers 403. Not Allowed
 func ListReleaseNodes403() ListReleaseNodesAnswer { return ListReleaseNodesAnswer{apicall.Empty(403)} }
 
-// ListReleaseNodes503 answers 503. NODES_UNAVAILABLE: qits-system could not be read
+// ListReleaseNodes503 answers 503. NODES_UNAVAILABLE: the nodes could not be read
 func ListReleaseNodes503(body APIError) ListReleaseNodesAnswer {
 	return ListReleaseNodesAnswer{apicall.JSON(503, body)}
 }
@@ -3591,7 +3586,7 @@ func GetReleasePreparers403() GetReleasePreparersAnswer {
 	return GetReleasePreparersAnswer{apicall.Empty(403)}
 }
 
-// GetReleasePreparers503 answers 503. PREPARERS_UNAVAILABLE: qits-system could not be read
+// GetReleasePreparers503 answers 503. PREPARERS_UNAVAILABLE: the preparers could not be read
 func GetReleasePreparers503(body APIError) GetReleasePreparersAnswer {
 	return GetReleasePreparersAnswer{apicall.JSON(503, body)}
 }
@@ -3670,8 +3665,8 @@ func PutImageBuilder403(body APIError) PutImageBuilderAnswer {
 	return PutImageBuilderAnswer{apicall.JSON(403, body)}
 }
 
-// PutImageBuilder404 answers 404. UNKNOWN_NODE: qits-system has no target with that name.
-// Nothing changed.
+// PutImageBuilder404 answers 404. UNKNOWN_NODE: there is no node with that name. Nothing
+// changed.
 func PutImageBuilder404(body APIError) PutImageBuilderAnswer {
 	return PutImageBuilderAnswer{apicall.JSON(404, body)}
 }
@@ -3681,7 +3676,7 @@ func PutImageBuilder413(body APIError) PutImageBuilderAnswer {
 	return PutImageBuilderAnswer{apicall.JSON(413, body)}
 }
 
-// PutImageBuilder503 answers 503. NODES_UNAVAILABLE: qits-system could not be read. Nothing
+// PutImageBuilder503 answers 503. NODES_UNAVAILABLE: the nodes could not be read. Nothing
 // changed.
 func PutImageBuilder503(body APIError) PutImageBuilderAnswer {
 	return PutImageBuilderAnswer{apicall.JSON(503, body)}

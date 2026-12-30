@@ -30,7 +30,7 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   request, with one worktree for the fold and one per automation. The source branches have none
   (owner, 2026-12-27, qits-5504): the githost makes the fold, and every check runs on it.
 - **Memory leases.** Checkout and dependency steps run without a lease. Only build steps lease
-  memory, in units of 1 MB, as the release DSL declares; qits-system keeps the pool.
+  memory, in units of 1 MB, as the release DSL declares; the memory is that of this service's allotment on the node at nodes-control.
 - **Learned memory** (qits-3958, qits-4007). A step asks for what it really needs, not the worst
   case it declares. Each command reports the most memory its container used while it ran
   (memory.current less file cache, sampled each second; the log's last line, `qits-release: memory
@@ -74,14 +74,8 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
   is one at its declared figure, as there is no more memory to repeat it with, and one that publishes.
   A step or image build that exits 0 after a kill has passed and is not repeated. That kill, and one
   in the log of a step a person cancels, raises the figure as any other.
-- **One BuildKit per node, where it is switched on** (qits-5447, `QITS_RELEASE_SHARED_BUILDERS`). An
-  image build is still a command of its request's container, but it builds in the node's BuildKit,
-  so a base image is unpacked once for the node. qits-release asks for the address before it gives
-  the step to the container's step daemon ("The door"). qits-system-runner-godaemon deletes what
-  neither a pin, an open request nor an image's latest build needs. When the builder goes away, the
-  command waits for it up to a minute and builds again; without it, it uses the request's own. Such
-  a build teaches no memory figure. A node can have a builder of this service instead, see "The
-  shared image builder of a node".
+- **One BuildKit per node, where it is switched on**, so that a base image is unpacked once for the node:
+  "The shared image builder of a node".
 - **The fold is made in the githost**, through its merge API.
 - **Shadow run by toggle.** While a toggle in qits-toggles is off, the service mirrors every Java
   request and stops before the tag: no tag, no `SCMRelease`, no publish, no deploy, and its events
@@ -89,21 +83,27 @@ Owner rulings of 2026-12-07, in short (the epic has the full text):
 
 ## Release containers at nodes-control
 
-`internal/nodehome` (qits-5342). A new release request goes to nodes-control instead of a lease of
-qits-system when its node is on this service's list. The list is empty at first, and while it is empty
-every call reaches qits-system as before and nodes-control is asked nothing about releases:
+`internal/nodehome` (qits-5342, qits-6002). Every release request has its files and its container on a node of
+nodes-control that is on this service's list. qits-system is asked nothing.
 
     qits release-request placement-nodes show
     qits release-request placement-nodes set <node> [<node> ...]    # the whole list
     qits release-request placement-nodes clear
 
-- **A request keeps the home it began with.** Its place is a row in `release_node_volume`. A node that
-  leaves the list gets no new request, and what runs there ends there. **Before this service goes back to a
-  version without `internal/nodehome`, clear the list and wait until `release_node_volume`,
-  `release_node_directory` and `release_node_standing` are empty:** such a version does not know these
-  containers and gives none of them up, nor does it delete their directories.
+- **With an empty list no node takes a release.** Every request that has no place yet waits, and says so in its
+  volume's detail and its queue reason; no other work of it is lost. It goes on by itself once a node is listed.
+- **A request keeps its place.** It is a row in `release_node_volume`. A node that leaves the list gets no new
+  request, and what runs there ends there.
+- **The way back** is the version before qits-6002, on the same database: it still finds its tables
+  (`release_preparer_spec` and the columns of leases are written by nobody now, and go in a later release). It
+  gives leases of qits-system only to nodes that are not on the list. Before a version without
+  `internal/nodehome`, clear the list and wait until `release_node_volume`, `release_node_directory` and
+  `release_node_standing` are empty: such a version does not know these containers and gives none of them up,
+  nor does it delete their directories.
+- **A request that still had a lease's volume** when this version came begins again on a listed node, as after
+  the loss of a node. What it published is not published again.
 - **Placement** (`place.go`, `internal/room`). A new request goes to the node with the least work per CPU, the
-  new one included, among those of both homes that have what it requires and now have the memory for its
+  new one included, among those that have what it requires and now have the memory for its
   largest step; with as much work, to the one with the most free memory (`system.ForNew`). The work is counted
   in requests of 4 CPUs: the requests there, or the node's load when that is more (CPUs busy and all work
   waiting for the disk, rounded to whole requests, with the requests that began and do not show in it yet). So
@@ -113,9 +113,9 @@ every call reaches qits-system as before and nodes-control is asked nothing abou
   for with 2048 MB, the size of its `/go-tmp`, whatever its first step needs (`room.BeginMB`): a new request
   gets no node without that much free, one that waits for memory does not move there, and when no node can
   ever have it, its step fails and says so. The moves of requests that have a place already still go by free
-  memory, and while the list is empty qits-system chooses. A node takes none while its CPUs are 90 % busy or
-  all its work waits for the disk half of the time, while it is in maintenance or quarantined in either home
-  (the windows of qits-system are not known to nodes-control), while its health check at nodes-control fails
+  memory. A node takes none while its CPUs are 90 % busy or
+  all its work waits for the disk half of the time, while it is in maintenance at nodes-control
+  (windows and quarantines set in qits-system do not count here), while its health check at nodes-control fails
   (`health`, which counts as a quarantine: what runs goes on), and when two requests began there that its load
   does not show yet: the figures have to be newer than their beginning by about 20 seconds.
 - **A container** (`containers.go`) is written down with its id before it is asked for, so that one whose
@@ -130,15 +130,14 @@ every call reaches qits-system as before and nodes-control is asked nothing abou
   build with the socket of its node's builder takes what is left beside it instead. A container that nodes-control has no room for keeps its turn in
   the same order (`release_node_container.room_mb`), and its request may move to a node with room: a field
   says that it waits for room (`release_step_run.wait_room_mb`), not the words of nodes-control.
-- **A node that is away for 5 minutes** (`loop.go`) loses its requests: they begin again elsewhere, as with
-  a volume that qits-system lost. Their containers are given up, so nodes-control ends them when the node
+- **A node that is away for 5 minutes** (`loop.go`) loses its requests: they begin again elsewhere. Their containers are given up, so nodes-control ends them when the node
   is back. While nodes-control does not answer, no node counts as away, and a request
   stays while its container still talks to this service, or a preparer that does has a command of it. A
   preparer that talks and runs nothing of it only makes it 30 minutes, for a request with a container
   there. A node that is there and cannot run a container fails the step after 5 minutes in a row.
 - The files, the preparer and the container's request are behind `nodehome.Files`, which is
   `internal/releasefiles` ("The files of releases on a node of nodes-control"). A node that was just listed
-  has to pull the tools image first. Until its preparer runs, new requests go to leases.
+  has to pull the tools image first. Until its preparer runs, it takes no new request.
 
 ## The shared image builder of a node
 
@@ -157,7 +156,7 @@ version's sweep deletes the token of its step daemon. Whoever switches a node on
 
 Steps for switching a node on:
 
-1. The runner on it is a version that knows the builder (below), and the node has the memory free.
+1. The node has the memory free.
 2. `set <node>`, then `list` until it is `usable`: the first start pulls the tools image.
 3. Watch the builds of the next releases there. Each says in its log whether it builds on the shared builder.
 4. If something is wrong, `off <node>`. **If this service has to go back to an older version, first
@@ -165,7 +164,7 @@ Steps for switching a node on:
 
 - **On:** the builder is requested within 15 seconds, and builds go to it once it runs. Until then, and
   whenever it is not usable (it is exchanged, stopped, or its node is away), a build goes where it went
-  before: to the runner's builder on a node of `QITS_RELEASE_SHARED_BUILDERS`, else to its request's own.
+  before: to its request's own builder.
   Only a build in a container with the builder's socket waits while the builder is exchanged, up to 5 minutes
   from the start of the exchange: its own builder has an empty store. Its step has not started then, so its time does not run.
   An exchange comes with every new tools image, once no build runs, and keeps the store.
@@ -181,8 +180,7 @@ Steps for switching a node on:
   the builder about 0.2 s of one processor more.
 - **What the keys open.** Whoever has the certificate of a build controls the builder for a day. It is in the
   environment of that build's step in the release container, where a process of the same user can read it. So
-  it holds off RUN steps, not a repository whose own release steps look for it beside the build. The runner's
-  builder asks for none. A process of 1001 in the builder's container can read what the container was
+  it holds off RUN steps, not a repository whose own release steps look for it beside the build. A process of 1001 in the builder's container can read what the container was
   started with, and no RUN step is one: the builder's own certificate, which is for a server and signs
   nothing, and the token of its step daemon, which does not expire, but opens only the connection of the
   step daemon of this one builder.
@@ -192,14 +190,9 @@ Steps for switching a node on:
   (`# syntax=`) of `docker/dockerfile` only, as another one could ignore that.
 - **No step gets a network of its own.** Neither this builder nor a request's own may make one, so
   `RUN --network=none` and every frontend image (`# syntax=`) fail there. The build's script reads the
-  Dockerfile first, sends such a build to the runner's builder, whichever stage has the line, and names the
-  line in the log. In a container of nodes-control, which has no runner beside it
-  (`QITS_RELEASE_NO_RUNNER_BUILDER`), the build fails with that line and what to do: a check can keep itself
-  offline without `--network=none`, as those of qits-workspace-oci do. So does a build whose container has
-  no working builder, and no build of a request there is ever asked of qits-system.
-- **The runner has to know it:** qits-system-runner-godaemon joins a release container to the network of
-  the builder for a build, as long as releases run in leases (qits-5342). It has to be a version that
-  makes that network at its start, and does not count this builder as a build in its own.
+  Dockerfile first and fails such a build at once, whichever stage has the line, with that line and what to do:
+  a check can keep itself offline without `--network=none`, as those of qits-workspace-oci do. A build whose
+  container has no working builder fails too, and says so.
 - **Memory:** 6144 MiB unless the setting names another, changed while it runs. The container is
   permanent (no `job`), so all of it counts for this service on its node for as long as the node is on,
   whether something builds or not. When the step that fails says that it or a process of it was killed, the
@@ -208,7 +201,7 @@ Steps for switching a node on:
   The first failure stays in the log.
 - **Base images are unpacked ahead of time** (`warm.go`), as a large one takes minutes and a build would wait
   for it. Which ones: those that builds were made from in the last 7 days on any node, in their newest
-  version. Each build in a shared builder, also the runner's, says at the end of its log (`QITS_IMAGE_BASE=`), and
+  version. Each build in a shared builder says at the end of its log (`QITS_IMAGE_BASE=`), and
   they are kept in the row `bases` of `release_image_pins`. (The builder's store does not name them: the base
   layers of a build with `--import-cache` have the texts of the image's history as their names there.) So nothing is known before the
   first build. When: in a
@@ -242,8 +235,7 @@ Steps for switching a node on:
 
 ## The files of releases on a node of nodes-control
 
-`internal/releasefiles` gives a release that runs in a container from nodes-control (qits-5342) what a lease of
-qits-system's runner has. While no node is on the list it asks nobody for anything.
+`internal/releasefiles` gives a release that runs in a container from nodes-control (qits-5342) what its steps need. While no node is on the list it asks nobody for anything.
 
 - **The container** (`request.go`): the request's directory at `/workspace` and at `/work/<work key>`, its git store
   read-only, the objects of its repository in the node's git mirror, the node's Go cache, a directory in memory for Go,
@@ -254,8 +246,8 @@ qits-system's runner has. While no node is on the list it asks nobody for anythi
   It is first moved to `.purged`, so a request that comes back gets a new one at once.
   One whose request is not on the node any more, as `Prepare` can end after the request left, goes after 10 minutes.
   What fails is tried again after a minute, then after two and so on, up to an hour.
-- **The node's mirror has to be run by its agent** (`qits nodes mirrors switch`). The runner of qits-system replaces the
-  mirror without a look at containers of nodes-control, so with that one the node takes no release here.
+- **The node's mirror has to be run by its agent** (`qits nodes mirrors switch`). With a mirror that
+  the runner of qits-system keeps the node takes no release: that runner replaces it without a look at these containers.
 - **The keeper** is a small standing container of each node (128 MB, root). It makes, moves and deletes the directories
   through its step daemon: Docker makes `/srv/qits/releases` for root, and a request's own BuildKit leaves files of other
   users. Its scripts (`scripts.go`) go through no link and can be cut off at any place.
@@ -421,7 +413,7 @@ of `internal/events`:
 In `SCMRelease`, `SoftwareRelease` and `ApprovalRequirementChanged` `projectId` is itself the slug.
 The fields qits-4876 added are absent in older events, and left out, never sent empty, when the
 service does not know the value. `repoName` is the name the request was opened under; `targetName` is
-the name as the step pass last read it from qits-system (about a minute old at most, and absent for a
+the name as the step pass last read it from nodes-control (about a minute old at most, and absent for a
 target it has not read yet).
 
 The technical ids are gone (qits-4928); an older event still has them:
@@ -475,43 +467,34 @@ events; qits-events carries what others act on, this carries the rest and keeps 
   for 60 open requests among 8,000; it takes in a row's `xmin`, so it needs no `updated_at`), and one
   per project, or set of projects, that is followed reads the queue. A followed request with another print is read again, about 30
   statements, as opening its page does; nothing else is read. A followed open request is also
-  read every 30 seconds, for what qits-system and qits-deployments say of it.
+  read every 30 seconds, for what nodes-control and qits-deployments say of it.
 - **Two instances** run during a deployment: every 5 seconds the look comes by itself, while somebody
   is connected, and finds what the other one wrote.
 - The streams end with SIGTERM, so a deployment waits for no open page; and with the caller's token.
-- The leases have no frames of their own: the page shows of them the node, the memory and what is waited
+- The containers have no frames of their own: the page shows of them the node, the memory and what is waited
   for, and has those from the request's `placement` and the steps.
 
 ## The standing checkout
 
 `internal/checkout` (feature qits-3376). A pass runs on a ticker (`QITS_RELEASE_STEP_INTERVAL`), and at
-once on every request change, on the end of a step's command, and on a change of a lease that lets a step
-go on: its state, its exit, or its memory limit once that is applied. Two sources tell the leases, and each
-only wakes the loops, which read from qits-system what is so; a state told twice, late or by both changes
-nothing:
-
-- **qits-system's live stream** (`GET /system/api/live`, qits-5566, `internal/events/leases.go`): every
-  state. Each connect wakes the loops too, for what ended meanwhile.
-- **`TargetLeaseChanged`** on qits-events (`internal/events/stream.go`), for the outcomes.
-
-Without either (an older qits-system, a lost connection) the ticker does it. During a deployment both
-processes hear every state, and an advisory lock lets one pass run at a time: a pass that finds it taken is
-made again 200 ms later, and a step the other process holds is asked again and started in the same pass
-(qits-5591).
+once on every request change, on the end of a step's command, when a container's step daemon connects or ends,
+and when a container or its memory limit changed (`internal/nodehome`). Each only wakes the loops, which read
+what is so; a change told twice, late or by both changes nothing, and without one the ticker does it. During a
+deployment an advisory lock lets one pass run at a time: a pass that finds it taken is made again 200 ms later,
+and a step the other process holds is asked again and started in the same pass (qits-5591).
 
 What a pass does:
 
-1. **Volume.** Every open request is owed a volume: qits-system holds it under the work key
+1. **Volume.** Every open request is owed a volume: its directory on a node, under the work key
    `rel-<qualified id>`. A failed hold is asked again with backoff. When the request ends, its live
-   steps end, then every lease of this service on the work key, whatever its owner ref and state
-   (the request container's too, EXITED and FAILED ones too, qits-3998), and the volume is let go;
+   steps end, then its container, and the volume is let go;
    a volume still in use is asked again, with backoff, and is a warning in the log only from the
    fifth try on, after minutes (qits-4808). A `REJECTED` request with no live step and every
    worktree done lets its volume go the same way, its worktrees keeping their verdicts; a push, a
    rerun or an approval owes it a new volume.
-   A held volume is asked again every 30 s whether qits-system still holds it, and at once when a
-   step's lease or command is lost. A volume lost with its node (qits-system answers
-   `WORK_VOLUME_LOST` once the node is offline past its grace, qits-3962) is held anew: it is
+   A held volume is asked again every 30 s whether it is still there, and at once when a
+   step's container or command is lost. A volume lost with its node (away for 5 minutes,
+   qits-3962) is held anew: it is
    purged, held again (on an online node), and every worktree that is not done moves again at its
    commit, so its steps run again from the first in the new volume. The loss counts as no attempt
    of a step. A step that only fills the volume (a dependency fetch) is skipped only
@@ -519,37 +502,29 @@ What a pass does:
    publish step that succeeded at the commit in an earlier move is skipped with that run's record,
    and an image built and pushed in an earlier move is taken as built (an export build, which
    writes onto the volume, builds again).
-   qits-system's answers name a node by its name (qits-4940); this service stores the node's id,
-   which a rename does not change, and finds it in `GET /targets`. An answer whose node has no name
-   there (a node that is gone or just renamed, or names qits-system cannot read) says nothing: a new
-   volume stays `COMMISSIONING` and its hold is asked again, which answers the same volume; a held
-   one is left where it is, and is held anew only after two answers that name another node; the
-   nodes' room counts as not read; and a step waits for the preparer.
+   This service stores the node's id, which a rename does not change. A held volume is held anew only
+   after two answers that name another node.
    A request that waits on a full node moves to a node with room the same way (qits-3964,
    `internal/checkout/moves.go`): when no step of it runs and one has waited a minute for release
-   memory or a builder on its node, while another node can take that step now by qits-system's
-   own count (`GET /targets/capacity`), its volume is held anew on that node
-   (`PUT /work-volumes/{key}?targetId=`). A move by itself throws no work away (qits-3997): a
+   memory or a builder on its node, while another node can take that step now, its volume is held anew on that node. A move by itself throws no work away (qits-3997): a
    request with a step of the repository's that passed at its commit (its build, its tests) stays
    and finishes where it is. The platform's steps it runs again (the checkout, its checks) are the
    move's cost: the step must have waited a minute (what a move itself takes) plus what they took,
    and plus the longest preparation of a done worktree on this volume, which goes with it
    (qits-4373); and the node must have room for the largest of them too. The wait is timed per step.
-   A request whose next step cannot start because its node is in maintenance or quarantined moves
+   A request whose next step cannot start because its node is in maintenance, or unwell by its health check, moves
    the same way (qits-5200), and there passed work is weighed: the move costs a minute, the
    preparation as above, and the time the repository's passed steps took that it runs again. When
    the window ends later than that, the request moves at once; when it ends sooner, it stays. A
    build that took ten minutes stays through eight more minutes of maintenance and moves in a
-   window of twelve hours. An end nobody knows (a window until cleared, a quarantine) may come any
-   moment: the request moves once it waited as long as the move costs. A node that is only offline
-   moves nothing: its runner is back within seconds of a deploy of qits-system, and past
-   qits-system's grace the volume is lost and held anew (above).
+   window of twelve hours. An end nobody knows (a window until cleared, a node that is unwell) may come any
+   moment: the request moves once it waited as long as the move costs. A node that is only away
+   moves nothing: past 5 minutes the volume is lost and held anew (above).
    A request moves by itself at most once in five minutes;
    a burst of waiting requests spreads over the nodes with room. A move goes only to a node that
-   takes one more request (qits-4022): qits-system's `releaseMemory.requestsFree` (`GET /targets`),
-   the check a new request is placed by, less the moves on their way there; a node gets no more
-   requests than it builds at once, however much memory it has free. qits-system holds to that
-   bound too: a hold that names a full node is refused, and the request is held without a node, so
+   takes one more request (qits-4022, `internal/room`), by
+   the check a new request is placed by, less the moves on their way there. When
+   no node takes it, the request is held without a node, so
    it waits unprovisioned in the one queue at its place (priority, then when it opened) and the
    next free place anywhere takes it. A move keeps its node until its volume is held there
    (qits-4373): the old volume must be purged first, so while it ends and is purged (asked again
@@ -557,11 +532,10 @@ What a pass does:
    behind the queue. The place is kept for 5 minutes from the move's start; a purge that takes longer
    is logged once and asked after every 30 seconds. A node that is full, or whose CPUs are busy, when
    the volume can be held is asked for a minute and a half before the request is held without a
-   node; one that is offline, quarantined, in maintenance or gone is dropped at once. A move that still
+   node; one that is away, unwell, in maintenance or not listed is dropped at once. A move that still
    waits for its step to end keeps no place. A request lost with its node is placed the same way. A
    request whose container ended (an approval not given, the idle cap) counts on no node; when it
-   resumes (a new fold, an approval) and its node is full again, qits-system refuses its container there (409
-   `RELEASE_TARGET_UNAVAILABLE`, qits-4037). It runs nothing there, not its checkout either: it
+   resumes (a new fold, an approval) and its node is full again, it gets no container there (qits-4037). It runs nothing there, not its checkout either: it
    moves to a node with a free place. With none it does not begin to move (qits-4373): it keeps its
    volume, and what is prepared there, and waits at its place in the queue for the first place, on
    its own node or another that reports what it requires; requests behind it in the queue do not
@@ -570,17 +544,12 @@ What a pass does:
    can run nowhere else (qits-4378): the others go to a free place on another node, and none is
    given a place on a node the first one waits for. A resuming request takes no place kept for
    a move or for one that waits ahead of it either. `moves.go` lists who may take a place, in which
-   order. A node's bound can fall after its requests were placed, as the requests'
-   estimate rises (qits-4049): while qits-system counts more requests on a node
-   (`releaseMemory.provisioned`) than it runs at once (`requestsAtOnce`), the requests over the
-   bound that run no step leave it, the ones the queue ranks last first, the same way, even with
-   work that passed. A step that runs is never stopped: while every request on it runs one, none
-   moves.
+   order.
    `POST .../{requestId}/relocate` (`qits release-request relocate`, the request page's Move
    button) moves it on command, to a named node or the one with the most room and a free place; it
    is refused while a step runs, unless `force`, which makes the move once that step ended and
    starts no other step before. A named node that takes no more requests refuses it too (409
-   `NO_ROOM`), unless `force`, which moves it there past that bound (`&force=true` on the hold); force
+   `NO_ROOM`), unless `force`, which moves it there all the same; force
    with a node named is for a person's own sign-in or an admin agent (403 for an ordinary agent, the desk or a service).
 2. **Worktrees.** On a new fold, the fold's worktree (`/workspace/fold`) moves to the fold commit,
    an automation's (`/workspace/auto/<kind>-<hash>`) only when the kind is owed a run. A
@@ -593,34 +562,30 @@ What a pass does:
    gets the build steps (below). A fold has one pipeline (`release_pipeline`, unique on request and
    fold commit; qits-4251): every move of a worktree of that fold, the release's, a replan's and one
    on a new volume included, appends its jobs to it.
-4. **Steps.** Each checkout and dependency step is one RELEASE lease of 0 MB. A worktree runs one step at a time, in order;
+4. **Steps.** Each runs in its request's container or its node's preparer ("The step daemon"). A worktree runs one step at a time, in order;
    worktrees run at the same time. A newer move supersedes queued steps and ends a running dependency
    step; a running checkout step finishes. A dependency step whose key files did not change since
    its last good run is skipped. The archetype's and the repository's dependency steps run again
    while they fail for a cause that may pass — a 401, 408, 429 or 5xx, a cut or refused connection,
    a name that did not resolve (`dsl.TransientCause`) — waiting 5 s, doubling to 60 s, for 300 s in
-   all, and then fail with a last line naming the cause (qits-3987). A lease that ends without a verdict runs again, three times at most.
-   Every lease is ended as soon as its result is read; a lease the pass could not end, or one
-   left by a crash, is ended by a sweep (at most 20 a pass) that ends only leases of this service
-   whose owner ref names a step run of its database on that run's volume. Two limits hold, from
-   times the database keeps: a lease GRANTED on a target that does not start within
+   all, and then fail with a last line naming the cause (qits-3987). A step that ends without a verdict runs again, three times at most.
+   Two limits hold, from times the database keeps: a container that is there and does not start within
    `QITS_RELEASE_STEP_START_TIMEOUT` is ended and asked for again, twice at most, then the step
-   fails; a step that runs longer than its timeout and a minute fails, and its lease is ended. A
-   QUEUED lease (waiting for a target or its memory) has no limit, but a step token lives only as
-   long as its step may need it (30 minutes of queue, the start limits, the timeout and a minute): a
-   lease queued past that is asked for again with a new token, which counts as no failure.
-   Every step reads its dependencies through its node's mirror (qits-3986): the runner puts the
-   node's addresses in each command and holds a command back while the node's mirror is on but not
-   routed yet, and such a wait never holds the volume anew.
+   fails; a step that runs longer than its timeout and a minute fails, and its command is ended. A
+   step that waits for a node or its memory has no limit, but a step token lives only as
+   long as its step may need it (30 minutes of queue, the start limits, the timeout and a minute): one
+   that waited past that gets a new token, which counts as no failure.
+   Every step reads its dependencies through its node's mirror (qits-3986): the container's request
+   carries the mirror's addresses.
 5. **Tokens.** Only the platform's checkout step and its `fetch deployed pacts` step (pact
-   providers) get a token: their own, commissioned at qits-idp and deleted when the lease ends.
+   providers) get a token: their own, commissioned at qits-idp and deleted when the step ends.
    `docs/release-dsl.md` says what it can do and how each step keeps it away from repository code.
    A release image's build and push get one too: each starts only while its build still holds that
    token, and an ask made again finds the running one and keeps its token (qits-4733).
 
 Nothing here pushes, tags, merges or publishes. Every step that ends with an exit code, runs
-past its time limit or is cancelled by a person keeps its log (`release_step_log`, qits-4008), redacted, read from qits-system
-before its lease or step ends: whole up
+past its time limit or is cancelled by a person keeps its log (`release_step_log`, qits-4008), redacted, read from the step daemon
+before its container ends: whole up
 to 8 MiB, past that its head, its error lines and its end, a line marking each cut. A failed step
 also keeps what its summary and failure are read from (`log_tail`). `GET …/steps/{stepRunId}/log`
 pages the live log while the container lives and the kept one after (`stored:<offset>`); with
@@ -691,9 +656,9 @@ roles.
 `internal/checkout` and `internal/requests` (feature qits-3377).
 
 - **The build.** The fold's worktree runs the build phase after its dependency steps, on the same
-  volume. Each build step is a RELEASE lease that asks the memory the step declares, in MB of
-  qits-system's release pool. A lease qits-system queues is waited for: a build waits for memory,
-  not for a slot, and builds of different requests run side by side as far as the pool allows.
+  volume. Each build step asks the memory the step declares, in MB of this service's allotment on the
+  node. One that does not fit is waited for: a build waits for memory,
+  not for a slot, and builds of different requests run side by side as far as the memory allows.
 - **No token in a build step.** A build step runs the repository's code and gets no token and no
   credential. A step that builds images through BuildKit needs both, so it is OWED, not run
   (`docs/release-dsl.md` says what it needs).
@@ -1095,24 +1060,22 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
 `cancel` and `retry`, and the order of every request list.
 
 - **The order is the scheduler's.** A worktree runs one step at a time and asks for the next step's
-  lease when the one before it ends. qits-system grants release leases by the request's priority,
-  then by when its run started (qits-3950), then oldest ask first, and one that does not fit does
-  not hold back the ones behind it. So a step is:
-  - `RUNNING`: it runs, or its lease was granted (it holds its memory);
-  - `NEXT`: it asked for its lease and waits at qits-system; `position` counts from 1 in that
-    order (the turn is the end of the step before it, else when it was planned); `reason` is the
-    lease's wait
-    (`Waiting: target workstation has 4000 of 10000 MB free`);
+  memory when the one before it ends. `internal/nodehome` gives it by the request's priority,
+  then by when its run started (qits-3950), then oldest ask first ("Memory" above). So a step is:
+  - `RUNNING`: it runs, or its memory was given;
+  - `NEXT`: it asked for its memory and waits; `position` counts from 1 in that
+    order (the turn is the end of the step before it, else when it was planned); `reason` says what
+    it waits for;
   - `WAITING`: it waits for an earlier step of its worktree's move, for the object store, or for its
     request; `reason` says which;
   - `STOPPED` (the step reads only, qits-3973): it has not started, its request does not move by
     itself (`REJECTED`, `CONFLICTED`, `SOURCE_MISSING`, `FAILED`, or ended), and nothing before it
-    in its move runs or asks for its lease; `reason` is `The request is <state>: <its detail>`.
+    in its move runs or asks for its memory; `reason` is `The request is <state>: <its detail>`.
     Such steps are not ended: a QA rerun or an approval moves the request on and its steps with
     it, and a push folds it again and makes new steps. They answer after `WAITING`;
   - `FINISHED`: it ended.
 - **A request** is `RUNNING` when one of its steps runs, `NEXT` (numbered by its first waiting
-  lease) when one waits for its lease, `WAITING` with a reason from its state and gates when it has
+  step) when one waits for its memory, `WAITING` with a reason from its state and gates when it has
   no live step (queued behind another, approval, its release), `STOPPED` with its state's reason when
   it does not move by itself, whatever steps it still has queued (qits-4976), and
   `FINISHED` once it ended. Every request answer carries this as `queue`, and the request lists
@@ -1134,7 +1097,7 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   `WAITING`, `STOPPED`, `FINISHED`, `LIVE`, which is the first three) and step states; `counts`
   has each group, `stopped` apart from `waiting`; `repository` a repository's id or name; `request` a
   request's id or qualified id. Each row names its request (and its `requestState`), repository, worktree, target (by name,
-  from qits-system's targets, kept a minute), the memory its lease asks and holds, its times, exit
+  kept a minute), the memory it asks and holds, its times, exit
   code, failure and the path of its log; and its job (`jobId`, `place`, qits-4253): `PREPARER` or
   `CONTAINER` as stored when the job was planned, so a changed rule of places rewrites no history,
   both null for a step older than jobs. The ended ones are sought among the newest 2,000 of all projects,
@@ -1156,37 +1119,33 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
   release. The expected step times are the dearest statement of the lists; this read keeps
   them for a minute.
 - **`GET /release/api/preparers`** (qits-4253, the step reads' roles) answers each target's standing
-  release preparer: its lease's state, detail, start and memory at qits-system (held, waited for, the
+  release preparer: its container's state, detail, start and memory (held, waited for, the
   container's limit), the steps that run (`RUNNING`) and wait (`WAITING`) there, of every project,
   and the last one that finished there, looked for among the newest 2,000 step runs. Most last about
-  a second, so an idle preparer is told by its last command. The lease's spec, environment and
+  a second, so an idle preparer is told by its last command. The container's request, environment and
   command lines are left out. A release image's push runs there too, but is no step and is not
-  listed. The reading of qits-system is kept 5 seconds; when it fails, the answer is 503
+  listed. The reading is kept 5 seconds; when it fails, the answer is 503
   `PREPARERS_UNAVAILABLE`, never an older reading or an empty list.
 - **`GET /release/api/nodes`** (qits-5764, the step reads' roles; a service comes with `qits:system`)
   answers which nodes take one more release request now, else why not, how many run and wait there,
   and about how many more fit (`internal/room`). qits-maintenance opens its dependency bumps by it.
-  - A node's `home` says who gives a new request its containers there. The requests of both homes
-    count on it, since those that began in one end there.
-  - `QITS_SYSTEM`, every node today: the figures of qits-system's placement (`requestsAtOnce`,
-    `requestsFree`), and none fits while the node is away, quarantined or in maintenance.
-  - `NODES_CONTROL`, once releases have their containers there (qits-5342 lists the nodes and sets
-    `queue.Reader.Containers`; until then nodes-control is not asked): no fixed number. The free
+  - Only the nodes on the list, and those that still have a request, which show `NOT_OFFERED`. `home` is
+    always `NODES_CONTROL`; its other value stays in the document for the readers of older answers.
+  - No fixed number. The free
     memory is the smaller of what the service's allotment (`newJobMb`) and the node (`freeBytes`)
-    leave, less what the requests there are still expected to take (one that waits holds 128 MB, one
-    in a lease counts whole); a typical request's memory fits into it `fits` times. None fits at 90 %
+    leave, less what the requests there are still expected to take (one that waits holds 128 MB); a typical request's memory fits into it `fits` times. None fits at 90 %
     busy CPUs or a load average as high as the number of CPUs. The memory of a typical request is
-    the 75th percentile of the newest 20 ended ones, as at qits-system.
+    the 75th percentile of the newest 20 ended ones.
   - A figure that is not known is no room, with the reason `UNKNOWN`: a report older than 60 s, no
     load, one averaged over less than 10 s, nodes-control away. The other nodes are still answered.
-  - One read of qits-system and one count of the waiting requests, kept a second, so a burst costs
-    one. When qits-system cannot be read the answer is 503 `NODES_UNAVAILABLE`, never an older one.
+  - One read of the list and one count of the waiting requests, kept a second, so a burst costs
+    one. When the list cannot be read the answer is 503 `NODES_UNAVAILABLE`, never an older one.
 - **Cancel** (`POST …/steps/{stepRunId}/cancel`, the rerun's roles) runs under the checkout pass's
-  lock (it waits up to 15 s, then 503): the step's command or lease ends, and it fails as
+  lock (it waits up to 15 s, then 503): the step's command ends, and it fails as
   `CANCELLED` with the caller and reason in its detail, as any failed step does: the rest of its
   move is skipped, a fold's build turns red. A step that ended, one whose verdict is being read, and
   a publish step (the publish phase, an automation's publish: it may have pushed part of its output)
-  are 409. A lease qits-system does not end is 503, and the step is left as it is.
+  are 409. A command that cannot be ended is 503, and the step is left as it is.
 - **Rerun** (`POST …/steps/{stepRunId}/rerun`) runs the worktree's move that holds the step again,
   at the same commit: a step never runs alone, since the steps before it make what it reads; unchanged
   dependency steps are skipped. A fold's step runs the QA phase again, an automation's step its
@@ -1195,17 +1154,13 @@ which order, and what waits and why: the parity of the removed `qits ci runs`, `
 - **Where it runs (qits-3961).** Every request answer carries `placement`, flat so a consumer's
   pact binds each field in every request: the node (the target that holds its work volume, else
   the one its running step or container runs on, by name), its volume's state, its live container
-  (lease state, the memory it holds and the memory it waits for), the step it runs (`phase`,
+  (its state, the memory it holds and the memory it waits for), the step it runs (`phase`,
   `step`, `since`, with `wait` null) or what it waits for: `wait` is the kind (`MEMORY` on
   `waitNode`, `NODE`, `BUILDER`, `PREPARER`, `TURN`, `STEP`, a request it is queued behind
   `REQUEST`, `GATE`, `UPSTREAM`, `APPROVAL`, `BUILD`, `RELEASE`, `DEPLOY` and the others of
   `ReleasePlacementDto`) and `detail` says it. The volume and container are this service's rows
-  (one query per read); qits-system's leases (`GET /leases`, this service's own) are read once for
-  every request of a read and kept 5 s, its targets' names a minute. When qits-system does not
-  answer, the container's state is null and the rest stands. An ended request's fields are all
-  null. After a call that got no answer in time, further calls to qits-system fail at once
-  until it answers a read that is tried every 10 s (`internal/system/silence.go`, qits-5960): what
-  it did not answer is unknown, never gone. One that refuses connections is asked each time.
+  (one query per read). An ended request's fields are all
+  null.
 - **Release time (qits-3996).** Every request answer carries `releaseSeconds`: how long its latest
   attempt took, null while it runs. Each trigger starts it again: a fold that landed a commit, a
   QA, PUBLISH or DEPLOY rerun, a retry (`release_rerun`). It ends when main took the release, or
@@ -1415,8 +1370,7 @@ is refused. An export may be done again: a one-time download is a trap.
 ## The step daemon (qits-5338)
 
 `qits-release-service step-daemon` (`internal/stepdaemon`) runs inside every release container, a
-request's and every standing preparer, and is the only way a step runs: qits-system runs no command
-in a release container. It dials qits-release's door (`internal/daemonproto`, a WebSocket of JSON
+request's and every standing preparer, and is the only way a step runs. It dials qits-release's door (`internal/daemonproto`, a WebSocket of JSON
 frames) and runs the steps it is offered. The container's first process runs `$QITS_RELEASE_STEP`,
 which qits-release sets to `exec /usr/local/bin/qits-release-service step-daemon`: the container
 lives as long as the daemon does. The daemon ends, and the container with it, when it is stopped
@@ -1481,12 +1435,11 @@ step daemon").
   mounted read-only.
   - While `release-waits` (`{"reason", "until"}`) names a reason and `until` is ahead, a Run is refused,
     not Busy, with that reason and not remembered: the step waits, uses up no attempt and is offered
-    again. A build with `QITS_IMAGE_BUILD_BUILDKIT_HOST` starts all the same, as the runner let it in
-    already and waits for its end.
+    again.
   - A step that ends with another code than 0 is LOST, "the node mirror was replaced while it ran", when
     `mirror-stopped` (a time) lies between its acceptance and its end, so that it runs again. One that
     was cancelled, killed for memory or could not start ends as ever. The code is in the daemon's log.
-  - Without the directory (an older runner) or with a file that cannot be read, steps run as if the
+  - Without the directory or with a file that cannot be read, steps run as if the
     mirror stayed; the log says so once per cause.
 - **Restart.** At start it reads the state directory: an ended step keeps its state; one with no
   exit whose process is gone (or is another process, by its start time) is LOST, with a sticky
@@ -1496,8 +1449,8 @@ step daemon").
 ### The door
 
 qits-release's side is `internal/daemonhost` (the door) and `internal/target/daemontarget`, the
-target `internal/checkout` drives: its containers are `systemtarget`'s (qits-system's leases:
-`target.Containers`), its steps go through each container's daemon (`target.Steps`).
+target `internal/checkout` drives: its containers are `internal/nodehome`'s
+(`target.Containers`), its steps go through each container's daemon (`target.Steps`).
 
 - **The door**, `GET /release/daemon`, a WebSocket (an `x-qits-subtrees` entry of
   `docs/openapi.yml`, `x-qits-any-caller`). The guard admits any valid bearer, since a daemon's
@@ -1547,55 +1500,25 @@ target `internal/checkout` drives: its containers are `systemtarget`'s (qits-sys
   minutes (the request's volume was made while no preparer ran, qits-3956), the checkout, which
   knows the refusal by its words (`daemonproto.VolumeNotHeld`), holds the request's volume anew.
 - **A build on the node's shared builder** (`internal/target/daemontarget/builds.go`). A step with
-  `QITS_IMAGE_BUILD_SHARED`, its image, asks qits-system for the builder first (`PUT
-  /system/api/leases/{id}/image-builds/{buildId}`) and is offered with the address in
-  `QITS_IMAGE_BUILD_BUILDKIT_HOST`.
-  - Without an address it builds with its request's own builder, and the log says why, once. So it
-    does where the runner or qits-system does not know the call; no end is owed then.
-    `IMAGE_BUILD_REFUSED` waits; after any other failure the step waits too, and asks again.
-  - The step's row (`V0071`) says that a build was asked for before the ask is sent, and that its end
-    was said (`DELETE` on the same path). The end is owed once the step is over or cancelled, or,
-    with its daemon connected, was offered and not offered again for 5 minutes. It is said at once
-    when a read or a cancel tells, else every 10 seconds; one that fails is tried again after 15
-    seconds, then after twice as long each time, up to 10 minutes.
-  - The build's id is the step's key; a step offered again after its build ended asks under
-    `<key>.<n>`, as an ended id gets no builder.
-  - A container that ended has its builds ended before its rows go. A row whose end fails goes after
-    five tries: the runner then ends the build by itself.
+  `QITS_IMAGE_BUILD_SHARED`, its image, asks `internal/imagebuilder` for the address first and is offered with
+  it in `QITS_IMAGE_BUILD_BUILDKIT_HOST`. Without an address it builds with its request's own builder, and the
+  log says why, once. The step's row (`V0071`) says that a build was asked for before the ask is made, and that
+  its end was said: at once when a read or a cancel tells it, else every 10 seconds.
 - **Tokens.** End of a request container deletes its token at qits-idp and its rows; a sweep every
   10 minutes does it for containers that went without an End, and deletes `release-daemon`
-  tokens at qits-idp that no row holds (older than 10 minutes). The raw token is stored, as
-  qits-workspaces stores its lease token, so the same spec is asked for again; it is in the
-  container's spec (`QITS_RELEASE_DAEMON_TOKEN`), never logged or answered.
-- **Containers.** Every request container and the preparers' spec carry the daemon; no setting
+  tokens at qits-idp that no row holds (older than 10 minutes). The raw token is stored, so that the same container is asked for again; it is in the
+  container's request (`QITS_RELEASE_DAEMON_TOKEN`), never logged or answered.
+- **Containers.** Every request container and every preparer carry the daemon; no setting
   turns it off (deployment settings are for secrets). A request container runs the tools image
   (`QITS_RELEASE_TOOLS_IMAGE`, defaulted, never empty) alone, since only it carries the daemon: the
   checkout fails a step that names another image when it plans it (`FailPlan`, the message names the
   image), unless it is an image build or runs in the preparer, and daemontarget's Start refuses one
   all the same. No preparer is asked for until the preparers' token exists (`target.ErrNotReady`,
-  tried again every 30 s), so no preparer runs without the daemon. The preparers' spec is put once (a
-  change waits for the preparers' commands to drain, like a newer image). It waits only for commands
-  that run by the target's own answer, never past their time limit, and after 5 minutes the log names
-  the one it waits for (qits-5444, `internal/checkout/preparerwait.go`). The door's URL is
+  tried again every 30 s), so no preparer runs without the daemon. The door's URL is
   `wss://release.qits.<QITS_DOMAIN>/release/daemon`.
-- **The exchange of the preparers** (qits-5451, `internal/target/daemontarget/spec.go`). qits-system
-  takes a new preparer spec at once and keeps the lease; each node's runner exchanges the container
-  later. A command that starts in between is cut off with the old container. So:
-  - Each put adds a mark to the spec's env, `QITS_RELEASE_PREPARER_SPEC`, a hash of the whole spec. The
-    same spec has the same mark and replaces nothing.
-  - `release_preparer_spec` (one row) holds the mark, written right before the put, and qits-system's
-    hash of the spec, stored once it accepted it. A row without a hash is owed: any process puts its
-    own spec again as soon as nothing runs in the preparers. No row, no put.
-  - Between the row and the put the service looks once more for a command that another replica just
-    started (a step of a preparer's daemon, OFFERED or RUNNING, not older than 30 s). With one, the
-    put waits for a later pass.
-  - A preparer whose connected daemon names another mark is `QUEUED`, "the preparer is being replaced
-    with the newer image". Its steps and image pushes wait and say so. `Run` looks again once the
-    step's row is stored. A daemon older than the mark names none: it counts once it connected after
-    the put. Without a connected daemon a command waits for it.
-  - Each node waits for itself. A daemon that connects starts a pass at once. There is no
-    time after which a command starts in the old container; after 5 minutes the log names the node
-    once per put (`watchExchange`, `internal/checkout/preparerwait.go`).
+- **The exchange of the preparers** (`internal/releasefiles`). Another tools image or another request is a new
+  generation of the preparer's container. It is made once none of its commands runs, or when they are past their
+  age limit; until its daemon connects, the node's steps and image pushes wait and say so.
 
 ### The wait for a step daemon
 
@@ -1606,7 +1529,7 @@ A step waits while the daemon of its container is away, and says so with the tim
   ended and made anew. After two new ones in a row whose daemon never connected, the steps that wait
   fail (`LEASE_NOT_STARTED`), with the door's refusal when it knows of one. The count is read from
   `release_container` (`daemon_connected_at`, `daemon_given_up_at`), so a restart does not forget it.
-- **What counts.** Only time in which the node was connected to qits-system and this process looked. The
+- **What counts.** Only time in which the node was there at nodes-control and this process looked. The
   ten minutes start anew when the service starts, when the node comes back, and after three minutes
   without a look. A node that is switched off ends nothing.
 - **A container in which a step may run is left**: one with a `release_daemon_step` without an end
@@ -1620,9 +1543,8 @@ A step waits while the daemon of its container is away, and says so with the tim
 - **The decision and the offers exclude one another** in the database (`internal/daemonhost/offering.go`):
   every offer holds the container's row while it is stored, and the decision locks that row, then looks
   for offers. An offer that comes second finds the container ending and waits for the new one.
-- **A preparer is left**, and fails nothing: it is qits-system's, one for each node, and every request on
-  the node uses it. Its steps wait and say so, and one warning names them. A person can end its lease
-  (`qits targets leases end`), and qits-system makes a new one.
+- **A preparer is left**, and fails nothing: there is one for each node, and every request on
+  the node uses it. Its steps wait and say so, and one warning names them.
 
 ## Routes
 
@@ -1863,12 +1785,10 @@ environment and takes each caller's credential form through the gate on both por
 | `QITS_RELEASE_STALL_PENDING`, `_READY`, `_RELEASED` | How long a request may stand in PENDING or FOLDED, in READY and in RELEASED (without a deploy hold) before `ReleaseRequestStalled` announces it. Default `2h`, `1h` and `1h`; `0` turns that check off. |
 | `QITS_DOMAIN` | Required. A step's registries, its git address (`https://githost.qits.<domain>`) and its image registry derive from it. |
 | `QITS_GO_MODULE_PREFIX` | What the platform's own Go modules start with, as the sources' `go.mod` files carry it. Default `qits.<QITS_DOMAIN>`. Set it (the same in qits-artifacts-goservice) on a platform whose domain is not the sources': modules are published, bumped and checked under it, a step is told it by the same name, and `GONOSUMDB` names it and `qits.<QITS_DOMAIN>`. No address of this platform follows it. Its domain is the sources' domain, so it also names the registry their `package-lock.json` files carry, `https://registry.<prefix>/` (qits-4826): the lockfile check and the dependency bump take that host beside the platform's own, and every `npm ci` fetches from the platform's own whichever of the two a lock names. It must be `qits.` and a domain name; any other value, a blank one too, stops the start. |
-| `QITS_SYSTEM_URL` | qits-system's origin. Default `https://system.qits.<QITS_DOMAIN>`. |
 | `QITS_RELEASE_STEP_INTERVAL` | How often the standing checkout follows its volumes and steps. Default `10s`. |
-| `QITS_RELEASE_STEP_START_TIMEOUT` | How long a step's lease may stay granted on a target and not start before it is ended and asked for again. Default `900s`: a cold pull of a step image on a slow target can take minutes. |
+| `QITS_RELEASE_STEP_START_TIMEOUT` | How long a step's container may be there and not start before it is ended and asked for again. Default `900s`: a cold pull of a step image on a slow target can take minutes. |
 | `QITS_RELEASE_CONTAINER_IDLE_CAP` | How long a request's container may idle at the memory floor (at a gate, an upstream wait, between its steps, between the build and the release) before it ends; the request gets a new one when it can run. Default `60m`. A kept container holds its node's request place. |
-| `QITS_RELEASE_SHARED_BUILDERS` | The targets whose image builds use the node's one shared BuildKit, comma-separated: `*` is every target, `none` is none. Default `workstation`. Elsewhere each request builds with its own (qits-5447). |
-| `QITS_RELEASE_NODES_URL` | nodes-control's origin, for the shared image builders ("The shared image builder of a node"). Default `https://nodes.<QITS_DOMAIN>`. |
+| `QITS_RELEASE_NODES_URL` | nodes-control's origin, which every release container is asked of. Default `https://nodes.<QITS_DOMAIN>`. |
 | `QITS_RELEASE_PREPARER_EXECS` | The most commands one preparer runs at once, for all requests on its target. Default `4`, from 1 to 64; any other value stops the start. |
 | `QITS_RELEASE_CONFINE_GIT` | Whether the checkout steps have the kernel hold git to the worktree (`docs/release-dsl.md`, "The volume"). Default `true`. If confined git breaks checkouts, `false` turns it off with no release, for every step that starts after the redeploy: `echo false \| qits deployments settings set --application qits-release --environment dev --key QITS_RELEASE_CONFINE_GIT && qits deployments redeploy --application qits-release --environment dev`. |
 | `QITS_RELEASE_TOOLS_IMAGE` | The step image, under `qits/build-images/` with a tag or a digest, that holds this service's binary: the image of every request container and preparer, whose first process is the step daemon, and of the checks that read the worktree (`internal/tool`). A step that names another image fails when it is planned. Default `qits/build-images/release-tools:latest`, which each request resolves to a digest once, as qits-ci does with its step images. Set it only to override: a fixed version tag breaks once the registry collects it. |

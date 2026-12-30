@@ -8,8 +8,10 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/nodehome/nodehometest"
 	"qits.wohlben.eu/qits-release-service/internal/queue"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
+	"qits.wohlben.eu/qits-release-service/internal/room"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
 
@@ -84,8 +86,8 @@ var queueNow = at.Add(100 * time.Second)
 // (qits-3964).
 const otherTargetID = "00000000-0000-4000-8000-000000000099"
 
-// targetName is the recorded target's name at qits-system, as in its own
-// recordings: consumers join both by it (qits-4923).
+// targetName is the recorded target's name, as in the recordings of qits-system:
+// consumers join both by it (qits-4923).
 const targetName = "lab"
 
 // namedTargets names the recorded target.
@@ -103,7 +105,7 @@ const (
 	nextContainer    = "lease-csa-rr-3"
 )
 
-// Uses are the containers' leases at qits-system.
+// Uses are the containers.
 func (namedTargets) Uses(context.Context) ([]system.Use, error) {
 	return []system.Use{
 		{ID: runningContainer, WorkKey: "rel-" + shortSlug + "-rr-2", SlotType: "RELEASE", TargetID: targetID, State: system.Running, MemoryMB: 6000},
@@ -117,22 +119,30 @@ func (endedLeases) EndStep(context.Context, string, string) error { return nil }
 
 // Room: the recorded node is full, and the other one has room and a free
 // place for a request (qits-4022), where a request moves.
-func (endedLeases) Room(context.Context, bool) ([]system.Room, error) {
+func (endedLeases) Room(context.Context) ([]system.Room, error) {
 	return []system.Room{
 		{TargetID: targetID, Name: targetName, Detail: "full"},
 		{TargetID: otherTargetID, Name: "laptop", FreeMB: 4000, RequestsFree: 1},
 	}, nil
 }
 
-// recordedPreparers are a state's release preparers at qits-system.
+// recordedPreparers are a state's release preparers.
 type recordedPreparers []system.Preparer
 
 func (p recordedPreparers) Preparers(context.Context) ([]system.Preparer, error) { return p, nil }
 
-// recordedNodes are the nodes of stateNodes at qits-system.
-type recordedNodes []system.ReleaseTarget
+// recordedNodes are the nodes that a state's requests may be on.
+type recordedNodes []system.Node
 
-func (n recordedNodes) ReleaseTargets(context.Context) ([]system.ReleaseTarget, error) { return n, nil }
+func (n recordedNodes) Nodes(context.Context) ([]system.Node, error) { return n, nil }
+
+// takes has nodes-control answer for the state's nodes, and placed for the requests there.
+func (s *states) takes(nodes *nodehometest.NodesControl, placed func(context.Context) (room.Placed, error), all ...system.Node) {
+	q := s.env.Deps.Requests.Queue
+	q.Nodes = recordedNodes(all)
+	q.Containers = &room.Containers{API: nodes, Placed: placed,
+		Service: func(context.Context) (string, error) { return nodehometest.Service, nil }}
+}
 
 // useQueueClock makes the places and predictions of every read fixed, by a
 // reader that has read nothing yet, with the given release preparers.
@@ -171,11 +181,15 @@ func (s *states) queueStates() map[string]func() params {
 			s.exec(`insert into release_volume (request_id, work_key, state, attempts, due_at, created_at, updated_at)
 				values ($1, $2, $3, 0, $4, $4, $4)`, queueQueued, "rel-"+shortSlug+"-rr-4", apigen.ReleaseVolumeStateCommissioning.String(), at)
 			s.useQueueClock()
-			s.env.Deps.Requests.Queue.Nodes = recordedNodes{
-				{ID: targetID, Name: targetName, Connected: true, AtOnce: 2, Provisioned: 2},
-				{ID: otherTargetID, Name: "laptop", Connected: true, AtOnce: 3, Provisioned: 1, Free: 2},
-				{ID: goneTargetID, Name: "spare", AtOnce: 3, Free: 3},
-			}
+			nodes := nodehometest.New()
+			nodes.Node(targetID, targetName, 3000)
+			nodes.Node(otherTargetID, "laptop", 8000)
+			nodes.Node(goneTargetID, "spare", 12000)
+			nodes.Away(goneTargetID, true)
+			s.takes(nodes, func(context.Context) (room.Placed, error) {
+				return room.Placed{Listed: map[string]bool{targetID: true, otherTargetID: true, goneTargetID: true},
+					HeldMB: map[string][]int{targetID: {4000, 4000}, otherTargetID: {4000}}}, nil
+			}, system.Node{ID: targetID, Name: targetName}, system.Node{ID: otherTargetID, Name: "laptop"}, system.Node{ID: goneTargetID, Name: "spare"})
 			return params{"projectId": projectID}
 		},
 		stateIdlePreparers: func() params {

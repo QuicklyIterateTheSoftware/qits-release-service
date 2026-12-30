@@ -266,7 +266,7 @@ func (s *states) reset() {
 	rs.Publish, rs.Clock = nil, nil
 	rs.StallPending, rs.StallReady, rs.StallReleased = 0, 0, 0
 	s.env.Githost.RemoveRepository(platformRepoID)
-	// The reader keeps qits-system's answers a few seconds by a clock that
+	// The reader keeps the nodes' answers a few seconds by a clock that
 	// stands still here: each state reads its own.
 	s.useQueueClock()
 	ctx := context.Background()
@@ -638,7 +638,7 @@ func (s *states) held() {
 		requests.PhasePassed, requests.PhasePending, repoName, instant(320), instant(600))
 }
 
-// endedLeases is qits-system once the steps' leases ended: no log page, so
+// endedLeases are the containers once the steps ended: no log page, so
 // a step's log is the tail it stored.
 type endedLeases struct{ system.System }
 
