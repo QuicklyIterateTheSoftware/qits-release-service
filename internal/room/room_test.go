@@ -98,6 +98,29 @@ func began(age int64, ago ...time.Duration) func(f *room.Facts) {
 	}
 }
 
+// waits sets how long work waited for a CPU and for the disk, and how long all of it did.
+func waits(cpu, disk, all float64) func(f *room.Facts) {
+	return func(f *room.Facts) {
+		f.NodesControl.Resources[0].Load.Waiting = &nodescontrol.LoadWaiting{CPUPercent: &cpu, IOPercent: &disk, AllIOPercent: &all}
+	}
+}
+
+// builds has one request at work there, and then what change does.
+func builds(change func(f *room.Facts)) func(f *room.Facts) {
+	return func(f *room.Facts) {
+		f.Placed.HeldMB["n1"] = []int{4000}
+		change(f)
+	}
+}
+
+// cpus gives the node that many.
+func cpus(n int, change func(f *room.Facts)) func(f *room.Facts) {
+	return func(f *room.Facts) {
+		f.NodesControl.Resources[0].Load.Busy.CPUs = &n
+		change(f)
+	}
+}
+
 // At nodes-control the free memory decides, by a typical request, and there is no
 // fixed number. What is overloaded or not known has no room.
 func TestANodeAtNodesControl(t *testing.T) {
@@ -121,15 +144,31 @@ func TestANodeAtNodesControl(t *testing.T) {
 			m.Applies, m.AllottedMB, m.UsedMB, m.NewJobMB = true, ptr(int64(8000)), 9000, ptr(int64(0))
 		}, 0, 0, 0, "FULL", "The node has 20000 MB free, but the allotment of this service (9000 of 8000 MB used)"},
 
-		{"CPUs at 90 %", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Busy.Percent = 90 }, 0, 5, 0, "BUSY", "CPUs are 90 % busy"},
+		{"CPUs at 90 %", builds(func(f *room.Facts) { f.NodesControl.Resources[0].Load.Busy.Percent = 90 }), 1, 6, 0, "BUSY", "CPUs are 90 % busy"},
 		// workstation, 2026-12-29: tasks that hang are in the load average for ever.
 		{"a load as high as the CPUs, which are idle", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Average.OneMinute = 12 }, 0, 5, 2, "", ""},
-		{"nothing goes on but the disk", func(f *room.Facts) {
-			f.NodesControl.Resources[0].Load.Waiting = &nodescontrol.LoadWaiting{IOPercent: ptr(80.0), AllIOPercent: ptr(50.0)}
-		}, 0, 5, 0, "BUSY", "waits for the disk 50 %"},
-		{"some work waits for the disk", func(f *room.Facts) {
-			f.NodesControl.Resources[0].Load.Waiting = &nodescontrol.LoadWaiting{IOPercent: ptr(80.0), AllIOPercent: ptr(49.0)}
-		}, 0, 5, 2, "", ""},
+		{"nothing goes on but the disk", builds(waits(0, 80, 50)), 1, 6, 0, "BUSY", "all its work waits for the disk 50 %"},
+		// workstation, 2026-12-30, with 2.8 requests at once, and half busy.
+		{"work waits for a CPU and for the disk", builds(waits(43, 33, 11)), 1, 6, 0, "BUSY", "It is busy: its work waits for a CPU 43 % of the time, its work waits for the disk 33 % of the time."},
+		{"work waits a little", builds(waits(5.3, 15.5, 11)), 1, 6, 2, "", ""},
+		{"work waits for a CPU", builds(waits(20, 0, 0)), 1, 6, 0, "BUSY", "waits for a CPU 20 %"},
+		{"work waits for the disk", builds(waits(0, 25, 0)), 1, 6, 0, "BUSY", "waits for the disk 25 %"},
+		{"just not", builds(waits(19.9, 24.9, 24)), 1, 6, 2, "", ""},
+		{"the waiting is not known", builds(func(f *room.Facts) { f.NodesControl.Resources[0].Load.Waiting = &nodescontrol.LoadWaiting{} }), 1, 6, 2, "", ""},
+		// Nothing of releases ends there and makes it better.
+		{"busy with the work of others", waits(90, 90, 90), 0, 5, 1, "", ""},
+		{"busy with others while a request waits for another release", func(f *room.Facts) {
+			waits(90, 90, 90)(f)
+			f.Placed.HeldMB["n1"] = []int{128}
+		}, 1, 5, 1, "", ""},
+		{"busy with others, and a request began just now", func(f *room.Facts) {
+			waits(90, 90, 90)(f)
+			began(3, time.Minute)(f)
+		}, 0, 5, 0, "BUSY", "waits for a CPU 90 %"},
+		{"busy, with a lease", func(f *room.Facts) {
+			waits(90, 90, 90)(f)
+			f.Targets[0].Provisioned = 1
+		}, 1, 5, 0, "BUSY", "waits for a CPU 90 %"},
 		{"just below", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Busy.Percent = 89.9 }, 0, 5, 2, "", ""},
 
 		{"no load", func(f *room.Facts) { f.NodesControl.Resources[0].Load = nil }, 0, 0, 0, "UNKNOWN", "load is not known"},
@@ -155,16 +194,20 @@ func TestANodeAtNodesControl(t *testing.T) {
 		{"its runner is not connected", func(f *room.Facts) { f.Targets[0].Connected = false }, 0, 5, 2, "", ""},
 		{"its mirror does not serve", func(f *room.Facts) { f.Placed.Unready = map[string]string{"n1": "its mirror does not serve"} }, 0, 0, 0, "AWAY", "its mirror does not serve"},
 		{"one began just now", began(10, 0), 0, 5, 1, "", ""},
-		{"as many began as may at once", began(10, 0, 0), 0, 5, 0, "BUSY", "2 requests began there"},
-		// The figures are 3 to 4 s old, and of up to 5 s before that: 20 s of a request that began 29 s ago are in them.
-		{"the load does not show them yet", began(3, 28*time.Second, 28*time.Second), 0, 5, 0, "BUSY", "its load does not show them yet"},
-		{"it shows them", began(3, 29*time.Second, 29*time.Second), 0, 5, 2, "", ""},
-		{"it shows one of them", began(3, 29*time.Second, 10*time.Second), 0, 5, 1, "", ""},
-		{"it shows them, and the node is busy", func(f *room.Facts) {
-			began(3, time.Minute, time.Minute)(f)
+		{"as many began as may at once", began(10, 0, 0), 0, 5, 0, "BUSY", "2 of its requests began just now"},
+		// The figures are 3 to 4 s old, and of up to 5 s before that: 90 s of a request that began 99 s ago are in them.
+		{"the load does not show them yet", began(3, 98*time.Second, 98*time.Second), 0, 5, 0, "BUSY", "its load does not show them yet"},
+		{"it shows them", began(3, 99*time.Second, 99*time.Second), 0, 5, 2, "", ""},
+		{"it shows one of them", began(3, 99*time.Second, 10*time.Second), 0, 5, 1, "", ""},
+		{"24 CPUs begin two", cpus(24, began(3, 10*time.Second)), 0, 5, 1, "", ""},
+		{"12 CPUs begin one", cpus(12, began(3, 10*time.Second)), 0, 5, 0, "BUSY", "1 of its requests began just now"},
+		{"12 CPUs with one that is shown", cpus(12, began(3, 99*time.Second)), 0, 5, 1, "", ""},
+		{"4 CPUs begin one", cpus(4, func(*room.Facts) {}), 0, 5, 1, "", ""},
+		{"it shows them, and the node is busy", builds(func(f *room.Facts) {
+			began(3, 2*time.Minute, 2*time.Minute)(f)
 			f.NodesControl.Resources[0].Load.Busy.Percent = 95
-		}, 0, 5, 0, "BUSY", "CPUs are 95 % busy"},
-		{"figures of an unknown age", began(-1, 80*time.Second, 90*time.Second), 0, 5, 1, "", ""},
+		}), 1, 6, 0, "BUSY", "CPUs are 95 % busy"},
+		{"figures of an unknown age", began(-1, 150*time.Second, 160*time.Second), 0, 5, 1, "", ""},
 		{"no share of the CPUs", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Busy = nil }, 0, 0, 0, "UNKNOWN", "load"},
 		{"averaged over too short a time", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Seconds = ptr(9) }, 0, 0, 0, "UNKNOWN", "load"},
 		{"an old report", func(f *room.Facts) { f.NodesControl.Resources[0].State = "out-of-date" }, 0, 0, 0, "UNKNOWN", "too old"},

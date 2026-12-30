@@ -579,7 +579,7 @@ components:
         reason:
           type: [string, "null"]
           enum: [AWAY, QUARANTINED, MAINTENANCE, NOT_OFFERED, FULL, BUSY, UNKNOWN, null]
-          description: "Why it takes none; null while it takes one. AWAY: it is not there, or takes no container now. NOT_OFFERED: it has no memory for releases. FULL: its requests, or its memory, leave no room. BUSY: its CPUs or its disk are overloaded, or, at qits-system, its memory or its CPUs take no more. UNKNOWN: a figure that decides it is not known or too old, which never counts as room."
+          description: "Why it takes none; null while it takes one. AWAY: it is not there, or takes no container now. NOT_OFFERED: it has no memory for releases. FULL: its requests, or its memory, leave no room. BUSY: its CPUs or its disk are overloaded or its work waits for them, while release requests are at work there, or its load does not show yet those that began just now, or, at qits-system, its memory or its CPUs take no more. UNKNOWN: a figure that decides it is not known or too old, which never counts as room."
         detail: {type: [string, "null"], description: "The reason in words."}
         running: {type: integer, format: int32, description: "The release requests that have a place there now, of both homes, those that wait there for memory included."}
         waiting: {type: integer, format: int32, description: "The release requests of the node that do nothing but wait for it now: for its memory, or for their turn there."}

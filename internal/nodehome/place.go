@@ -140,6 +140,9 @@ func (s *Service) hold(ctx context.Context, workKey, targetID string, force bool
 	}
 	rooms = slices.DeleteFunc(system.ForNew(rooms, requires, int(largest)), func(r system.Room) bool { return r.Away != "" || r.RequestsFree <= 0 })
 	var busy error = system.ErrTargetsBusy
+	if len(rooms) == 0 {
+		busy = &system.Busy{Nodes: reasons}
+	}
 	for _, r := range rooms {
 		var got system.Volume
 		if listed(r.TargetID) {

@@ -868,9 +868,10 @@ func (e *ReleaseNodeDtoHome) UnmarshalText(text []byte) (err error) {
 
 // ReleaseNodeDtoReason: Why it takes none; null while it takes one. AWAY: it is not there, or
 // takes no container now. NOT_OFFERED: it has no memory for releases. FULL: its requests, or
-// its memory, leave no room. BUSY: its CPUs or its disk are overloaded, or, at qits-system,
-// its memory or its CPUs take no more. UNKNOWN: a figure that decides it is not known or too
-// old, which never counts as room.
+// its memory, leave no room. BUSY: its CPUs or its disk are overloaded or its work waits for
+// them, while release requests are at work there, or its load does not show yet those that
+// began just now, or, at qits-system, its memory or its CPUs take no more. UNKNOWN: a figure
+// that decides it is not known or too old, which never counts as room.
 type ReleaseNodeDtoReason struct{ isReleaseNodeDtoReason string }
 
 // The values of ReleaseNodeDtoReason. There are no others: the zero ReleaseNodeDtoReason is no value, and is not written.
@@ -937,9 +938,10 @@ type ReleaseNodeDto struct {
 	TakesRequests bool `json:"takesRequests"`
 	// Why it takes none; null while it takes one. AWAY: it is not there, or takes no container
 	// now. NOT_OFFERED: it has no memory for releases. FULL: its requests, or its memory, leave
-	// no room. BUSY: its CPUs or its disk are overloaded, or, at qits-system, its memory or its
-	// CPUs take no more. UNKNOWN: a figure that decides it is not known or too old, which never
-	// counts as room.
+	// no room. BUSY: its CPUs or its disk are overloaded or its work waits for them, while
+	// release requests are at work there, or its load does not show yet those that began just
+	// now, or, at qits-system, its memory or its CPUs take no more. UNKNOWN: a figure that
+	// decides it is not known or too old, which never counts as room.
 	Reason *ReleaseNodeDtoReason `json:"reason"`
 	// The reason in words.
 	Detail *string `json:"detail"`

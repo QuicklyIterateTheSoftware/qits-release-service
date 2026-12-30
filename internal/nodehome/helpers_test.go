@@ -234,6 +234,14 @@ func (e *env) hold(key string) system.Volume {
 	return v
 }
 
+// busy is a node whose CPUs have that much to do, one request of this service among it.
+func (e *env) busy(node string, percent float64) {
+	e.t.Helper()
+	_, err := e.System().HoldVolumeOn(e.t.Context(), "rel-at-work-"+node, node, true, nil)
+	e.ok(err)
+	e.api.Busy(node, percent)
+}
+
 // force gives a request a place on ws-proof, also when that is full.
 func (e *env) force(key string) {
 	e.t.Helper()

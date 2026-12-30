@@ -30,6 +30,12 @@ const (
 	// stalledPercent is the share of time in which everything that had work waited for
 	// the disk.
 	stalledPercent = 50
+	// waitsCPUPercent and waitsDiskPercent are the share of time in which some work of its
+	// containers waited for a CPU or for the disk. On 2026-12-30 they were 43 and 33 on
+	// workstation (24 CPUs) with 2.8 requests at once, whose builds took 1.36 times as long as
+	// before, and 5 and 15 at a moment when it was half busy. The limits lie between the two.
+	waitsCPUPercent  = 20
+	waitsDiskPercent = 25
 	// busySeconds is over how long that has to be averaged to say anything.
 	busySeconds = 10
 )
@@ -160,13 +166,18 @@ func atQitsSystem(t system.ReleaseTarget, elsewhere int) apigen.ReleaseNodeDto {
 }
 
 // How many requests may have begun on a node without its load showing them (qits-5342). The
-// first minutes of a request, its checkout and its dependencies, load a node most. The load
-// decides whether another one may come, so only that is waited for: figures that are newer
-// than the beginning, by enough for it to be seen in an average over 30 seconds.
+// load decides whether another one may come, so only that is waited for: figures that are newer
+// than the beginning by enough to have its build in them.
 const (
+	// BeginAtOnce is for a node of 24 CPUs or more, and one of which the number is not known.
+	// A smaller one begins one for each cpusToBegin, at least one: a build uses 2 to 3 CPUs on
+	// average and far more for moments, and workstation with 24 was too slow with three.
 	BeginAtOnce = 2
-	// showsAfter is how much of a request the figures have to include.
-	showsAfter = 20 * time.Second
+	cpusToBegin = 12
+	// showsAfter is how much of a request the figures have to include. Four of five of 201
+	// builds of 2026-12-30 began within 95 seconds; seven requests that began within one
+	// minute (08:49Z) all went to one node.
+	showsAfter = 90 * time.Second
 	// sampledEvery is how old the figures may be when nodes-control gets them, and
 	// currentFor the age from which it does not call them current.
 	sampledEvery = 5 * time.Second
@@ -190,6 +201,26 @@ func (f Facts) unseen(id string) int {
 		}
 	}
 	return n
+}
+
+// beginAtOnce is how many requests may begin on the node before its load shows them.
+func (f Facts) beginAtOnce(id string) int {
+	for _, r := range f.NodesControl.Resources {
+		if r.NodeID == id && r.Load != nil && r.Load.Busy != nil && r.Load.Busy.CPUs != nil {
+			return min(BeginAtOnce, max(1, *r.Load.Busy.CPUs/cpusToBegin))
+		}
+	}
+	return BeginAtOnce
+}
+
+// waitingMB is the limit of a request's container in which nothing runs.
+const waitingMB = 128
+
+// atWork says whether a release request on the node does something, or began just now. One that
+// waits, for memory or for another release, does not count: a node that is busy with the work of
+// others would be waited for in vain, and a request could wait for one that waits for it.
+func (f Facts) atWork(id string, leased int) bool {
+	return leased > 0 || f.unseen(id) > 0 || slices.ContainsFunc(f.Placed.HeldMB[id], func(mb int) bool { return mb > waitingMB })
 }
 
 // cpusPerRequest is how many CPUs one release request counts for: as at qits-system
@@ -268,10 +299,10 @@ func (f Facts) At(t system.ReleaseTarget) apigen.ReleaseNodeDto {
 		return no(apigen.ReleaseNodeDtoReasonAway, "It is not ready for releases: "+why)
 	}
 	unseen := f.unseen(t.ID)
-	left := BeginAtOnce - unseen
+	left := f.beginAtOnce(t.ID) - unseen
 	if left <= 0 {
 		return none(t.Name, n.Home, int(n.Running), int(n.AtMost), apigen.ReleaseNodeDtoReasonBusy,
-			fmt.Sprintf("%d requests began there and its load does not show them yet; the next one waits for newer figures.", unseen))
+			fmt.Sprintf("It is busy: %d of its requests began just now and its load does not show them yet; the next one waits for newer figures.", unseen))
 	}
 	n.Fits = min(n.Fits, int32(left))
 	return n
@@ -333,7 +364,11 @@ func (f Facts) atNodesControl(id, name string, leased int) apigen.ReleaseNodeDto
 	if why, known := overloaded(res.Load); !known {
 		return unknown(why)
 	} else if why != "" {
-		return no(atMost, apigen.ReleaseNodeDtoReasonBusy, why)
+		if f.atWork(id, leased) {
+			return no(atMost, apigen.ReleaseNodeDtoReasonBusy, why)
+		}
+		// No request there ends and makes it better: one more may come, and then it is waited for.
+		fits = min(fits, 1)
 	}
 	if fits == 0 {
 		detail := fmt.Sprintf("%d MB are free for releases, the %d requests there are expected to take %d MB more, and a typical one needs %d MB.",
@@ -351,9 +386,8 @@ func (f Facts) atNodesControl(id, name string, leased int) apigen.ReleaseNodeDto
 // speaks against it. known is false when a figure is missing and no other one decides.
 //
 // The load average does not count: tasks that hang are in it for ever (workstation
-// showed 9 of 24 while it was 3 % busy, qits-5838). How long some work waited for the
-// disk (waiting.ioPercent) has no threshold yet: it is to be chosen from the figures of
-// real releases. That all of it waited does have one: then the node gets nothing done.
+// showed 9 of 24 while it was 3 % busy, qits-5838). A node whose waiting is not known is
+// judged by the rest.
 func overloaded(l *nodescontrol.Load) (why string, known bool) {
 	if l == nil {
 		return "Its load is not known.", false
@@ -365,11 +399,18 @@ func overloaded(l *nodescontrol.Load) (why string, known bool) {
 	if l.Busy != nil && l.Busy.Percent >= busyPercent {
 		out = append(out, fmt.Sprintf("its CPUs are %.0f %% busy", l.Busy.Percent))
 	}
-	if w := l.Waiting; w != nil && w.AllIOPercent != nil && *w.AllIOPercent >= stalledPercent {
-		out = append(out, fmt.Sprintf("all its work waits for the disk %.0f %% of the time", *w.AllIOPercent))
+	if w := l.Waiting; w != nil {
+		if w.CPUPercent != nil && *w.CPUPercent >= waitsCPUPercent {
+			out = append(out, fmt.Sprintf("its work waits for a CPU %.0f %% of the time", *w.CPUPercent))
+		}
+		if w.AllIOPercent != nil && *w.AllIOPercent >= stalledPercent {
+			out = append(out, fmt.Sprintf("all its work waits for the disk %.0f %% of the time", *w.AllIOPercent))
+		} else if w.IOPercent != nil && *w.IOPercent >= waitsDiskPercent {
+			out = append(out, fmt.Sprintf("its work waits for the disk %.0f %% of the time", *w.IOPercent))
+		}
 	}
 	if len(out) > 0 {
-		return "It is overloaded: " + strings.Join(out, ", ") + ".", true
+		return "It is busy: " + strings.Join(out, ", ") + ".", true
 	}
 	if l.Busy == nil {
 		return "Its load is not known yet.", false
