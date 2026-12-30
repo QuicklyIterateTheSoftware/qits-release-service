@@ -281,6 +281,9 @@ type Room struct {
 	// by which a new place is chosen. Neither counts release requests. 0 when it is not known,
 	// as for every node of qits-system (qits-5342).
 	MostMB, FitsMB int
+	// SizeMB is the most that one step can ever have there: the memory of the node less what
+	// always runs on it for releases, whatever others use. 0 when it is not known.
+	SizeMB int
 }
 
 // LargeEnough leaves out the nodes where a step of largestMB does not fit even when no other
