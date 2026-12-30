@@ -22,7 +22,6 @@ type ReportedMirror struct {
 	// Manager is who runs it: ManagerAgent, "runner" (qits-system's), "foreign" or "none".
 	Manager   string `json:"manager"`
 	Addresses *struct {
-		Git      string `json:"git"`
 		Packages string `json:"packages"`
 		Images   string `json:"images"`
 	} `json:"addresses"`

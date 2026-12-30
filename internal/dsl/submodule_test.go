@@ -145,16 +145,29 @@ func TestSubmoduleStepsTokenReachesItsRepositoryAlone(t *testing.T) {
 	}
 }
 
-// With the node mirror the submodule comes from there, without a
-// credential; the githost serves nothing of it. A mirror that lacks the pin
-// costs only the githost fetch.
+// With the node mirror mounted read-only at /qits-node-git, the submodule
+// comes from its local objects directory without asking the githost or
+// reading mirror config/hooks; the unwritable mirror stays untouched. A
+// mirror that lacks the pin or is absent falls back transparently to the
+// githost.
 func TestSubmoduleStepFetchesFromTheNodeMirrorFirst(t *testing.T) {
 	t.Parallel()
 	p := newProject(t)
-	mirror := gitserver.NewMirror(t)
-	mirror.Mirror(t, p.webui, "qits", "webui")
+	node := newNodeGitAs(t, "webui", p.webui)
+	// Plant config/hooks in the mirror outside objects/: submodule.sh must
+	// read objects/ alone and never execute anything from the mirror's repo.
+	ran := filepath.Join(t.TempDir(), "mirror-ran")
+	run := "sh -c 'echo ran >> " + ran + "'"
+	mirrorRepo := filepath.Join(node.dir, borrowProject, "webui.git")
+	node.writable(true)
+	appendTo(t, filepath.Join(mirrorRepo, "config"), "[uploadpack]\n\tpackObjectsHook = "+run+"\n[core]\n\tfsmonitor = "+run+"\n")
+	write(t, filepath.Join(mirrorRepo, "hooks", "post-checkout"), "#!/bin/sh\n"+run+"\n", 0o755)
+	node.writable(false)
+	before := treeHash(t, node.dir)
+
+	p.v.borrowing(node)
 	n := len(p.srv.Served())
-	out, code := p.sub(SubmoduleStep("service/webui", "webui", "id-webui", p.pin), map[string]string{"QITS_NODE_GIT_URL": nodeGitURL(mirror)})
+	out, code := p.sub(SubmoduleStep("service/webui", "webui", "id-webui", p.pin), map[string]string{"QITS_CI_PROJECT_ID": borrowProject})
 	if code != 0 || !strings.Contains(out, "came from the node mirror") || p.v.git("/workspace/fold/service/webui", "rev-parse", "HEAD") != p.pin {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
@@ -163,18 +176,75 @@ func TestSubmoduleStepFetchesFromTheNodeMirrorFirst(t *testing.T) {
 			t.Fatalf("the githost was asked: %+v", s)
 		}
 	}
-	noCredential(t, mirror)
+	if b, err := os.ReadFile(ran); err == nil {
+		t.Fatalf("something planted in the mirror config/hooks ran: %q", b)
+	}
+	if treeHash(t, node.dir) != before {
+		t.Fatal("the node mirror was written")
+	}
+
+	// A pin the mirror does not have yet falls back transparently to the githost.
 	next := p.webui.Commit("main", "src.ts", "1\n")
-	out, code = p.sub(SubmoduleStep("service/webui", "webui", "id-webui", next), map[string]string{"QITS_NODE_GIT_URL": nodeGitURL(mirror)})
-	if code != 0 || p.v.git("/workspace/fold/service/webui", "rev-parse", "HEAD") != next {
+	n = len(p.srv.Served())
+	out, code = p.sub(SubmoduleStep("service/webui", "webui", "id-webui", next), map[string]string{"QITS_CI_PROJECT_ID": borrowProject})
+	if code != 0 || strings.Contains(out, "came from the node mirror") || p.v.git("/workspace/fold/service/webui", "rev-parse", "HEAD") != next {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
-	noCredential(t, mirror)
-	// A mirror that is down costs nothing but time.
-	down := gitserver.NewMirror(t)
+	asked := false
+	for _, s := range p.srv.Served()[n:] {
+		if strings.Contains(s.Path, "/webui/") {
+			asked = true
+		}
+	}
+	if !asked {
+		t.Fatal("the githost was not asked when the mirror lacked the pin")
+	}
+
+	// A mirror that lacks the repository altogether falls back to the githost.
+	p.v.edits[NodeGitDir] = t.TempDir()
 	last := p.webui.Commit("main", "src.ts", "2\n")
-	if out, code := p.sub(SubmoduleStep("service/webui", "webui", "id-webui", last), map[string]string{"QITS_NODE_GIT_URL": nodeGitURL(down)}); code != 0 {
+	out, code = p.sub(SubmoduleStep("service/webui", "webui", "id-webui", last), map[string]string{"QITS_CI_PROJECT_ID": borrowProject})
+	if code != 0 || strings.Contains(out, "came from the node mirror") || p.v.git("/workspace/fold/service/webui", "rev-parse", "HEAD") != last {
 		t.Fatalf("(%d):\n%s", code, out)
+	}
+}
+
+// Malformed project ids and symlinked mirror paths never read from the mirror
+// and fall back safely to the githost; neither checkout.sh nor submodule.sh
+// uses QITS_NODE_GIT_URL.
+func TestSubmoduleStepIgnoresInvalidMirrorPaths(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"checkout.sh", "submodule.sh"} {
+		if strings.Contains(platformScript(name), "QITS_NODE_GIT_URL") {
+			t.Errorf("%s still references QITS_NODE_GIT_URL", name)
+		}
+	}
+	p := newProject(t)
+	node := newNodeGitAs(t, "webui", p.webui)
+	p.v.borrowing(node)
+	for name, projectID := range map[string]string{
+		"empty":         "",
+		"slug":          "qits",
+		"upper uuid":    strings.ToUpper(borrowProject),
+		"traversal":     "../" + borrowProject,
+		"newline":       borrowProject + "\n",
+		"other project": "11111111-1111-4111-8111-111111111111",
+	} {
+		out, code := p.sub(SubmoduleStep("service/webui", "webui", "id-webui", p.pin), map[string]string{"QITS_CI_PROJECT_ID": projectID})
+		if code != 0 || strings.Contains(out, "came from the node mirror") || p.v.git("/workspace/fold/service/webui", "rev-parse", "HEAD") != p.pin {
+			t.Fatalf("%s (%d):\n%s", name, code, out)
+		}
+	}
+
+	// A symlinked objects directory in the mirror is refused and falls back to the githost.
+	linkMirror := t.TempDir()
+	linkRepo := filepath.Join(linkMirror, borrowProject, "webui.git")
+	mustDo(t, os.MkdirAll(linkRepo, 0o755))
+	mustDo(t, os.Symlink(filepath.Join(node.dir, borrowProject, "webui.git", "objects"), filepath.Join(linkRepo, "objects")))
+	p.v.edits[NodeGitDir] = linkMirror
+	out, code := p.sub(SubmoduleStep("service/webui", "webui", "id-webui", p.pin), map[string]string{"QITS_CI_PROJECT_ID": borrowProject})
+	if code != 0 || strings.Contains(out, "came from the node mirror") || p.v.git("/workspace/fold/service/webui", "rev-parse", "HEAD") != p.pin {
+		t.Fatalf("symlinked objects (%d):\n%s", code, out)
 	}
 }
 
@@ -282,12 +352,6 @@ func TestSubmoduleStepRefusesWhatItDoesNotTake(t *testing.T) {
 		}
 	}
 	p.v.edits = nil
-	for _, bad := range []string{"https://x/y", "http://127.0.0.1:1/git/\nx", "http://127.0.0.1:1/other/"} {
-		out, code := p.sub(SubmoduleStep("service/webui", "webui", "id-webui", p.pin), map[string]string{"QITS_NODE_GIT_URL": bad})
-		if code != 0 || !strings.Contains(out, "no node mirror address") {
-			t.Errorf("%q (%d):\n%s", bad, code, out)
-		}
-	}
 }
 
 // The plan puts the submodule steps right after the platform's checkout.

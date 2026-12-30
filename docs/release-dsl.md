@@ -236,16 +236,6 @@ command line, in the volume or in a log. Every git call runs with no system or u
 its token. A process starts a held command only while the step still has the token it was given: during
 a deploy two processes may each have asked for the step.
 
-**The node's git mirror first** (qits-3377). Where the node keeps a git mirror, a release container gets
-`QITS_NODE_GIT_URL=http://<gateway>:47380/git/`. The checkout takes it only in that shape (any other value is
-ignored and logged). It then fetches the worktree's branch — or the mirror's default branch where
-the mirror lacks it — from `<mirror>/git/<project>/<name>` into the store, before the githost fetch,
-with no credential, no redirect followed, a stall limit of 10 s and a total limit of 120 s. The
-githost fetch that follows sends only what the mirror lacked; the step logs "fetched N objects from
-the node mirror, then M from the git host". A mirror that is down, slow, lacks the repository or
-answers garbage costs only time. Objects are named by their content, so a mirror's extra objects
-change nothing that is checked out.
-
 **The store borrows the node mirror's objects** (qits-3545). A request's container has its repository's objects from the node git
 mirror mounted read-only at `/qits-node-git/<project id>/<name>.git/objects` (`QITS_NODE_GIT_OBJECTS`); the
 preparer gets the whole mirror at `/qits-node-git` (`QITS_NODE_GIT_MIRROR`), so the path is the same
@@ -254,7 +244,7 @@ in the container, the checkout:
 
 - writes it as the store's `objects/info/alternates` line. git then reads the mirror's refs as
   "haves" where the whole repository is mounted, so the githost sends only the fold and what the
-  mirror lacks. The address mirror fetch above is skipped then;
+  mirror lacks;
 - writes nothing to the mirror: every write (packs, refs, worktrees, commits, a derived branch, a
   push) goes to the store, and the mount is read-only.
 
@@ -562,8 +552,10 @@ or a path, name or pin the step does not take, gives a step that fails and says 
 The path, the repository and the pin are part of the step's script, so its digest covers them. The
 step's token is bound to the submodule's repository where the idp takes that claim; an idp that
 does not gives the project's token, as every other step gets. With the token, git fetches the pin into a new
-repository in the container's `/tmp`: from the node mirror first (no token), then from the githost
-only for what is missing. It reads nothing of the volume. Every object is hashed and checked, and
+repository in the container's `/tmp`: from the node mirror's read-only objects at
+`/qits-node-git/<project id>/<name>.git/objects` first (no token, reading only its object files),
+then from the githost only when the mirror lacks the pin or is absent. It reads nothing of the
+volume. Every object is hashed and checked, and
 the pin must be a commit with all its objects. Then, without the token, the submodule's repository
 at `<worktree>/<path>/.git` is made anew, whatever repository code left there, takes the objects
 and checks the pin out. Where it was at another pin, it keeps its installed packages (`node_modules`)

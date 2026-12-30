@@ -5279,7 +5279,6 @@
               },
               "reported": {
                 "addresses": {
-                  "git": "http://172.20.0.1:47380/git/",
                   "images": "http://172.21.0.1:47381",
                   "packages": "http://172.20.0.1:47380/artifacts/registry/"
                 },
@@ -5320,14 +5319,6 @@
                 {
                   "match": "regex",
                   "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-                }
-              ]
-            },
-            "$[0].reported.addresses.git": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
                 }
               ]
             },
@@ -5497,7 +5488,6 @@
               "QITS_GO_TMP": "/go-tmp",
               "QITS_LEASE_ID": "0198c0de-0000-4000-8000-000000000001",
               "QITS_NODE_GIT_OBJECTS": "/qits-node-git/0198c0de-0000-4000-8000-000000000001/repo.git/objects",
-              "QITS_NODE_GIT_URL": "http://172.20.0.1:47380/git/",
               "QITS_NODE_GO_CACHE": "/caches/go",
               "QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG": "W3JlZ2lzdHJ5LiJkb2NrZXIuaW8iXQogIG1pcnJvcnMgPSBbIjE3Mi4yMS4wLjE6NDczODEvci9odWIiLCAicmVnaXN0cnkucWl0cy5leGFtcGxlLnRlc3QvaHViIl0KW3JlZ2lzdHJ5LiJxdWF5LmlvIl0KICBtaXJyb3JzID0gWyIxNzIuMjEuMC4xOjQ3MzgxL3IvcXVheSIsICJyZWdpc3RyeS5xaXRzLmV4YW1wbGUudGVzdC9xdWF5Il0KW3JlZ2lzdHJ5LiJyZWdpc3RyeS5hY2Nlc3MucmVkaGF0LmNvbSJdCiAgbWlycm9ycyA9IFsiMTcyLjIxLjAuMTo0NzM4MS9yL3JlZGhhdCIsICJyZWdpc3RyeS5xaXRzLmV4YW1wbGUudGVzdC9yZWRoYXQiXQpbcmVnaXN0cnkuInJlZ2lzdHJ5LnFpdHMuZXhhbXBsZS50ZXN0Il0KICBtaXJyb3JzID0gWyIxNzIuMjEuMC4xOjQ3MzgxL3IiXQpbcmVnaXN0cnkuIjE3Mi4yMS4wLjE6NDczODEiXQogIGh0dHAgPSB0cnVlCg==",
               "QITS_RELEASE_IMAGE_BUILDER": "rootless-buildkit",
@@ -5865,7 +5855,6 @@
             "environment": {
               "QITS_LEASE_ID": "0198c0de-0000-4000-8000-000000000001",
               "QITS_NODE_GIT_MIRROR": "/qits-node-git",
-              "QITS_NODE_GIT_URL": "http://172.20.0.1:47380/git/",
               "QITS_NODE_GO_CACHE": "/caches/go",
               "QITS_TARGET_ID": "0198c0de-0000-4000-8000-000000000001"
             },

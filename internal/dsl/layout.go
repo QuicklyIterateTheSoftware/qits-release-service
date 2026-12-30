@@ -230,7 +230,6 @@ var StepEnv = []string{
 	"GOPROXY", "GONOSUMDB", "GOAUTH",
 	"QITS_MAVEN_GOOGLE_URL", // the Google Maven read (Gradle's init script), may name the node's mirror
 	"QITS_NODE_GOPROXY",     // set by the runner on a release lease: the node's Go module mirror, which go-origins.sh admits in GOPROXY
-	"QITS_NODE_GIT_URL",     // set by the runner on a release lease: the node's git mirror, http://<IPv4>:<port>/git/, which checkout.sh fetches from first, with no credential
 	"QITS_NODE_GIT_OBJECTS", // set by the runner on a request's lease that names its repository: that repository's mirrored objects, mounted read-only (NodeGitObjects)
 	"QITS_NODE_GIT_MIRROR",  // set by the runner on the preparer: the whole node git mirror, mounted read-only at NodeGitDir
 	ConfineGitEnv,           // the platform's checkout steps only, and only "false": git runs without the kernel's confinement (within.sh)

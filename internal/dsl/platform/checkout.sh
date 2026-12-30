@@ -11,9 +11,7 @@
 # Where the runner mounts the node mirror's objects of this repository read-only at
 # /qits-node-git/<project id>/<name>.git/objects (qits-3545), the store borrows them: that path
 # is the line of its objects/info/alternates, and the githost sends only what the mirror lacks.
-# Nothing is ever written there. Where the runner names the node's git mirror by address
-# (QITS_NODE_GIT_URL, qits-3377), git first fetches most objects from there, with no credential.
-# The githost names the branch; a mirror that is down, slow or absent costs only time.
+# Nothing is ever written there.
 #
 # The token reaches git only through the prologue's credential helper, never a command line or
 # a file of the volume. qits-release runs one step that writes a request's store at a time
@@ -36,7 +34,6 @@ url=${QITS_CI_REPOSITORY_URL:-}
 branch=${QITS_CI_BRANCH:-}
 sha=${QITS_CI_SHA:-}
 wt=${QITS_WORKTREE:-}
-node_git=${QITS_NODE_GIT_URL:-}
 project_id=${QITS_CI_PROJECT_ID:-}
 repo_name=${QITS_CI_REPO_NAME:-}
 
@@ -74,22 +71,6 @@ rel=${wt#"$volume"/}
 ref=refs/qits/worktrees/$rel
 fetched=refs/qits/fetched/$rel
 
-# The node's git mirror, only as the runner sets it: http://<IPv4>:<port>/git/ on one line, the
-# lease network's gateway. Any other value is ignored. The repository is the same
-# <project>/<name> under it as under the githost's /git/.
-qits_mirror_url=
-if [ -n "$node_git" ]; then
-  repo_path=${url#https://*/}
-  case "$repo_path" in
-    git/*/*/*) ;;
-    git/?*/?*)
-      if [ "$(printf '%s\n' "$node_git" | wc -l)" -eq 1 ] &&
-        printf '%s\n' "$node_git" | LC_ALL=C grep -Eqx 'http://[0-9]{1,3}(\.[0-9]{1,3}){3}:[0-9]{1,5}/git/?'; then
-        qits_mirror_url=${node_git%/}/${repo_path#git/}
-      fi ;;
-  esac
-  [ -n "$qits_mirror_url" ] || echo "qits-release: QITS_NODE_GIT_URL is no node mirror address; fetching from the git host alone"
-fi
 # The node mirror's objects of this repository (qits-3545), borrowed where the path is in this
 # container: the runner mounts it read-only where its mirror holds the repository, the whole
 # mirror in the preparer and the repository's objects alone in a request's lease, at the same
@@ -106,10 +87,6 @@ case "$project_id" in
         [ "${#repo_name}" -le 100 ] && [ -d "$qits_mirror_repo/objects" ] && qits_borrow=$qits_mirror_repo/objects ;;
     esac ;;
 esac
-
-# How long the address mirror may take in all, and how long it may stall, in seconds.
-qits_mirror_seconds=120
-qits_mirror_stall=10
 
 # No configuration from the system or the user; the store never collects garbage, since it may
 # borrow objects; every pack is kept as it comes; no credential helper but the step's own, which
@@ -298,52 +275,15 @@ if [ -s "$git_dir/shallow" ]; then
   fi
 fi
 
-# --- The address mirror first, with no credential. ---
-mirrored=
-start=$(qits_objects)
-if [ -n "$qits_mirror_url" ] && [ -z "$qits_borrow" ] && [ -z "$main_depth" ]; then
-  qits_mirror_git() {
-    qits_mirror_timeout=
-    command -v timeout > /dev/null 2>&1 && qits_mirror_timeout="timeout $qits_mirror_seconds"
-    # shellcheck disable=SC2086 # the timeout prefix is two words or none
-    $qits_git_by $qits_mirror_timeout git -c credential.helper= -c gc.auto=0 -c fetch.unpackLimit=1 -c http.followRedirects=false \
-      -c http.lowSpeedLimit=1000 -c "http.lowSpeedTime=$qits_mirror_stall" -c core.alternateRefsCommand=true "$@"
-  }
-  # The worktree's branch where the mirror has it, else its default branch, which holds most of
-  # the history a fold or a ticket branch shares.
-  mirror_from=
-  if mirror_refs=$(qits_mirror_git -C "$git_dir" ls-remote -- "$qits_mirror_url" "refs/heads/$branch" HEAD 2>&1); then
-    if printf '%s\n' "$mirror_refs" | awk -v r="refs/heads/$branch" '$2 == r { f = 1 } END { exit !f }'; then
-      mirror_from=refs/heads/$branch
-    elif printf '%s\n' "$mirror_refs" | awk '$2 == "HEAD" { f = 1 } END { exit !f }'; then
-      mirror_from=HEAD
-    else
-      echo "qits-release: the node mirror has neither $branch nor a default branch of ${qits_mirror_url##*/git/}; fetching from the git host alone"
-    fi
-  else
-    printf '%s\n' "$mirror_refs" | tail -n 3
-    echo "qits-release: the node mirror did not answer for ${qits_mirror_url##*/git/}; fetching from the git host alone"
-  fi
-  if [ -z "$mirror_from" ]; then
-    :
-  elif qits_mirror_git -C "$git_dir" fetch --quiet --no-tags --no-write-fetch-head -- "$qits_mirror_url" "+$mirror_from:$fetched" 2>&1; then
-    mirrored=1
-  else
-    echo "qits-release: the node mirror did not serve ${qits_mirror_url##*/git/} in time or in order; fetching from the git host alone"
-  fi
-fi
-after_mirror=$(qits_objects)
-
 # --- The githost, with the token. ---
+start=$(qits_objects)
 # shellcheck disable=SC2086 # --refetch, --unshallow, --depth=1 or nothing
 qits_retry qits_githost_git -C "$git_dir" fetch --quiet --no-tags --no-write-fetch-head $refetch $deepen -- "$url" "+refs/heads/$branch:$fetched" || exit 1
 if [ -n "${QITS_VERSION:-}" ]; then
   # shellcheck disable=SC2086
   qits_retry qits_githost_git -C "$git_dir" fetch --quiet --no-tags --no-write-fetch-head $main_depth -- "$url" '+refs/heads/main:refs/qits/migration-check-main' || exit 1
 fi
-if [ -n "$mirrored" ]; then
-  echo "qits-release: fetched $((after_mirror - start)) objects from the node mirror, then $(($(qits_objects) - after_mirror)) from the git host"
-elif [ -n "$qits_borrow" ]; then
+if [ -n "$qits_borrow" ]; then
   echo "qits-release: fetched $(($(qits_objects) - start)) objects from the git host"
 fi
 if ! qits_git -C "$git_dir" cat-file -e "$sha^{commit}" 2>/dev/null || { [ -n "$refetch" ] && ! qits_whole "$sha"; }; then

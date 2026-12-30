@@ -16,7 +16,7 @@ func nodeEnvironment() map[string]string {
 	r := "http://172.20.0.1:47380/artifacts/registry/artifacts"
 	return map[string]string{"QITS_MAVEN_REPOSITORY_URL": r + "/maven/maven", "QITS_MAVEN_GOOGLE_URL": r + "/maven/google", "QITS_MAVEN_CENTRAL_URL": r + "/maven/central",
 		"QITS_NPM_REGISTRY_URL": r + "/npm/npm/", "QITS_NPM_PROXY_URL": r + "/npm/npmjs/", "GOPROXY": r + "/go/go," + r + "/go/golang,off", "GONOSUMDB": "example.test/*",
-		"QITS_NODE_GOPROXY": r + "/go/go," + r + "/go/golang,off", "QITS_NODE_GIT_URL": "http://172.20.0.1:47380/git/", "QITS_NODE_GO_CACHE": "/caches/go"}
+		"QITS_NODE_GOPROXY": r + "/go/go," + r + "/go/golang,off", "QITS_NODE_GO_CACHE": "/caches/go"}
 }
 
 // Every item that qits-system's runner gives a RELEASE lease (its

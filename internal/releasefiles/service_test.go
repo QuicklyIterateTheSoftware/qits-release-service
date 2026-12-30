@@ -80,7 +80,7 @@ func newWorld(t *testing.T) *world {
 
 func mirror() nodescontrol.Mirror {
 	var m nodescontrol.Mirror
-	if err := json.Unmarshal([]byte(`{"node":{"id":"`+nodeID+`","target":"laptop"},"serves":true,"reported":{"manager":"agent","addresses":{"git":"http://172.20.0.1:47380/git/",
+	if err := json.Unmarshal([]byte(`{"node":{"id":"`+nodeID+`","target":"laptop"},"serves":true,"reported":{"manager":"agent","addresses":{
 "packages":"http://172.20.0.1:47380/artifacts/registry/","images":"http://172.21.0.1:47381"},"statusVolume":"qits-system-runner-node-git-0a1b2c3d","directory":"/srv/qits/mirror/githost"}}`), &m); err != nil {
 		panic(err)
 	}

@@ -86,7 +86,7 @@ func (s *Service) mirrorOf(ctx context.Context, nodeID string) (nodescontrol.Rep
 			return nodescontrol.ReportedMirror{}, &NotReady{Why: "the mirror of the node is run by " + managed(r.Manager) +
 				", which does not wait for containers of nodes-control; hand it to the node's agent first (qits nodes mirrors switch)"}
 		}
-		if !m.Serves || r == nil || r.Addresses == nil || r.Addresses.Git == "" || r.Addresses.Packages == "" || r.StatusVolume == "" || r.Directory == "" {
+		if !m.Serves || r == nil || r.Addresses == nil || r.Addresses.Packages == "" || r.StatusVolume == "" || r.Directory == "" {
 			break
 		}
 		return *r, nil
@@ -209,7 +209,7 @@ func environment(env map[string]string, m nodescontrol.ReportedMirror) map[strin
 	if out == nil {
 		out = map[string]string{}
 	}
-	for _, k := range []string{"QITS_NODE_GOPROXY", "QITS_NODE_GIT_URL", "QITS_NODE_GIT_OBJECTS", "QITS_NODE_GIT_MIRROR", dsl.NodeGoCacheEnv, checkout.RegistryConfigEnv} {
+	for _, k := range []string{"QITS_NODE_GOPROXY", "QITS_NODE_GIT_OBJECTS", "QITS_NODE_GIT_MIRROR", dsl.NodeGoCacheEnv, checkout.RegistryConfigEnv} {
 		delete(out, k)
 	}
 	for k, v := range packages(m) {
@@ -220,7 +220,6 @@ func environment(env map[string]string, m nodescontrol.ReportedMirror) map[strin
 	if v, has := out["GOPROXY"]; has {
 		out["QITS_NODE_GOPROXY"] = v // go-origins.sh lets plain http in only for this one
 	}
-	out["QITS_NODE_GIT_URL"] = m.Addresses.Git
 	out[dsl.NodeGoCacheEnv] = goCachePath
 	return out
 }
