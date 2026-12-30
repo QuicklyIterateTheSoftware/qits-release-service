@@ -251,12 +251,16 @@ func (g *gitGithost) Tags(_ context.Context, repoID string) ([]string, error) {
 // run set, a lease runs its step at once as the runner would: bash with
 // the step's environment, /workspace moved to the volume directory.
 type fakeSystem struct {
-	t      testing.TB
-	mu     sync.Mutex
-	run    bool
-	volume string
-	tmp    string
-	caFile string
+	t           testing.TB
+	mu          sync.Mutex
+	run         bool
+	volume      string
+	volumesRoot string
+	volumes     map[string]string
+	volumesBase string
+	volumesGen  int
+	tmp         string
+	caFile      string
 	// noCgroup is an empty directory: no cgroup, no /proc (stepEnv).
 	noCgroup string
 
@@ -755,11 +759,45 @@ func (f *fakeSystem) stepEnv() []string {
 	return append(env, "QITS_MEMORY_CGROUP="+f.noCgroup, "QITS_MEMORY_PROC="+f.noCgroup)
 }
 
+// volumeOf answers the volume directory for workKey, giving each release
+// request its own isolated directory as production does. The first workKey
+// seen under the current f.volume reuses f.volume so single-request tests
+// inspecting f.sys.volume directly continue to work; swapping f.volume
+// (loseNode, away) resets the map under a new generation.
+func (f *fakeSystem) volumeOf(workKey string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.volumesBase != f.volume {
+		f.volumes = map[string]string{}
+		f.volumesBase = f.volume
+		f.volumesGen++
+	}
+	if workKey == "" {
+		return f.volume
+	}
+	if dir, ok := f.volumes[workKey]; ok {
+		return dir
+	}
+	if len(f.volumes) == 0 {
+		f.volumes[workKey] = f.volume
+		return f.volume
+	}
+	if f.volumesRoot == "" {
+		f.volumesRoot = f.t.TempDir()
+	}
+	dir := filepath.Join(f.volumesRoot, fmt.Sprintf("%d-%s", f.volumesGen, workKey))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		panic(fmt.Errorf("volumeOf %q: %w", workKey, err))
+	}
+	f.volumes[workKey] = dir
+	return dir
+}
+
 // usePipeline runs the steps through the pipeline runner on a fake
 // target: commands in its preparer and in one container per request, on
-// the same volume directory, at most execs at once in the preparer.
+// the request's volume directory, at most execs at once in the preparer.
 func (f *fixture) usePipeline(execs int) *targettest.Fake {
-	f.tgt = &targettest.Fake{Volume: func(string) string { return f.sys.volume }, Env: f.sys.stepEnv(), Tmp: f.t.TempDir()}
+	f.tgt = &targettest.Fake{Volume: f.sys.volumeOf, Env: f.sys.stepEnv(), Tmp: f.t.TempDir()}
 	f.execs = execs
 	f.broken = &brokenTarget{Target: f.tgt, fail: map[string]int{}}
 	f.t.Cleanup(f.tgt.Stop)
@@ -769,13 +807,14 @@ func (f *fixture) usePipeline(execs int) *targettest.Fake {
 
 // exec runs a step as the runner does.
 func (f *fakeSystem) exec(id string, l system.StepLease) {
-	text := strings.ReplaceAll(l.Env["QITS_RELEASE_STEP"], "/workspace", f.volume)
+	vol := f.volumeOf(l.WorkKey)
+	text := strings.ReplaceAll(l.Env["QITS_RELEASE_STEP"], "/workspace", vol)
 	text = steptmp.Replace(text, "/tmp/qits-", filepath.Join(f.tmp, id)+"-")
 	cmd := exec.Command("bash", "-c", text)
 	cmd.Env = f.stepEnv()
 	for k, v := range l.Env {
 		if k != "QITS_RELEASE_STEP" {
-			cmd.Env = append(cmd.Env, k+"="+strings.ReplaceAll(v, "/workspace", f.volume))
+			cmd.Env = append(cmd.Env, k+"="+strings.ReplaceAll(v, "/workspace", vol))
 		}
 	}
 	var out bytes.Buffer
@@ -1426,7 +1465,7 @@ func serialFixtureOf(t *testing.T, name string) *fixture {
 	repo.Commit("main", "deps.txt", "a\nb\n")
 	pool := testkit.Database(t)
 	sys := newSystem(t)
-	sys.volume, sys.tmp, sys.caFile, sys.noCgroup = t.TempDir(), t.TempDir(), srv.CAFile, t.TempDir()
+	sys.volume, sys.volumesRoot, sys.tmp, sys.caFile, sys.noCgroup = t.TempDir(), t.TempDir(), t.TempDir(), srv.CAFile, t.TempDir()
 	// Runs before the temp directories are removed (cleanups run last
 	// first): no step process may still write into them.
 	t.Cleanup(sys.stop)
