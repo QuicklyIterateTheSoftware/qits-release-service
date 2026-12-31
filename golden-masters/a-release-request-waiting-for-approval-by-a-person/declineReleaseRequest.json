@@ -126,6 +126,7 @@
     "approvedByAgentId": null,
     "approvedAt": null,
     "approvalNote": null,
+    "approvedKind": null,
     "approvalRequirements": [
       {
         "id": "manual-review",

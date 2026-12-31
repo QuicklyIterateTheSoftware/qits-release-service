@@ -164,6 +164,11 @@ func (a API) ApproveReleaseRequest(ctx context.Context, call apigen.ApproveRelea
 	return calls.Refusals[apigen.ApproveReleaseRequestAnswer]{400: apigen.ApproveReleaseRequest400, 403: apigen.ApproveReleaseRequest403, 404: apigen.ApproveReleaseRequest404, 409: apigen.ApproveReleaseRequest409, 503: apigen.ApproveReleaseRequest503}.In(ctx, a.Log)(a.approveReleaseRequest(ctx, call))
 }
 
+// RevokeReleaseRequestApproval answers DELETE /release/api/repositories/{repoId}/release-requests/{requestId}/approve.
+func (a API) RevokeReleaseRequestApproval(ctx context.Context, call apigen.RevokeReleaseRequestApprovalCall) (apigen.RevokeReleaseRequestApprovalAnswer, error) {
+	return calls.Refusals[apigen.RevokeReleaseRequestApprovalAnswer]{400: apigen.RevokeReleaseRequestApproval400, 403: apigen.RevokeReleaseRequestApproval403, 404: apigen.RevokeReleaseRequestApproval404, 409: apigen.RevokeReleaseRequestApproval409, 503: apigen.RevokeReleaseRequestApproval503}.In(ctx, a.Log)(a.revokeReleaseRequestApproval(ctx, call))
+}
+
 // GetReleaseRequestArtifacts answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/artifacts.
 func (a API) GetReleaseRequestArtifacts(ctx context.Context, call apigen.GetReleaseRequestArtifactsCall) (apigen.GetReleaseRequestArtifactsAnswer, error) {
 	return calls.Refusals[apigen.GetReleaseRequestArtifactsAnswer]{400: apigen.GetReleaseRequestArtifacts400, 404: apigen.GetReleaseRequestArtifacts404, 409: apigen.GetReleaseRequestArtifacts409, 503: apigen.GetReleaseRequestArtifacts503}.In(ctx, a.Log)(a.getReleaseRequestArtifacts(ctx, call))

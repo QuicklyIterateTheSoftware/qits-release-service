@@ -1,0 +1,10 @@
+{
+  "backingBranch": "rel/csa-rr-1/fold",
+  "changedAt": "2026-01-01T00:00:00Z",
+  "mergedSha": "0000000000000000000000000000000000000001",
+  "preRun": "DONE",
+  "priority": "MEDIUM",
+  "projectSlug": "contract",
+  "releaseRequestQualifiedId": "csa-rr-1",
+  "repoName": "contract-suite-app"
+}

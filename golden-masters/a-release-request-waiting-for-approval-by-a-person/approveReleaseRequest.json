@@ -126,6 +126,7 @@
     "approvedByAgentId": null,
     "approvedAt": "2026-01-01T00:00:00Z",
     "approvalNote": "Read it; it does what the ticket says.",
+    "approvedKind": "SHA",
     "approvalRequirements": [
       {
         "id": "manual-review",

@@ -86,6 +86,7 @@
       "approvedByAgentId": null,
       "approvedAt": null,
       "approvalNote": null,
+      "approvedKind": null,
       "approvalRequirements": [],
       "version": null,
       "releasedSha": null,

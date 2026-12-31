@@ -79,6 +79,7 @@
       "approvedByAgentId": null,
       "approvedAt": null,
       "approvalNote": null,
+      "approvedKind": null,
       "approvalRequirements": [],
       "version": null,
       "releasedSha": null,
@@ -270,6 +271,7 @@
       "approvedByAgentId": null,
       "approvedAt": "2026-01-01T00:00:00Z",
       "approvalNote": null,
+      "approvedKind": "SHA",
       "approvalRequirements": [
         {
           "id": "person",

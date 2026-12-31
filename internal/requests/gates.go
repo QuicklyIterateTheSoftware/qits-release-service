@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/store"
@@ -485,7 +486,13 @@ func standingOf(now reading, decisions []decided, authors []string) standing {
 				}
 				continue
 			}
-			if _, ok := st.satisfied[req.ID]; ok {
+			if prev, ok := st.satisfied[req.ID]; ok {
+				if prev.Kind == apigen.ApprovalKindRequest.String() {
+					continue
+				}
+				if by, ok := satisfies(may, req, now); ok && by.Kind == apigen.ApprovalKindRequest.String() {
+					st.satisfied[req.ID] = by
+				}
 				continue
 			}
 			if by, ok := satisfies(may, req, now); ok {

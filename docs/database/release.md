@@ -45,6 +45,9 @@ erDiagram
     varchar merged_sha "not null, length 40"
     varchar note "length 4000"
     varchar request_id FK "not null, length 36"
+    timestamptz revoked_at
+    varchar revoked_by "length 255"
+    varchar revoked_by_agent_id "length 36"
     text[] roles "not null"
   }
   %% release_approval_notice: qits.wohlben.eu/qits-release-service/internal/store.ReleaseApprovalNotice (service)

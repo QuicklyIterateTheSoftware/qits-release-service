@@ -2856,6 +2856,13 @@ type ReleaseRequestApprovalDto struct {
 	DecidedAt    Instant      `json:"decidedAt"`
 	Roles        []string     `json:"roles"`
 	Kind         ApprovalKind `json:"kind"`
+	// When this approval was revoked; null while active or for declines.
+	RevokedAt Instant `json:"revokedAt"`
+	// Who revoked this approval; null while active or for declines.
+	RevokedBy *string `json:"revokedBy"`
+	// The id of the agent revokedBy names; null when active, not an agent, or its id is not
+	// known.
+	RevokedByAgentID *string `json:"revokedByAgentId"`
 }
 
 // ReleaseRequestChangesDto is the document's schema.
@@ -2955,9 +2962,12 @@ type ReleaseRequestDto struct {
 	ApprovalState     *string                 `json:"approvalState"`
 	ApprovedBy        *string                 `json:"approvedBy"`
 	// The id of the agent approvedBy names; null when that is no agent, or its id is not known.
-	ApprovedByAgentID    *string                  `json:"approvedByAgentId"`
-	ApprovedAt           Instant                  `json:"approvedAt"`
-	ApprovalNote         *string                  `json:"approvalNote"`
+	ApprovedByAgentID *string `json:"approvedByAgentId"`
+	ApprovedAt        Instant `json:"approvedAt"`
+	ApprovalNote      *string `json:"approvalNote"`
+	// Scope of the active approval covering the current fold: SHA for this fold only, REQUEST for
+	// the whole release request, or null when unapproved, waiting, or declined.
+	ApprovedKind         *ApprovalKind            `json:"approvedKind"`
 	ApprovalRequirements []ApprovalRequirementDto `json:"approvalRequirements"`
 	Version              *string                  `json:"version"`
 	ReleasedSha          *string                  `json:"releasedSha"`
@@ -5359,6 +5369,81 @@ func ApproveReleaseRequest409(body APIError) ApproveReleaseRequestAnswer {
 // ApproveReleaseRequest503 answers 503. A service this one needs is not there
 func ApproveReleaseRequest503(body APIError) ApproveReleaseRequestAnswer {
 	return ApproveReleaseRequestAnswer{apicall.JSON(503, body)}
+}
+
+// OpRevokeReleaseRequestApproval is the operation revokeReleaseRequestApproval.
+var OpRevokeReleaseRequestApproval = apicall.Operation{ID: "revokeReleaseRequestApproval", Pattern: "DELETE /release/api/repositories/{repoId}/release-requests/{requestId}/approve"}
+
+// RevokeReleaseRequestApprovalCall is a call of revokeReleaseRequestApproval.
+type RevokeReleaseRequestApprovalCall struct{ isRevokeReleaseRequestApprovalCall apicall.Call }
+
+// Project is the query parameter project. The project whose repositories and requests the
+// names are of: its slug, name or id. Left out, a name of two projects is refused.
+func (c RevokeReleaseRequestApprovalCall) Project() string {
+	return c.isRevokeReleaseRequestApprovalCall.Text("query", "project")
+}
+
+// HasProject reports whether the call has the parameter project, be it empty.
+func (c RevokeReleaseRequestApprovalCall) HasProject() bool {
+	return c.isRevokeReleaseRequestApprovalCall.Given("query", "project")
+}
+
+// RepoID is the path parameter repoId. The repository: its name or id, or - for the
+// repository of the request.
+func (c RevokeReleaseRequestApprovalCall) RepoID() string {
+	return c.isRevokeReleaseRequestApprovalCall.Text("path", "repoId")
+}
+
+// RequestID is the path parameter requestId. The release request: its qualified id
+// (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the
+// repository's only open request.
+func (c RevokeReleaseRequestApprovalCall) RequestID() string {
+	return c.isRevokeReleaseRequestApprovalCall.Text("path", "requestId")
+}
+
+// RevokeReleaseRequestApprovalAnswer is an answer of revokeReleaseRequestApproval. Only the functions below make one.
+type RevokeReleaseRequestApprovalAnswer struct{ isRevokeReleaseRequestApprovalAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a RevokeReleaseRequestApprovalAnswer) With(name, value string) RevokeReleaseRequestApprovalAnswer {
+	return RevokeReleaseRequestApprovalAnswer{a.isRevokeReleaseRequestApprovalAnswer.With(name, value)}
+}
+
+// RevokeReleaseRequestApproval200 answers 200. OK
+func RevokeReleaseRequestApproval200(body Response22) RevokeReleaseRequestApprovalAnswer {
+	return RevokeReleaseRequestApprovalAnswer{apicall.JSON(200, body)}
+}
+
+// RevokeReleaseRequestApproval400 answers 400. Bad Request
+func RevokeReleaseRequestApproval400(body APIError) RevokeReleaseRequestApprovalAnswer {
+	return RevokeReleaseRequestApprovalAnswer{apicall.JSON(400, body)}
+}
+
+// RevokeReleaseRequestApproval401 answers 401. Not Authorized
+func RevokeReleaseRequestApproval401() RevokeReleaseRequestApprovalAnswer {
+	return RevokeReleaseRequestApprovalAnswer{apicall.Empty(401)}
+}
+
+// RevokeReleaseRequestApproval403 answers 403. Not Allowed; also a caller that is not a
+// verified approver, or a non-admin approver attempting to revoke approvals given by others
+func RevokeReleaseRequestApproval403(body APIError) RevokeReleaseRequestApprovalAnswer {
+	return RevokeReleaseRequestApprovalAnswer{apicall.JSON(403, body)}
+}
+
+// RevokeReleaseRequestApproval404 answers 404. It is not there
+func RevokeReleaseRequestApproval404(body APIError) RevokeReleaseRequestApprovalAnswer {
+	return RevokeReleaseRequestApprovalAnswer{apicall.JSON(404, body)}
+}
+
+// RevokeReleaseRequestApproval409 answers 409. It cannot be done now (concluded, already
+// tagged, or no active approval), or the name names several
+func RevokeReleaseRequestApproval409(body APIError) RevokeReleaseRequestApprovalAnswer {
+	return RevokeReleaseRequestApprovalAnswer{apicall.JSON(409, body)}
+}
+
+// RevokeReleaseRequestApproval503 answers 503. A service this one needs is not there
+func RevokeReleaseRequestApproval503(body APIError) RevokeReleaseRequestApprovalAnswer {
+	return RevokeReleaseRequestApprovalAnswer{apicall.JSON(503, body)}
 }
 
 // OpGetReleaseRequestArtifacts is the operation getReleaseRequestArtifacts.
@@ -9164,6 +9249,9 @@ type ReleaseRequestControllerEndpoints interface {
 	// ApproveReleaseRequest answers POST /release/api/repositories/{repoId}/release-requests/{requestId}/approve.
 	// Approve this request's current fold, satisfying what the caller may satisfy
 	ApproveReleaseRequest(ctx context.Context, call ApproveReleaseRequestCall) (ApproveReleaseRequestAnswer, error)
+	// RevokeReleaseRequestApproval answers DELETE /release/api/repositories/{repoId}/release-requests/{requestId}/approve.
+	// Revoke active approvals covering this request's current fold
+	RevokeReleaseRequestApproval(ctx context.Context, call RevokeReleaseRequestApprovalCall) (RevokeReleaseRequestApprovalAnswer, error)
 	// GetReleaseRequestArtifacts answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/artifacts.
 	// What this release published, and whether anything deploys it
 	GetReleaseRequestArtifacts(ctx context.Context, call GetReleaseRequestArtifactsCall) (GetReleaseRequestArtifactsAnswer, error)
@@ -9309,6 +9397,10 @@ func RegisterReleaseRequestController(mux apicall.Mux, h ReleaseRequestControlle
 	mux.Handle(OpApproveReleaseRequest.Pattern, gate(OpApproveReleaseRequest, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ApproveReleaseRequest(ctx, ApproveReleaseRequestCall{c})
 		return a.isApproveReleaseRequestAnswer, err
+	}, options...)))
+	mux.Handle(OpRevokeReleaseRequestApproval.Pattern, gate(OpRevokeReleaseRequestApproval, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.RevokeReleaseRequestApproval(ctx, RevokeReleaseRequestApprovalCall{c})
+		return a.isRevokeReleaseRequestApprovalAnswer, err
 	}, options...)))
 	mux.Handle(OpGetReleaseRequestArtifacts.Pattern, gate(OpGetReleaseRequestArtifacts, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetReleaseRequestArtifacts(ctx, GetReleaseRequestArtifactsCall{c})

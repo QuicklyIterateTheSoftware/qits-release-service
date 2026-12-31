@@ -316,6 +316,14 @@ func (a API) approveReleaseRequest(ctx context.Context, call apigen.ApproveRelea
 	return apigen.ApproveReleaseRequest200(one(v)), nil
 }
 
+func (a API) revokeReleaseRequestApproval(ctx context.Context, call apigen.RevokeReleaseRequestApprovalCall) (none apigen.RevokeReleaseRequestApprovalAnswer, _ error) {
+	v, err := a.Requests.RevokeApproval(ctx, call.RepoID(), call.RequestID(), requests.CallerFrom(ctx))
+	if err != nil {
+		return none, err
+	}
+	return apigen.RevokeReleaseRequestApproval200(one(v)), nil
+}
+
 func (a API) declineReleaseRequest(ctx context.Context, call apigen.DeclineReleaseRequestCall) (none apigen.DeclineReleaseRequestAnswer, _ error) {
 	b, err := calls.MemberlessBody(call.Body)
 	if err != nil {

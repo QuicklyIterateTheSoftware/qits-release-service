@@ -1,0 +1,227 @@
+{
+  "request": {
+    "qualifiedId": "csa-rr-1",
+    "projectSlug": "contract",
+    "repoName": "contract-suite-app",
+    "backingBranch": "rel/csa-rr-1/fold",
+    "sources": [
+      {
+        "kind": "BRANCH",
+        "name": "main",
+        "ref": "refs/heads/main",
+        "implicit": false,
+        "priority": "MEDIUM",
+        "addedBy": "a-person",
+        "addedByAgentId": null,
+        "feature": false,
+        "explicitJoin": false,
+        "headSha": "0000000000000000000000000000000000000002"
+      },
+      {
+        "kind": "BRANCH",
+        "name": "ticket/qits-12",
+        "ref": "refs/heads/ticket/qits-12",
+        "implicit": false,
+        "priority": "MEDIUM",
+        "addedBy": "a-person",
+        "addedByAgentId": null,
+        "feature": true,
+        "explicitJoin": false,
+        "headSha": "0000000000000000000000000000000000000003"
+      }
+    ],
+    "priority": "MEDIUM",
+    "mergedSha": "0000000000000000000000000000000000000001",
+    "state": "READY",
+    "detail": null,
+    "conflict": null,
+    "queuedBehindQualifiedId": null,
+    "queuedNextQualifiedId": null,
+    "featureFreeze": {
+      "features": 1,
+      "threshold": 3,
+      "frozen": false,
+      "source": "PLATFORM"
+    },
+    "participants": [
+      "a-person"
+    ],
+    "participantDetails": [
+      {
+        "name": "a-person",
+        "agentId": null
+      }
+    ],
+    "automatic": false,
+    "sourceMoves": [],
+    "createdAt": "2026-01-01T00:00:00Z",
+    "updatedAt": "2026-01-01T00:00:00Z",
+    "attemptStartedAt": "2026-01-01T00:00:00Z",
+    "attemptFinishedAt": null,
+    "releaseSeconds": null,
+    "p95ReleaseSeconds": null,
+    "timing": {
+      "elapsedSeconds": 0,
+      "activeStartedAt": "2026-01-01T00:00:00Z",
+      "steps": []
+    },
+    "qualityGates": [
+      {
+        "kind": "automations",
+        "label": "Automations",
+        "position": "pre-run-qa",
+        "state": "PASSED",
+        "detail": "No automation is owed on this fold.",
+        "checks": [],
+        "runId": null,
+        "link": null,
+        "failures": []
+      },
+      {
+        "kind": "upstream-in-flight",
+        "label": "Upstream releases",
+        "position": "pre-run-qa",
+        "state": "PASSED",
+        "detail": "The build started; upstream releases no longer hold it.",
+        "checks": [],
+        "runId": null,
+        "link": null,
+        "failures": []
+      },
+      {
+        "kind": "ci",
+        "label": "Build",
+        "position": "qa-publish",
+        "state": "PASSED",
+        "detail": "The build of fdc11df77b passed.",
+        "checks": [],
+        "runId": null,
+        "link": null,
+        "failures": []
+      },
+      {
+        "kind": "approval",
+        "label": "Approval",
+        "position": "qa-publish",
+        "state": "PASSED",
+        "detail": "Approved by a-person.",
+        "checks": [],
+        "runId": null,
+        "link": null,
+        "failures": []
+      }
+    ],
+    "buildVerdict": {
+      "sha": "0000000000000000000000000000000000000001",
+      "state": "GREEN",
+      "reason": null,
+      "stepRunId": null,
+      "detail": null,
+      "failures": [],
+      "updatedAt": "2026-01-01T00:00:00Z"
+    },
+    "approvalRequired": true,
+    "approvalState": "APPROVED",
+    "approvedBy": "a-person",
+    "approvedByAgentId": null,
+    "approvedAt": "2026-01-01T00:00:00Z",
+    "approvalNote": "Carry this approval across later folds.",
+    "approvedKind": "REQUEST",
+    "approvalRequirements": [
+      {
+        "id": "manual-review",
+        "reason": "the repository asks a person to review every release (.config/qits/release-requests.yml)",
+        "admits": [
+          "person"
+        ],
+        "excludesAuthors": false,
+        "detail": [],
+        "satisfied": true,
+        "satisfiedBy": {
+          "approver": "a-person",
+          "approverAgentId": null,
+          "roles": [
+            "person"
+          ],
+          "at": "2026-01-01T00:00:00Z",
+          "kind": "REQUEST",
+          "mergedSha": "0000000000000000000000000000000000000001"
+        }
+      }
+    ],
+    "version": null,
+    "releasedSha": null,
+    "mergedToMainAt": null,
+    "retryable": false,
+    "deployHold": false,
+    "deployHoldBy": null,
+    "deployHoldByAgentId": null,
+    "deployHoldAt": null,
+    "deployHoldReason": null,
+    "release": null,
+    "pipeline": {
+      "phases": [
+        {
+          "phase": "QA",
+          "state": "SUCCESS",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": "The build of fdc11df77b passed."
+        },
+        {
+          "phase": "PUBLISH",
+          "state": "PENDING",
+          "runId": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "detail": null
+        }
+      ],
+      "gates": [
+        {
+          "between": "PRE_RUN_QA",
+          "kind": "AUTOMATIONS",
+          "state": "PASSED",
+          "detail": "No automation is owed on this fold."
+        },
+        {
+          "between": "QA_PUBLISH",
+          "kind": "CI",
+          "state": "PASSED",
+          "detail": "The build of fdc11df77b passed."
+        },
+        {
+          "between": "QA_PUBLISH",
+          "kind": "APPROVAL",
+          "state": "PASSED",
+          "detail": "Approved by a-person."
+        }
+      ]
+    },
+    "queue": {
+      "group": "WAITING",
+      "position": null,
+      "reason": "Ready: waits for its release, behind an earlier ready request of its repository if there is one.",
+      "predictedStartAt": null,
+      "predictedFinishAt": null
+    },
+    "placement": {
+      "node": null,
+      "volume": null,
+      "containerId": null,
+      "containerState": null,
+      "memoryMb": null,
+      "requestedMb": null,
+      "stepRunId": null,
+      "phase": null,
+      "step": null,
+      "since": null,
+      "tests": null,
+      "wait": "RELEASE",
+      "waitNode": null,
+      "detail": "Ready: waits for its release, behind an earlier ready request of its repository if there is one."
+    },
+    "now": "RELEASE: Ready: waits for its release, behind an earlier ready request of its repository if there is one."
+  }
+}

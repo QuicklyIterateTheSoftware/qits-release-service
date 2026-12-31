@@ -52,16 +52,27 @@ func (s *Service) gatesView(ctx context.Context, r store.ReleaseRequest, f gateF
 		v.BuildVerdict = &VerdictView{Sha: sha, State: verdict.State, Reason: verdict.Reason, StepRunID: verdict.StepRunID,
 			Detail: verdict.Detail, Failures: failed, UpdatedAt: events.Raw(verdict.UpdatedAt)}
 	}
-	needs := f.readings[at]
-	if needs == nil {
-		return nil
-	}
 	decisions, err := s.countingAt(ctx, r, sha, f.approvals[r.ID])
 	if err != nil {
 		return err
 	}
+	needs := f.readings[at]
+	if needs == nil {
+		if kind, newest := preApprovalOf(decisions); kind != nil {
+			v.ApprovedKind = kind
+			v.ApprovedBy, v.ApprovedByAgentID, v.ApprovedAt, v.ApprovalNote = &newest.Actor, newest.ActorAgentID, events.Raw(newest.DecidedAt), newest.Note
+		}
+		return nil
+	}
 	st := standingOf(*needs, decisions, authorsIn(r, f.sources[r.ID]))
 	v.ApprovalRequired, v.ApprovalState = len(needs.reqs) > 0, ptr(st.state)
+	if len(needs.reqs) == 0 {
+		if kind, newest := preApprovalOf(decisions); kind != nil {
+			v.ApprovedKind = kind
+			v.ApprovedBy, v.ApprovedByAgentID, v.ApprovedAt, v.ApprovalNote = &newest.Actor, newest.ActorAgentID, events.Raw(newest.DecidedAt), newest.Note
+		}
+		return nil
+	}
 	for _, req := range needs.reqs {
 		rv := RequirementView{ID: req.ID, Reason: req.Reason, Admits: req.Admits, ExcludesAuthors: req.ExcludesAuthors, Detail: req.Detail, Satisfied: false, SatisfiedBy: nil}
 		if d, ok := st.satisfied[req.ID]; ok {
@@ -71,6 +82,7 @@ func (s *Service) gatesView(ctx context.Context, r store.ReleaseRequest, f gateF
 		}
 		v.ApprovalRequirements = append(v.ApprovalRequirements, rv)
 	}
+	v.ApprovedKind = satisfiedKindOf(st)
 	return nil
 }
 

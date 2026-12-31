@@ -18,7 +18,7 @@ var entityDocs = entitydocs.Options{
 	Tables: map[string]entitydocs.Marking{
 		"branch_delivery":              entitydocs.Domain("getBranchDeliveries", "getBranchFamily"),
 		"daemon_signing_key":           entitydocs.Domain("getDaemonSigningKeys", "rotateDaemonSigningKey", "retireDaemonSigningKey"),
-		"release_approval":             entitydocs.Domain("approveReleaseRequest", "declineReleaseRequest", "listReleaseRequestApprovals", "getReleaseRequest", "getProjectReleaseRequest"),
+		"release_approval":             entitydocs.Domain("approveReleaseRequest", "declineReleaseRequest", "revokeReleaseRequestApproval", "listReleaseRequestApprovals", "getReleaseRequest", "getProjectReleaseRequest"),
 		"release_approval_notice":      entitydocs.Technical("Bookkeeping of approval-waiting notices already emitted so each is sent once; no API hands it out"),
 		"release_approval_reading":     entitydocs.Technical("Cached reading of approval requirements per fold so evaluations do not repeat; no API hands it out"),
 		"release_approval_requirement": entitydocs.Domain("getReleaseRequestApprovalEligibility", "listReleaseRequestApprovals", "getReleaseRequest", "getProjectReleaseRequest"),

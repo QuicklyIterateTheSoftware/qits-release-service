@@ -15,7 +15,7 @@ import (
 // onlyID are, by name, the fields with the id of a thing that has no other name.
 var onlyID = map[string]string{
 	"agentId": "an agent", "actorAgentId": "an agent", "addedByAgentId": "an agent", "approvedByAgentId": "an agent", "approverAgentId": "an agent",
-	"authorAgentId": "an agent", "deployHoldByAgentId": "an agent", "movedByAgentId": "an agent", "resolvedByAgentId": "an agent", "startedByAgentId": "an agent",
+	"authorAgentId": "an agent", "deployHoldByAgentId": "an agent", "movedByAgentId": "an agent", "resolvedByAgentId": "an agent", "revokedByAgentId": "an agent", "startedByAgentId": "an agent",
 	"stepId": "a step run", "stepRunId": "a step run", "runId": "a run", "runIds": "runs",
 	"jobId": "a job", "worktreeId": "a worktree", "leaseId": "a lease", "containerId": "a container's lease", "bumpId": "a bump at qits-maintenance",
 	"operationId": "the name of an API's operation", "eligibleRequirementIds": "words, as APPROVAL_REQUIRED",

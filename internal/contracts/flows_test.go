@@ -38,6 +38,7 @@ const (
 	// The names a call may give in the place of the ids.
 	stateNamed    = "a release request named by its readable ids"
 	stateApproval = "a release request waiting for approval by a person"
+	stateApproved = "a release request approved by a person"
 	stateThread   = "a release request with a review thread"
 	stateResolved = "a release request with a resolved review thread"
 	// An agent's comment on a line another agent's branch wrote, the state
@@ -156,6 +157,13 @@ func (s *states) flows() map[string]func() params {
 			s.reviewed()
 			id, sha := s.open(branchA)
 			s.passed(id, sha)
+			return params{"projectId": projectID, "repoId": repoID, "requestId": id, "mergedSha": sha}
+		},
+		stateApproved: func() params {
+			s.reviewed()
+			id, sha := s.open(branchA)
+			s.passed(id, sha)
+			s.call("POST", requestPath(id)+"/approve", `{"mergedSha":"`+sha+`","note":"Read it; it does what the ticket says."}`)
 			return params{"projectId": projectID, "repoId": repoID, "requestId": id, "mergedSha": sha}
 		},
 		stateThread: s.thread,

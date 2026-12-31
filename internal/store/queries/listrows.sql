@@ -22,7 +22,7 @@ order by request_id, position, requirement_id;
 -- name: ListApprovalsStandingOf :many
 -- ListApprovalsStanding of several requests.
 select * from release_approval
-where request_id = any(@ids::text[]) and (merged_sha = any(@shas::text[]) or kind = 'REQUEST')
+where request_id = any(@ids::text[]) and revoked_at is null and (merged_sha = any(@shas::text[]) or kind = 'REQUEST')
 order by decided_at, id;
 
 -- name: ListThreadsOf :many

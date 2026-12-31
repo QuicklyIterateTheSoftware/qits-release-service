@@ -103,6 +103,7 @@ var Routes = []Route{
 	// The bumps a fold carries are the dependency-bump automation's.
 	op(apigen.OpListReleaseRequestDependencyChanges, callers...),
 	op(apigen.OpApproveReleaseRequest, approvers...),
+	op(apigen.OpRevokeReleaseRequestApproval, approvers...),
 	op(apigen.OpDeclineReleaseRequest, approvers...),
 	op(apigen.OpGetReleaseRequestApprovalEligibility, callers...),
 	op(apigen.OpListReleaseRequestApprovals, callers...),

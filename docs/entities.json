@@ -118,6 +118,14 @@
           "dto": "Response23",
           "kind": "schema",
           "cardinality": "single"
+        },
+        {
+          "operationId": "revokeReleaseRequestApproval",
+          "method": "DELETE",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approve",
+          "dto": "Response22",
+          "kind": "schema",
+          "cardinality": "single"
         }
       ]
     },

@@ -292,6 +292,35 @@ func TestApprovals(t *testing.T) {
 		Actor: "p", Roles: []string{}, DecidedAt: at(1), Kind: "FOLD"}); code(err) != checkViolation {
 		t.Fatalf("an unknown kind: %v", err)
 	}
+	// Revoking marks only matching active APPROVED rows and excludes them from
+	// standing/timing queries while preserving ListApprovals history (qits-6100).
+	revoked, err := q.RevokeApprovals(ctx, store.RevokeApprovalsParams{
+		RevokedAt: at(10), RevokedBy: "alice", RevokedByAgentID: ptr("agent-1"), RequestID: "1", Ids: []string{"a1", "c1", "a3"},
+	})
+	if err != nil || revoked != 2 {
+		t.Fatalf("revoke: rows=%d err=%v", revoked, err)
+	}
+	foldAfter, err := q.ListApprovalsStanding(ctx, store.ListApprovalsStandingParams{RequestID: "1", MergedSha: "s1"})
+	if err != nil || !slices.Equal(approvalIDs(foldAfter), []string{"a2", "b1"}) {
+		t.Fatalf("standing after revoke: %v %v", err, approvalIDs(foldAfter))
+	}
+	standingOf, err := q.ListApprovalsStandingOf(ctx, store.ListApprovalsStandingOfParams{Ids: []string{"1"}, Shas: []string{"s1"}})
+	if err != nil || !slices.Equal(approvalIDs(standingOf), []string{"a2", "b1"}) {
+		t.Fatalf("standingOf after revoke: %v %v", err, approvalIDs(standingOf))
+	}
+	allAfter, err := q.ListApprovals(ctx, "1")
+	if err != nil || len(allAfter) != 6 {
+		t.Fatalf("history after revoke: %v %d", err, len(allAfter))
+	}
+	for _, r := range allAfter {
+		if r.ID == "a1" || r.ID == "c1" {
+			if r.RevokedAt == nil || r.RevokedBy == nil || *r.RevokedBy != "alice" || r.RevokedByAgentID == nil || *r.RevokedByAgentID != "agent-1" {
+				t.Fatalf("expected revoked metadata on %s: %+v", r.ID, r)
+			}
+		} else if r.RevokedAt != nil {
+			t.Fatalf("row %s should not be revoked: %+v", r.ID, r)
+		}
+	}
 }
 
 // A notice is fresh once; a second one answers no row. The notices left

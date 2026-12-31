@@ -279,6 +279,8 @@ func TestApproval(t *testing.T) {
 		t.Fatalf("an approved fold awaits approval: %v %v", waits, err)
 	}
 	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionApproved, sha, nil, alice)
+	refusal(t, err, http.StatusConflict, "satisfied already")
+	_, err = s.Decide(ctx, repo, v.ID, requests.DecisionDeclined, sha, nil, alice)
 	refusal(t, err, http.StatusConflict, "being released")
 
 	// A new fold needs a new approval; the old requirement is void.

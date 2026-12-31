@@ -1,0 +1,20 @@
+{
+  "approvals": [
+    {
+      "id": "00000000-0000-4000-8000-000000000012",
+      "mergedSha": "0000000000000000000000000000000000000001",
+      "decision": "APPROVED",
+      "actor": "a-person",
+      "actorAgentId": null,
+      "note": "Read it; it does what the ticket says.",
+      "decidedAt": "2026-01-01T00:00:00Z",
+      "roles": [
+        "person"
+      ],
+      "kind": "SHA",
+      "revokedAt": null,
+      "revokedBy": null,
+      "revokedByAgentId": null
+    }
+  ]
+}

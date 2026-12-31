@@ -190,3 +190,72 @@ func TestRerunAQueuedRequest(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+// Pre-approval on a 0-requirement fold, SHA -> REQUEST upgrade, and DELETE .../approve
+// revocation with audit fields on GET .../approvals (qits-6100).
+func TestPreApproveUpgradeAndRevokeAPI(t *testing.T) {
+	env := testkit.Start(t)
+	env.Githost.AddRepository(testkit.Repo{ID: "r1", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-ci-service", ShortSlug: "ci"})
+	env.Githost.Push("r1", "ticket/qits-1")
+	sys := client{t, env, env.Idp.Mint(t, "qits:system")}
+	person := client{t, env, env.Idp.MintWith(t, map[string]any{"preferred_username": "alice", "credential_type": "cli"}, "qits:admin")}
+	otherAgent := client{t, env, env.Idp.MintWith(t, map[string]any{"sub": "tok-agent-1", "context_kind": "workspace", "project": "p1", "git_refs": []string{"refs/heads/*"}}, "qits:agent")}
+
+	code, body := sys.do("POST", base, `{"branch":"ticket/qits-1"}`)
+	if code != http.StatusOK {
+		t.Fatalf("open: %d %v", code, body)
+	}
+	sha := field(body, "request", "mergedSha").(string)
+	if field(body, "request", "approvedKind") != nil {
+		t.Fatalf("expected nil approvedKind before approval, got %v", field(body, "request", "approvedKind"))
+	}
+
+	// Revoke with no active approval -> 409.
+	if code, body = person.do("DELETE", base+"/ci-rr-1/approve", ""); code != http.StatusConflict {
+		t.Fatalf("revoke without approval: %d %v", code, body)
+	}
+
+	// Pre-approve SHA on 0-requirement fold -> 200, approvedKind=SHA, approvalState=NOT_REQUIRED.
+	if code, body = person.do("POST", base+"/ci-rr-1/approve", `{"mergedSha":"`+sha+`","kind":"SHA","note":"pre"}`); code != http.StatusOK ||
+		field(body, "request", "approvedKind") != "SHA" || field(body, "request", "approvalState") != "NOT_REQUIRED" ||
+		field(body, "request", "approvedBy") != "alice" {
+		t.Fatalf("pre-approve SHA: %d %v", code, body)
+	}
+
+	// Upgrade SHA -> REQUEST -> 200, approvedKind=REQUEST.
+	if code, body = person.do("POST", base+"/ci-rr-1/approve", `{"mergedSha":"`+sha+`","kind":"REQUEST"}`); code != http.StatusOK ||
+		field(body, "request", "approvedKind") != "REQUEST" {
+		t.Fatalf("upgrade REQUEST: %d %v", code, body)
+	}
+
+	// Non-admin agent cannot revoke alice's approvals -> 403.
+	if code, body = otherAgent.do("DELETE", base+"/ci-rr-1/approve", ""); code != http.StatusForbidden {
+		t.Fatalf("agent revoke person's approval: %d %v", code, body)
+	}
+
+	// Person revokes -> 200, approvedKind=nil, approvedBy=nil.
+	if code, body = person.do("DELETE", base+"/ci-rr-1/approve", ""); code != http.StatusOK ||
+		field(body, "request", "approvedKind") != nil || field(body, "request", "approvedBy") != nil {
+		t.Fatalf("revoke: %d %v", code, body)
+	}
+
+	// GET .../approvals retains history with revokedAt and revokedBy populated.
+	if code, body = sys.do("GET", base+"/ci-rr-1/approvals", ""); code != http.StatusOK {
+		t.Fatalf("approvals: %d %v", code, body)
+	}
+	list := field(body, "approvals").([]any)
+	if len(list) != 2 {
+		t.Fatalf("want 2 history rows, got %d: %v", len(list), list)
+	}
+	for _, raw := range list {
+		row := raw.(map[string]any)
+		if row["revokedAt"] == nil || row["revokedBy"] != "alice" || row["revokedByAgentId"] != nil {
+			t.Fatalf("expected revoked audit fields, got %v", row)
+		}
+	}
+
+	// Unknown request -> 404.
+	if code, body = person.do("DELETE", base+"/ci-rr-9/approve", ""); code != http.StatusNotFound {
+		t.Fatalf("revoke unknown: %d %v", code, body)
+	}
+}

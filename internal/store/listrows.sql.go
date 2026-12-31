@@ -11,8 +11,8 @@ import (
 )
 
 const listApprovalsStandingOf = `-- name: ListApprovalsStandingOf :many
-select id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind, given, actor_agent_id from release_approval
-where request_id = any($1::text[]) and (merged_sha = any($2::text[]) or kind = 'REQUEST')
+select id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind, given, actor_agent_id, revoked_at, revoked_by, revoked_by_agent_id from release_approval
+where request_id = any($1::text[]) and revoked_at is null and (merged_sha = any($2::text[]) or kind = 'REQUEST')
 order by decided_at, id
 `
 
@@ -43,6 +43,9 @@ func (q *Queries) ListApprovalsStandingOf(ctx context.Context, arg ListApprovals
 			&i.Kind,
 			&i.Given,
 			&i.ActorAgentID,
+			&i.RevokedAt,
+			&i.RevokedBy,
+			&i.RevokedByAgentID,
 		); err != nil {
 			return nil, err
 		}

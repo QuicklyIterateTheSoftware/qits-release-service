@@ -37,17 +37,20 @@ type DaemonSigningKey struct {
 }
 
 type ReleaseApproval struct {
-	ID           string
-	RequestID    string
-	MergedSha    string
-	Decision     string
-	Actor        string
-	Roles        []string
-	Note         *string
-	DecidedAt    time.Time
-	Kind         string
-	Given        []byte
-	ActorAgentID *string
+	ID               string
+	RequestID        string
+	MergedSha        string
+	Decision         string
+	Actor            string
+	Roles            []string
+	Note             *string
+	DecidedAt        time.Time
+	Kind             string
+	Given            []byte
+	ActorAgentID     *string
+	RevokedAt        *time.Time
+	RevokedBy        *string
+	RevokedByAgentID *string
 }
 
 type ReleaseApprovalNotice struct {

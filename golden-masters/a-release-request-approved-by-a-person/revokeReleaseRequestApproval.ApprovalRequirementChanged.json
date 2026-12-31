@@ -1,0 +1,17 @@
+{
+  "admits": [
+    "person"
+  ],
+  "authors": [
+    "a-person"
+  ],
+  "changedAt": "2026-01-01T00:00:00Z",
+  "excludesAuthors": false,
+  "mergedSha": "0000000000000000000000000000000000000001",
+  "projectId": "contract",
+  "reason": "the repository asks a person to review every release (.config/qits/release-requests.yml)",
+  "releaseRequestQualifiedId": "csa-rr-1",
+  "repoName": "contract-suite-app",
+  "requirementId": "manual-review",
+  "state": "OPEN"
+}

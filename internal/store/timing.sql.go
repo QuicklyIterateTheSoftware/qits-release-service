@@ -16,6 +16,7 @@ from release_approval a
 join release_request r on r.id = a.request_id
 where a.request_id = any($1::text[])
   and a.decision = 'APPROVED'
+  and a.revoked_at is null
   and (a.merged_sha = r.merged_sha or a.kind = 'REQUEST')
 group by a.request_id
 `
@@ -25,7 +26,7 @@ type ApprovalsOfRow struct {
 	At        time.Time
 }
 
-// The newest APPROVED decision of each request (for the fold or the whole
+// The newest active APPROVED decision of each request (for the fold or the whole
 // request), for computing historical release approval waits (qits-4160).
 func (q *Queries) ApprovalsOf(ctx context.Context, ids []string) ([]ApprovalsOfRow, error) {
 	rows, err := q.db.Query(ctx, approvalsOf, ids)

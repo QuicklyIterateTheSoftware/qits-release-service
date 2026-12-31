@@ -238,7 +238,7 @@ func (q *Queries) InsertRequirement(ctx context.Context, arg InsertRequirementPa
 }
 
 const listApprovals = `-- name: ListApprovals :many
-select id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind, given, actor_agent_id from release_approval where request_id = $1 order by decided_at desc, id desc
+select id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind, given, actor_agent_id, revoked_at, revoked_by, revoked_by_agent_id from release_approval where request_id = $1 order by decided_at desc, id desc
 `
 
 // A request's decisions, newest first.
@@ -263,6 +263,9 @@ func (q *Queries) ListApprovals(ctx context.Context, requestID string) ([]Releas
 			&i.Kind,
 			&i.Given,
 			&i.ActorAgentID,
+			&i.RevokedAt,
+			&i.RevokedBy,
+			&i.RevokedByAgentID,
 		); err != nil {
 			return nil, err
 		}
@@ -275,8 +278,8 @@ func (q *Queries) ListApprovals(ctx context.Context, requestID string) ([]Releas
 }
 
 const listApprovalsStanding = `-- name: ListApprovalsStanding :many
-select id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind, given, actor_agent_id from release_approval
-where request_id = $1 and (merged_sha = $2 or kind = 'REQUEST')
+select id, request_id, merged_sha, decision, actor, roles, note, decided_at, kind, given, actor_agent_id, revoked_at, revoked_by, revoked_by_agent_id from release_approval
+where request_id = $1 and revoked_at is null and (merged_sha = $2 or kind = 'REQUEST')
 order by decided_at, id
 `
 
@@ -285,9 +288,9 @@ type ListApprovalsStandingParams struct {
 	MergedSha string
 }
 
-// The decisions that may count at one fold, oldest first: every decision
-// on that fold, and every REQUEST decision on any other fold of the
-// request. Whether such a carried decision still holds is the approval
+// The active (unrevoked) decisions that may count at one fold, oldest first:
+// every decision on that fold, and every REQUEST decision on any other fold of
+// the request. Whether such a carried decision still holds is the approval
 // carry policy's to say (internal/requests, qits-4032), not this query's.
 func (q *Queries) ListApprovalsStanding(ctx context.Context, arg ListApprovalsStandingParams) ([]ReleaseApproval, error) {
 	rows, err := q.db.Query(ctx, listApprovalsStanding, arg.RequestID, arg.MergedSha)
@@ -310,6 +313,9 @@ func (q *Queries) ListApprovalsStanding(ctx context.Context, arg ListApprovalsSt
 			&i.Kind,
 			&i.Given,
 			&i.ActorAgentID,
+			&i.RevokedAt,
+			&i.RevokedBy,
+			&i.RevokedByAgentID,
 		); err != nil {
 			return nil, err
 		}
@@ -1001,6 +1007,41 @@ func (q *Queries) MarkRequirementsRead(ctx context.Context, arg MarkRequirements
 		arg.Base,
 	)
 	return err
+}
+
+const revokeApprovals = `-- name: RevokeApprovals :execrows
+update release_approval
+set revoked_at = $1::timestamptz,
+    revoked_by = $2::varchar,
+    revoked_by_agent_id = $3
+where request_id = $4
+  and id = any($5::text[])
+  and decision = 'APPROVED'
+  and revoked_at is null
+`
+
+type RevokeApprovalsParams struct {
+	RevokedAt        time.Time
+	RevokedBy        string
+	RevokedByAgentID *string
+	RequestID        string
+	Ids              []string
+}
+
+// Marks the named active APPROVED decisions of a request revoked without
+// deleting them, preserving the audit trail (qits-6100).
+func (q *Queries) RevokeApprovals(ctx context.Context, arg RevokeApprovalsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeApprovals,
+		arg.RevokedAt,
+		arg.RevokedBy,
+		arg.RevokedByAgentID,
+		arg.RequestID,
+		arg.Ids,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setRequestState = `-- name: SetRequestState :exec

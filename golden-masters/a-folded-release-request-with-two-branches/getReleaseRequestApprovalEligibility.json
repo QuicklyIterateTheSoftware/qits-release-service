@@ -1,0 +1,10 @@
+{
+  "eligibility": {
+    "viewer": "a-person",
+    "heldRoles": [
+      "person"
+    ],
+    "eligibleRequirementIds": [],
+    "unresolvedThreads": []
+  }
+}

@@ -629,6 +629,19 @@
           }
         },
         {
+          "operationId": "revokeReleaseRequestApproval",
+          "method": "DELETE",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approve",
+          "status": 409,
+          "file": "a-project-with-a-finalized-release-request/revokeReleaseRequestApproval.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "getReleaseRequestArtifacts",
           "method": "GET",
           "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/artifacts",
@@ -1109,6 +1122,74 @@
               "$.request.createdAt",
               "$.request.updatedAt"
             ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getReleaseRequestApprovalEligibility",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approval-eligibility",
+          "status": 200,
+          "file": "a-folded-release-request-with-two-branches/getReleaseRequestApprovalEligibility.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "approveReleaseRequest",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approve",
+          "body": {
+            "mergedSha": "{mergedSha}",
+            "kind": "SHA"
+          },
+          "status": 200,
+          "file": "a-folded-release-request-with-two-branches/approveReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt",
+              "$.request.approvedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "ReleaseRequestChanged"
+          ],
+          "events": [
+            {
+              "name": "ReleaseRequestChanged",
+              "file": "a-folded-release-request-with-two-branches/approveReleaseRequest.ReleaseRequestChanged.json",
+              "frozen": {
+                "ids": [],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "operationId": "revokeReleaseRequestApproval",
+          "method": "DELETE",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approve",
+          "status": 409,
+          "file": "a-folded-release-request-with-two-branches/revokeReleaseRequestApproval.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
             "strings": [],
             "listFilteredTo": null
           }
@@ -2141,6 +2222,138 @@
       ]
     },
     {
+      "name": "a release request approved by a person",
+      "slug": "a-release-request-approved-by-a-person",
+      "params": {
+        "mergedSha": "0000000000000000000000000000000000000001",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getReleaseRequest",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",
+          "status": 200,
+          "file": "a-release-request-approved-by-a-person/getReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt",
+              "$.request.buildVerdict.updatedAt",
+              "$.request.approvedAt",
+              "$.request.approvalRequirements[*].satisfiedBy.at"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "approveReleaseRequest",
+          "method": "POST",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approve",
+          "body": {
+            "mergedSha": "{mergedSha}",
+            "kind": "REQUEST",
+            "note": "Carry this approval across later folds."
+          },
+          "status": 200,
+          "file": "a-release-request-approved-by-a-person/approveReleaseRequest.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt",
+              "$.request.buildVerdict.updatedAt",
+              "$.request.approvedAt",
+              "$.request.approvalRequirements[*].satisfiedBy.at"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "revokeReleaseRequestApproval",
+          "method": "DELETE",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approve",
+          "status": 200,
+          "file": "a-release-request-approved-by-a-person/revokeReleaseRequestApproval.json",
+          "frozen": {
+            "ids": [
+              "$.request.id",
+              "$.request.repoId"
+            ],
+            "instants": [
+              "$.request.createdAt",
+              "$.request.updatedAt",
+              "$.request.buildVerdict.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "ApprovalRequirementChanged",
+            "ReleaseRequestStateChanged"
+          ],
+          "events": [
+            {
+              "name": "ApprovalRequirementChanged",
+              "file": "a-release-request-approved-by-a-person/revokeReleaseRequestApproval.ApprovalRequirementChanged.json",
+              "frozen": {
+                "ids": [],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            },
+            {
+              "name": "ReleaseRequestStateChanged",
+              "file": "a-release-request-approved-by-a-person/revokeReleaseRequestApproval.ReleaseRequestStateChanged.json",
+              "frozen": {
+                "ids": [],
+                "instants": [
+                  "$.changedAt"
+                ],
+                "strings": [
+                  "$.mergedSha"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "operationId": "listReleaseRequestApprovals",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approvals",
+          "status": 200,
+          "file": "a-release-request-approved-by-a-person/listReleaseRequestApprovals.json",
+          "frozen": {
+            "ids": [
+              "$.approvals[*].id"
+            ],
+            "instants": [
+              "$.approvals[*].decidedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a release request with a review thread",
       "slug": "a-release-request-with-a-review-thread",
       "params": {
@@ -2661,6 +2874,19 @@
           "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approval-eligibility",
           "status": 404,
           "file": "no-release-request-with-the-given-id/getReleaseRequestApprovalEligibility.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "revokeReleaseRequestApproval",
+          "method": "DELETE",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/approve",
+          "status": 404,
+          "file": "no-release-request-with-the-given-id/revokeReleaseRequestApproval.json",
           "frozen": {
             "ids": [],
             "instants": [],

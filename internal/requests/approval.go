@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/enum"
 	"qits.wohlben.eu/qits-release-service/internal/events"
@@ -71,8 +72,14 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 	if err := c.admitRequest(ctx, q, ruleDecide, r, ""); err != nil {
 		return View{}, err
 	}
-	if err := decidableNow(r, verb); err != nil {
-		return View{}, err
+	if decision == DecisionDeclined {
+		if err := decidableNow(r, verb); err != nil {
+			return View{}, err
+		}
+	} else {
+		if err := untaggedOpenNow(ctx, q, r, verb); err != nil {
+			return View{}, err
+		}
 	}
 	if r.MergedSha == nil {
 		return View{}, refuse(http.StatusConflict, "Release request %s has not been folded yet, so there is no content to %s.", r.QualifiedID, verb)
@@ -94,8 +101,14 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 		if err != nil {
 			return err
 		}
-		if err := decidableNow(cur, verb); err != nil {
-			return err
+		if decision == DecisionDeclined {
+			if err := decidableNow(cur, verb); err != nil {
+				return err
+			}
+		} else {
+			if err := untaggedOpenNow(ctx, q, cur, verb); err != nil {
+				return err
+			}
 		}
 		if cur.MergedSha == nil || *cur.MergedSha != *r.MergedSha {
 			return refuse(http.StatusConflict, "Release request %s moved while its requirements were read; re-read it and %s the fold it is on.", r.QualifiedID, verb)
@@ -122,7 +135,7 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 					"Release request %s has %s; resolve them before approving: %s.", r.QualifiedID, unresolvedReason(len(open)), strings.Join(open, "; "))}
 			}
 		}
-		if len(reqs) == 0 {
+		if decision == DecisionDeclined && len(reqs) == 0 {
 			return refuse(http.StatusConflict, "Release request %s needs no approval, so there is nothing here to %s.", r.QualifiedID, verb)
 		}
 		if mergedSha != *cur.MergedSha {
@@ -146,28 +159,59 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 		if err != nil {
 			return err
 		}
-		consider := reqs
-		if decision == DecisionApproved {
-			if st.state == ApprovalApproved && !liftsOwnDecline(decisions, a.name) {
-				return refuse(http.StatusConflict, "Every approval requirement of release request %s at %s is satisfied already, so there is nothing to approve.",
+		if decision == DecisionApproved && len(reqs) == 0 {
+			if len(held) == 0 {
+				return refuse(http.StatusForbidden, "You may not approve release request %s at %s: you hold no approval role on this request.",
 					r.QualifiedID, short(mergedSha))
 			}
-			consider = st.openReqs()
-			if liftsOwnDecline(decisions, a.name) {
-				consider = reqs
+			if curKind, _ := preApprovalOf(decisions); curKind != nil {
+				if *curKind == apigen.ApprovalKindRequest {
+					return refuse(http.StatusConflict, "Release request %s is already approved for the whole request, so there is nothing to approve.",
+						r.QualifiedID)
+				}
+				if kind != apigen.ApprovalKindRequest.String() {
+					return refuse(http.StatusConflict, "Release request %s at %s is already approved, so there is nothing to approve.",
+						r.QualifiedID, short(mergedSha))
+				}
 			}
-		}
-		var admitted []Requirement
-		for _, req := range consider {
-			if qualifies(req, held, a.names(), authors) {
-				admitted = append(admitted, req)
+		} else {
+			consider := reqs
+			if decision == DecisionApproved {
+				if st.state == ApprovalApproved && !liftsOwnDecline(decisions, a.name) {
+					if kind != apigen.ApprovalKindRequest.String() {
+						return refuse(http.StatusConflict, "Every approval requirement of release request %s at %s is satisfied already, so there is nothing to approve.",
+							r.QualifiedID, short(mergedSha))
+					}
+					var upgradable []Requirement
+					for _, req := range reqs {
+						if st.satisfied[req.ID].Kind != apigen.ApprovalKindRequest.String() {
+							upgradable = append(upgradable, req)
+						}
+					}
+					if len(upgradable) == 0 {
+						return refuse(http.StatusConflict, "Every approval requirement of release request %s at %s is satisfied already, so there is nothing to approve.",
+							r.QualifiedID, short(mergedSha))
+					}
+					consider = upgradable
+				} else {
+					consider = st.openReqs()
+					if liftsOwnDecline(decisions, a.name) {
+						consider = reqs
+					}
+				}
 			}
-		}
-		if decision == DecisionDeclined && c.approvingDesk() {
-			return refuse(http.StatusForbidden, "The delivery desk does not decline; it files an issue for the owner.")
-		}
-		if len(admitted) == 0 {
-			return refuse(http.StatusForbidden, "%s", mayNot(verb, cur, mergedSha, consider, held, a.names(), authors))
+			var admitted []Requirement
+			for _, req := range consider {
+				if qualifies(req, held, a.names(), authors) {
+					admitted = append(admitted, req)
+				}
+			}
+			if decision == DecisionDeclined && c.approvingDesk() {
+				return refuse(http.StatusForbidden, "The delivery desk does not decline; it files an issue for the owner.")
+			}
+			if len(admitted) == 0 {
+				return refuse(http.StatusForbidden, "%s", mayNot(verb, cur, mergedSha, consider, held, a.names(), authors))
+			}
 		}
 		made := decided{ReleaseApproval: store.ReleaseApproval{ID: newID(), RequestID: r.ID, MergedSha: mergedSha, Decision: decision,
 			Actor: a.name, Roles: held, Note: note, DecidedAt: now(), Kind: kind, ActorAgentID: c.agentID()}}
@@ -177,7 +221,11 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 				return err
 			}
 		}
-		if err := q.InsertApproval(ctx, store.InsertApprovalParams(made.ReleaseApproval)); err != nil {
+		if err := q.InsertApproval(ctx, store.InsertApprovalParams{
+			ID: made.ID, RequestID: made.RequestID, MergedSha: made.MergedSha, Decision: made.Decision,
+			Actor: made.Actor, Roles: made.Roles, Note: made.Note, DecidedAt: made.DecidedAt,
+			Kind: made.Kind, Given: made.Given, ActorAgentID: made.ActorAgentID,
+		}); err != nil {
 			return err
 		}
 		// The requirements already announced on this fold move at once
@@ -193,6 +241,224 @@ func (s *Service) DecideKind(ctx context.Context, repoID, ref, decision, kind, m
 		return View{}, err
 	}
 	return s.view(ctx, r.ID)
+}
+
+// RevokeApproval revokes active approvals counting on the request's current
+// fold (qits-6100) without deleting history rows. Admins revoke all active
+// approvals on the fold; non-admin approvers revoke only their own.
+func (s *Service) RevokeApproval(ctx context.Context, repoID, ref string, c Caller) (View, error) {
+	a, ok := c.approverOf()
+	if !ok {
+		return View{}, refuse(http.StatusForbidden, "Only a verified approver may revoke an approval: a person's own sign-in, "+
+			"an admin agent's token, the delivery desk's token or a workspace agent's token. This bearer proves none of them.")
+	}
+	q := s.queries()
+	r, err := resolve(ctx, q, repoID, ref)
+	if err != nil {
+		return View{}, err
+	}
+	if err := c.admitRequest(ctx, q, ruleDecide, r, ""); err != nil {
+		return View{}, err
+	}
+	if err := untaggedOpenNow(ctx, q, r, "revoke"); err != nil {
+		return View{}, err
+	}
+	err = s.act(ctx, r, c, func(q *store.Queries) error {
+		cur, err := q.GetRequest(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		if err := untaggedOpenNow(ctx, q, cur, "revoke"); err != nil {
+			return err
+		}
+		sha := text(cur.MergedSha)
+		rows, err := q.ListApprovalsStanding(ctx, store.ListApprovalsStandingParams{RequestID: cur.ID, MergedSha: sha})
+		if err != nil {
+			return err
+		}
+		decisions, err := s.countingAt(ctx, cur, sha, rows)
+		if err != nil {
+			return err
+		}
+		active := activeApprovals(decisions)
+		if len(active) == 0 {
+			return refuse(http.StatusConflict, "Release request %s has no active approval to revoke.", cur.QualifiedID)
+		}
+		var toRevoke []decided
+		if c.Admin() {
+			toRevoke = active
+		} else {
+			callerAgentID := c.agentID()
+			for _, d := range active {
+				if ownsApproval(d.ReleaseApproval, a, callerAgentID) {
+					toRevoke = append(toRevoke, d)
+				}
+			}
+			if len(toRevoke) == 0 {
+				return refuse(http.StatusForbidden, "You may not revoke approvals given by others on release request %s; only an admin may revoke another approver's approval.", cur.QualifiedID)
+			}
+		}
+		var needs *reading
+		var authors []string
+		var before standing
+		if cur.MergedSha != nil {
+			if needs, err = readingAt(ctx, q, cur.ID, *cur.MergedSha); err != nil {
+				return err
+			}
+			if needs != nil && len(needs.reqs) > 0 {
+				if authors, err = authorsOf(ctx, q, cur); err != nil {
+					return err
+				}
+				before = standingOf(*needs, decisions, authors)
+			}
+		}
+		ids := make([]string, len(toRevoke))
+		for i, d := range toRevoke {
+			ids[i] = d.ID
+		}
+		if _, err := q.RevokeApprovals(ctx, store.RevokeApprovalsParams{
+			RevokedAt:        now(),
+			RevokedBy:        a.name,
+			RevokedByAgentID: c.agentID(),
+			RequestID:        cur.ID,
+			Ids:              ids,
+		}); err != nil {
+			return err
+		}
+		if cur.MergedSha != nil && needs != nil && len(needs.reqs) > 0 {
+			afterDecisions, err := s.decisionsAt(ctx, q, cur, *cur.MergedSha)
+			if err != nil {
+				return err
+			}
+			after := standingOf(*needs, afterDecisions, authors)
+			var reopened []string
+			for _, req := range needs.reqs {
+				if before.satisfied[req.ID].Actor != "" && after.satisfied[req.ID].Actor == "" {
+					reopened = append(reopened, req.ID)
+				}
+			}
+			if len(reopened) > 0 {
+				if err := q.ForgetNotices(ctx, store.ForgetNoticesParams{
+					RequestID:      cur.ID,
+					Sha:            *cur.MergedSha,
+					RequirementIds: reopened,
+					States:         []string{noticeSatisfied},
+				}); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return View{}, err
+	}
+	if err := s.Evaluate(ctx, r.ID); err != nil && !errors.Is(err, ErrGithost) {
+		return View{}, err
+	}
+	return s.view(ctx, r.ID)
+}
+
+// untaggedOpenNow refuses a request that is no longer open or has already been
+// tagged (qits-6100).
+func untaggedOpenNow(ctx context.Context, q *store.Queries, r store.ReleaseRequest, verb string) error {
+	if !slices.Contains(OpenStates, r.State) {
+		if verb == "revoke" {
+			return refuse(http.StatusConflict, "Release request %s is already %s; a request that has concluded cannot have its approval revoked.", r.QualifiedID, r.State)
+		}
+		return refuse(http.StatusConflict, "Release request %s is already %s; a request that has concluded cannot be %s.", r.QualifiedID, r.State, past(verb))
+	}
+	if r.Version != nil {
+		if verb == "revoke" {
+			return refuse(http.StatusConflict, "Release request %s is already tagged as %s; a tagged request cannot have its approval revoked.", r.QualifiedID, *r.Version)
+		}
+		return refuse(http.StatusConflict, "Release request %s is already tagged as %s; a tagged request cannot be %s.", r.QualifiedID, *r.Version, past(verb))
+	}
+	rel, err := currentRelease(ctx, q, r)
+	if err == nil && (rel.TaggedAt != nil || rel.ReleaseSha != nil) {
+		if verb == "revoke" {
+			return refuse(http.StatusConflict, "Release request %s is already tagged as %s; a tagged request cannot have its approval revoked.", r.QualifiedID, rel.Version)
+		}
+		return refuse(http.StatusConflict, "Release request %s is already tagged as %s; a tagged request cannot be %s.", r.QualifiedID, rel.Version, past(verb))
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	return nil
+}
+
+// ownsApproval reports whether approver a (with optional agentID) recorded d.
+func ownsApproval(d store.ReleaseApproval, a approver, agentID *string) bool {
+	if agentID != nil && *agentID != "" && d.ActorAgentID != nil && *d.ActorAgentID == *agentID {
+		return true
+	}
+	return slices.Contains(a.names(), d.Actor)
+}
+
+// activeApprovals returns the APPROVED decisions that still count (not
+// superseded by a later DECLINED decision from the same actor), oldest first.
+func activeApprovals(decisions []decided) []decided {
+	counting := map[string][]int{}
+	for i, d := range decisions {
+		had, seen := counting[d.Actor]
+		if d.Decision == DecisionDeclined || seen && decisions[had[len(had)-1]].Decision == DecisionDeclined {
+			had = nil
+		}
+		counting[d.Actor] = append(had, i)
+	}
+	kept := make([]bool, len(decisions))
+	for _, idxs := range counting {
+		for _, i := range idxs {
+			if decisions[i].Decision == DecisionApproved {
+				kept[i] = true
+			}
+		}
+	}
+	var out []decided
+	for i, d := range decisions {
+		if kept[i] {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// preApprovalOf returns the active approval kind (REQUEST if any active
+// counting REQUEST approval exists, else SHA if any active SHA approval
+// exists) and the newest matching approval row for metadata display.
+func preApprovalOf(decisions []decided) (*apigen.ApprovalKind, *store.ReleaseApproval) {
+	active := activeApprovals(decisions)
+	if len(active) == 0 {
+		return nil, nil
+	}
+	var newestReq, newestSha *store.ReleaseApproval
+	for i := range active {
+		d := &active[i].ReleaseApproval
+		if d.Kind == apigen.ApprovalKindRequest.String() {
+			newestReq = d
+		} else {
+			newestSha = d
+		}
+	}
+	if newestReq != nil {
+		return ptr(apigen.ApprovalKindRequest), newestReq
+	}
+	return ptr(apigen.ApprovalKindSha), newestSha
+}
+
+// satisfiedKindOf returns REQUEST if st is APPROVED and every requirement is
+// satisfied by a REQUEST approval, SHA if st is APPROVED otherwise, and nil
+// when WAITING or DECLINED.
+func satisfiedKindOf(st standing) *apigen.ApprovalKind {
+	if st.state != ApprovalApproved || len(st.reqs) == 0 {
+		return nil
+	}
+	for _, req := range st.reqs {
+		if st.satisfied[req.ID].Kind != apigen.ApprovalKindRequest.String() {
+			return ptr(apigen.ApprovalKindSha)
+		}
+	}
+	return ptr(apigen.ApprovalKindRequest)
 }
 
 // decidableNow refuses a request whose fold may not be decided.
@@ -341,7 +607,8 @@ func (s *Service) Approvals(ctx context.Context, repoID, ref string) ([]Approval
 			roles = []string{rolePerson}
 		}
 		out = append(out, ApprovalView{ID: a.ID, MergedSha: a.MergedSha, Decision: a.Decision, Actor: a.Actor, ActorAgentID: a.ActorAgentID, Note: a.Note,
-			DecidedAt: events.Raw(a.DecidedAt), Roles: roles, Kind: enum.Of(apigen.ParseApprovalKind, a.Kind)})
+			DecidedAt: events.Raw(a.DecidedAt), Roles: roles, Kind: enum.Of(apigen.ParseApprovalKind, a.Kind),
+			RevokedAt: instantOf(a.RevokedAt), RevokedBy: a.RevokedBy, RevokedByAgentID: a.RevokedByAgentID})
 	}
 	return out, nil
 }

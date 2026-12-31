@@ -92,12 +92,13 @@ from (
 where t.rn <= @per_repo::int;
 
 -- name: ApprovalsOf :many
--- The newest APPROVED decision of each request (for the fold or the whole
+-- The newest active APPROVED decision of each request (for the fold or the whole
 -- request), for computing historical release approval waits (qits-4160).
 select a.request_id, max(a.decided_at)::timestamptz as at
 from release_approval a
 join release_request r on r.id = a.request_id
 where a.request_id = any(@ids::text[])
   and a.decision = 'APPROVED'
+  and a.revoked_at is null
   and (a.merged_sha = r.merged_sha or a.kind = 'REQUEST')
 group by a.request_id;

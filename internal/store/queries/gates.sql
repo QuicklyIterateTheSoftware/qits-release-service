@@ -97,13 +97,25 @@ values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);
 select * from release_approval where request_id = $1 order by decided_at desc, id desc;
 
 -- name: ListApprovalsStanding :many
--- The decisions that may count at one fold, oldest first: every decision
--- on that fold, and every REQUEST decision on any other fold of the
--- request. Whether such a carried decision still holds is the approval
+-- The active (unrevoked) decisions that may count at one fold, oldest first:
+-- every decision on that fold, and every REQUEST decision on any other fold of
+-- the request. Whether such a carried decision still holds is the approval
 -- carry policy's to say (internal/requests, qits-4032), not this query's.
 select * from release_approval
-where request_id = $1 and (merged_sha = $2 or kind = 'REQUEST')
+where request_id = $1 and revoked_at is null and (merged_sha = $2 or kind = 'REQUEST')
 order by decided_at, id;
+
+-- name: RevokeApprovals :execrows
+-- Marks the named active APPROVED decisions of a request revoked without
+-- deleting them, preserving the audit trail (qits-6100).
+update release_approval
+set revoked_at = @revoked_at::timestamptz,
+    revoked_by = @revoked_by::varchar,
+    revoked_by_agent_id = @revoked_by_agent_id
+where request_id = @request_id
+  and id = any(@ids::text[])
+  and decision = 'APPROVED'
+  and revoked_at is null;
 
 -- name: InsertNotice :one
 -- Records an announcement; answers false when it was made before.

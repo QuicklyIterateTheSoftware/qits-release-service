@@ -223,8 +223,9 @@ func TestRoles(t *testing.T) {
 // tests them with whole callers. A desk's token holds qits:agent and
 // qits:desk, and each call here holds one role.
 var roleExceptions = map[string]string{
-	"approveReleaseRequest qits:agent":                "the recorded request waits for a person's approval",
 	"approveReleaseRequest qits:desk-admin":           "a desk decides only with qits:agent and qits:desk beside it",
+	"revokeReleaseRequestApproval qits:agent":         "an agent revokes only its own approval, here a person's",
+	"revokeReleaseRequestApproval qits:desk-admin":    "a desk decides only with qits:agent and qits:desk beside it",
 	"declineReleaseRequest qits:agent":                "the recorded request waits for a person's approval",
 	"declineReleaseRequest qits:desk-admin":           "the delivery desk does not decline",
 	"waiveReleaseRequestAutomations qits:desk":        "a desk's token holds qits:agent too",

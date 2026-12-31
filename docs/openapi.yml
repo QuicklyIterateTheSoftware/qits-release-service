@@ -2269,7 +2269,7 @@ components:
             type: string
     ReleaseRequestApprovalDto:
       type: object
-      required: [id, mergedSha, decision, actor, actorAgentId, note, decidedAt, roles, kind]
+      required: [id, mergedSha, decision, actor, actorAgentId, note, decidedAt, roles, kind, revokedAt, revokedBy, revokedByAgentId]
       properties:
         id:
           type: string
@@ -2292,6 +2292,17 @@ components:
             type: string
         kind:
           $ref: "#/components/schemas/ApprovalKind"
+        revokedAt:
+          oneOf:
+            - $ref: "#/components/schemas/Instant"
+            - type: "null"
+          description: "When this approval was revoked; null while active or for declines."
+        revokedBy:
+          type: [string, "null"]
+          description: "Who revoked this approval; null while active or for declines."
+        revokedByAgentId:
+          type: [string, "null"]
+          description: "The id of the agent revokedBy names; null when active, not an agent, or its id is not known."
     ReleaseRequestChangesDto:
       type: object
       required: [mergedSha, base, baseTag, files, truncated, total, detail]
@@ -2364,7 +2375,7 @@ components:
         featureFreeze, participants, participantDetails, automatic, sourceMoves, createdAt, updatedAt,
         attemptStartedAt, attemptFinishedAt, releaseSeconds, p95ReleaseSeconds, timing,
         qualityGates, buildVerdict, approvalRequired, approvalState, approvedBy, approvedByAgentId, approvedAt,
-        approvalNote, approvalRequirements, version, releasedSha, mergedToMainAt, retryable,
+        approvalNote, approvedKind, approvalRequirements, version, releasedSha, mergedToMainAt, retryable,
         deployHold, deployHoldBy, deployHoldByAgentId, deployHoldAt, deployHoldReason, release, pipeline, queue,
         placement, now]
       properties:
@@ -2471,6 +2482,11 @@ components:
             - type: "null"
         approvalNote:
           type: [string, "null"]
+        approvedKind:
+          oneOf:
+            - $ref: "#/components/schemas/ApprovalKind"
+            - type: "null"
+          description: "Scope of the active approval covering the current fold: SHA for this fold only, REQUEST for the whole release request, or null when unapproved, waiting, or declined."
         approvalRequirements:
           type: array
           items:
@@ -5009,7 +5025,7 @@ paths:
   /release/api/repositories/{repoId}/release-requests/{requestId}/approve:
     post:
       summary: "Approve this request's current fold, satisfying what the caller may satisfy"
-      description: "The approval gate holds a request while any of its approval requirements (approvalRequirements) is open; each names the approval roles that may satisfy it — person (an admin agent meets it too, qits-5558), agent (an agent of the request's own project, or one without a project claim whose branch the request carries) or agent@<project slug>. An approval records the caller and the roles it holds, and satisfies every requirement it qualifies for. kind (qits-4032) says what it holds for: SHA, the default, for this fold only, so a re-fold (a join, a dependency bump, an automation commit) reads WAITING again; REQUEST for this fold and every later fold of the request, while the approval carry policy keeps it. Either covers the requirements and the changed paths it was given on (qits-5220): a new requirement, or a new path in one, asks again, and so does another change of a file under .config/qits/ (qits-5125). The requirements are read once per fold, and again when main moves to a commit the fold holds already, such as an earlier release that finalized: files that are on main by then leave them, and an approval of the longer list stays. Only the decision carries, never a gate: the build and the automations run again on every fold. An unknown kind is a 400. mergedSha is required and names the fold being approved; a stale one answers 409 naming the fold the request is on now. An approval may be recorded before the fold's build finishes; once the build passes (or immediately if it already has), the gate is re-asked and the fold moves to READY. 409 for a request that has concluded or is already being released, for one with no fold yet, for a fold with no approval requirement, for one whose requirements are all satisfied already, and for one whose requirements were read again meanwhile and hold more than before. 403 when the caller holds no role an open requirement admits, or is one of the request's authors, and neither a person nor an admin agent, where a requirement excludes them; the message names each open requirement and its roles. Who counts is proved by this service: a person is qits:admin from a browser session or a person's qits CLI token; an admin agent is a workspace-admin token with qits:admin-agent, recorded under its own name with the role admin-agent; an agent is its own workspace token, with its project or, without a project claim, with a branch of the request in its git_refs. Asserted identity headers, service clients and qits:system answer 403. While a review thread of the request is unresolved (qits-3639), an approval is a 409 {\"message\", \"error\": \"THREADS_UNRESOLVED\"} naming each one."
+      description: "The approval gate holds a request while any of its approval requirements (approvalRequirements) is open; each names the approval roles that may satisfy it — person (an admin agent meets it too, qits-5558), agent (an agent of the request's own project, or one without a project claim whose branch the request carries) or agent@<project slug>. An approval records the caller and the roles it holds, and satisfies every requirement it qualifies for. kind (qits-4032) says what it holds for: SHA, the default, for this fold only, so a re-fold (a join, a dependency bump, an automation commit) reads WAITING again; REQUEST for this fold and every later fold of the request, while the approval carry policy keeps it. Either covers the requirements and the changed paths it was given on (qits-5220): a new requirement, or a new path in one, asks again, and so does another change of a file under .config/qits/ (qits-5125). The requirements are read once per fold, and again when main moves to a commit the fold holds already, such as an earlier release that finalized: files that are on main by then leave them, and an approval of the longer list stays. Only the decision carries, never a gate: the build and the automations run again on every fold. An unknown kind is a 400. mergedSha is required and names the fold being approved; a stale one answers 409 naming the fold the request is on now. An approval may be recorded proactively on any open unreleased request with a fold SHA (including before the fold's build finishes, when no approval requirement is open yet, or in READY / pre-tag FAILED); when a fold is already approved at SHA, kind REQUEST upgrades the approval to the whole request (qits-6100). Once the build passes (or immediately if it already has), the gate is re-asked and the fold moves to READY. 409 for a request that is RELEASED, FINALIZED, WITHDRAWN, OBSOLETE or already tagged, for one with no fold yet, for a duplicate same-or-narrower approval, and for one whose requirements were read again meanwhile and hold more than before. 403 when the caller holds no role an open requirement admits (or no approval role on the request when pre-approving with no requirements), or is one of the request's authors, and neither a person nor an admin agent, where a requirement excludes them; the message names each open requirement and its roles. Who counts is proved by this service: a person is qits:admin from a browser session or a person's qits CLI token; an admin agent is a workspace-admin token with qits:admin-agent, recorded under its own name with the role admin-agent; an agent is its own workspace token, with its project or, without a project claim, with a branch of the request in its git_refs. Asserted identity headers, service clients and qits:system answer 403. While a review thread of the request is unresolved (qits-3639), an approval is a 409 {\"message\", \"error\": \"THREADS_UNRESOLVED\"} naming each one."
       operationId: approveReleaseRequest
       x-qits-action:
         version: 1
@@ -5087,6 +5103,75 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "409":
           description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:agent
+    delete:
+      summary: "Revoke active approvals covering this request's current fold"
+      description: "Revokes active approvals counting on the release request's current fold (both fold-scoped SHA approvals on the current fold and carried REQUEST approvals) without deleting history rows (qits-6100). Allowed only while the request is open and untagged. Admins (a person's sign-in or an admin agent) revoke all active approvals counting on the current fold; non-admin approvers (workspace agent or delivery desk) may revoke only their own active approvals (403 otherwise). When revoking reopens a previously satisfied requirement, the request is re-evaluated immediately (moving READY back to FOLDED and re-emitting ApprovalRequirementChanged OPEN). 409 for RELEASED, FINALIZED, WITHDRAWN, OBSOLETE, or already-tagged requests, or when no active approval exists on the request."
+      operationId: revokeReleaseRequestApproval
+      parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
+        - name: repoId
+          in: path
+          description: "The repository: its name or id, or - for the repository of the request."
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response22"
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: "Not Allowed; also a caller that is not a verified approver, or a non-admin approver attempting to revoke approvals given by others"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now (concluded, already tagged, or no active approval), or the name names several"
           content:
             application/json:
               schema:
