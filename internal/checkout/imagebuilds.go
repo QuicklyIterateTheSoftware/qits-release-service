@@ -1059,24 +1059,36 @@ func (s *Service) imageAsks(ctx context.Context, r store.ReleaseRequest, rel sto
 		// The app and its Dockerfile are in the worktree, not in the commit.
 		gitURL = ""
 	}
+	return imagePlanAsks(r, generation, sha, relWorktree, host, prev, gitURL, plans), "", nil
+}
+
+// imagePlanAsks turns planned image builds into the ImageBuild asks of a
+// release. Export-only plans (p.ib.OutputDir != "") name a local export step
+// rather than a pushed registry image, so they carry no registry CacheFrom,
+// CacheInline, KeepTimestamps, or Tags (qits-6065).
+func imagePlanAsks(r store.ReleaseRequest, generation int64, sha, relWorktree, host, prev, gitURL string, plans []imagePlan) []ImageBuild {
+	var asks []ImageBuild
 	for _, p := range plans {
 		name := p.ib.Name
 		ib := p.ib
 		ib.RequestID, ib.Generation = r.ID, generation
 		ib.ProjectID, ib.Repository, ib.Sha = r.ProjectID, r.RepoID, sha
 		ib.Worktree = relWorktree
-		if gitURL != "" {
+		exportOnly := ib.OutputDir != ""
+		if gitURL != "" && !exportOnly {
 			ib.GitURL, ib.RepoName = gitURL, *r.RepoName
 		}
 		// The layer cache (qits-3883): a latest image's :latest, else the
 		// image of the repository's release before this one. A ref that is
 		// not there costs only the cache.
-		switch {
-		case host == "":
-		case p.latest:
-			ib.CacheFrom = host + "/" + name + ":latest"
-		case prev != "":
-			ib.CacheFrom = host + "/" + name + ":" + prev
+		if !exportOnly {
+			switch {
+			case host == "":
+			case p.latest:
+				ib.CacheFrom = host + "/" + name + ":latest"
+			case prev != "":
+				ib.CacheFrom = host + "/" + name + ":" + prev
+			}
 		}
 		for _, c := range p.checks {
 			cb := ib
@@ -1084,10 +1096,12 @@ func (s *Service) imageAsks(ctx context.Context, r store.ReleaseRequest, rel sto
 			asks = append(asks, cb)
 		}
 		push := ib
-		push.CacheInline = true
-		push.KeepTimestamps = p.keepTimestamps
-		if p.latest && host != "" {
-			push.Tags = []string{host + "/" + name + ":latest"}
+		if !exportOnly {
+			push.CacheInline = true
+			push.KeepTimestamps = p.keepTimestamps
+			if p.latest && host != "" {
+				push.Tags = []string{host + "/" + name + ":latest"}
+			}
 		}
 		asks = append(asks, push)
 		if p.sbomTarget != "" {
@@ -1099,7 +1113,7 @@ func (s *Service) imageAsks(ctx context.Context, r store.ReleaseRequest, rel sto
 			asks = append(asks, eb)
 		}
 	}
-	return asks, "", nil
+	return asks
 }
 
 // imageGitURL is the git address the release's image builds take their

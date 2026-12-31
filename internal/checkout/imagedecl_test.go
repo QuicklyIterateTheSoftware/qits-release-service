@@ -284,3 +284,104 @@ func TestAnExportedSbomIsBuiltBeforeThePublishStep(t *testing.T) {
 		t.Fatalf("%d image leases, want the push and the export", n)
 	}
 }
+
+// qits-6065: a daemon-only repository (no docker artifact, e.g. archetype:
+// go-library or archetype: daemon with type: daemon artifacts and a prior
+// published release) runs "export daemon" and "export daemon sbom" as worktree
+// export steps with no CacheFrom/CacheInline/Tags, and never feeds those step
+// names into the release Docker image builder.
+func TestADaemonOnlyReleaseWithPriorVersionPublishesWithoutImageCacheError(t *testing.T) {
+	for _, archetype := range []string{"go-library", "daemon"} {
+		t.Run(archetype, func(t *testing.T) {
+			f := newFixture(t)
+			f.sys.run = true
+			f.s.Releases = tagReads{gitGithost: f.gh}
+			f.s.Builds = &checkout.SystemImageBuilds{
+				System: f.sys, Credentials: f.creds, Platform: f.s.Platform,
+				Image: f.s.ToolsImage, Pin: f.s.PinImage, Holdings: f.held,
+			}
+			f.sys.shim = t.TempDir()
+			shim := "#!/bin/sh\nif [ \"$1\" = publish-artifacts ]; then\n" +
+				"  echo \"$QITS_STEP_NONCE \"'qits-release-publish: {\"artifacts\":[{\"id\":\"a1\",\"type\":\"daemon\",\"name\":\"qits-x-daemon\",\"version\":\"" + relVersion + "\",\"outcome\":\"published\"}]}'\n" +
+				"  exit 0\nfi\nexec " + filepath.Join(binDir(t), "qits-release-service") + " \"$@\"\n"
+			if err := os.WriteFile(filepath.Join(f.sys.shim, "qits-release-service"), []byte(shim), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			r := f.open(requests.Pending)
+			f.repo.Commit(r.FoldBranch, ".config/qits/release.yml", "archetype: "+archetype+"\nartifacts:\n  - { type: daemon, name: qits-x-daemon, sbom: .sbom/daemon/sbom.json }\n")
+			f.repo.Commit(r.FoldBranch, ".config/qits/release-steps.yml", "dependencies:\n  - name: go modules\n    key: [\"go.mod\"]\n    memory: 100\n    script: 'true'\npublish:\n  - name: publish modules\n    memory: 100\n    script: 'true'\n  - name: publish jars\n    memory: 100\n    script: 'true'\n")
+			f.repo.Commit(r.FoldBranch, "docker/Dockerfile", "FROM scratch\n")
+
+			// Seed a prior published release so any stray imageAsks call would
+			// attempt to construct CacheFrom with prev ("export daemon:2026.1201.1").
+			gv := "v0.20261201.1"
+			prev, err := f.q.InsertRelease(f.ctx, store.InsertReleaseParams{
+				RequestID: r.ID, FoldSha: strings.Repeat("e", 40), Mode: "LIVE",
+				Stage: requests.StageFinalized, Version: "2026.1201.1", GoVersion: &gv,
+				Tag: "2026.1201.1", Plan: []byte("{}"), CreatedAt: time.Now().UTC().Add(-24 * time.Hour),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.s.DB.Exec(f.ctx, "update release_release set publish_state = 'PASSED', tagged_at = now() - interval '1 day' where id = $1", prev.ID); err != nil {
+				t.Fatal(err)
+			}
+
+			sha := f.fold(r, requests.Released, nil)
+			rel := f.released(r, sha, true)
+
+			done := map[string]bool{}
+			var exportLeases []*system.ImageBuild
+			f.until("daemon-only publish finishes", func() bool {
+				out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.sys.mu.Lock()
+				for id, l := range f.sys.leases {
+					if l.SlotType != "IMAGE_BUILD" || done[id] {
+						continue
+					}
+					var ib *system.ImageBuild
+					for _, s := range f.sys.started {
+						if s.OwnerRef == l.OwnerRef && s.ImageBuild != nil {
+							ib = s.ImageBuild
+						}
+					}
+					code := 0
+					l.State, l.ExitCode, done[id] = system.Exited, &code, true
+					exportLeases = append(exportLeases, ib)
+					if ib.Push {
+						t.Errorf("unexpected push image lease on daemon-only release: %+v", ib)
+						continue
+					}
+					file, body := "qits-x-daemon", "\x7fELF"
+					if ib.Target == "sbom" {
+						file, body = "sbom.json", `{"bomFormat":"CycloneDX","specVersion":"1.6"}`
+					}
+					dir := filepath.Join(f.sys.volume, ib.Worktree, ib.OutputDir)
+					if err := os.MkdirAll(dir, 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				f.sys.mu.Unlock()
+				return out.State != requests.PhasePending
+			})
+			out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
+			if err != nil || out.State != requests.PhasePassed || len(out.Published) != 1 || out.Published[0].Name != "qits-x-daemon" {
+				t.Fatalf("%+v %v\n%s", out, err, f.describe())
+			}
+			if len(exportLeases) != 2 {
+				t.Fatalf("got %d IMAGE_BUILD leases, want 2 (export daemon + export daemon sbom)", len(exportLeases))
+			}
+			for _, ib := range exportLeases {
+				if ib.Push || ib.OutputDir == "" || ib.CacheFrom != "" || ib.CacheInline || len(ib.Tags) != 0 {
+					t.Errorf("unexpected export IMAGE_BUILD spec: %+v", ib)
+				}
+			}
+		})
+	}
+}

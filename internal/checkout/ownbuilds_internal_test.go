@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 )
@@ -164,6 +166,64 @@ func TestALivePageEndsWhereTheTargetSays(t *testing.T) {
 	} {
 		if got, err := s.livePage(context.Background(), ref, "", ended); err != nil || got != want {
 			t.Errorf("ended %t: %+v %v, want %+v", ended, got, err, want)
+		}
+	}
+}
+
+// qits-6065: an export-only plan (OutputDir set, e.g. "export daemon") names a
+// local export step rather than a pushed Docker image, so imagePlanAsks omits
+// CacheFrom, CacheInline, KeepTimestamps, Tags, and GitURL even when a prior
+// release version and registry domain exist, and ownBuildLease accepts the
+// resulting lease with no "is no plain image reference" error.
+func TestExportOnlyPlanOmitsCacheFromAndCacheInline(t *testing.T) {
+	repoName := "public-ingress-goservice"
+	r := store.ReleaseRequest{ID: "req-1", ProjectID: "proj-1", RepoID: "repo-1", RepoName: &repoName}
+	sha := strings.Repeat("a", 40)
+	for _, latest := range []bool{false, true} {
+		plans := []imagePlan{{
+			ib: ImageBuild{
+				Version:       "2026.1231.113449",
+				Name:          dsl.ExportDaemonStep,
+				DockerfileDir: "docker",
+				Dockerfile:    "Dockerfile",
+				Target:        "binary",
+				OutputDir:     "out",
+			},
+			latest:         latest,
+			keepTimestamps: true,
+		}}
+		asks := imagePlanAsks(r, 1, sha, "rel/2026.1231.113449", "registry.qits.example.org", "2026.1231.82446", "https://githost.example.org/git/public/public-ingress-goservice", plans)
+		if len(asks) != 1 {
+			t.Fatalf("latest=%v: got %d asks, want 1", latest, len(asks))
+		}
+		got := asks[0]
+		if got.CacheFrom != "" || got.CacheInline || len(got.Tags) != 0 || got.KeepTimestamps || got.OutputDir != "out" || got.GitURL != "" || got.pushes() || !got.exports() {
+			t.Fatalf("latest=%v: unexpected export ask %+v", latest, got)
+		}
+		lease := system.StepLease{
+			OwnerRef:       imageBuildOwnerRef(got),
+			WorkKey:        "rel-pings-rr-63",
+			MemoryMB:       4000,
+			TimeoutSeconds: 3600,
+			KeepTimestamps: got.KeepTimestamps,
+			ImageBuild: &system.ImageBuild{
+				Worktree:      got.Worktree,
+				Context:       ".",
+				DockerfileDir: got.DockerfileDir,
+				Dockerfile:    got.Dockerfile,
+				Target:        got.Target,
+				OutputDir:     got.OutputDir,
+				CacheFrom:     got.CacheFrom,
+				CacheInline:   got.CacheInline,
+				Tags:          got.Tags,
+			},
+		}
+		cmd, err := ownBuildLease(lease)
+		if err != nil {
+			t.Fatalf("latest=%v: ownBuildLease rejected export lease: %v", latest, err)
+		}
+		if cmd.Env[ownOutputDir] != "out" || cmd.Env[ownCacheFrom] != "" || cmd.Env[ownCacheInline] != "" {
+			t.Fatalf("latest=%v: unexpected ownBuildLease env %+v", latest, cmd.Env)
 		}
 	}
 }

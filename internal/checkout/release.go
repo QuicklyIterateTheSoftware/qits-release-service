@@ -335,7 +335,11 @@ func (s *Service) appDockerfile(ctx context.Context, repoID, sha string, yml []b
 	return s.raw(ctx, repoID, sha, "docker/Dockerfile")
 }
 
-// imageSteps names the publish steps that build an image.
+// imageSteps names the publish steps that build an image. Platform-owned
+// BuildKit exports (export daemon, export daemon sbom, export sourcemaps) run
+// in the release worktree (runsAtRelease) and push no image; the daemon
+// archetype's publish daemon exports a daemon binary rather than an image
+// (qits-6065).
 func (s *Service) imageSteps(ctx context.Context, r store.ReleaseRequest, sha string) []string {
 	plan, err := s.planOf(ctx, r, sha)
 	if err != nil {
@@ -344,7 +348,8 @@ func (s *Service) imageSteps(ctx context.Context, r store.ReleaseRequest, sha st
 	var names []string
 	for _, ph := range plan.Phases {
 		for _, st := range ph.Steps {
-			if ph.Phase == dsl.Publish && st.Buildkit {
+			if ph.Phase == dsl.Publish && st.Buildkit && st.Owner != dsl.OwnerPlatform &&
+				!(st.Owner == dsl.OwnerArchetype && st.Name == "publish daemon") {
 				names = append(names, st.Name)
 			}
 		}
