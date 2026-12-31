@@ -318,27 +318,53 @@ func holdingsRows() []contracts.GoldenRow {
 }
 
 // changelogsRows are a dependency bump's read of a released changelog
-// (getDocsFile under @changelog), published and not. The changelog is
-// markdown, which a row cannot bind: the status only.
+// (getDocsFile under @changelog), published and not, and a release's upload of
+// its generated changelog bundle (putDocs, 201 and 409; qits-6109).
 func changelogsRows() []contracts.GoldenRow {
 	trigger := contracts.OnSchedule("automations.Service.Pass")
-	const client = "internal/changelogs.Client.read"
+	publishTrigger := contracts.OnSchedule("requests.Service.ReleasePass")
+	const readClient = "internal/changelogs.Client.read"
+	const putClient = "internal/changelogs.Client.put"
 	on := func(base string) *changelogs.Client {
 		return &changelogs.Client{Origin: base, HTTP: http.DefaultClient}
 	}
+	meta := changelogs.PublishMeta{
+		CommitHash:                "0000000000000000000000000000000000000001",
+		RepositoryName:            "contract-docs-repository",
+		ProjectSlug:               "qits",
+		ReleaseRequestID:          "00000000-0000-4000-8000-000000000001",
+		ReleaseRequestQualifiedID: "docs-rr-1",
+	}
+	metaHeaders := map[string]string{
+		"X-Artifacts-Meta-git.commit.hash":              meta.CommitHash,
+		"X-Artifacts-Meta-git.repository.name":          meta.RepositoryName,
+		"X-Artifacts-Meta-qits.project.slug":            meta.ProjectSlug,
+		"X-Artifacts-Meta-release.request.id":           meta.ReleaseRequestID,
+		"X-Artifacts-Meta-release.request.qualified-id": meta.ReleaseRequestQualifiedID,
+	}
 	return []contracts.GoldenRow{
-		{Trigger: trigger, State: "a repository with published changelogs", OperationID: "getDocsFile", Client: client,
+		{Trigger: trigger, State: "a repository with published changelogs", OperationID: "getDocsFile", Client: readClient,
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				_, err := on(base).Changelog(ctx, op.Params["repository"], op.Params["version"])
 				return err
 			}},
-		{Trigger: trigger, State: "a repository with no changelog", OperationID: "getDocsFile", Client: client,
+		{Trigger: trigger, State: "a repository with no changelog", OperationID: "getDocsFile", Client: readClient,
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				_, err := on(base).Changelog(ctx, op.Params["repository"], op.Params["version"])
 				if !errors.Is(err, changelogs.ErrNotFound) {
 					return fmt.Errorf("got %v, want %v", err, changelogs.ErrNotFound)
 				}
 				return nil
+			}},
+		{Trigger: publishTrigger, State: "no docs bundle published for the coordinate", OperationID: "putDocs", Client: putClient,
+			RequestHeaders: metaHeaders,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				return on(base).PublishBundle(ctx, op.Params["site"], op.Params["version"], op.BinaryBody, "ci-run-token", meta)
+			}},
+		{Trigger: publishTrigger, State: "a published docs site", OperationID: "putDocs", Variant: "(already published)", Client: putClient,
+			RequestHeaders: metaHeaders,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				return on(base).PublishBundle(ctx, op.Params["site"], op.Params["version"], op.BinaryBody, "ci-run-token", meta)
 			}},
 	}
 }

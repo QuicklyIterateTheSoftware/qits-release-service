@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-release-service/internal/changelogs"
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
 	"qits.wohlben.eu/qits-release-service/internal/pglock"
@@ -1411,6 +1412,20 @@ func (s *Service) publish(ctx context.Context, r store.ReleaseRequest, rel store
 		if taggedFailed(r) {
 			if err := s.resumePostTag(ctx, r); err != nil {
 				return err
+			}
+		}
+		if s.ChangelogPublisher != nil {
+			if err := s.publishChangelog(ctx, r, rel, p); err != nil {
+				if ctx.Err() != nil {
+					return err
+				}
+				if changelogs.IsTransient(err) {
+					rel.Stage = StagePublishing
+					rel.Detail = ptr(clip("The changelog could not be published yet; it is tried again: " + err.Error()))
+					rel.DueAt = ptr(now().Add(releaseRetry))
+					return s.saveRelease(ctx, s.queries(), from, rel)
+				}
+				s.log().Error("a release's changelog was refused and skipped", "request", r.QualifiedID, "version", rel.Version, "error", err)
 			}
 		}
 		deployments, deploys, err := s.deploys(ctx, r, rel)

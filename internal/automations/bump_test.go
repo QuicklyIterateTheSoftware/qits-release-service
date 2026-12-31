@@ -1713,3 +1713,32 @@ func TestABumpWithoutGoldenMastersOwesTheScreenshotBaselines(t *testing.T) {
 		t.Fatalf("%+v %s", a, *a.Detail)
 	}
 }
+
+// Every changelog rendered by internal/changelogs.Render must parse cleanly
+// through automations.associatedTickets (qits-6109).
+func TestRenderedChangelogParsesWithAssociatedTickets(t *testing.T) {
+	withTickets := changelogs.Render(changelogs.Input{
+		Repository:     "qits-release-service",
+		Version:        "2026.1231.120000",
+		Domain:         "example.test",
+		ProjectSlug:    "qits",
+		SourceBranches: []string{"ticket/qits-6109", "epic/qits-42"},
+		Commits: []githost.Commit{
+			{Hash: "abc1234", Message: "feat(qits-6109): restore changelogs"},
+			{Hash: "def5678", Message: "chore(qits-999): bump(targeted): 1 dependencies"},
+		},
+	})
+	ids, err := associatedTickets(withTickets)
+	if err != nil || !slices.Equal(ids, []string{"qits-42", "qits-6109"}) {
+		t.Fatalf("withTickets: ids=%v err=%v\n%s", ids, err, withTickets)
+	}
+
+	empty := changelogs.Render(changelogs.Input{
+		Repository: "qits-empty",
+		Version:    "2026.1231.120000",
+	})
+	ids, err = associatedTickets(empty)
+	if err != nil || len(ids) != 0 {
+		t.Fatalf("empty: ids=%v err=%v\n%s", ids, err, empty)
+	}
+}

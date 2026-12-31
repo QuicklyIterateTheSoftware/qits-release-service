@@ -170,9 +170,12 @@ type Service struct {
 
 	// The release (qits-3379). Releases is the githost's release writes;
 	// nil plans no release. Publish runs a tagged release's publish phase;
-	// PublishOwed when nil.
-	Releases ReleaseGithost
-	Publish  PublishPhase
+	// PublishOwed when nil. ChangelogPublisher generates and publishes
+	// per-release Markdown release notes after artifacts pass and before
+	// SoftwareRelease fires (qits-6109); nil skips changelog publishing.
+	Releases           ReleaseGithost
+	Publish            PublishPhase
+	ChangelogPublisher ChangelogPublisher
 	// Clock is the moment a release's version is stamped from; the time now
 	// when nil. The golden masters set it, since a version is no instant they
 	// could freeze.

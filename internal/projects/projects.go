@@ -40,6 +40,12 @@ type Project struct {
 	Name string `json:"name"`
 }
 
+// WorkItem is a work item's identity and title, as release notes read it.
+type WorkItem struct {
+	QualifiedID string `json:"qualifiedId"`
+	Title       string `json:"title"`
+}
+
 // ErrNotFound is a work item, or a project, the work API does not have.
 var ErrNotFound = errors.New("projects: not found")
 
@@ -160,6 +166,25 @@ func (c *Client) Status(ctx context.Context, qualifiedID string) (string, error)
 		return "", fmt.Errorf("projects: a work item without its status: %s", clip(raw))
 	}
 	return out.Status, nil
+}
+
+// WorkItem reads a work item's qualified id and title; ErrNotFound when it is
+// not there.
+func (c *Client) WorkItem(ctx context.Context, qualifiedID string) (WorkItem, error) {
+	status, raw, err := c.do(ctx, http.MethodGet, "/projects/api/work/"+url.PathEscape(qualifiedID), nil)
+	switch {
+	case err != nil:
+		return WorkItem{}, err
+	case status == http.StatusNotFound:
+		return WorkItem{}, ErrNotFound
+	case status != http.StatusOK:
+		return WorkItem{}, answered(status, raw)
+	}
+	var out WorkItem
+	if err := json.Unmarshal(raw, &out); err != nil || out.QualifiedID == "" {
+		return WorkItem{}, fmt.Errorf("projects: a work item without its qualified id: %s", clip(raw))
+	}
+	return out, nil
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body []byte) (int, []byte, error) {

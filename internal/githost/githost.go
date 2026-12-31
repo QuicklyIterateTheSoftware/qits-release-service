@@ -618,11 +618,15 @@ type Submodule struct {
 	Detail         *string      `json:"detail"`
 }
 
-// Log reads the commits of base..tip; base is a commit. ErrNoSuchRev when
+// Log reads the commits of base..tip; base is a commit or "" for the full
+// history reachable from tip (a repository's first release). ErrNoSuchRev when
 // the githost holds neither, ErrNotFound when it has no such repository.
 func (c *Client) Log(ctx context.Context, repoID, tip, base string) (Log, error) {
 	var out Log
-	q := url.Values{"branch": {tip}, "parent": {base}}
+	q := url.Values{"branch": {tip}}
+	if base != "" {
+		q.Set("parent", base)
+	}
 	return out, c.read(ctx, "/githost/api/repositories/"+url.PathEscape(repoID)+"/commits?"+q.Encode(), &out)
 }
 
