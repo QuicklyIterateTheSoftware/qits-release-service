@@ -695,8 +695,23 @@ func (g *Githost) log(w http.ResponseWriter, r *http.Request) {
 	if g.fixed(w, ReadLog) {
 		return
 	}
-	repo, tip, base, ok := g.opened(w, r, r.URL.Query().Get("branch"))
-	if !ok {
+	repo := r.PathValue("id")
+	if _, held := g.repos[repo]; !held {
+		answer(w, http.StatusNotFound, map[string]string{"error": "no-such-repository"})
+		return
+	}
+	tip := g.rev(repo, r.URL.Query().Get("branch"))
+	rawParent := r.URL.Query().Get("parent")
+	base := ""
+	if rawParent != "" {
+		if rawParent == githost.EmptyTree {
+			base = githost.EmptyTree
+		} else {
+			base = g.rev(repo, rawParent)
+		}
+	}
+	if tip == "" || (rawParent != "" && base == "") {
+		answer(w, http.StatusNotFound, map[string]string{"error": "no-such-rev"})
 		return
 	}
 	out := []githost.Commit{}
@@ -705,7 +720,7 @@ func (g *Githost) log(w http.ResponseWriter, r *http.Request) {
 		out = append(out, githost.Commit{Hash: s, ShortHash: s[:7], Author: "qits test", Email: "test@qits.test",
 			Date: "2026-01-01T00:00:00Z", Message: c.message, Files: c.files, Parents: c.parents})
 	}
-	answer(w, http.StatusOK, map[string]any{"branch": r.URL.Query().Get("branch"), "parent": r.URL.Query().Get("parent"),
+	answer(w, http.StatusOK, map[string]any{"branch": r.URL.Query().Get("branch"), "parent": rawParent,
 		"commits": out, "truncated": false})
 }
 

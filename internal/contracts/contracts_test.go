@@ -521,6 +521,17 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				_, err := on(base).Status(ctx, op.Params["qualifiedId"])
 				return err
 			}},
+		// Ticket titles for per-release changelogs (qits-6109).
+		contracts.GoldenRow{Trigger: contracts.OnSchedule("requests.Service.ReleasePass"), State: "an implementing ticket", OperationID: "getWork",
+			Variant: "(changelog title)", Client: projectsClient,
+			Consumes: []string{"qualifiedId", "title"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				item, err := on(base).WorkItem(ctx, op.Params["qualifiedId"])
+				if err == nil && (item.QualifiedID == "" || item.Title == "") {
+					err = fmt.Errorf("work item missing qualifiedId or title: %+v", item)
+				}
+				return err
+			}},
 	)
 }
 

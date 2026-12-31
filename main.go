@@ -354,6 +354,15 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	// standing checkout, folded in by the requests' folder.
 	cl := changelogs.New("https://registry.qits."+cfg.Domain, tokens)
 	cl.Log = log
+	// Per-release changelogs (qits-6109): published to @changelog/<repo>/-/<version>
+	// after artifacts pass and before SoftwareRelease fires.
+	rr.ChangelogPublisher = &requests.RegistryChangelogPublisher{
+		Store:   cl,
+		Tokens:  credentials,
+		Tickets: atProjects,
+		Domain:  cfg.Domain,
+		Log:     log,
+	}
 	au := &automations.Service{DB: pool, Githost: gh, Runner: co, Folder: rr, States: requests.GateStates, Log: log, Lifetime: ctx,
 		Domain: cfg.Domain, GoModulePrefix: cfg.GoModulePrefix, Changelogs: cl}
 	// The memory-limit decisions (qits-3831): qits-maintenance answers each

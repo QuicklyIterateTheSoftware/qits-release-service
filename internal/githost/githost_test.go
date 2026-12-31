@@ -431,6 +431,21 @@ func TestTheReadsOfACommit(t *testing.T) {
 	}
 }
 
+// Log with an empty base omits parent so a repository's first release reads
+// all commits reachable from tip (qits-6109).
+func TestLogOmitsEmptyParent(t *testing.T) {
+	f := &fake{status: 200, body: `{"commits":[{"hash":"c1","shortHash":"c1","message":"feat(qits-1): init"}],"truncated":false}`}
+	c := f.client(t)
+	got, err := c.Log(ctx, "r1", "tip", "")
+	if err != nil || len(got.Commits) != 1 || got.Commits[0].Hash != "c1" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	q := f.seen.URL.Query()
+	if q.Get("branch") != "tip" || q.Has("parent") {
+		t.Fatalf("query = %v, want branch=tip with no parent", q)
+	}
+}
+
 func TestGitlink(t *testing.T) {
 	link, file := "160000", "100644"
 	for _, c := range []struct {

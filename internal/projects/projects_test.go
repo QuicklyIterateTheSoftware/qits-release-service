@@ -48,3 +48,36 @@ func TestProjects(t *testing.T) {
 		t.Fatalf("a 502 reads as no such project: %v", err)
 	}
 }
+
+func TestWorkItem(t *testing.T) {
+	status, body := http.StatusOK, `{"qualifiedId":"qits-6109","title":"Restore per-release changelogs","status":"IMPLEMENTING"}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/projects/api/work/qits-6109" {
+			t.Errorf("%s %s", r.Method, r.URL)
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	c := &projects.Client{BaseURL: srv.URL, HTTP: srv.Client()}
+	item, err := c.WorkItem(context.Background(), "qits-6109")
+	if err != nil || item != (projects.WorkItem{QualifiedID: "qits-6109", Title: "Restore per-release changelogs"}) {
+		t.Fatalf("%+v %v", item, err)
+	}
+	status, body = http.StatusNotFound, `{"message":"not found"}`
+	if _, err := c.WorkItem(context.Background(), "qits-6109"); !errors.Is(err, projects.ErrNotFound) {
+		t.Fatalf("404: %v", err)
+	}
+	status, body = http.StatusServiceUnavailable, "down"
+	if _, err := c.WorkItem(context.Background(), "qits-6109"); err == nil || errors.Is(err, projects.ErrNotFound) {
+		t.Fatalf("503: %v", err)
+	}
+	status, body = http.StatusOK, `{"title":"no id"}`
+	if _, err := c.WorkItem(context.Background(), "qits-6109"); err == nil {
+		t.Fatalf("missing qualifiedId succeeded")
+	}
+	status, body = http.StatusOK, "not json"
+	if _, err := c.WorkItem(context.Background(), "qits-6109"); err == nil {
+		t.Fatalf("bad JSON succeeded")
+	}
+}
