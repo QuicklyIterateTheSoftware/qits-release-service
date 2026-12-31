@@ -518,7 +518,7 @@ func TestASwitchedOnNodeHasOneBuilder(t *testing.T) {
 	r := e.nodes.last
 	if r.Consumer != "qits-release" || r.Project != "qits" || r.Component != "qits-release" || r.Node != node || r.MemoryMB != 6144 || r.User != "1001" || !r.ImageBuilds || !r.ProcessSandbox ||
 		!r.DropCapabilities || r.Network != "qits-system-runner-shared-0a1b2c3d" || r.RegistryLogin == nil ||
-		len(r.Volumes) != 0 || len(r.SharedVolumes) != 0 || len(r.Directories) == 0 || r.Directories[0] != (nodescontrol.Directory{Name: "image-builder-store", Path: "/workspace", Cache: true}) {
+		len(r.Directories) == 0 || r.Directories[0] != (nodescontrol.Directory{Name: "image-builder-store", Path: "/workspace", Cache: true}) {
 		t.Errorf("the request is %+v", r)
 	}
 	if raw, _ := json.Marshal(r); bytes.Contains(raw, []byte(`"job"`)) || strings.Contains(r.String()+fmt.Sprintf("%#v", r), "tok-") {
@@ -940,8 +940,8 @@ func TestABuildThroughTheSocket(t *testing.T) {
 	none("without a builder", "box-1")
 	e.up()
 	none("without a socket", "box-1")
-	if e.s.HasSocket(t.Context(), node) || imagebuilder.HasSocketMount(e.nodes.last) || len(e.nodes.last.Volumes) != 0 || len(e.nodes.last.SharedVolumes) != 0 {
-		t.Error("a builder has a socket or Docker volumes that nobody asked for")
+	if e.s.HasSocket(t.Context(), node) || imagebuilder.HasSocketMount(e.nodes.last) {
+		t.Error("a builder has a socket that nobody asked for")
 	}
 	e.s.WithSocket = func(_ context.Context, id string) bool { return id == node }
 	e.converge()
@@ -953,8 +953,8 @@ func TestABuildThroughTheSocket(t *testing.T) {
 		{Name: "image-builder-store", Path: "/workspace", Cache: true},
 		{Name: "image-builder-socket", Path: "/builder", Cache: true},
 	}
-	if !e.s.HasSocket(t.Context(), node) || !slices.Equal(e.nodes.last.Directories, wantDirs) || len(e.nodes.last.Volumes) != 0 || len(e.nodes.last.SharedVolumes) != 0 {
-		t.Fatalf("the builder directories are %v (volumes=%v shared=%v), want %v", e.nodes.last.Directories, e.nodes.last.Volumes, e.nodes.last.SharedVolumes, wantDirs)
+	if !e.s.HasSocket(t.Context(), node) || !slices.Equal(e.nodes.last.Directories, wantDirs) {
+		t.Fatalf("the builder directories are %v, want %v", e.nodes.last.Directories, wantDirs)
 	}
 	if !e.s.Wanted(t.Context(), node) || e.s.Wanted(t.Context(), "elsewhere") {
 		t.Error("only the node that is switched on has a builder that comes back")

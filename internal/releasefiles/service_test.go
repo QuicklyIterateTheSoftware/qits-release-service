@@ -391,9 +391,6 @@ func TestStandingContainersComeUp(t *testing.T) {
 	}
 	keeper, preparer := w.row(Keeper), w.row(PreparerKind)
 	k, p := w.requests[keeper.ContainerID], w.requests[preparer.ContainerID]
-	if len(k.Volumes) != 0 || len(k.SharedVolumes) != 0 {
-		t.Errorf("the keeper must use no Docker volumes: volumes=%v shared=%v", k.Volumes, k.SharedVolumes)
-	}
 	wantKeeperDirs := []nodescontrol.Directory{
 		{Name: "releases", Path: "/work", Cache: true},
 		{Name: "go-cache", Path: "/caches/go", Cache: true},
@@ -417,9 +414,6 @@ func TestStandingContainersComeUp(t *testing.T) {
 	}
 	if !slices.Equal(p.Directories, wantPreparerDirs) {
 		t.Errorf("the preparer's directories are %v, want %v", p.Directories, wantPreparerDirs)
-	}
-	if len(p.Volumes) != 0 || len(p.SharedVolumes) != 0 {
-		t.Errorf("the preparer must use no Docker volumes: volumes=%v shared=%v", p.Volumes, p.SharedVolumes)
 	}
 	want := nodeEnvironment()
 	want["QITS_NODE_GIT_MIRROR"] = "/qits-node-git"

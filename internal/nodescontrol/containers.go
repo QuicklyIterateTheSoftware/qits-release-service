@@ -87,14 +87,6 @@ func Refused(err error) bool {
 	return ok
 }
 
-// Mount is a volume at a path of the container.
-type Mount struct {
-	Name     string `json:"name"`
-	Path     string `json:"path"`
-	ReadOnly bool   `json:"readOnly,omitempty"`
-	Subpath  string `json:"subpath,omitempty"`
-}
-
 // Directory is a directory of the node itself: either a managed directory named below
 // /srv/<project>/<component>/<name> (Name, requiring Component on the request), or a
 // source path below /srv/<project> (Source). Mutually exclusive. A missing source fails
@@ -163,8 +155,6 @@ type Request struct {
 	Job                bool              `json:"job,omitempty"`
 	ImageBuilds        bool              `json:"imageBuilds,omitempty"`
 	ProcessSandbox     bool              `json:"processSandbox,omitempty"`
-	Volumes            []Mount           `json:"volumes,omitempty"`
-	SharedVolumes      []Mount           `json:"sharedVolumes,omitempty"`
 	Directories        []Directory       `json:"directories,omitempty"`
 }
 

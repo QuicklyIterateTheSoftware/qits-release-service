@@ -67,9 +67,6 @@ func TestRequestHasWhatALeaseHas(t *testing.T) {
 	if !slices.Equal(r.Directories, wantDirectories) {
 		t.Errorf("the directories are\n%v, want\n%v", r.Directories, wantDirectories)
 	}
-	if len(r.Volumes) != 0 || len(r.SharedVolumes) != 0 {
-		t.Errorf("the request must use no Docker volumes: volumes=%v shared=%v", r.Volumes, r.SharedVolumes)
-	}
 	tables, err := base64.StdEncoding.DecodeString(r.Environment["QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG"])
 	if err != nil || !strings.Contains(string(tables), `mirrors = ["172.21.0.1:47381/r/hub", "registry.example.test/hub"]`) {
 		t.Errorf("its own image builder does not use the node's image cache: %v\n%s", err, tables)
@@ -96,7 +93,7 @@ func TestRequestWithoutWhatIsNotAskedFor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.ImageBuilds || !r.NoNewPrivileges || len(r.Devices) != 0 || len(r.Directories) != 4 || len(r.Volumes) != 0 || len(r.SharedVolumes) != 0 || r.User != "1001" {
+	if r.ImageBuilds || !r.NoNewPrivileges || len(r.Devices) != 0 || len(r.Directories) != 4 || r.User != "1001" {
 		t.Errorf("the request is %s", r)
 	}
 	for _, k := range []string{"QITS_LEASE_ID", "QITS_NODE_GIT_OBJECTS", "QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG"} {
