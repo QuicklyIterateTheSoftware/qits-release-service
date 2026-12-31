@@ -3665,6 +3665,7 @@ paths:
           - "-o json also has the soft feature freeze (featureFreeze): the counted branches, the threshold in force, and whether the request takes no more new branches."
           - "--last lists each repository's last release request instead, one per repository, as the Components page shows it: its open request, else its newest released one. With --repository it shows that repository's alone. It takes no --state."
           - "--agent lists the requests an agent takes part in: it opened or joined them, or added a branch. Every ended one is there too, with --state all."
+          - "--participant lists the requests a participant takes part in by stored principal (such as a user's qits-idp subject UUID)."
         examples:
           - "qits release-request --project qits list"
           - "qits release-request --project qits list --state all --limit 20"
@@ -3676,8 +3677,8 @@ paths:
           projectId: {option: "--project", completes: "projects list"}
           repository: {completes: "repositories list"}
           state: {}
-          agent: {}
-          participant: {}
+          agent: {completes: "agents list"}
+          participant: {completes: "users subjects", column: "SUBJECT"}
           limit: {}
           last: {}
         output:
