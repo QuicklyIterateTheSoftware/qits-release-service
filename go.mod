@@ -16,11 +16,11 @@ require (
 	qits.wohlben.eu/qits-events-golden-masters v0.20261228.192007
 	qits.wohlben.eu/qits-eventstream-golib v0.20261229.91918
 	qits.wohlben.eu/qits-githost-golden-masters v0.20261230.190134
-	qits.wohlben.eu/qits-idp-golden-masters v0.20261228.175516
+	qits.wohlben.eu/qits-idp-golden-masters v0.20261231.174832
 	qits.wohlben.eu/qits-integrations-golib v0.20261231.81455
-	qits.wohlben.eu/qits-maintenance-golden-masters v0.20261224.41105
-	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261231.11253
-	qits.wohlben.eu/qits-workspaces-golden-masters v0.20261230.174503
+	qits.wohlben.eu/qits-maintenance-golden-masters v0.20261231.165450
+	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261231.165759
+	qits.wohlben.eu/qits-workspaces-golden-masters v0.20261231.201915
 	software.sslmate.com/src/go-pkcs12 v0.8.0
 )
 
