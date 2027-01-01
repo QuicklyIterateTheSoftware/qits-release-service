@@ -2,6 +2,7 @@ package checkout
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"regexp"
@@ -73,17 +74,18 @@ const ReleaseWorktreeEnv = "QITS_IMAGE_BUILD_RELEASE_WORKTREE"
 
 // The own build's variables. Each value is checked before it is set.
 const (
-	ownWorktree    = "QITS_IMAGE_BUILD_WORKTREE"
-	ownDockerDir   = "QITS_IMAGE_BUILD_DOCKERFILE_DIR"
-	ownDockerfile  = "QITS_IMAGE_BUILD_DOCKERFILE"
-	ownTarget      = "QITS_IMAGE_BUILD_TARGET"
-	ownLayout      = "QITS_IMAGE_BUILD_LAYOUT"
-	ownOutputDir   = "QITS_IMAGE_BUILD_OUTPUT_DIR"
-	ownCacheFrom   = "QITS_IMAGE_BUILD_CACHE_FROM"
-	ownCacheInline = "QITS_IMAGE_BUILD_CACHE_INLINE"
-	ownArgCount    = "QITS_IMAGE_BUILD_ARGS"
-	ownArgPrefix   = "QITS_IMAGE_BUILD_ARG_"
-	ownTimeout     = "QITS_IMAGE_BUILD_TIMEOUT"
+	ownWorktree          = "QITS_IMAGE_BUILD_WORKTREE"
+	ownDockerDir         = "QITS_IMAGE_BUILD_DOCKERFILE_DIR"
+	ownDockerfile        = "QITS_IMAGE_BUILD_DOCKERFILE"
+	ownDockerfileContent = "QITS_IMAGE_BUILD_DOCKERFILE_CONTENT"
+	ownTarget            = "QITS_IMAGE_BUILD_TARGET"
+	ownLayout            = "QITS_IMAGE_BUILD_LAYOUT"
+	ownOutputDir         = "QITS_IMAGE_BUILD_OUTPUT_DIR"
+	ownCacheFrom         = "QITS_IMAGE_BUILD_CACHE_FROM"
+	ownCacheInline       = "QITS_IMAGE_BUILD_CACHE_INLINE"
+	ownArgCount          = "QITS_IMAGE_BUILD_ARGS"
+	ownArgPrefix         = "QITS_IMAGE_BUILD_ARG_"
+	ownTimeout           = "QITS_IMAGE_BUILD_TIMEOUT"
 	// ownKeepTimes is set, to 1, only for an image that keeps its layers'
 	// file times (qits-5243).
 	ownKeepTimes = "QITS_IMAGE_BUILD_KEEP_TIMESTAMPS"
@@ -199,10 +201,15 @@ func ownBuildLease(l system.StepLease) (system.StepLease, error) {
 		return system.StepLease{}, err
 	}
 	env[ownWorktree] = wt
-	// A build that names no Dockerfile directory finds it as the shared
-	// builder does (SlotPolicy): the worktree's own when it has one, else
-	// docker/. The script decides, as only the worktree knows.
-	if dir := ib.DockerfileDir; dir != "" {
+	// A build with a platform-supplied Dockerfile (qits-3026) carries its
+	// content via env and decodes it to $run/dockerfile inside OwnBuildScript,
+	// leaving the repository worktree untouched and preserving root .dockerignore.
+	// Otherwise a build that names no Dockerfile directory finds it as the
+	// shared builder does (SlotPolicy): the worktree's own when it has one,
+	// else docker/. The script decides, as only the worktree knows.
+	if len(ib.DockerfileContent) > 0 {
+		env[ownDockerfileContent] = base64.StdEncoding.EncodeToString(ib.DockerfileContent)
+	} else if dir := ib.DockerfileDir; dir != "" {
 		if err := ownPath("Dockerfile directory", dir); err != nil {
 			return system.StepLease{}, err
 		}
@@ -692,7 +699,12 @@ if [ -n "${QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG:-}" ]; then
 fi
 cd "$ctx"
 dfdir=${QITS_IMAGE_BUILD_DOCKERFILE_DIR:-}
-if [ -z "$dfdir" ]; then
+if [ -n "${QITS_IMAGE_BUILD_DOCKERFILE_CONTENT:-}" ]; then
+  dfdir="$run/dockerfile"
+  mkdir -p "$dfdir"
+  printf '%s' "$QITS_IMAGE_BUILD_DOCKERFILE_CONTENT" | base64 -d > "$dfdir/$QITS_IMAGE_BUILD_DOCKERFILE" 2>/dev/null ||
+    unavailable "the platform Dockerfile does not decode"
+elif [ -z "$dfdir" ]; then
   # As the shared builder: the worktree's own Dockerfile, else docker/'s.
   if [ -f "$QITS_IMAGE_BUILD_DOCKERFILE" ]; then dfdir=.; else dfdir=docker; fi
 fi

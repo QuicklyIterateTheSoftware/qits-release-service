@@ -87,11 +87,13 @@ func TestAnAppWithoutADockerfileShipsWhatItsFoldBuilt(t *testing.T) {
 	}
 }
 
-// An app that brings a Dockerfile is planned as before: nothing is kept, and
-// its image is built from that file.
+// An app that declares its own Dockerfile is planned as before: nothing is
+// kept, and its image is built from that file. One without build.dockerfile
+// uses the platform image even when a leftover docker/Dockerfile sits on disk
+// (qits-3026).
 func TestAnAppWithADockerfileKeepsItsBuild(t *testing.T) {
 	f := newFixture(t)
-	r, rel := f.declaredRelease("archetype: app\nartifacts:\n  - { type: docker, name: qits/x }\n")
+	r, rel := f.declaredRelease("archetype: app\nartifacts:\n  - { type: docker, name: qits/x, build: { dockerfile: docker/Dockerfile } }\n")
 	b := &routedImages{states: map[string]checkout.ImageState{"qits/x": {State: checkout.ImageBuilding, Detail: "lease 7"}}}
 	f.s.Builds = b
 	if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
@@ -105,6 +107,19 @@ func TestAnAppWithADockerfileKeepsItsBuild(t *testing.T) {
 		if s.Step == dsl.AppKeepStep || s.Step == dsl.AppBundleStep {
 			t.Fatalf("%+v", s)
 		}
+	}
+}
+
+func TestAnAppWithoutBuildDockerfileIgnoresDiskDockerfile(t *testing.T) {
+	f := newFixture(t)
+	r, rel := f.declaredRelease("archetype: app\nartifacts:\n  - { type: docker, name: qits/x }\n")
+	b := &routedImages{states: map[string]checkout.ImageState{"qits/x": {State: checkout.ImageBuilding, Detail: "lease 7"}}}
+	f.s.Builds = b
+	if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.builds) != 1 || b.builds[0].DockerfileDir != dsl.AppImageDir {
+		t.Fatalf("%+v, want DockerfileDir %q", b.builds, dsl.AppImageDir)
 	}
 }
 

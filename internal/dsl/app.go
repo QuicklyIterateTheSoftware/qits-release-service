@@ -42,8 +42,7 @@ var AppVersionFiles = []string{"package.json", "package-lock.json"}
 
 // AppImageProvided says whether the platform makes the image of a
 // repository whose release.yml is release: an app that declares an image and
-// names no Dockerfile or stage of its own for it. The caller knows whether
-// the repository has a Dockerfile in one of AppDockerfiles; it has none then.
+// names no Dockerfile or stage of its own for it.
 func AppImageProvided(release []byte) (bool, error) {
 	facts, err := ReadRelease(release)
 	if err != nil || facts.Archetype != AppArchetype {
@@ -58,9 +57,6 @@ func AppImageProvided(release []byte) (bool, error) {
 	})
 	return !own, nil
 }
-
-// AppDockerfiles are where an app keeps a Dockerfile of its own.
-var AppDockerfiles = []string{"Dockerfile", "docker/Dockerfile"}
 
 // WithAppImage is an app's plan when the platform makes its image: the fold
 // keeps what `build and test` made, and the release's `app bundle` replaces

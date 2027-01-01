@@ -61,8 +61,11 @@ type ImageBuild struct {
 	GitURL, RepoName string
 	// Name is the image (release.yml's docker name, or the step that
 	// builds it); DockerfileDir, Dockerfile, and Target locate the build
-	// target in the tree.
+	// target in the tree. DockerfileContent, when non-empty, supplies the
+	// platform Dockerfile directly without reading one from the worktree
+	// (qits-3026).
 	Name, DockerfileDir, Dockerfile, Target string
+	DockerfileContent                       []byte
 	// Check names the check target of a check build (qits-3883): Target is
 	// built without a push, and nothing is exported.
 	Check string
@@ -607,13 +610,14 @@ func (sb *SystemImageBuilds) startLease(ctx context.Context, ownerRef string, b 
 		repo, worktree = b.RepoName, ""
 	}
 	ib := &system.ImageBuild{
-		Worktree:      worktree,
-		Context:       ".",
-		DockerfileDir: b.DockerfileDir,
-		Dockerfile:    dockerfile,
-		Target:        b.Target,
-		BuildArgs:     args,
-		CacheFrom:     b.CacheFrom,
+		Worktree:          worktree,
+		Context:           ".",
+		DockerfileDir:     b.DockerfileDir,
+		Dockerfile:        dockerfile,
+		DockerfileContent: b.DockerfileContent,
+		Target:            b.Target,
+		BuildArgs:         args,
+		CacheFrom:         b.CacheFrom,
 	}
 	if b.pushes() {
 		ib.Image, ib.Push = host+"/"+b.Name+":"+b.Version, true
@@ -1022,15 +1026,17 @@ func (s *Service) imageAsks(ctx context.Context, r store.ReleaseRequest, rel sto
 	}
 	relWorktree = strings.TrimPrefix(relWorktree, dsl.VolumeRoot+"/")
 	sha := text(rel.ReleaseSha)
-	decls, err := s.imageDecls(ctx, r.RepoID, sha)
-	if errors.Is(err, errUnreachable) {
+	yml, err := s.file(ctx, r.RepoID, sha, dsl.ReleasePath)
+	if err != nil {
 		return nil, "", err
 	}
+	decls, err := imageDeclsIn(yml)
 	if err != nil {
 		return nil, err.Error(), nil
 	}
+	facts, _ := dsl.ReadRelease(yml)
 	provided := false
-	if dockerfileDir == "" {
+	if facts.Archetype == dsl.AppArchetype {
 		plan, err := s.planOf(ctx, r, sha)
 		if errors.Is(err, errUnreachable) {
 			return nil, "", err
@@ -1042,6 +1048,11 @@ func (s *Service) imageAsks(ctx context.Context, r store.ReleaseRequest, rel sto
 	plans, why := s.imagePlans(names, decls, rel.Version, dockerfileDir, false)
 	if why != "" {
 		return nil, why, nil
+	}
+	if facts.Archetype == dsl.GoServiceArchetype {
+		if err := s.applyGoServiceDockerfile(ctx, r.RepoID, sha, decls, plans); err != nil {
+			return nil, "", err
+		}
 	}
 	prev, err := s.previousVersion(ctx, r.RepoID, rel.Version)
 	if err != nil {
@@ -1060,6 +1071,45 @@ func (s *Service) imageAsks(ctx context.Context, r store.ReleaseRequest, rel sto
 		gitURL = ""
 	}
 	return imagePlanAsks(r, generation, sha, relWorktree, host, prev, gitURL, plans), "", nil
+}
+
+// applyGoServiceDockerfile resolves the Dockerfile for each planned image of a
+// go-service repository (qits-3026): an artifact with build.dockerfile keeps its
+// declared file on disk; one with go-service build options always uses the
+// shared embedded Dockerfile; otherwise, during Phase 1-3, docker/Dockerfile
+// on disk is used when present and the shared embedded Dockerfile when absent.
+func (s *Service) applyGoServiceDockerfile(ctx context.Context, repoID, sha string, decls map[string]dsl.ImageDecl, plans []imagePlan) error {
+	checkedDisk := false
+	hasDisk := false
+	for i := range plans {
+		b := decls[plans[i].ib.Name].Build
+		if b != nil && b.Dockerfile != "" {
+			continue
+		}
+		if b.HasGoServiceOptions() {
+			plans[i].ib.DockerfileDir = ""
+			plans[i].ib.Dockerfile = "Dockerfile"
+			plans[i].ib.DockerfileContent = dsl.GoServiceDockerfile
+			continue
+		}
+		if !checkedDisk {
+			disk, err := s.file(ctx, repoID, sha, "docker/Dockerfile")
+			if err != nil {
+				return err
+			}
+			checkedDisk, hasDisk = true, disk != nil
+		}
+		if hasDisk {
+			plans[i].ib.DockerfileDir = "docker"
+			plans[i].ib.Dockerfile = "Dockerfile"
+			plans[i].ib.DockerfileContent = nil
+		} else {
+			plans[i].ib.DockerfileDir = ""
+			plans[i].ib.Dockerfile = "Dockerfile"
+			plans[i].ib.DockerfileContent = dsl.GoServiceDockerfile
+		}
+	}
+	return nil
 }
 
 // imagePlanAsks turns planned image builds into the ImageBuild asks of a

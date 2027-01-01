@@ -52,6 +52,22 @@ type ImageBuildDecl struct {
 	// KeepTimestamps is rewrite-timestamp: false (qits-5243): the image is
 	// exported with the times its layers' files have.
 	KeepTimestamps bool
+	// RuntimePackages are RPM package names installed into the shared
+	// go-service runtime image (qits-3026: QITS_RUNTIME_PACKAGES).
+	RuntimePackages []string
+	// RuntimeDirs are "<abs-path>:<octal-mode>" directories created in the
+	// shared go-service runtime image, owned by 1001:root (qits-3026:
+	// QITS_RUNTIME_DIRS).
+	RuntimeDirs []string
+	// VersionVar is the Go -ldflags -X symbol stamped with the release version
+	// by the shared go-service Dockerfile (qits-3026: QITS_VERSION_VAR).
+	VersionVar string
+}
+
+// HasGoServiceOptions says whether the build declares any option for the
+// shared go-service Dockerfile (qits-3026).
+func (b *ImageBuildDecl) HasGoServiceOptions() bool {
+	return b != nil && (len(b.RuntimePackages) > 0 || len(b.RuntimeDirs) > 0 || b.VersionVar != "")
 }
 
 // RewriteTimestampKey is the build: key KeepTimestamps is read from.
@@ -91,7 +107,8 @@ func (b *ImageBuildDecl) ImageRefs() []string {
 }
 
 // BuildArgs are the build's args with their substitutions made for a
-// release at version on domain, plus what central: adds.
+// release at version on domain, plus what central: and go-service build
+// options add.
 func (b *ImageBuildDecl) BuildArgs(domain, version string) map[string]string {
 	if b == nil {
 		return nil
@@ -102,6 +119,20 @@ func (b *ImageBuildDecl) BuildArgs(domain, version string) map[string]string {
 	}
 	if b.Central == CentralDirect {
 		out[CentralArg] = ""
+	}
+	if len(b.RuntimePackages) > 0 {
+		out[GoServiceRuntimePackagesArg] = strings.Join(b.RuntimePackages, " ")
+	}
+	if len(b.RuntimeDirs) > 0 {
+		out[GoServiceRuntimeDirsArg] = strings.Join(b.RuntimeDirs, " ")
+	}
+	if b.VersionVar != "" {
+		out[GoServiceVersionVarArg] = b.VersionVar
+		if version != "" {
+			if _, explicit := b.Args[GoServiceVersionArg]; !explicit {
+				out[GoServiceVersionArg] = version
+			}
+		}
 	}
 	if len(out) == 0 {
 		return nil
@@ -160,14 +191,18 @@ func substitutions(v string) []string {
 }
 
 var (
-	imageDeclNameRule = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$`)
-	imageTargetRule   = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-	imageArgKeyRule   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	imagePathRule     = regexp.MustCompile(`^[A-Za-z0-9._/@+-]+$`)
+	imageDeclNameRule  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$`)
+	imageTargetRule    = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	imageArgKeyRule    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	imagePathRule      = regexp.MustCompile(`^[A-Za-z0-9._/@+-]+$`)
+	runtimePackageRule = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
+	runtimeDirPathRule = regexp.MustCompile(`^/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
+	runtimeDirModeRule = regexp.MustCompile(`^0[0-7]{3}$`)
+	versionVarRule     = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]*\.[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
 // imageBuildKeys are the keys of a build: map.
-var imageBuildKeys = []string{"dockerfile", "target", "check", "args", "latest", "sbom-target", "central", "memory-mb", "timeout-seconds", RewriteTimestampKey}
+var imageBuildKeys = []string{"dockerfile", "target", "check", "args", "latest", "sbom-target", "central", "memory-mb", "timeout-seconds", RewriteTimestampKey, "runtime-packages", "runtime-dirs", "version-var"}
 
 // The bounds of a build's lease.
 const (
@@ -180,11 +215,13 @@ const (
 // is wrong refuses the file, saying why.
 func ReadImages(content []byte) ([]ImageDecl, error) {
 	var doc struct {
+		Archetype string      `yaml:"archetype"`
 		Artifacts []yaml.Node `yaml:"artifacts"`
 	}
 	if err := yaml.Unmarshal(content, &doc); err != nil {
 		return nil, &Error{Source: ReleasePath, Msg: "not YAML: " + err.Error()}
 	}
+	archetype := strings.TrimSpace(doc.Archetype)
 	var out []ImageDecl
 	for _, node := range doc.Artifacts {
 		var head struct {
@@ -215,6 +252,9 @@ func ReadImages(content []byte) ([]ImageDecl, error) {
 			b, err := readImageBuild(d, &head.Build)
 			if err != nil {
 				return nil, err
+			}
+			if b.HasGoServiceOptions() && archetype != GoServiceArchetype {
+				return nil, imageErr(&head.Build, "the docker artifact %s: build: runtime-packages:, runtime-dirs:, and version-var: are only for archetype: %s (got %q)", d.Name, GoServiceArchetype, archetype)
 			}
 			d.Build = b
 		}
@@ -254,22 +294,26 @@ func readImageBuild(d ImageDecl, n *yaml.Node) (*ImageBuildDecl, error) {
 		}
 	}
 	var raw struct {
-		Dockerfile     string            `yaml:"dockerfile"`
-		Target         string            `yaml:"target"`
-		Check          []string          `yaml:"check"`
-		Args           map[string]string `yaml:"args"`
-		Latest         bool              `yaml:"latest"`
-		SbomTarget     string            `yaml:"sbom-target"`
-		Central        string            `yaml:"central"`
-		MemoryMB       int               `yaml:"memory-mb"`
-		TimeoutSeconds int               `yaml:"timeout-seconds"`
+		Dockerfile      string            `yaml:"dockerfile"`
+		Target          string            `yaml:"target"`
+		Check           []string          `yaml:"check"`
+		Args            map[string]string `yaml:"args"`
+		Latest          bool              `yaml:"latest"`
+		SbomTarget      string            `yaml:"sbom-target"`
+		Central         string            `yaml:"central"`
+		MemoryMB        int               `yaml:"memory-mb"`
+		TimeoutSeconds  int               `yaml:"timeout-seconds"`
+		RuntimePackages []string          `yaml:"runtime-packages"`
+		RuntimeDirs     []string          `yaml:"runtime-dirs"`
+		VersionVar      string            `yaml:"version-var"`
 	}
 	if err := n.Decode(&raw); err != nil {
-		return nil, imageErr(n, "the docker artifact %s: build: cannot be read: %v (check: is a list of targets, args: a map of strings, latest: true or false, memory-mb and timeout-seconds numbers)", d.Name, err)
+		return nil, imageErr(n, "the docker artifact %s: build: cannot be read: %v (check:, runtime-packages:, runtime-dirs: are lists of strings, args: a map of strings, latest: true or false, memory-mb and timeout-seconds numbers)", d.Name, err)
 	}
 	b := &ImageBuildDecl{
 		Dockerfile: raw.Dockerfile, Target: raw.Target, Check: raw.Check, Args: raw.Args, Latest: raw.Latest,
 		SbomTarget: raw.SbomTarget, Central: raw.Central, MemoryMB: raw.MemoryMB, TimeoutSeconds: raw.TimeoutSeconds,
+		RuntimePackages: raw.RuntimePackages, RuntimeDirs: raw.RuntimeDirs, VersionVar: raw.VersionVar,
 	}
 	if _, v := mapEntry(n, RewriteTimestampKey); v != nil {
 		// The value itself is judged: Decode takes null and yes too.
@@ -348,6 +392,46 @@ func readImageBuild(d ImageDecl, n *yaml.Node) (*ImageBuildDecl, error) {
 	}
 	if b.TimeoutSeconds < 0 || b.TimeoutSeconds > maxImageBuildTimeout {
 		return nil, imageErr(n, "the docker artifact %s: build: timeout-seconds: %d is not between 1 and %d", d.Name, b.TimeoutSeconds, maxImageBuildTimeout)
+	}
+	if b.Dockerfile != "" && b.HasGoServiceOptions() {
+		return nil, imageErr(n, "the docker artifact %s: build: cannot combine dockerfile: with runtime-packages:, runtime-dirs:, or version-var:; those options belong to the shared go-service Dockerfile", d.Name)
+	}
+	for i, pkg := range b.RuntimePackages {
+		if !runtimePackageRule.MatchString(pkg) {
+			return nil, imageErr(n, "the docker artifact %s: build: runtime-packages: %q is no RPM package name ([A-Za-z0-9][A-Za-z0-9._+-]*)", d.Name, pkg)
+		}
+		if slices.Contains(b.RuntimePackages[:i], pkg) {
+			return nil, imageErr(n, "the docker artifact %s: build: runtime-packages: names %s twice", d.Name, pkg)
+		}
+	}
+	if len(b.RuntimePackages) > 0 {
+		if _, ok := b.Args[GoServiceRuntimePackagesArg]; ok {
+			return nil, imageErr(n, "the docker artifact %s: build: says runtime-packages: and args: %s; runtime-packages: sets it, so write one or the other", d.Name, GoServiceRuntimePackagesArg)
+		}
+	}
+	seenDirs := make([]string, 0, len(b.RuntimeDirs))
+	for _, spec := range b.RuntimeDirs {
+		dir, mode, ok := strings.Cut(spec, ":")
+		if !ok || strings.Contains(mode, ":") || dir == "/" || path.Clean(dir) != dir || !runtimeDirPathRule.MatchString(dir) || !runtimeDirModeRule.MatchString(mode) {
+			return nil, imageErr(n, "the docker artifact %s: build: runtime-dirs: %q must be <abs-path>:<4-digit-octal-mode> (for example /data:0770)", d.Name, spec)
+		}
+		if slices.Contains(seenDirs, dir) {
+			return nil, imageErr(n, "the docker artifact %s: build: runtime-dirs: names %s twice", d.Name, dir)
+		}
+		seenDirs = append(seenDirs, dir)
+	}
+	if len(b.RuntimeDirs) > 0 {
+		if _, ok := b.Args[GoServiceRuntimeDirsArg]; ok {
+			return nil, imageErr(n, "the docker artifact %s: build: says runtime-dirs: and args: %s; runtime-dirs: sets it, so write one or the other", d.Name, GoServiceRuntimeDirsArg)
+		}
+	}
+	if b.VersionVar != "" {
+		if !versionVarRule.MatchString(b.VersionVar) || strings.Contains(b.VersionVar, "..") || strings.Contains(b.VersionVar, "//") {
+			return nil, imageErr(n, "the docker artifact %s: build: version-var: %q is no Go -ldflags -X symbol path (for example main.Version or pkg/path.Version)", d.Name, b.VersionVar)
+		}
+		if _, ok := b.Args[GoServiceVersionVarArg]; ok {
+			return nil, imageErr(n, "the docker artifact %s: build: says version-var: and args: %s; version-var: sets it, so write one or the other", d.Name, GoServiceVersionVarArg)
+		}
 	}
 	return b, nil
 }

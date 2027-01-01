@@ -591,8 +591,15 @@ func (s *Service) ask(ctx context.Context, r store.ReleaseRequest, v store.Relea
 		return s.fail(ctx, w, run, FailPlan, fmt.Sprintf("the step names the image %s, and a release step runs in the tools image %s alone: "+
 			"only it carries the step daemon that runs the steps. Run the step in the tools image (name no image), or as an image build.", named, s.ToolsImage))
 	}
-	if l.ImageBuild != nil && step.Name == "build image" && l.ImageBuild.CacheFrom == "" && s.Platform.Domain != "" {
-		l.ImageBuild.CacheFrom = s.qaImageCacheFrom(ctx, r, run.Sha)
+	if l.ImageBuild != nil && step.Name == "build image" {
+		if err := s.resolveQAImageBuild(ctx, r, run.Sha, l.ImageBuild); errors.Is(err, errUnreachable) {
+			return s.wait(ctx, run, clip("Waiting for the githost to read the image build configuration: "+err.Error()))
+		} else if err != nil {
+			return s.fail(ctx, w, run, FailPlan, err.Error())
+		}
+		if l.ImageBuild.CacheFrom == "" && s.Platform.Domain != "" {
+			l.ImageBuild.CacheFrom = s.qaImageCacheFrom(ctx, r, run.Sha)
+		}
 	}
 	if l.Priority, err = s.rank(ctx, r.ID); err != nil {
 		return err

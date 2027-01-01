@@ -483,7 +483,11 @@ func TestAnImageAsksTheBuildMemoryItsPlanDeclares(t *testing.T) {
 			f := newFixture(t)
 			f.s.Releases = tagReads{gitGithost: f.gh}
 			r := f.open(requests.Pending)
-			yml := c.yml + "artifacts:\n  - { type: docker, name: " + c.image + " }\n"
+			yml := c.yml + "artifacts:\n  - { type: docker, name: " + c.image
+			if c.name == "app" {
+				yml += ", build: { dockerfile: docker/Dockerfile }"
+			}
+			yml += " }\n"
 			if strings.HasPrefix(c.name, "app") {
 				yml += "  - { type: docs, name: \"@sourcemaps/x\" }\n"
 			}

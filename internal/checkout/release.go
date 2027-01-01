@@ -276,6 +276,7 @@ func (s *Service) imageSbomsOf(ctx context.Context, repoID, sha, version string,
 	if err != nil {
 		return nil, err
 	}
+	facts, _ := dsl.ReadRelease(yml)
 	decls, err := imageDeclsIn(yml)
 	if err != nil {
 		return nil, nil // the image build fails the release on it, saying so
@@ -284,18 +285,33 @@ func (s *Service) imageSbomsOf(ctx context.Context, repoID, sha, version string,
 	if why != "" {
 		return nil, nil // the image build fails the release on it, saying so
 	}
+	if facts.Archetype == dsl.GoServiceArchetype {
+		if err := s.applyGoServiceDockerfile(ctx, repoID, sha, decls, plans); err != nil {
+			return nil, err
+		}
+	}
+	appProvided := false
+	if !legacy && facts.Archetype == dsl.AppArchetype {
+		appProvided, _ = dsl.AppImageProvided(yml)
+	}
 	var out []publish.ImageSbom
 	for _, pl := range plans {
 		name, ib := pl.ib.Name, pl.ib
 		p := path.Join(ib.DockerfileDir, ib.Dockerfile)
-		content, err := s.raw(ctx, repoID, sha, p)
-		if err != nil {
-			return nil, err
+		content := ib.DockerfileContent
+		if content == nil && appProvided {
+			content = dsl.AppDockerfile
 		}
-		if content == nil && ib.DockerfileDir == "" && ib.Dockerfile == "Dockerfile" {
-			// An app without one gets the platform's (qits-5522); its earlier
-			// versions may have had their own in docker/.
-			if content, err = s.appDockerfile(ctx, repoID, sha, yml); err != nil {
+		if content == nil {
+			content, err = s.raw(ctx, repoID, sha, p)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if content == nil && legacy && ib.DockerfileDir == "" && ib.Dockerfile == "Dockerfile" {
+			// Earlier versions of an app (before qits-5522) may have had their
+			// own Dockerfile in docker/, else they used the platform's.
+			if content, err = s.legacyAppDockerfile(ctx, repoID, sha, yml); err != nil {
 				return nil, err
 			}
 		}
@@ -321,18 +337,18 @@ func (s *Service) imageSbomsOf(ctx context.Context, repoID, sha, version string,
 	return out, nil
 }
 
-// appDockerfile is the Dockerfile an app's image was built from at sha, where
-// its release.yml is yml and it has none at its root: its own in docker/, else
-// the platform's; nil for a repository the platform makes no image of.
-func (s *Service) appDockerfile(ctx context.Context, repoID, sha string, yml []byte) ([]byte, error) {
-	facts, ferr := dsl.ReadRelease(yml)
-	if ferr != nil || facts.Archetype != dsl.AppArchetype {
+// legacyAppDockerfile is the Dockerfile an earlier app release was built from
+// at sha when none exists at root: its own docker/Dockerfile (pre-qits-5522),
+// else the platform's dsl.AppDockerfile.
+func (s *Service) legacyAppDockerfile(ctx context.Context, repoID, sha string, yml []byte) ([]byte, error) {
+	ok, err := dsl.AppImageProvided(yml)
+	if err != nil || !ok {
 		return nil, nil
 	}
-	if provided, err := s.appImageProvided(ctx, repoID, sha, yml); err != nil || provided {
-		return dsl.AppDockerfile, err
+	if disk, err := s.raw(ctx, repoID, sha, "docker/Dockerfile"); err != nil || disk != nil {
+		return disk, err
 	}
-	return s.raw(ctx, repoID, sha, "docker/Dockerfile")
+	return dsl.AppDockerfile, nil
 }
 
 // imageSteps names the publish steps that build an image. Platform-owned

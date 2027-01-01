@@ -341,11 +341,16 @@ type ImageBuild struct {
 	Context       string
 	DockerfileDir string
 	Dockerfile    string
-	Target        string
-	Image         string
-	Push          bool
-	OutputDir     string
-	BuildArgs     map[string]string
+	// DockerfileContent, when non-empty, is the Dockerfile supplied by the
+	// platform (qits-3026). OwnBuildScript writes it into its temp directory
+	// and passes that directory as --local dockerfile=..., leaving the
+	// worktree untouched and preserving the repository's root .dockerignore.
+	DockerfileContent []byte
+	Target            string
+	Image             string
+	Push              bool
+	OutputDir         string
+	BuildArgs         map[string]string
 	// Tags are further full image refs that the same build is pushed as beside Image
 	// (qits-3883): one build, one digest, several names. Push only.
 	Tags []string
