@@ -701,3 +701,108 @@ func TestRecoverDoesNotAdoptOuterStepTag(t *testing.T) {
 		}
 	}
 }
+
+// qits-6125: when a step is cancelled and its shell exits on SIGTERM while a
+// child delays its exit, the daemon waits for endProcesses to finish without
+// logging a spurious "stopped lingering processes" line in the step or daemon
+// logs, for both live steps and steps recovered via poll.
+func TestCancelledStepWithSlowExitingChildLogsNoLingeringProcesses(t *testing.T) {
+	t.Run("live step", func(t *testing.T) {
+		dr := newDoor(t)
+		d := testDaemon(t, dr.url())
+		d.Grace = time.Minute
+		daemonLog := logged(d)
+		serve(t, d)
+		p, _ := dr.accept(t)
+		dir := t.TempDir()
+		script := `echo out
+bash -c 'trap "sleep 0.3; echo done > \"$DIR/done\"; exit 0" TERM; echo $$ > "$DIR/ready"; while :; do sleep 0.02; done' &
+wait`
+		p.send(t, markedRun(t, "step-1", script, dir))
+		until[dp.Started](t, p, "step-1")
+		written(t, filepath.Join(dir, "ready"))
+
+		p.send(t, cancelOf("step-1"))
+		ex := until[dp.Exited](t, p, "step-1")
+		if ex.State != dp.StateCancelled || ex.ExitCode == nil || *ex.ExitCode != 128+15 {
+			t.Fatalf("exited = %#v", ex.Step)
+		}
+		if left := marked(t, dir); len(left) > 0 {
+			t.Fatalf("cancelled step left processes behind: %q", left)
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, "done")); err != nil || string(b) != "done\n" {
+			t.Fatalf("child did not finish its TERM handler before step ended: %q, %v", b, err)
+		}
+		logBytes, err := os.ReadFile(filepath.Join(d.State, "step-1", fileLog))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(logBytes), "out\n") {
+			t.Fatalf("missing step output in log:\n%s", logBytes)
+		}
+		if strings.Contains(string(logBytes), lingeringMarker) {
+			t.Fatalf("unexpected lingering processes line in step log:\n%s", logBytes)
+		}
+		if n := daemonLog.count("stopped lingering processes"); n != 0 {
+			t.Fatalf("daemon logged stopped lingering processes %d times", n)
+		}
+	})
+
+	t.Run("recovered step", func(t *testing.T) {
+		dr := newDoor(t)
+		d := testDaemon(t, dr.url())
+		d.Grace = time.Minute
+		daemonLog := logged(d)
+		dir := t.TempDir()
+		script := `bash -c 'trap "sleep 0.8; echo done > \"$DIR/done\"; exit 0" TERM; echo $$ > "$DIR/ready"; while :; do sleep 0.02; done' &
+wait`
+		r := markedRun(t, "step-1", script, dir)
+		cmd := exec.Command("bash", "-c", r.Script)
+		cmd.Env = append(os.Environ(), mark+"="+dir, "DIR="+dir)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		go func() { _ = cmd.Wait() }()
+		written(t, filepath.Join(dir, "ready"))
+
+		stepDir := filepath.Join(d.State, "step-1")
+		if err := os.MkdirAll(stepDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stepDir, fileLog), []byte("out\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		line := fmt.Sprintf("%d %s\n", cmd.Process.Pid, time.Now().UTC().Format(time.RFC3339Nano))
+		if err := os.WriteFile(filepath.Join(stepDir, filePid), []byte(line), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		serve(t, d)
+		p, h := dr.accept(t)
+		if s := stepsByKey(h)["step-1"]; s.State != dp.StateRunning {
+			t.Fatalf("held = %#v", s)
+		}
+		p.send(t, cancelOf("step-1"))
+		ex := until[dp.Exited](t, p, "step-1")
+		if ex.State != dp.StateCancelled {
+			t.Fatalf("exited = %#v", ex.Step)
+		}
+		if left := marked(t, dir); len(left) > 0 {
+			t.Fatalf("cancelled recovered step left processes behind: %q", left)
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, "done")); err != nil || string(b) != "done\n" {
+			t.Fatalf("child did not finish its TERM handler before step ended: %q, %v", b, err)
+		}
+		logBytes, err := os.ReadFile(filepath.Join(stepDir, fileLog))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(logBytes) != "out\n" {
+			t.Fatalf("step log = %q, want %q", logBytes, "out\n")
+		}
+		if n := daemonLog.count("stopped lingering processes"); n != 0 {
+			t.Fatalf("daemon logged stopped lingering processes %d times", n)
+		}
+	})
+}

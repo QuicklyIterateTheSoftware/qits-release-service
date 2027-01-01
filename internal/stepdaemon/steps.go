@@ -348,23 +348,7 @@ func (d *Daemon) startLocked(s *step, r *daemonproto.Run, acc accepted, secretFi
 		// Reap any lingering processes left by this step (qits-5884) before
 		// closing logf and marking the step ended.
 		f := &family{pid: s.pid, born: s.born, tag: s.tag, seen: map[int]uint64{}}
-		lingering, _ := f.left()
-		d.mu.Lock()
-		ending := s.ending
-		if ending == nil && len(lingering) > 0 {
-			s.ending = make(chan struct{})
-			ending = s.ending
-			d.mu.Unlock()
-			d.endProcesses(s.key, f)
-			close(ending)
-		} else if ending != nil {
-			d.mu.Unlock()
-			<-ending
-		} else {
-			d.mu.Unlock()
-		}
-
-		if len(lingering) > 0 {
+		if lingering := d.reapLingering(s, f); len(lingering) > 0 {
 			line := formatLingering(lingering)
 			d.Log.Info("step daemon: stopped lingering processes", "key", s.key, "processes", line)
 			fmt.Fprintln(logf, line)
@@ -594,6 +578,39 @@ func (d *Daemon) Recover() error {
 	return nil
 }
 
+// reapLingering reaps processes still running after a step's shell has ended
+// (qits-5884). When cancel or stopAll is already ending the step, it waits for
+// that teardown to finish and returns nil so no lingering-process line is
+// logged (qits-6125).
+func (d *Daemon) reapLingering(s *step, f *family) []proc {
+	d.mu.Lock()
+	if ending := s.ending; ending != nil {
+		d.mu.Unlock()
+		<-ending
+		return nil
+	}
+	d.mu.Unlock()
+
+	lingering, _ := f.left()
+	if len(lingering) == 0 {
+		return nil
+	}
+
+	d.mu.Lock()
+	if ending := s.ending; ending != nil {
+		d.mu.Unlock()
+		<-ending
+		return nil
+	}
+	ending := make(chan struct{})
+	s.ending = ending
+	d.mu.Unlock()
+
+	d.endProcesses(s.key, f)
+	close(ending)
+	return lingering
+}
+
 // poll waits on a step that is not the daemon's child: its code is unknown.
 func (d *Daemon) poll(s *step) {
 	defer d.wg.Done()
@@ -605,22 +622,7 @@ func (d *Daemon) poll(s *step) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	f := &family{pid: s.pid, born: s.born, tag: s.tag, seen: map[int]uint64{}}
-	lingering, _ := f.left()
-	d.mu.Lock()
-	ending := s.ending
-	if ending == nil && len(lingering) > 0 {
-		s.ending = make(chan struct{})
-		ending = s.ending
-		d.mu.Unlock()
-		d.endProcesses(s.key, f)
-		close(ending)
-	} else if ending != nil {
-		d.mu.Unlock()
-		<-ending
-	} else {
-		d.mu.Unlock()
-	}
-	if len(lingering) > 0 {
+	if lingering := d.reapLingering(s, f); len(lingering) > 0 {
 		line := formatLingering(lingering)
 		d.Log.Info("step daemon: stopped lingering processes", "key", s.key, "processes", line)
 		if logf, err := os.OpenFile(filepath.Join(s.dir, fileLog), os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
