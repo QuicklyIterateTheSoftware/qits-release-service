@@ -176,7 +176,7 @@ var payloads = map[string]any{
 	NameStepChanged: StepChanged{}, NamePhaseEnded: PhaseEnded{}, NameAutomationChanged: AutomationChanged{},
 	NameApprovalRequirementChanged: ApprovalRequirementChanged{}, NameRelease: Release{}, NameSoftwareRelease: SoftwareRelease{},
 	NameThreadCommented: ThreadCommented{}, NameThreadResolved: ThreadResolved{}, NameBranchDeliveryChanged: BranchDeliveryChanged{},
-	NameStalled: Stalled{}, NameSigningKeyCreated: SigningKeyCreated{}, NameSigningKeyExported: SigningKeyExported{},
+	NameStalled: Stalled{}, NameSigningKeyCreated: SigningKeyCreated{},
 }
 
 // readable is, by the name of a field with a technical id, the fields that name

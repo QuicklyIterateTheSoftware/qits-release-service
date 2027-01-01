@@ -13,13 +13,13 @@ import (
 // The provider states of the signing key's doors (qits-4180, qits-6018), as
 // qits-landing-app's /system/signing-keys page, `qits signing-keys`, and
 // nodes-control read them. A generate makes the fixed keystore of testdata/
-// (or deterministic Ed25519 daemon seeds), so fingerprints and exports are
-// the same on every run.
+// (or deterministic Ed25519 daemon seeds), so fingerprints are the same on
+// every run.
 const (
-	stateGeneratedKey        = "a generated android signing key"
-	stateNoKey               = "no signing key"
-	stateNoDaemonKey         = "no daemon signing key"
-	stateRotatedDaemonKey    = "a rotated daemon signing key"
+	stateGeneratedKey     = "a generated android signing key"
+	stateNoKey            = "no signing key"
+	stateNoDaemonKey      = "no daemon signing key"
+	stateRotatedDaemonKey = "a rotated daemon signing key"
 )
 
 // The fixed keystore: RSA 2048 (small for the tests), CN=qits,
@@ -70,7 +70,7 @@ func (s *states) fixedKeys() {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	// The fixed bytes themselves, so an export answers them.
+	// The fixed bytes themselves.
 	ks.PKCS12 = fixedKeystore
 	s.env.Deps.SigningKeys.Generate = func(string, time.Time) (signingkeys.Keystore, error) { return ks, nil }
 	var seq byte

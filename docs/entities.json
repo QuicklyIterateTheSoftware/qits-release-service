@@ -1793,14 +1793,6 @@
           "cardinality": "single"
         },
         {
-          "operationId": "exportSigningKey",
-          "method": "POST",
-          "path": "/release/api/signing-keys/android/export",
-          "dto": "SigningKeyExportDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
           "operationId": "getSigningKey",
           "method": "GET",
           "path": "/release/api/signing-keys/android",

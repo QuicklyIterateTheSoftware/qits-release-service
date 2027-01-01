@@ -15,9 +15,12 @@ import (
 	"strings"
 	"time"
 
-	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"software.sslmate.com/src/go-pkcs12"
 )
+
+// Alias is the PKCS#12 friendlyName under which the stored Android signing key
+// is kept (`--ks-key-alias qits-release`).
+const Alias = "qits-release"
 
 // KeyBits is the size of a generated RSA key.
 const KeyBits = 4096
@@ -109,7 +112,7 @@ func encode(key any, cert *x509.Certificate, password string) (Keystore, error) 
 		return Keystore{}, err
 	}
 	// keytool and apksigner read this friendlyName as the alias (`--ks-key-alias qits-release`).
-	if pfx, err = nameKey(pfx, password, apigen.SigningKeyExportDtoAliasQitsRelease.String()); err != nil {
+	if pfx, err = nameKey(pfx, password, Alias); err != nil {
 		return Keystore{}, err
 	}
 	return Keystore{PKCS12: pfx, Password: password, Fingerprint: Fingerprint(cert.Raw)}, nil

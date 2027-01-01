@@ -155,7 +155,7 @@ var bodyNames = map[string]string{
 	"OverrideReleaseRequestUpstream": "api.overrideBody", "WaiveReleaseRequestAutomations": "api.waiverBody", "SetReleaseRequestDeployHold": "api.holdBody",
 	"ParityTicketRequest": "api.parityTicketBody", "ParityIgnoreRequest": "api.parityIgnoreBody", "StartReleaseThread": "api.threadBody",
 	"StartReleaseThreadAnchor": "requests.AnchorAsked", "ReleaseThreadCommentWrite": "api.commentBody", "ReleaseThreadResolve": "api.resolvedBody",
-	"ImportSigningKey": "api.importBody", "ExportSigningKey": "api.exportBody",
+	"ImportSigningKey": "api.importBody",
 }
 
 func shown(wrong *json.UnmarshalTypeError) error {

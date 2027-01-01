@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"software.sslmate.com/src/go-pkcs12"
-
 	"qits.wohlben.eu/qits-release-service/internal/events"
 	"qits.wohlben.eu/qits-release-service/internal/signingkeys"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
@@ -32,9 +30,9 @@ func importBody(t *testing.T, ks signingkeys.Keystore) string {
 }
 
 // The signing key's doors (qits-4180): read by the request reads' roles,
-// written and exported by a person's admin sign-in or an admin agent
-// (qits-5558); generated once, imported once, exported on its fingerprint,
-// each export an event naming the admin. No event holds the key.
+// written by a person's admin sign-in or an admin agent (qits-5558); generated
+// once, imported once. No event holds the key, and the removed export door
+// answers 404 (qits-2406).
 func TestSigningKeyDoors(t *testing.T) {
 	t.Run("a person", func(t *testing.T) {
 		env := testkit.Start(t)
@@ -54,10 +52,10 @@ func signingKeyDoors(t *testing.T, env *testkit.Env, admin client, name string) 
 	if code, body := agent.do("GET", keyPath, ""); code != http.StatusNotFound || body["code"] != "no-signing-key" {
 		t.Fatalf("before a key: %d %v", code, body)
 	}
-	// Agents, the desk and the desk admin never write or export the key.
+	// Agents, the desk and the desk admin never write the key.
 	for _, role := range []string{"qits:agent", "qits:desk", "qits:desk-admin"} {
 		c := client{t, env, env.Idp.Mint(t, role)}
-		for _, call := range [][2]string{{"POST", keyPath}, {"PUT", keyPath + "/keystore"}, {"POST", keyPath + "/export"}} {
+		for _, call := range [][2]string{{"POST", keyPath}, {"PUT", keyPath + "/keystore"}} {
 			if code, body := c.do(call[0], call[1], `{}`); code != http.StatusForbidden {
 				t.Errorf("%s %s as %s: %d %v", call[0], call[1], role, code, body)
 			}
@@ -94,29 +92,15 @@ func signingKeyDoors(t *testing.T, env *testkit.Env, admin client, name string) 
 		t.Fatalf("no base64: %d %v", code, body)
 	}
 
-	if code, body = admin.do("POST", keyPath+"/export", `{"confirm":"`+other.Fingerprint+`"}`); code != http.StatusBadRequest ||
-		body["code"] != "confirm-mismatch" {
-		t.Fatalf("export on another fingerprint: %d %v", code, body)
+	// The Android signing key export door was removed (qits-2406).
+	if code, body = admin.do("POST", keyPath+"/export", `{"confirm":"`+generated.Fingerprint+`"}`); code != http.StatusNotFound {
+		t.Fatalf("removed export endpoint: %d %v", code, body)
 	}
-	code, body = admin.do("POST", keyPath+"/export", `{"confirm":"`+generated.Fingerprint+`"}`)
-	if code != http.StatusOK || body["alias"] != "qits-release" || body["password"] != generated.Password ||
-		body["certificateSha256"] != generated.Fingerprint {
-		t.Fatalf("export: %d %v", code, body)
-	}
-	raw, _ := base64.StdEncoding.DecodeString(body["keystore"].(string))
-	if _, cert, err := pkcs12.Decode(raw, body["password"].(string)); err != nil || signingkeys.Fingerprint(cert.Raw) != generated.Fingerprint {
-		t.Fatalf("the exported keystore: %v", err)
-	}
-	exported := env.Bus.Of(events.NameSigningKeyExported)
-	if len(exported) != 1 {
-		t.Fatalf("exported events: %+v", exported)
-	}
-	if e := exported[0].Payload.(events.SigningKeyExported); e.ExportedBy != name || e.CertificateSha256 != generated.Fingerprint || e.Kind != "android" {
-		t.Fatalf("exported: %+v", e)
-	}
+
+	keystoreB64 := base64.StdEncoding.EncodeToString(generated.PKCS12)
 	for _, event := range env.Bus.Names() {
 		all, _ := json.Marshal(env.Bus.Of(event))
-		if strings.Contains(string(all), generated.Password) || strings.Contains(string(all), body["keystore"].(string)) {
+		if strings.Contains(string(all), generated.Password) || strings.Contains(string(all), keystoreB64) {
 			t.Fatalf("the event %s holds the key", event)
 		}
 	}
@@ -136,8 +120,7 @@ func TestSigningKeyImportAndNoSealingKey(t *testing.T) {
 	if code, body = admin.do("GET", keyPath, ""); code != http.StatusOK {
 		t.Fatalf("read without a sealing key: %d %v", code, body)
 	}
-	for _, call := range [][3]string{{"POST", keyPath, ""}, {"PUT", keyPath + "/keystore", importBody(t, ks)},
-		{"POST", keyPath + "/export", `{"confirm":"` + ks.Fingerprint + `"}`}} {
+	for _, call := range [][3]string{{"POST", keyPath, ""}, {"PUT", keyPath + "/keystore", importBody(t, ks)}} {
 		if code, body := admin.do(call[0], call[1], call[2]); code != http.StatusServiceUnavailable || body["code"] != "sealing-key-missing" {
 			t.Errorf("%s %s: %d %v", call[0], call[1], code, body)
 		}

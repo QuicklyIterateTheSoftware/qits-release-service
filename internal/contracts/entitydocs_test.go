@@ -83,7 +83,7 @@ var entityDocs = entitydocs.Options{
 		"release_worktree":            entitydocs.Domain("getReleaseRequestCheckout"),
 		"repository_counter":          entitydocs.Technical("Monotonic per-repository counter allocating release request sequence numbers; no API hands it out"),
 		"sealing_check":               entitydocs.Technical("Records of signing-key sealing verification checks; bookkeeping no API hands it out"),
-		"signing_key":                 entitydocs.Domain("createSigningKey", "getSigningKey", "importSigningKey", "exportSigningKey"),
+		"signing_key":                 entitydocs.Domain("createSigningKey", "getSigningKey", "importSigningKey"),
 	},
 }
 

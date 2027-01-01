@@ -61,8 +61,8 @@ var (
 	gateKeepers = []string{Admin, AdminAgent, DeskAdmin, Desk}
 	// The deploy hold: every person and every agent.
 	holders = []string{Admin, AdminAgent, DeskAdmin, Desk, Agent}
-	// Ignoring a parity entry (qits-3721), and the signing key's writes and its
-	// export (qits-4180, epic qits-2397): a person's admin sign-in or an admin
+	// Ignoring a parity entry (qits-3721), and the signing key's writes
+	// (qits-4180, epic qits-2397): a person's admin sign-in or an admin
 	// agent, its equal (owner, 2026-12-27, qits-5558). The desk and ordinary
 	// agents are refused.
 	admins = []string{Admin, AdminAgent}
@@ -193,7 +193,6 @@ var Routes = []Route{
 	op(apigen.OpGetSigningKey, callers...),
 	op(apigen.OpCreateSigningKey, admins...),
 	op(apigen.OpImportSigningKey, admins...),
-	op(apigen.OpExportSigningKey, admins...),
 	// The daemon release-signing keys (qits-6018).
 	op(apigen.OpGetDaemonSigningKeys, Admin, AdminAgent, Agent, System),
 	op(apigen.OpRotateDaemonSigningKey, admins...),

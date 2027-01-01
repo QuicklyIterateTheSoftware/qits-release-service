@@ -3353,59 +3353,6 @@ type ImportSigningKey struct {
 	Password string `json:"password"`
 }
 
-// ExportSigningKey is the document's schema.
-type ExportSigningKey struct {
-	// The stored key's certificateSha256 (case does not matter); it is the confirmation.
-	Confirm string `json:"confirm"`
-}
-
-// SigningKeyExportDtoAlias is the document's schema.
-type SigningKeyExportDtoAlias struct{ isSigningKeyExportDtoAlias string }
-
-// The values of SigningKeyExportDtoAlias. There are no others: the zero SigningKeyExportDtoAlias is no value, and is not written.
-var (
-	SigningKeyExportDtoAliasQitsRelease = SigningKeyExportDtoAlias{"qits-release"}
-)
-
-// ParseSigningKeyExportDtoAlias is the SigningKeyExportDtoAlias that s names, or an *apicall.EnumError.
-func ParseSigningKeyExportDtoAlias(s string) (SigningKeyExportDtoAlias, error) {
-	switch s {
-	case "qits-release":
-		return SigningKeyExportDtoAliasQitsRelease, nil
-	}
-	return SigningKeyExportDtoAlias{}, &apicall.EnumError{Enum: "SigningKeyExportDtoAlias", Value: s}
-}
-
-// String is the value as the document writes it, "" for the zero SigningKeyExportDtoAlias.
-func (e SigningKeyExportDtoAlias) String() string { return e.isSigningKeyExportDtoAlias }
-
-// IsZero reports whether e is no value.
-func (e SigningKeyExportDtoAlias) IsZero() bool { return e == SigningKeyExportDtoAlias{} }
-
-// MarshalText refuses the zero SigningKeyExportDtoAlias.
-func (e SigningKeyExportDtoAlias) MarshalText() ([]byte, error) {
-	if e.IsZero() {
-		return nil, &apicall.EnumError{Enum: "SigningKeyExportDtoAlias"}
-	}
-	return []byte(e.isSigningKeyExportDtoAlias), nil
-}
-
-// UnmarshalText refuses a value the document lacks.
-func (e *SigningKeyExportDtoAlias) UnmarshalText(text []byte) (err error) {
-	*e, err = ParseSigningKeyExportDtoAlias(string(text))
-	return err
-}
-
-// SigningKeyExportDto is the document's schema.
-type SigningKeyExportDto struct {
-	// The PKCS#12 keystore, its key under alias.
-	Keystore string `json:"keystore"`
-	// The keystore's password, which is also its key's.
-	Password          string                   `json:"password"`
-	Alias             SigningKeyExportDtoAlias `json:"alias"`
-	CertificateSha256 string                   `json:"certificateSha256"`
-}
-
 // DaemonSigningKeyDto: One Ed25519 daemon release-signing public key (qits-6018); never the
 // private seed.
 type DaemonSigningKeyDto struct {
@@ -8888,54 +8835,6 @@ func ImportSigningKey503(body APIError) ImportSigningKeyAnswer {
 	return ImportSigningKeyAnswer{apicall.JSON(503, body)}
 }
 
-// OpExportSigningKey is the operation exportSigningKey.
-var OpExportSigningKey = apicall.Operation{ID: "exportSigningKey", Pattern: "POST /release/api/signing-keys/android/export"}
-
-// ExportSigningKeyCall is a call of exportSigningKey.
-type ExportSigningKeyCall struct{ isExportSigningKeyCall apicall.Call }
-
-// Body is the call's body, of at most limit bytes.
-func (c ExportSigningKeyCall) Body(limit int64) (ExportSigningKey, error) {
-	return apicall.Body[ExportSigningKey](c.isExportSigningKeyCall, limit)
-}
-
-// ContentType is the header of that name.
-func (c ExportSigningKeyCall) ContentType() string { return c.isExportSigningKeyCall.ContentType() }
-
-// ExportSigningKeyAnswer is an answer of exportSigningKey. Only the functions below make one.
-type ExportSigningKeyAnswer struct{ isExportSigningKeyAnswer apicall.Answer }
-
-// With is a with the header name set to value.
-func (a ExportSigningKeyAnswer) With(name, value string) ExportSigningKeyAnswer {
-	return ExportSigningKeyAnswer{a.isExportSigningKeyAnswer.With(name, value)}
-}
-
-// ExportSigningKey200 answers 200. OK
-func ExportSigningKey200(body SigningKeyExportDto) ExportSigningKeyAnswer {
-	return ExportSigningKeyAnswer{apicall.JSON(200, body)}
-}
-
-// ExportSigningKey400 answers 400. confirm-mismatch, or a body that is no JSON
-func ExportSigningKey400(body APIError) ExportSigningKeyAnswer {
-	return ExportSigningKeyAnswer{apicall.JSON(400, body)}
-}
-
-// ExportSigningKey401 answers 401. Not Authorized
-func ExportSigningKey401() ExportSigningKeyAnswer { return ExportSigningKeyAnswer{apicall.Empty(401)} }
-
-// ExportSigningKey403 answers 403. Not Allowed
-func ExportSigningKey403() ExportSigningKeyAnswer { return ExportSigningKeyAnswer{apicall.Empty(403)} }
-
-// ExportSigningKey404 answers 404. no-signing-key
-func ExportSigningKey404(body APIError) ExportSigningKeyAnswer {
-	return ExportSigningKeyAnswer{apicall.JSON(404, body)}
-}
-
-// ExportSigningKey503 answers 503. sealing-key-missing
-func ExportSigningKey503(body APIError) ExportSigningKeyAnswer {
-	return ExportSigningKeyAnswer{apicall.JSON(503, body)}
-}
-
 // OpGetDaemonSigningKeys is the operation getDaemonSigningKeys.
 var OpGetDaemonSigningKeys = apicall.Operation{ID: "getDaemonSigningKeys", Pattern: "GET /release/api/signing-keys/daemon"}
 
@@ -9641,9 +9540,6 @@ type SigningKeysEndpoints interface {
 	// ImportSigningKey answers PUT /release/api/signing-keys/android/keystore.
 	// Import the Android signing key
 	ImportSigningKey(ctx context.Context, call ImportSigningKeyCall) (ImportSigningKeyAnswer, error)
-	// ExportSigningKey answers POST /release/api/signing-keys/android/export.
-	// Export the Android signing key
-	ExportSigningKey(ctx context.Context, call ExportSigningKeyCall) (ExportSigningKeyAnswer, error)
 	// GetDaemonSigningKeys answers GET /release/api/signing-keys/daemon.
 	// Trusted daemon release-signing public keys
 	GetDaemonSigningKeys(ctx context.Context, call GetDaemonSigningKeysCall) (GetDaemonSigningKeysAnswer, error)
@@ -9669,10 +9565,6 @@ func RegisterSigningKeys(mux apicall.Mux, h SigningKeysEndpoints, gate apicall.G
 	mux.Handle(OpImportSigningKey.Pattern, gate(OpImportSigningKey, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ImportSigningKey(ctx, ImportSigningKeyCall{c})
 		return a.isImportSigningKeyAnswer, err
-	}, options...)))
-	mux.Handle(OpExportSigningKey.Pattern, gate(OpExportSigningKey, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
-		a, err := h.ExportSigningKey(ctx, ExportSigningKeyCall{c})
-		return a.isExportSigningKeyAnswer, err
 	}, options...)))
 	mux.Handle(OpGetDaemonSigningKeys.Pattern, gate(OpGetDaemonSigningKeys, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetDaemonSigningKeys(ctx, GetDaemonSigningKeysCall{c})
