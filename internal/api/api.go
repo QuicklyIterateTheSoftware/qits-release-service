@@ -176,9 +176,11 @@ var Routes = []Route{
 	op(apigen.OpGetBranchFamily, callers...),
 	// The release preparers (qits-4253), of every project: the step reads' roles.
 	op(apigen.OpGetReleasePreparers, callers...),
-	// Which nodes take release requests (qits-5764): the reads' roles. qits-maintenance
-	// comes as every service does, with qits:system.
+	// Which nodes take release requests (qits-5764) and each repository's learned build
+	// memory (qits-6127): the reads' roles. qits-maintenance comes as every service does,
+	// with qits:system.
 	op(apigen.OpListReleaseNodes, callers...),
+	op(apigen.OpListRepositoryBuildMemory, callers...),
 	// The shared image builders (qits-5760): the reads' roles and the desks; and who
 	// may switch a node, which is the whole platform's.
 	op(apigen.OpListImageBuilders, callersAndDesk...),

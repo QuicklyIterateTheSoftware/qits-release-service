@@ -1,5 +1,7 @@
 {
   "waiting": 1,
+  "typicalMb": 4000,
+  "beginMb": 2048,
   "nodes": [
     {
       "node": "lab",
@@ -10,7 +12,8 @@
       "running": 2,
       "waiting": 1,
       "atMost": 2,
-      "fits": 0
+      "fits": 0,
+      "freeMb": 0
     },
     {
       "node": "laptop",
@@ -21,7 +24,8 @@
       "running": 1,
       "waiting": 0,
       "atMost": 3,
-      "fits": 2
+      "fits": 2,
+      "freeMb": 8000
     },
     {
       "node": "spare",
@@ -32,7 +36,8 @@
       "running": 0,
       "waiting": 0,
       "atMost": 0,
-      "fits": 0
+      "fits": 0,
+      "freeMb": 0
     }
   ]
 }

@@ -65,6 +65,12 @@ const (
 // any of them.
 const stateNodes = "nodes that take release requests, one of them full and one away"
 
+// The provider state of per-repository historical build memory (qits-6127), as
+// qits-maintenance reads it to pack dependency bumps by memory: one repository
+// with measured peaks in release_step_memory, and a second repository whose
+// build ran in a shared builder (falling back to release_step_run.memory_mb).
+const stateBuildMemory = "repositories with measured build memory"
+
 // The preparers' leases, and the target that is gone.
 const (
 	preparerLease     = "00000000-0000-4000-8000-000000000041"
@@ -190,6 +196,36 @@ func (s *states) queueStates() map[string]func() params {
 					HeldMB: map[string][]int{targetID: {4000, 4000}, otherTargetID: {4000}}}, nil
 			}, system.Node{ID: targetID, Name: targetName}, system.Node{ID: otherTargetID, Name: "laptop"}, system.Node{ID: goneTargetID, Name: "spare"})
 			return params{"projectId": projectID}
+		},
+		stateBuildMemory: func() params {
+			s.queue()
+			// Measured peaks for contract-suite-app's active build step (npm test):
+			// peak 2000 MB -> 2000 + 25% = 2500 -> rounded up to 64 MB = 2560 MB.
+			s.exec(`update release_step_run set memory_declared_mb = 6000 where id = 302`)
+			s.exec(`insert into release_step_memory (repo_id, phase, step, owner, peak_mb, limit_mb, oom_killed, step_run_id, recorded_at)
+				values ($1, $2, 'npm test', $3, 1800, 6000, false, 302, $4),
+				       ($1, $2, 'npm test', $3, 2000, 6000, false, 302, $5)`,
+				repoID, string(dsl.Build), string(dsl.OwnerArchetype), instant(-3200), instant(-3100))
+			// A second repository whose build has no release_step_memory rows (shared builder):
+			// falls back to release_step_run.memory_mb (1536 MB).
+			const qid = "sec-rr-1"
+			s.insertRequestOf(secondRepo, request{id: secondRequest, qualifiedID: qid, number: 1, state: requests.Finalized, mergedSHA: ptr(foldSHA),
+				created: instant(-3000), updated: instant(-2900)})
+			s.exec(`update release_request set project_id = $2, project_slug = 'second' where id = $1`, secondRequest, secondProject)
+			s.exec(`insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, sha, state,
+				updated_at) values (36, $1, $2, $3, $4, $3, $5, 1, 1, $5, $6, $7)`,
+				secondRequest, apigen.ReleaseWorktreeKindFold.String(), "rel/"+qid+"/fold", dsl.FoldWorktree, foldSHA, checkout.Ready, at)
+			s.exec(`insert into release_pipeline (id, request_id, fold_sha, created_at) values (36, $1, $2, $3)`, secondRequest, foldSHA, at)
+			s.exec(`insert into release_job (id, pipeline_id, position, name, place, worktree_id, generation, sha, kind, created_at)
+				values (361, 36, 1, 'build in the container', $1, 36, 1, $2, $3, $4)`,
+				apigen.ReleaseStepPlaceContainer.String(), foldSHA, apigen.ReleaseWorktreeKindFold.String(), at)
+			s.exec(`insert into release_step_run (id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest,
+				state, attempt, exit_code, created_at, started_at, finished_at, updated_at, memory_mb, memory_declared_mb, target_id, job_id)
+				values (342, $1, 36, 1, 1, $2, 'docker build', $3, $4, $5, $6, 1, 0, $7, $7, $8, $8, 1536, 4000, $9, 361)`,
+				secondRequest, string(dsl.Build), string(dsl.OwnerArchetype), foldSHA, digest, apigen.ReleaseStepStateSucceeded.String(),
+				instant(-3000), instant(-2900), targetID)
+			s.useQueueClock()
+			return params{"repoId": repoID, "secondRepoId": secondRepo.id}
 		},
 		stateIdlePreparers: func() params {
 			s.queue()

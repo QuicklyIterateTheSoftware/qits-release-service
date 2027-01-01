@@ -24,6 +24,11 @@ func (a API) ListReleaseNodes(ctx context.Context, call apigen.ListReleaseNodesC
 	return calls.Refusals[apigen.ListReleaseNodesAnswer]{503: apigen.ListReleaseNodes503}.In(ctx, a.Log)(a.listReleaseNodes(ctx, call))
 }
 
+// ListRepositoryBuildMemory answers GET /release/api/build-memory.
+func (a API) ListRepositoryBuildMemory(ctx context.Context, call apigen.ListRepositoryBuildMemoryCall) (apigen.ListRepositoryBuildMemoryAnswer, error) {
+	return calls.Refusals[apigen.ListRepositoryBuildMemoryAnswer]{503: apigen.ListRepositoryBuildMemory503}.In(ctx, a.Log)(a.listRepositoryBuildMemory(ctx, call))
+}
+
 // GetReleasePreparers answers GET /release/api/preparers.
 func (a API) GetReleasePreparers(ctx context.Context, call apigen.GetReleasePreparersCall) (apigen.GetReleasePreparersAnswer, error) {
 	return calls.Refusals[apigen.GetReleasePreparersAnswer]{503: apigen.GetReleasePreparers503}.In(ctx, a.Log)(a.getReleasePreparers(ctx, call))

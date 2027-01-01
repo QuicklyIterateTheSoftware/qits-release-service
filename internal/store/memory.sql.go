@@ -54,6 +54,161 @@ func (q *Queries) InsertStepMemory(ctx context.Context, arg InsertStepMemoryPara
 	return err
 }
 
+const listBuildStepMemoryBatch = `-- name: ListBuildStepMemoryBatch :many
+select k.repo_id::text as repo_id, k.step::text as step, k.owner::text as owner,
+       m.peak_mb, m.limit_mb, m.oom_killed, m.raise, m.probe
+from (
+  select r.repo_id, s.step, o.owner
+  from unnest($1::text[]) with ordinality as r(repo_id, ord)
+  join unnest($2::text[]) with ordinality as s(step, ord) on s.ord = r.ord
+  join unnest($3::text[]) with ordinality as o(owner, ord) on o.ord = r.ord
+) k
+cross join lateral (
+  select m.peak_mb, m.limit_mb, m.oom_killed, m.raise, m.probe, m.id
+  from release_step_memory m
+  where m.repo_id = k.repo_id
+    and m.phase = 'build'
+    and m.step = k.step
+    and m.owner = k.owner
+  order by m.id desc
+  limit $4::int
+) m
+order by k.repo_id, k.step, k.owner, m.id desc
+`
+
+type ListBuildStepMemoryBatchParams struct {
+	RepoIds []string
+	Steps   []string
+	Owners  []string
+	PerStep int32
+}
+
+type ListBuildStepMemoryBatchRow struct {
+	RepoID    string
+	Step      string
+	Owner     string
+	PeakMb    int32
+	LimitMb   int32
+	OomKilled bool
+	Raise     bool
+	Probe     bool
+}
+
+// The newest @per_step measured memory runs (newest first) for each active
+// build step, via ix_release_step_memory_step (qits-6127).
+func (q *Queries) ListBuildStepMemoryBatch(ctx context.Context, arg ListBuildStepMemoryBatchParams) ([]ListBuildStepMemoryBatchRow, error) {
+	rows, err := q.db.Query(ctx, listBuildStepMemoryBatch,
+		arg.RepoIds,
+		arg.Steps,
+		arg.Owners,
+		arg.PerStep,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBuildStepMemoryBatchRow
+	for rows.Next() {
+		var i ListBuildStepMemoryBatchRow
+		if err := rows.Scan(
+			&i.RepoID,
+			&i.Step,
+			&i.Owner,
+			&i.PeakMb,
+			&i.LimitMb,
+			&i.OomKilled,
+			&i.Raise,
+			&i.Probe,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRepoBuildSteps = `-- name: ListRepoBuildSteps :many
+with repos as (
+  select distinct repo_id from release_request where not legacy
+), recent as (
+  select r.repo_id, req.id as request_id
+  from repos r
+  cross join lateral (
+    select rr.id
+    from release_request rr
+    where rr.repo_id = r.repo_id and not rr.legacy
+      and exists (
+        select 1 from release_step_run s
+        join release_job j on j.id = s.job_id and j.place = 'CONTAINER'
+        where s.request_id = rr.id
+          and s.phase = 'build'
+          and s.state = 'SUCCEEDED'
+          and coalesce(s.memory_mb, 0) > $1::int
+      )
+    order by rr.created_at desc
+    limit $2::int
+  ) req
+)
+select distinct on (recent.repo_id, s.step, s.owner)
+       recent.repo_id,
+       s.step,
+       s.owner,
+       coalesce(s.memory_declared_mb, s.memory_mb, 0)::int as declared_mb,
+       coalesce(s.memory_mb, 0)::int as memory_mb
+from recent
+join release_step_run s on s.request_id = recent.request_id
+join release_job j on j.id = s.job_id and j.place = 'CONTAINER'
+where s.phase = 'build'
+  and s.state = 'SUCCEEDED'
+  and coalesce(s.memory_mb, 0) > $1::int
+order by recent.repo_id, s.step, s.owner, s.id desc
+`
+
+type ListRepoBuildStepsParams struct {
+	IdleMb   int32
+	Requests int32
+}
+
+type ListRepoBuildStepsRow struct {
+	RepoID     string
+	Step       string
+	Owner      string
+	DeclaredMb int32
+	MemoryMb   int32
+}
+
+// Active build-phase container steps of each repository's newest @requests
+// requests that succeeded a build container step (qits-6127). Filtering to the
+// newest requests drops steps removed or renamed from the repository's plan.
+func (q *Queries) ListRepoBuildSteps(ctx context.Context, arg ListRepoBuildStepsParams) ([]ListRepoBuildStepsRow, error) {
+	rows, err := q.db.Query(ctx, listRepoBuildSteps, arg.IdleMb, arg.Requests)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRepoBuildStepsRow
+	for rows.Next() {
+		var i ListRepoBuildStepsRow
+		if err := rows.Scan(
+			&i.RepoID,
+			&i.Step,
+			&i.Owner,
+			&i.DeclaredMb,
+			&i.MemoryMb,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listStepMemory = `-- name: ListStepMemory :many
 select peak_mb, limit_mb, oom_killed, raise, probe from release_step_memory
 where repo_id = $1 and phase = $2 and step = $3 and owner = $4

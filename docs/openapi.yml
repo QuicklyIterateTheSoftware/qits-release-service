@@ -557,9 +557,11 @@ components:
         logPath: {type: string, description: "The path of the step's log read (getReleaseRequestStepLog), by the request's readable id."}
     ReleaseNodesDto:
       type: object
-      required: [waiting, nodes]
+      required: [waiting, typicalMb, beginMb, nodes]
       properties:
         waiting: {type: integer, format: int32, description: "The release requests that wait for a node and have none yet. They wait for any of them, so no node counts them."}
+        typicalMb: {type: integer, format: int32, description: "The memory in MiB that a typical release request is expected to need, used as the fallback when a repository has no build history."}
+        beginMb: {type: integer, format: int32, description: "The minimum free memory in MiB a node must have to start a new release container at nodes-control."}
         nodes:
           description: "Every node that is known, by name, also one that takes no release request."
           type: array
@@ -568,7 +570,7 @@ components:
     ReleaseNodeDto:
       description: "Whether one node takes one more release request now, and about how many more fit (qits-5764). A request counts in whichever home its containers are."
       type: object
-      required: [node, home, takesRequests, reason, detail, running, waiting, atMost, fits]
+      required: [node, home, takesRequests, reason, detail, running, waiting, atMost, fits, freeMb]
       properties:
         node: {type: string, description: "The node's name."}
         home:
@@ -585,6 +587,25 @@ components:
         waiting: {type: integer, format: int32, description: "The release requests of the node that do nothing but wait for it now: for its memory, or for their turn there."}
         atMost: {type: integer, format: int32, description: "About how many it has room for at once, those that run included; 0 while it takes none however few run (AWAY, QUARANTINED, MAINTENANCE, NOT_OFFERED, UNKNOWN). Those that run and those that its free memory still fits."}
         fits: {type: integer, format: int32, description: "About how many more it takes now. The free memory that this service may use there, less what the requests there are still expected to take, by the memory of a typical request."}
+        freeMb: {type: integer, format: int32, description: "The free memory in MiB available for new release requests on this node now; 0 when takesRequests is false, and unclamped by per-node burst pacing."}
+    RepositoryBuildMemoryListDto:
+      description: "Per-repository learned historical build-stage memory (qits-6127), with the typical fallback for repositories without container build history."
+      type: object
+      required: [typicalMb, repositories]
+      properties:
+        typicalMb: {type: integer, format: int32, description: "The fallback build memory in MiB when a repository has no container build history."}
+        repositories:
+          description: "Repositories with container build history, sorted by repoId."
+          type: array
+          items:
+            $ref: "#/components/schemas/RepositoryBuildMemoryDto"
+    RepositoryBuildMemoryDto:
+      description: "One repository's learned historical build-stage memory in MiB (qits-6127)."
+      type: object
+      required: [repoId, memoryMb]
+      properties:
+        repoId: {type: string, description: "The repository's catalog id."}
+        memoryMb: {type: integer, format: int32, description: "Expected build-stage container memory in MiB, computed from recent build steps via learned sizing."}
     ImageBuildersDto:
       type: object
       required: [builders]
@@ -3138,6 +3159,38 @@ paths:
                 $ref: "#/components/schemas/ApiError"
       tags:
         - Live
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/build-memory:
+    get:
+      summary: "Learned historical build-stage memory per repository"
+      description: "For who packs release requests by memory, as qits-maintenance does its dependency bumps (qits-6127). Each repository with recent container build history is returned with its learned build-stage memory in MiB, sorted by repoId; repositories without history are omitted so callers fall back to typicalMb. Cached for two minutes. 503 when it cannot be read."
+      operationId: listRepositoryBuildMemory
+      x-qits-no-action: "Only qits-maintenance reads it, to pack dependency bumps by per-repository build memory."
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RepositoryBuildMemoryListDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "503":
+          description: "BUILD_MEMORY_UNAVAILABLE: the repository build memory could not be read"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Release Nodes
       security:
         - SecurityScheme:
             - qits:admin

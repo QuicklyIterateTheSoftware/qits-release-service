@@ -81,6 +81,10 @@ type Reader struct {
 	nodesAt   time.Time
 	typicalMB int
 	typicalAt time.Time
+
+	buildMemoryMu   sync.Mutex
+	buildMemoryRead *apigen.RepositoryBuildMemoryListDto
+	buildMemoryAt   time.Time
 }
 
 // namesFor is how long the target names are kept: targets are seldom renamed.

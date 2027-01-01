@@ -44,7 +44,7 @@ func (r *Reader) ReadNodes(ctx context.Context) (apigen.ReleaseNodesDto, error) 
 	if r.nodesRead != nil && r.now().Sub(r.nodesAt) < nodesFor {
 		return *r.nodesRead, nil
 	}
-	none := apigen.ReleaseNodesDto{Waiting: 0, Nodes: nil}
+	none := apigen.ReleaseNodesDto{Waiting: 0, TypicalMb: 0, BeginMb: 0, Nodes: nil}
 	if r.Nodes == nil || r.Containers == nil {
 		return none, ErrNoNodes
 	}
@@ -68,7 +68,12 @@ func (r *Reader) ReadNodes(ctx context.Context) (apigen.ReleaseNodesDto, error) 
 	for _, row := range rows {
 		f.Waiting[row.TargetID] = int(row.Waiting)
 	}
-	out := apigen.ReleaseNodesDto{Waiting: int32(f.Waiting[""]), Nodes: room.Nodes(f)}
+	out := apigen.ReleaseNodesDto{
+		Waiting:   int32(f.Waiting[""]),
+		TypicalMb: int32(f.TypicalMB),
+		BeginMb:   room.BeginMB,
+		Nodes:     room.Nodes(f),
+	}
 	r.nodesRead, r.nodesAt = &out, r.now()
 	return out, nil
 }

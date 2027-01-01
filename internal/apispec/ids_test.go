@@ -27,7 +27,8 @@ var ownID = []string{"ApprovalRequirementDto", "AutomationRun", "ReleaseCheckout
 
 // kept are the technical ids that stay beside a readable one, and why.
 var kept = map[string]string{
-	"FamilyDelivery.projectId": "an old row has no projectSlug, and qits-projects then finds the project by its id",
+	"FamilyDelivery.projectId":        "an old row has no projectSlug, and qits-projects then finds the project by its id",
+	"RepositoryBuildMemoryDto.repoId": "release_step_memory is keyed by repository catalog id and qits-maintenance joins by catalog_id",
 }
 
 // An answer names a thing by its readable id and has no technical one beside it,

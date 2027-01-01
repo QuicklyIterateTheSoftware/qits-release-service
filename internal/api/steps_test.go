@@ -216,14 +216,37 @@ func TestReleaseNodesAPI(t *testing.T) {
 	}
 	code, body = read([]system.Node{{ID: "t1", Name: "laptop"}}, nil)
 	list, _ := body["nodes"].([]any)
-	if code != http.StatusOK || len(list) != 1 {
+	if code != http.StatusOK || len(list) != 1 || body["typicalMb"] != 4000.0 || body["beginMb"] != 2048.0 {
 		t.Fatalf("one node: %d %v", code, body)
 	}
-	if n := list[0].(map[string]any); n["node"] != "laptop" || n["takesRequests"] != true || n["fits"] != 2.0 || n["running"] != 1.0 || n["atMost"] != 6.0 || n["reason"] != nil {
+	if n := list[0].(map[string]any); n["node"] != "laptop" || n["takesRequests"] != true || n["fits"] != 2.0 || n["freeMb"] != 20000.0 || n["running"] != 1.0 || n["atMost"] != 6.0 || n["reason"] != nil {
 		t.Errorf("the node %v", n)
 	}
 	if code, body := (client{t, env, env.Idp.MintWith(t, nil, "qits:desk")}).do("GET", path, ""); code != http.StatusForbidden {
 		t.Errorf("the desk: %d %v", code, body)
+	}
+}
+
+// Per-repository historical build memory (qits-6127): readable by qits:system,
+// refused to qits:desk, and returns 503 when it cannot be read.
+func TestRepositoryBuildMemoryAPI(t *testing.T) {
+	env := testkit.Start(t)
+	const path = "/release/api/build-memory"
+	service := client{t, env, env.Idp.MintWith(t, map[string]any{"preferred_username": "dev-qits-maintenance"}, "qits:system")}
+
+	code, body := service.do("GET", path, "")
+	if list, ok := body["repositories"].([]any); code != http.StatusOK || !ok || len(list) != 0 || body["typicalMb"] != 4000.0 {
+		t.Fatalf("empty build memory: %d %v", code, body)
+	}
+
+	if code, body := (client{t, env, env.Idp.MintWith(t, nil, "qits:desk")}).do("GET", path, ""); code != http.StatusForbidden {
+		t.Errorf("the desk: %d %v", code, body)
+	}
+
+	// Nil DB simulates an unreadable store -> 503 BUILD_MEMORY_UNAVAILABLE.
+	env.Deps.Requests.Queue = &queue.Reader{}
+	if code, body := service.do("GET", path, ""); code != http.StatusServiceUnavailable || body["code"] != "BUILD_MEMORY_UNAVAILABLE" {
+		t.Errorf("unavailable: %d %v", code, body)
 	}
 }
 

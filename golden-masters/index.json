@@ -5604,6 +5604,30 @@
           }
         }
       ]
+    },
+    {
+      "name": "repositories with measured build memory",
+      "slug": "repositories-with-measured-build-memory",
+      "params": {
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "secondRepoId": "00000000-0000-4000-8000-000000000026"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listRepositoryBuildMemory",
+          "method": "GET",
+          "path": "/release/api/build-memory",
+          "status": 200,
+          "file": "repositories-with-measured-build-memory/listRepositoryBuildMemory.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
     }
   ],
   "scenarios": [

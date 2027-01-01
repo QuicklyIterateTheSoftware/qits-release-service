@@ -30,9 +30,9 @@ func (f *fixture) volume(request, state string, target *string) {
 }
 
 func nodesInShort(v apigen.ReleaseNodesDto) string {
-	out := []string{fmt.Sprint(v.Waiting)}
+	out := []string{fmt.Sprintf("%d/%d/%d", v.Waiting, v.TypicalMb, v.BeginMb)}
 	for _, n := range v.Nodes {
-		out = append(out, fmt.Sprintf("%s %s %d/%d +%d w%d", n.Node, n.Home, n.Running, n.AtMost, n.Fits, n.Waiting))
+		out = append(out, fmt.Sprintf("%s %s %d/%d +%d f%d w%d", n.Node, n.Home, n.Running, n.AtMost, n.Fits, n.FreeMb, n.Waiting))
 	}
 	return strings.Join(out, "; ")
 }
@@ -74,17 +74,17 @@ func TestReadNodes(t *testing.T) {
 			t.Errorf("%s, %v; want %s", got, err, want)
 		}
 	}
-	read("1; laptop NODES_CONTROL 2/3 +1 w1; workstation NODES_CONTROL 0/6 +2 w0")
+	read("1/4000/2048; laptop NODES_CONTROL 2/3 +1 f4000 w1; workstation NODES_CONTROL 0/6 +2 f24000 w0")
 
 	// A burst is one read; a second later the place is gone.
 	control.freeMB["t1"] = 0
 	now = now.Add(999 * time.Millisecond)
-	read("1; laptop NODES_CONTROL 2/3 +1 w1; workstation NODES_CONTROL 0/6 +2 w0")
+	read("1/4000/2048; laptop NODES_CONTROL 2/3 +1 f4000 w1; workstation NODES_CONTROL 0/6 +2 f24000 w0")
 	if control.reads != 1 {
 		t.Errorf("%d reads of nodes-control for a burst", control.reads)
 	}
 	now = now.Add(time.Millisecond)
-	read("1; laptop NODES_CONTROL 2/2 +0 w1; workstation NODES_CONTROL 0/6 +2 w0")
+	read("1/4000/2048; laptop NODES_CONTROL 2/2 +0 f0 w1; workstation NODES_CONTROL 0/6 +2 f24000 w0")
 
 	// The nodes cannot be read: no older answer stands in.
 	now, src.err = now.Add(time.Second), errors.New("503")
@@ -159,7 +159,7 @@ func TestReadNodesByTheMemoryOfTheNewest(t *testing.T) {
 			Placed: func(context.Context) (room.Placed, error) { return placed, nil }}}
 	// 24000 MB less 6000 for the one that holds nothing yet, by 6000 a request.
 	v, err := r.ReadNodes(ctx)
-	if got, want := nodesInShort(v), "0; laptop NODES_CONTROL 2/5 +2 w0"; err != nil || got != want {
+	if got, want := nodesInShort(v), "0/6000/2048; laptop NODES_CONTROL 2/5 +2 f18000 w0"; err != nil || got != want {
 		t.Errorf("%s, %v; want %s", got, err, want)
 	}
 
@@ -171,14 +171,14 @@ func TestReadNodesByTheMemoryOfTheNewest(t *testing.T) {
 	}
 	now = now.Add(11 * time.Minute)
 	v, err = r.ReadNodes(ctx)
-	if got, want := nodesInShort(v), "0; laptop NODES_CONTROL 2/7 +2 w0"; err != nil || got != want {
+	if got, want := nodesInShort(v), "0/4000/2048; laptop NODES_CONTROL 2/7 +2 f20000 w0"; err != nil || got != want {
 		t.Errorf("%s, %v; want %s", got, err, want)
 	}
 
 	// Off the list: nodes-control is not asked, and its requests still count.
 	placed.Listed, now, control.reads = nil, now.Add(time.Minute), 0
 	v, err = r.ReadNodes(ctx)
-	if got, want := nodesInShort(v), "0; laptop NODES_CONTROL 2/0 +0 w0"; err != nil || got != want || control.reads != 0 {
+	if got, want := nodesInShort(v), "0/4000/2048; laptop NODES_CONTROL 2/0 +0 f0 w0"; err != nil || got != want || control.reads != 0 {
 		t.Errorf("%s, %v, %d reads; want %s", got, err, control.reads, want)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/imagebuilder"
+	"qits.wohlben.eu/qits-release-service/internal/room"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
 )
@@ -41,30 +42,27 @@ import (
 const (
 	// LearnWindow is how many of a step's newest measured commands it
 	// learns from.
-	LearnWindow = 10
+	LearnWindow = room.LearnWindow
 	// LearnMinRuns is how many measured commands a step needs before it
 	// asks for less than it declares: one, as the owner rule says (only a
 	// first run asks its declared figure).
-	LearnMinRuns = 1
+	LearnMinRuns = room.LearnMinRuns
 	// LearnRaiseRuns is how many of a step's newest commands a command
 	// that ran out of memory must be among to raise the figure by itself.
 	// Older, only the raise it led to counts.
-	LearnRaiseRuns = 5
+	LearnRaiseRuns = room.LearnRaiseRuns
 	// LearnMarginPercent and LearnMinMarginMB are what is added to the
 	// peak: the larger of the two.
-	LearnMarginPercent = 25
-	LearnMinMarginMB   = 256
-	// learnRoundMB rounds a learned figure up, so a step's figure does not
-	// move by a few MB between runs.
-	learnRoundMB = 64
+	LearnMarginPercent = room.LearnMarginPercent
+	LearnMinMarginMB   = room.LearnMinMarginMB
 	// LimitBoundPercent is how much of its limit a clean command's peak
 	// reaches for it to be limit-bound (qits-4007): its peak tracks the
 	// limit it ran under (a JVM sizes its heap from it), so it says nothing
 	// of what the step needs below that limit.
-	LimitBoundPercent = 90
+	LimitBoundPercent = room.LimitBoundPercent
 	// ProbePercent is the share of its limit a probe asks for (qits-4007),
 	// rounded up to learnRoundMB.
-	ProbePercent = 80
+	ProbePercent = room.ProbePercent
 )
 
 // Learned is the memory, in MB, a step that declares declared MB asks for,
@@ -77,8 +75,7 @@ const (
 // limit: as a peak of its limit plus the margin. A raise (qits-4034: the
 // run again at the declared figure that exited 0) counts as a peak too.
 func Learned(declared int, history []store.ListStepMemoryRow) int {
-	mb, _ := LearnedWith(declared, history, false)
-	return mb
+	return room.Learned(declared, history)
 }
 
 // LearnedWith is Learned for a step whose plan probes downward for its
@@ -95,68 +92,7 @@ func Learned(declared int, history []store.ListStepMemoryRow) int {
 // figure up. A probe that runs out of memory runs again at its declared
 // figure, as any command under a learned one does (underLearned).
 func LearnedWith(declared int, history []store.ListStepMemoryRow, probe bool) (mb int, probing bool) {
-	if declared <= 0 {
-		return declared, false
-	}
-	// most is the highest sample of the clean commands: a command's peak
-	// with the margin, rounded up.
-	most, samples := 0, 0
-	// capMB is the smallest limit of a newer clean probe; bound the limit
-	// of the newest clean limit-bound command.
-	floor, capMB, bound := 0, 0, 0
-	probed := false
-	for i, h := range history {
-		if i >= LearnWindow {
-			break
-		}
-		probed = probed || h.Probe
-		switch {
-		case h.Raise:
-			floor = max(floor, int(h.PeakMb))
-		case !h.OomKilled:
-			sample := roundUp(withMargin(int(h.PeakMb)))
-			if probe {
-				limitBound := int(h.PeakMb)*100 >= int(h.LimitMb)*LimitBoundPercent
-				if limitBound && bound == 0 {
-					bound = int(h.LimitMb)
-				}
-				if limitBound || h.Probe {
-					sample = min(sample, int(h.LimitMb))
-				}
-				if capMB > 0 {
-					sample = min(sample, capMB)
-				}
-				if h.Probe && (capMB == 0 || int(h.LimitMb) < capMB) {
-					capMB = int(h.LimitMb)
-				}
-			}
-			most, samples = max(most, sample), samples+1
-		case i < LearnRaiseRuns:
-			floor = max(floor, int(h.PeakMb), withMargin(int(h.LimitMb)))
-		}
-	}
-	if samples < LearnMinRuns {
-		return declared, false
-	}
-	if floor > 0 {
-		floor = roundUp(withMargin(floor))
-	}
-	mb = min(declared, max(most, floor))
-	if !probe || probed || floor > 0 || bound == 0 || mb != bound {
-		return mb, false
-	}
-	if at := roundUp((bound*ProbePercent + 99) / 100); at < mb {
-		return at, true
-	}
-	return mb, false
-}
-
-func withMargin(mb int) int {
-	return mb + max(mb*LearnMarginPercent/100, LearnMinMarginMB)
-}
-
-func roundUp(mb int) int {
-	return (mb + learnRoundMB - 1) / learnRoundMB * learnRoundMB
+	return room.LearnedWith(declared, history, probe)
 }
 
 // sized answers the memory run asks for when its step declares declared

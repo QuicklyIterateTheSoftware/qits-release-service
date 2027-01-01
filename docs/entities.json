@@ -1412,14 +1412,23 @@
     {
       "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseStepMemory",
       "table": "release_step_memory",
-      "marking": "technical",
-      "reason": "Historical step memory measurements used to size future build containers; bookkeeping no API hands it out",
+      "marking": "domain",
+      "reason": null,
       "projectionOf": null,
       "knownGap": null,
       "backedUp": true,
       "backupExcludedReason": null,
       "dtos": [],
-      "operations": []
+      "operations": [
+        {
+          "operationId": "listRepositoryBuildMemory",
+          "method": "GET",
+          "path": "/release/api/build-memory",
+          "dto": "RepositoryBuildMemoryListDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
     },
     {
       "entity": "qits.wohlben.eu/qits-release-service/internal/store.ReleaseStepRun",
@@ -1493,6 +1502,14 @@
           "method": "GET",
           "path": "/release/api/steps",
           "dto": "ReleaseProjectStepRunsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listRepositoryBuildMemory",
+          "method": "GET",
+          "path": "/release/api/build-memory",
+          "dto": "RepositoryBuildMemoryListDto",
           "kind": "schema",
           "cardinality": "single"
         },

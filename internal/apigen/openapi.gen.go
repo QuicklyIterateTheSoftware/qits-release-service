@@ -819,6 +819,12 @@ type ReleaseNodesDto struct {
 	// The release requests that wait for a node and have none yet. They wait for any of them, so
 	// no node counts them.
 	Waiting int32 `json:"waiting"`
+	// The memory in MiB that a typical release request is expected to need, used as the fallback
+	// when a repository has no build history.
+	TypicalMb int32 `json:"typicalMb"`
+	// The minimum free memory in MiB a node must have to start a new release container at
+	// nodes-control.
+	BeginMb int32 `json:"beginMb"`
 	// Every node that is known, by name, also one that takes no release request.
 	Nodes []ReleaseNodeDto `json:"nodes"`
 }
@@ -956,6 +962,28 @@ type ReleaseNodeDto struct {
 	// About how many more it takes now. The free memory that this service may use there, less
 	// what the requests there are still expected to take, by the memory of a typical request.
 	Fits int32 `json:"fits"`
+	// The free memory in MiB available for new release requests on this node now; 0 when
+	// takesRequests is false, and unclamped by per-node burst pacing.
+	FreeMb int32 `json:"freeMb"`
+}
+
+// RepositoryBuildMemoryListDto: Per-repository learned historical build-stage memory
+// (qits-6127), with the typical fallback for repositories without container build history.
+type RepositoryBuildMemoryListDto struct {
+	// The fallback build memory in MiB when a repository has no container build history.
+	TypicalMb int32 `json:"typicalMb"`
+	// Repositories with container build history, sorted by repoId.
+	Repositories []RepositoryBuildMemoryDto `json:"repositories"`
+}
+
+// RepositoryBuildMemoryDto: One repository's learned historical build-stage memory in MiB
+// (qits-6127).
+type RepositoryBuildMemoryDto struct {
+	// The repository's catalog id.
+	RepoID string `json:"repoId"`
+	// Expected build-stage container memory in MiB, computed from recent build steps via learned
+	// sizing.
+	MemoryMb int32 `json:"memoryMb"`
 }
 
 // ImageBuildersDto is the document's schema.
@@ -3558,6 +3586,41 @@ func GetBranchFamily400(body APIError) GetBranchFamilyAnswer {
 
 // OpStreamReleaseRequests is the operation streamReleaseRequests.
 var OpStreamReleaseRequests = apicall.Operation{ID: "streamReleaseRequests", Pattern: "GET /release/api/live"}
+
+// OpListRepositoryBuildMemory is the operation listRepositoryBuildMemory.
+var OpListRepositoryBuildMemory = apicall.Operation{ID: "listRepositoryBuildMemory", Pattern: "GET /release/api/build-memory"}
+
+// ListRepositoryBuildMemoryCall is a call of listRepositoryBuildMemory.
+type ListRepositoryBuildMemoryCall struct{ isListRepositoryBuildMemoryCall apicall.Call }
+
+// ListRepositoryBuildMemoryAnswer is an answer of listRepositoryBuildMemory. Only the functions below make one.
+type ListRepositoryBuildMemoryAnswer struct{ isListRepositoryBuildMemoryAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListRepositoryBuildMemoryAnswer) With(name, value string) ListRepositoryBuildMemoryAnswer {
+	return ListRepositoryBuildMemoryAnswer{a.isListRepositoryBuildMemoryAnswer.With(name, value)}
+}
+
+// ListRepositoryBuildMemory200 answers 200. OK
+func ListRepositoryBuildMemory200(body RepositoryBuildMemoryListDto) ListRepositoryBuildMemoryAnswer {
+	return ListRepositoryBuildMemoryAnswer{apicall.JSON(200, body)}
+}
+
+// ListRepositoryBuildMemory401 answers 401. Not Authorized
+func ListRepositoryBuildMemory401() ListRepositoryBuildMemoryAnswer {
+	return ListRepositoryBuildMemoryAnswer{apicall.Empty(401)}
+}
+
+// ListRepositoryBuildMemory403 answers 403. Not Allowed
+func ListRepositoryBuildMemory403() ListRepositoryBuildMemoryAnswer {
+	return ListRepositoryBuildMemoryAnswer{apicall.Empty(403)}
+}
+
+// ListRepositoryBuildMemory503 answers 503. BUILD_MEMORY_UNAVAILABLE: the repository build
+// memory could not be read
+func ListRepositoryBuildMemory503(body APIError) ListRepositoryBuildMemoryAnswer {
+	return ListRepositoryBuildMemoryAnswer{apicall.JSON(503, body)}
+}
 
 // OpListReleaseNodes is the operation listReleaseNodes.
 var OpListReleaseNodes = apicall.Operation{ID: "listReleaseNodes", Pattern: "GET /release/api/nodes"}
@@ -9024,6 +9087,9 @@ func RegisterLive(mux apicall.Mux, h LiveEndpoints, gate apicall.Gate, fail apic
 
 // ReleaseNodesEndpoints are the operations of the tag Release Nodes.
 type ReleaseNodesEndpoints interface {
+	// ListRepositoryBuildMemory answers GET /release/api/build-memory.
+	// Learned historical build-stage memory per repository
+	ListRepositoryBuildMemory(ctx context.Context, call ListRepositoryBuildMemoryCall) (ListRepositoryBuildMemoryAnswer, error)
 	// ListReleaseNodes answers GET /release/api/nodes.
 	// Which nodes take release requests now, and about how many more fit
 	ListReleaseNodes(ctx context.Context, call ListReleaseNodesCall) (ListReleaseNodesAnswer, error)
@@ -9032,6 +9098,10 @@ type ReleaseNodesEndpoints interface {
 // RegisterReleaseNodes registers them on mux, each behind gate. fail is the body of a 500.
 // options, one at most, say how calls are read and answers written.
 func RegisterReleaseNodes(mux apicall.Mux, h ReleaseNodesEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpListRepositoryBuildMemory.Pattern, gate(OpListRepositoryBuildMemory, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListRepositoryBuildMemory(ctx, ListRepositoryBuildMemoryCall{c})
+		return a.isListRepositoryBuildMemoryAnswer, err
+	}, options...)))
 	mux.Handle(OpListReleaseNodes.Pattern, gate(OpListReleaseNodes, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListReleaseNodes(ctx, ListReleaseNodesCall{c})
 		return a.isListReleaseNodesAnswer, err

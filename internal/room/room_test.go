@@ -15,8 +15,8 @@ import (
 
 func ptr[T any](v T) *T { return &v }
 
-// row is a node's answer in short: "running/atMost fits reason".
-func check(t *testing.T, got apigen.ReleaseNodeDto, running, atMost, fits int32, reason, detail string) {
+// row is a node's answer in short: "running/atMost fits freeMb reason".
+func check(t *testing.T, got apigen.ReleaseNodeDto, running, atMost, fits, freeMb int32, reason, detail string) {
 	t.Helper()
 	why, words := "", ""
 	if got.Reason != nil {
@@ -25,12 +25,12 @@ func check(t *testing.T, got apigen.ReleaseNodeDto, running, atMost, fits int32,
 	if got.Detail != nil {
 		words = *got.Detail
 	}
-	if got.Running != running || got.AtMost != atMost || got.Fits != fits || why != reason || !strings.Contains(words, detail) {
-		t.Errorf("%s: %d of %d run, %d fit, %q %q; want %d of %d, %d, %q %q", got.Node, got.Running, got.AtMost, got.Fits, why, words,
-			running, atMost, fits, reason, detail)
+	if got.Running != running || got.AtMost != atMost || got.Fits != fits || got.FreeMb != freeMb || why != reason || !strings.Contains(words, detail) {
+		t.Errorf("%s: %d of %d run, %d fit, %d MB free, %q %q; want %d of %d, %d, %d MB, %q %q", got.Node, got.Running, got.AtMost, got.Fits, got.FreeMb, why, words,
+			running, atMost, fits, freeMb, reason, detail)
 	}
-	if got.TakesRequests != (fits > 0) || got.TakesRequests != (got.Reason == nil) {
-		t.Errorf("%s takes requests: %v with %d places and the reason %q", got.Node, got.TakesRequests, got.Fits, why)
+	if got.TakesRequests != (fits > 0) || got.TakesRequests != (got.Reason == nil) || got.TakesRequests != (got.FreeMb > 0) {
+		t.Errorf("%s takes requests: %v with %d places, %d MB free, and the reason %q", got.Node, got.TakesRequests, got.Fits, got.FreeMb, why)
 	}
 }
 
@@ -44,7 +44,7 @@ func TestANodeThatIsNotListed(t *testing.T) {
 	if len(got) != 1 || got[0].Node != "ws-proof" || got[0].Home != apigen.ReleaseNodeDtoHomeNodesControl || got[0].Waiting != 1 {
 		t.Fatalf("%+v", got)
 	}
-	check(t, got[0], 2, 0, 0, "NOT_OFFERED", "not on the list of nodes")
+	check(t, got[0], 2, 0, 0, 0, "NOT_OFFERED", "not on the list of nodes")
 	if got := room.Nodes(room.Facts{Waiting: map[string]int{"": 4}}); got == nil || len(got) != 0 {
 		t.Errorf("no node is listed: %+v", got)
 	}
@@ -110,87 +110,88 @@ func cpus(n int, change func(f *room.Facts)) func(f *room.Facts) {
 // fixed number. What is overloaded or not known has no room.
 func TestANodeAtNodesControl(t *testing.T) {
 	for _, c := range []struct {
-		name                  string
-		change                func(f *room.Facts)
-		running, atMost, fits int32
-		reason, detail        string
+		name                          string
+		change                        func(f *room.Facts)
+		running, atMost, fits, freeMb int32
+		reason, detail                string
 	}{
-		{"empty", func(*room.Facts) {}, 0, 5, 2, "", ""},
-		{"the allotment leaves less than the node", func(f *room.Facts) { f.NodesControl.Memory[0].NewJobMB = ptr(int64(9000)) }, 0, 2, 2, "", ""},
-		{"the node leaves less than the allotment", func(f *room.Facts) { f.NodesControl.Resources[0].ContainerMemory.FreeBytes = 5000 * mib }, 0, 1, 1, "", ""},
+		{"empty", func(*room.Facts) {}, 0, 5, 2, 20000, "", ""},
+		{"the allotment leaves less than the node", func(f *room.Facts) { f.NodesControl.Memory[0].NewJobMB = ptr(int64(9000)) }, 0, 2, 2, 9000, "", ""},
+		{"the node leaves less than the allotment", func(f *room.Facts) { f.NodesControl.Resources[0].ContainerMemory.FreeBytes = 5000 * mib }, 0, 1, 1, 5000, "", ""},
 		// Each holds 128 MB while it waits, and will take 3872 more.
-		{"requests that hold little yet", func(f *room.Facts) { f.Placed.HeldMB["n1"] = []int{128, 128, 128} }, 3, 5, 2, "", ""},
-		{"a request that has all it needs", func(f *room.Facts) { f.Placed.HeldMB["n1"] = []int{6000} }, 1, 6, 2, "", ""},
-		{"no memory left", func(f *room.Facts) { f.NodesControl.Memory[0].NewJobMB = ptr(int64(3999)) }, 0, 0, 0, "FULL", "3999 MB are free"},
-		{"promised to the requests there", func(f *room.Facts) { f.Placed.HeldMB["n1"] = []int{0, 0, 0, 0, 0} }, 5, 5, 0, "FULL", "expected to take 20000 MB"},
+		{"requests that hold little yet", func(f *room.Facts) { f.Placed.HeldMB["n1"] = []int{128, 128, 128} }, 3, 5, 2, 8384, "", ""},
+		{"a request that has all it needs", func(f *room.Facts) { f.Placed.HeldMB["n1"] = []int{6000} }, 1, 6, 2, 20000, "", ""},
+		{"coming standing container deducted", func(f *room.Facts) { f.Placed.ComingMB = map[string]int{"n1": 5000} }, 0, 3, 2, 15000, "", ""},
+		{"no memory left", func(f *room.Facts) { f.NodesControl.Memory[0].NewJobMB = ptr(int64(3999)) }, 0, 0, 0, 0, "FULL", "3999 MB are free"},
+		{"promised to the requests there", func(f *room.Facts) { f.Placed.HeldMB["n1"] = []int{0, 0, 0, 0, 0} }, 5, 5, 0, 0, "FULL", "expected to take 20000 MB"},
 		{"the allotment used up", func(f *room.Facts) {
 			m := &f.NodesControl.Memory[0]
 			m.Applies, m.AllottedMB, m.UsedMB, m.NewJobMB = true, ptr(int64(8000)), 9000, ptr(int64(0))
-		}, 0, 0, 0, "FULL", "The node has 20000 MB free, but the allotment of this service (9000 of 8000 MB used)"},
+		}, 0, 0, 0, 0, "FULL", "The node has 20000 MB free, but the allotment of this service (9000 of 8000 MB used)"},
 
-		{"CPUs at 90 %", builds(func(f *room.Facts) { f.NodesControl.Resources[0].Load.Busy.Percent = 90 }), 1, 6, 0, "BUSY", "CPUs are 90 % busy"},
+		{"CPUs at 90 %", builds(func(f *room.Facts) { f.NodesControl.Resources[0].Load.Busy.Percent = 90 }), 1, 6, 0, 0, "BUSY", "CPUs are 90 % busy"},
 		// workstation, 2026-12-29: tasks that hang are in the load average for ever.
-		{"a load as high as the CPUs, which are idle", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Average.OneMinute = 12 }, 0, 5, 2, "", ""},
-		{"nothing goes on but the disk", builds(waits(0, 80, 50)), 1, 6, 0, "BUSY", "all its work waits for the disk 50 %"},
+		{"a load as high as the CPUs, which are idle", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Average.OneMinute = 12 }, 0, 5, 2, 20000, "", ""},
+		{"nothing goes on but the disk", builds(waits(0, 80, 50)), 1, 6, 0, 0, "BUSY", "all its work waits for the disk 50 %"},
 		// workstation, 2026-12-30, with 2.8 requests at once, and half busy.
-		{"work waits for a CPU and for the disk", builds(waits(43, 33, 11)), 1, 6, 0, "BUSY", "It is busy: its work waits for a CPU 43 % of the time, its work waits for the disk 33 % of the time."},
-		{"work waits a little", builds(waits(5.3, 15.5, 11)), 1, 6, 2, "", ""},
-		{"work waits for a CPU", builds(waits(20, 0, 0)), 1, 6, 0, "BUSY", "waits for a CPU 20 %"},
-		{"work waits for the disk", builds(waits(0, 25, 0)), 1, 6, 0, "BUSY", "waits for the disk 25 %"},
-		{"just not", builds(waits(19.9, 24.9, 24)), 1, 6, 2, "", ""},
-		{"the waiting is not known", builds(func(f *room.Facts) { f.NodesControl.Resources[0].Load.Waiting = &nodescontrol.LoadWaiting{} }), 1, 6, 2, "", ""},
-		// Nothing of releases ends there and makes it better.
-		{"busy with the work of others", waits(90, 90, 90), 0, 5, 1, "", ""},
+		{"work waits for a CPU and for the disk", builds(waits(43, 33, 11)), 1, 6, 0, 0, "BUSY", "It is busy: its work waits for a CPU 43 % of the time, its work waits for the disk 33 % of the time."},
+		{"work waits a little", builds(waits(5.3, 15.5, 11)), 1, 6, 2, 20000, "", ""},
+		{"work waits for a CPU", builds(waits(20, 0, 0)), 1, 6, 0, 0, "BUSY", "waits for a CPU 20 %"},
+		{"work waits for the disk", builds(waits(0, 25, 0)), 1, 6, 0, 0, "BUSY", "waits for the disk 25 %"},
+		{"just not", builds(waits(19.9, 24.9, 24)), 1, 6, 2, 20000, "", ""},
+		{"the waiting is not known", builds(func(f *room.Facts) { f.NodesControl.Resources[0].Load.Waiting = &nodescontrol.LoadWaiting{} }), 1, 6, 2, 20000, "", ""},
+		// Nothing of releases ends there and makes it better: freeMb is capped to TypicalMB so bumps do not flood a CPU-saturated node.
+		{"busy with the work of others", waits(90, 90, 90), 0, 5, 1, 4000, "", ""},
 		{"busy with others while a request waits for another release", func(f *room.Facts) {
 			waits(90, 90, 90)(f)
 			f.Placed.HeldMB["n1"] = []int{128}
-		}, 1, 5, 1, "", ""},
+		}, 1, 5, 1, 4000, "", ""},
 		{"busy with others, and a request began just now", func(f *room.Facts) {
 			waits(90, 90, 90)(f)
 			began(3, time.Minute)(f)
-		}, 0, 5, 0, "BUSY", "waits for a CPU 90 %"},
-		{"just below", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Busy.Percent = 89.9 }, 0, 5, 2, "", ""},
+		}, 0, 5, 0, 0, "BUSY", "waits for a CPU 90 %"},
+		{"just below", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Busy.Percent = 89.9 }, 0, 5, 2, 20000, "", ""},
 
-		{"no load", func(f *room.Facts) { f.NodesControl.Resources[0].Load = nil }, 0, 0, 0, "UNKNOWN", "load is not known"},
-		{"no load average", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Average = nil }, 0, 5, 2, "", ""},
+		{"no load", func(f *room.Facts) { f.NodesControl.Resources[0].Load = nil }, 0, 0, 0, 0, "UNKNOWN", "load is not known"},
+		{"no load average", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Average = nil }, 0, 5, 2, 20000, "", ""},
 
 		{"a maintenance at nodes-control", func(f *room.Facts) {
 			f.NodesControl.Maintenance = map[string]nodescontrol.Maintenance{"n1": {Reason: ptr("kernel")}}
 			f.NodesControl.Memory[0].NewJobMB = nil
-		}, 0, 0, 0, "MAINTENANCE", "in maintenance: kernel"},
+		}, 0, 0, 0, 0, "MAINTENANCE", "in maintenance: kernel"},
 		{"its health check fails at nodes-control", func(f *room.Facts) {
 			f.NodesControl.Unwell = map[string]string{"n1": "the disk has 3 GiB free"}
 			f.NodesControl.Memory[0].NewJobMB = nil
-		}, 0, 0, 0, "QUARANTINED", "fails: the disk has 3 GiB free"},
+		}, 0, 0, 0, 0, "QUARANTINED", "fails: the disk has 3 GiB free"},
 		{"its health is old", func(f *room.Facts) {
 			f.NodesControl.Unwell = map[string]string{"n1": "the disk has 3 GiB free"}
 			f.NodesControl.Resources[0].State = "old"
-		}, 0, 0, 0, "UNKNOWN", "missing or too old"},
-		{"its mirror does not serve", func(f *room.Facts) { f.Placed.Unready = map[string]string{"n1": "its mirror does not serve"} }, 0, 0, 0, "AWAY", "its mirror does not serve"},
-		{"one began just now", began(10, 0), 0, 5, 1, "", ""},
-		{"as many began as may at once", began(10, 0, 0), 0, 5, 0, "BUSY", "2 of its requests began just now"},
+		}, 0, 0, 0, 0, "UNKNOWN", "missing or too old"},
+		{"its mirror does not serve", func(f *room.Facts) { f.Placed.Unready = map[string]string{"n1": "its mirror does not serve"} }, 0, 0, 0, 0, "AWAY", "its mirror does not serve"},
+		{"one began just now", began(10, 0), 0, 5, 1, 20000, "", ""},
+		{"as many began as may at once", began(10, 0, 0), 0, 5, 0, 0, "BUSY", "2 of its requests began just now"},
 		// The figures are 3 to 4 s old, and of up to 5 s before that: 90 s of a request that began 99 s ago are in them.
-		{"the load does not show them yet", began(3, 98*time.Second, 98*time.Second), 0, 5, 0, "BUSY", "its load does not show them yet"},
-		{"it shows them", began(3, 99*time.Second, 99*time.Second), 0, 5, 2, "", ""},
-		{"it shows one of them", began(3, 99*time.Second, 10*time.Second), 0, 5, 1, "", ""},
-		{"24 CPUs begin two", cpus(24, began(3, 10*time.Second)), 0, 5, 1, "", ""},
-		{"12 CPUs begin one", cpus(12, began(3, 10*time.Second)), 0, 5, 0, "BUSY", "1 of its requests began just now"},
-		{"12 CPUs with one that is shown", cpus(12, began(3, 99*time.Second)), 0, 5, 1, "", ""},
-		{"4 CPUs begin one", cpus(4, func(*room.Facts) {}), 0, 5, 1, "", ""},
+		{"the load does not show them yet", began(3, 98*time.Second, 98*time.Second), 0, 5, 0, 0, "BUSY", "its load does not show them yet"},
+		{"it shows them", began(3, 99*time.Second, 99*time.Second), 0, 5, 2, 20000, "", ""},
+		{"it shows one of them", began(3, 99*time.Second, 10*time.Second), 0, 5, 1, 20000, "", ""},
+		{"24 CPUs begin two", cpus(24, began(3, 10*time.Second)), 0, 5, 1, 20000, "", ""},
+		{"12 CPUs begin one", cpus(12, began(3, 10*time.Second)), 0, 5, 0, 0, "BUSY", "1 of its requests began just now"},
+		{"12 CPUs with one that is shown", cpus(12, began(3, 99*time.Second)), 0, 5, 1, 20000, "", ""},
+		{"4 CPUs begin one", cpus(4, func(*room.Facts) {}), 0, 5, 1, 20000, "", ""},
 		{"it shows them, and the node is busy", builds(func(f *room.Facts) {
 			began(3, 2*time.Minute, 2*time.Minute)(f)
 			f.NodesControl.Resources[0].Load.Busy.Percent = 95
-		}), 1, 6, 0, "BUSY", "CPUs are 95 % busy"},
-		{"figures of an unknown age", began(-1, 150*time.Second, 160*time.Second), 0, 5, 1, "", ""},
-		{"no share of the CPUs", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Busy = nil }, 0, 0, 0, "UNKNOWN", "load"},
-		{"averaged over too short a time", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Seconds = ptr(9) }, 0, 0, 0, "UNKNOWN", "load"},
-		{"an old report", func(f *room.Facts) { f.NodesControl.Resources[0].State = "out-of-date" }, 0, 0, 0, "UNKNOWN", "too old"},
-		{"no memory in the report", func(f *room.Facts) { f.NodesControl.Resources[0].ContainerMemory = nil }, 0, 0, 0, "UNKNOWN", "report"},
-		{"nodes-control does not answer", func(f *room.Facts) { f.NodesControl = room.NodesControl{Err: errors.New("502")} }, 0, 0, 0, "UNKNOWN", "nodes-control"},
-		{"no typical request", func(f *room.Facts) { f.TypicalMB = 0 }, 0, 0, 0, "UNKNOWN", "typical"},
-		{"no row of this service", func(f *room.Facts) { f.NodesControl.Memory = nil }, 0, 0, 0, "NOT_OFFERED", "allotment"},
-		{"it takes no container", func(f *room.Facts) { f.NodesControl.Memory[0].NewJobMB = nil }, 0, 0, 0, "AWAY", "no container"},
-		{"not a node of nodes-control", func(f *room.Facts) { f.NodesControl.Resources = nil }, 0, 0, 0, "AWAY", "does not have it"},
+		}), 1, 6, 0, 0, "BUSY", "CPUs are 95 % busy"},
+		{"figures of an unknown age", began(-1, 150*time.Second, 160*time.Second), 0, 5, 1, 20000, "", ""},
+		{"no share of the CPUs", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Busy = nil }, 0, 0, 0, 0, "UNKNOWN", "load"},
+		{"averaged over too short a time", func(f *room.Facts) { f.NodesControl.Resources[0].Load.Seconds = ptr(9) }, 0, 0, 0, 0, "UNKNOWN", "load"},
+		{"an old report", func(f *room.Facts) { f.NodesControl.Resources[0].State = "out-of-date" }, 0, 0, 0, 0, "UNKNOWN", "too old"},
+		{"no memory in the report", func(f *room.Facts) { f.NodesControl.Resources[0].ContainerMemory = nil }, 0, 0, 0, 0, "UNKNOWN", "report"},
+		{"nodes-control does not answer", func(f *room.Facts) { f.NodesControl = room.NodesControl{Err: errors.New("502")} }, 0, 0, 0, 0, "UNKNOWN", "nodes-control"},
+		{"no typical request", func(f *room.Facts) { f.TypicalMB = 0 }, 0, 0, 0, 0, "UNKNOWN", "typical"},
+		{"no row of this service", func(f *room.Facts) { f.NodesControl.Memory = nil }, 0, 0, 0, 0, "NOT_OFFERED", "allotment"},
+		{"it takes no container", func(f *room.Facts) { f.NodesControl.Memory[0].NewJobMB = nil }, 0, 0, 0, 0, "AWAY", "no container"},
+		{"not a node of nodes-control", func(f *room.Facts) { f.NodesControl.Resources = nil }, 0, 0, 0, 0, "AWAY", "does not have it"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := facts()
@@ -199,7 +200,7 @@ func TestANodeAtNodesControl(t *testing.T) {
 			if len(got) != 1 || got[0].Node != "ws-proof" || got[0].Home != apigen.ReleaseNodeDtoHomeNodesControl {
 				t.Fatalf("%+v", got)
 			}
-			check(t, got[0], c.running, c.atMost, c.fits, c.reason, c.detail)
+			check(t, got[0], c.running, c.atMost, c.fits, c.freeMb, c.reason, c.detail)
 		})
 	}
 }

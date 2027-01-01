@@ -112,6 +112,20 @@ func (a API) listReleaseNodes(ctx context.Context, _ apigen.ListReleaseNodesCall
 	return apigen.ListReleaseNodes200(v), nil
 }
 
+// listRepositoryBuildMemory answers each repository's learned historical
+// build-stage memory in MiB, with the typical fallback (qits-6127).
+func (a API) listRepositoryBuildMemory(ctx context.Context, _ apigen.ListRepositoryBuildMemoryCall) (none apigen.ListRepositoryBuildMemoryAnswer, _ error) {
+	v, err := a.Requests.QueueReader().ReadBuildMemory(ctx)
+	if errors.Is(err, queue.ErrNoBuildMemory) {
+		a.Log.Info("the repository build memory could not be read", "error", err)
+		return none, &requests.Problem{Status: http.StatusServiceUnavailable, Code: "BUILD_MEMORY_UNAVAILABLE", Message: "The repository build memory could not be read; ask again shortly."}
+	}
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListRepositoryBuildMemory200(v), nil
+}
+
 // cancelReleaseRequestStep stops a live step; the caller's name and reason are kept in
 // its detail.
 func (a API) cancelReleaseRequestStep(ctx context.Context, call apigen.CancelReleaseRequestStepCall) (none apigen.CancelReleaseRequestStepAnswer, _ error) {

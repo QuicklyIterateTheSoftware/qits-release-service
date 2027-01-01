@@ -15,3 +15,5 @@ exceptions:
 technicalIds:
   - field: FamilyDelivery.projectId
     reason: an old row has no projectSlug, and qits-projects then finds the project by its id
+  - field: RepositoryBuildMemoryDto.repoId
+    reason: release_step_memory is keyed by repository catalog id and qits-maintenance joins by catalog_id

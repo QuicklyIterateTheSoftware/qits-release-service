@@ -68,8 +68,8 @@ var entityDocs = entitydocs.Options{
 		"release_shared_build":        entitydocs.Technical("Deduplication records for shared image builds across release requests; bookkeeping no API hands it out"),
 		"release_step_log": entitydocs.Domain("getReleaseRequestStepLog").
 			NotBackedUp("ephemeral step log output, nothing needs it to run"),
-		"release_step_memory": entitydocs.Technical("Historical step memory measurements used to size future build containers; bookkeeping no API hands it out"),
-		"release_step_run":    entitydocs.Domain("getReleaseRequestSteps", "getReleaseStep", "getProjectReleaseStep", "listReleaseSteps", "listProjectReleaseSteps", "cancelReleaseRequestStep", "rerunReleaseRequestStep", "listReleaseRequestPlaces", "listPlacesOfReleaseRequests"),
+		"release_step_memory": entitydocs.Domain("listRepositoryBuildMemory"),
+		"release_step_run":    entitydocs.Domain("getReleaseRequestSteps", "getReleaseStep", "getProjectReleaseStep", "listReleaseSteps", "listProjectReleaseSteps", "cancelReleaseRequestStep", "rerunReleaseRequestStep", "listReleaseRequestPlaces", "listPlacesOfReleaseRequests", "listRepositoryBuildMemory"),
 		"release_test_failure": entitydocs.Domain("listFlakyTests", "listProjectFlakyTests").
 			NotBackedUp("per-test failure history for flaky detection, nothing needs it to run"),
 		"release_test_pass": entitydocs.Technical("Per-test pass history used alongside release_test_failure to detect flakiness; no API hands it out").

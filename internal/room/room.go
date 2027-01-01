@@ -94,7 +94,7 @@ func Nodes(f Facts) []apigen.ReleaseNodeDto {
 // none is a node that takes nothing, and why.
 func none(name string, running, atMost int, why apigen.ReleaseNodeDtoReason, detail string) apigen.ReleaseNodeDto {
 	return apigen.ReleaseNodeDto{Node: name, Home: apigen.ReleaseNodeDtoHomeNodesControl, TakesRequests: false, Reason: &why, Detail: &detail,
-		Running: int32(running), Waiting: 0, AtMost: int32(atMost), Fits: 0}
+		Running: int32(running), Waiting: 0, AtMost: int32(atMost), Fits: 0, FreeMb: 0}
 }
 
 // How many requests may have begun on a node without its load showing them (qits-5342). The
@@ -281,8 +281,10 @@ func (f Facts) byMemory(id, name string) apigen.ReleaseNodeDto {
 	for _, mb := range held {
 		owed += max(0, f.TypicalMB-mb)
 	}
-	fits := max(0, free-owed) / f.TypicalMB
+	avail := max(0, free-owed)
+	fits := avail / f.TypicalMB
 	atMost := running + fits
+	freeMB := avail
 	if why, known := overloaded(res.Load); !known {
 		return unknown(why)
 	} else if why != "" {
@@ -291,6 +293,7 @@ func (f Facts) byMemory(id, name string) apigen.ReleaseNodeDto {
 		}
 		// No request there ends and makes it better: one more may come, and then it is waited for.
 		fits = min(fits, 1)
+		freeMB = min(avail, f.TypicalMB)
 	}
 	if fits == 0 {
 		detail := fmt.Sprintf("%d MB are free for releases, the %d requests there are expected to take %d MB more, and a typical one needs %d MB.",
@@ -302,7 +305,7 @@ func (f Facts) byMemory(id, name string) apigen.ReleaseNodeDto {
 		return no(atMost, apigen.ReleaseNodeDtoReasonFull, detail)
 	}
 	return apigen.ReleaseNodeDto{Node: name, Home: apigen.ReleaseNodeDtoHomeNodesControl, TakesRequests: true, Reason: nil, Detail: nil,
-		Running: int32(running), Waiting: 0, AtMost: int32(atMost), Fits: int32(fits)}
+		Running: int32(running), Waiting: 0, AtMost: int32(atMost), Fits: int32(fits), FreeMb: int32(freeMB)}
 }
 
 // overloaded says why a node with that load gets no new request, "" when nothing
