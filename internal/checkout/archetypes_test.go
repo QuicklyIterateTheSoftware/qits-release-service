@@ -32,6 +32,8 @@ var archetypeOutcomes = map[string]archetypeOutcome{
 	"oci":           {requests.VerdictGreen, "", ""},
 	// qits-4185: its QA build needs no builder.
 	"android-library": {requests.VerdictGreen, "", ""},
+	// qits-6157: its QA build needs no builder.
+	"kotlin-android-library": {requests.VerdictGreen, "", ""},
 	// qits-4186: its QA build needs no builder either.
 	"android-app": {requests.VerdictGreen, "", ""},
 }

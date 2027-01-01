@@ -1,0 +1,126 @@
+# kotlin-android-library — a Kotlin/Android library built with Gradle (com.android.library),
+# published as a Maven .aar with its Gradle-generated .pom and optional CycloneDX SBOM.
+#
+# qits-6157. One Gradle Android library module (Kotlin DSL, version catalog). QA (the fold and
+# the sources) runs lint, the JVM unit tests and assembleRelease. The release worktree runs
+# assembleRelease, generatePomFileForReleasePublication, and (when sbom: is declared)
+# writeReleaseSbom, staging <path>/target/<artifactId>-<version>.aar and
+# <path>/target/<artifactId>-<version>.pom for `stage artifacts` and `publish artifacts`:
+#
+#   archetype: kotlin-android-library
+#   artifacts:
+#     - { type: maven, name: "eu.wohlben.qits:qits-integrations-android", path: ., sbom: .sbom/sbom.json }
+#
+# Every Gradle call is the image's Gradle (never ./gradlew, so no build downloads a Gradle) on
+# ci-slot's JDK 21, with no daemon, and with the platform's init script (QITS_GRADLE_INIT, written
+# by the step's prologue), which sends every repository through the platform's mirrors and refuses
+# a build that declares its own. GRADLE_USER_HOME is the volume's cache (the prologue's StoreEnv),
+# so the dependencies phase fills what the build reads.
+#
+# The library reads two Gradle properties and nothing else of the platform:
+#   qits.version  the release version ($QITS_VERSION); "qa" in QA.
+#   qits.sbom     the declared SBOM output path (passed only when release.yml declares sbom:).
+# docs/release-dsl.md describes the format.
+archetype: kotlin-android-library
+# Off: Gradle and AGP are JVMs, whose peak tracks the limit (android-app's reason).
+memory-probe: false
+
+dependencies:
+  - name: gradle dependencies
+    # Gradle's JVM and AGP's configuration pass the fixed 1000 MB limit.
+    memory: 3000
+    key: ["settings.gradle.kts", "**/build.gradle.kts", "gradle/libs.versions.toml"]
+    script: |
+      # Fills the volume's Gradle cache with what the project resolves, so the
+      # build fetches little it did not need before. Whatever this misses, the
+      # build still fetches, through the same mirrors.
+      : "${QITS_GRADLE_INIT:?the prologue wrote no Gradle init script}"
+      JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT" \
+        -Pqits.version=qa \
+        dependencies
+
+build:
+  # 6000 MB: android-app's figure for lint, unit tests and release assembly in one Gradle run.
+  - name: build and test
+    memory: 6000
+    timeout: 3600
+    script: |
+      : "${QITS_GRADLE_INIT:?the prologue wrote no Gradle init script}"
+      status=0
+      JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT" \
+        -Pqits.version=qa \
+        -Pkotlin.compiler.execution.strategy=in-process \
+        lintDebug testDebugUnitTest assembleRelease || status=$?
+      # The JUnit XML goes where the report step collects JVM results: the
+      # surefire directory a Maven build leaves (target/surefire-reports/TEST-*.xml).
+      mkdir -p target/surefire-reports
+      copied=0
+      report_list=$(mktemp "${QITS_STEP_TMP:-/tmp}/junit-reports.XXXXXX")
+      find . \( -name .git -o -name target \) -prune \
+        -o -type f -path '*/build/test-results/testDebugUnitTest/TEST-*.xml' -print | sort > "$report_list"
+      while IFS= read -r report; do
+        [ -f "$report" ] || continue
+        # Not cp, here and below: it can wait for all the node's disks (it asks ZFS for holes, qits-5574).
+        cat < "$report" > "target/surefire-reports/${report##*/}"
+        copied=$((copied + 1))
+      done < "$report_list"
+      rm -f "$report_list"
+      echo "copied $copied JUnit report(s) to target/surefire-reports"
+      exit "$status"
+
+publish:
+  # 6000 MB: the build's.
+  - name: assemble aar
+    memory: 6000
+    timeout: 3600
+    makes: [{ type: maven, file: declared, sbom: declared }]
+    script: |
+      : "${QITS_GRADLE_INIT:?the prologue wrote no Gradle init script}"
+      : "${QITS_VERSION:?this step was told no QITS_VERSION}"
+      : "${QITS_KOTLIN_ANDROID_ARTIFACT:?release.yml declares no maven artifact for kotlin-android-library}"
+      : "${QITS_KOTLIN_ANDROID_DIR:?release.yml declares no maven artifact for kotlin-android-library}"
+      tree=$(pwd -P)
+      if [ -n "${QITS_KOTLIN_ANDROID_SBOM:-}" ]; then
+        mkdir -p "$(dirname "$tree/$QITS_KOTLIN_ANDROID_SBOM")"
+        set -- "-Pqits.sbom=$tree/$QITS_KOTLIN_ANDROID_SBOM" assembleRelease generatePomFileForReleasePublication writeReleaseSbom
+      else
+        set -- assembleRelease generatePomFileForReleasePublication
+      fi
+      JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT" \
+        -Pqits.version="$QITS_VERSION" \
+        -Pkotlin.compiler.execution.strategy=in-process \
+        "$@"
+      dir="$QITS_KOTLIN_ANDROID_DIR"
+      aar_src=
+      for f in "$dir"/build/outputs/aar/*-release.aar; do
+        [ -f "$f" ] || continue
+        if [ -n "$aar_src" ]; then
+          echo "assembleRelease left more than one release AAR in $dir/build/outputs/aar" >&2
+          exit 1
+        fi
+        aar_src=$f
+      done
+      if [ -z "$aar_src" ]; then
+        echo "assembleRelease left no *-release.aar in $dir/build/outputs/aar" >&2
+        exit 1
+      fi
+      pom_src="$dir/build/publications/release/pom-default.xml"
+      if [ ! -f "$pom_src" ]; then
+        echo "generatePomFileForReleasePublication left no $pom_src" >&2
+        exit 1
+      fi
+      mkdir -p "$dir/target"
+      aar_dst="$dir/target/$QITS_KOTLIN_ANDROID_ARTIFACT-$QITS_VERSION.aar"
+      pom_dst="$dir/target/$QITS_KOTLIN_ANDROID_ARTIFACT-$QITS_VERSION.pom"
+      rm -f "$aar_dst" "$pom_dst"
+      # Not cp: it can wait for all the node's disks (qits-5574).
+      cat < "$aar_src" > "$aar_dst"
+      cat < "$pom_src" > "$pom_dst"
+      echo "wrote $aar_dst and $pom_dst"
+      if [ -n "${QITS_KOTLIN_ANDROID_SBOM:-}" ]; then
+        if [ ! -f "$tree/$QITS_KOTLIN_ANDROID_SBOM" ]; then
+          echo "writeReleaseSbom left no $QITS_KOTLIN_ANDROID_SBOM" >&2
+          exit 1
+        fi
+        echo "wrote $QITS_KOTLIN_ANDROID_SBOM"
+      fi

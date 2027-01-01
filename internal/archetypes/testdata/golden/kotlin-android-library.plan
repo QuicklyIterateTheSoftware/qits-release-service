@@ -1,0 +1,167 @@
+# plan of archetype "kotlin-android-library"
+
+## phase checkout (4 steps)
+
+### checkout 1: checkout
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 900s
+lease: 0 MB, limit 1000 MB
+script: platform/checkout.sh
+
+### checkout 2: check lockfile origins
+owner: platform
+builtin: check-lockfile-origins, brought by qits-3376
+
+### checkout 3: check migration versions
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/migration-versions.sh
+
+### checkout 4: check go module origins
+owner: platform
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 300s
+lease: 0 MB, limit 1000 MB
+script: platform/go-origins.sh
+
+## phase dependencies (1 steps)
+
+### dependencies 1: gradle dependencies
+owner: archetype (qits-release-service/internal/archetypes/files/kotlin-android-library.yml)
+runs on: each
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 1800s
+lease: 3000 MB, limit 3000 MB
+key: settings.gradle.kts, **/build.gradle.kts, gradle/libs.versions.toml
+script:
+  # Fills the volume's Gradle cache with what the project resolves, so the
+  # build fetches little it did not need before. Whatever this misses, the
+  # build still fetches, through the same mirrors.
+  : "${QITS_GRADLE_INIT:?the prologue wrote no Gradle init script}"
+  JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT" \
+    -Pqits.version=qa \
+    dependencies
+
+## phase build (4 steps)
+
+### build 1: check application consistency
+owner: platform
+builtin: check-consistency, brought by qits-3377
+
+### build 2: check pact parity
+owner: platform
+builtin: check-pact-parity, brought by qits-3377
+
+### build 3: build and test
+owner: archetype (qits-release-service/internal/archetypes/files/kotlin-android-library.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 3600s
+lease: 6000 MB, limit 6000 MB
+script:
+  : "${QITS_GRADLE_INIT:?the prologue wrote no Gradle init script}"
+  status=0
+  JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT" \
+    -Pqits.version=qa \
+    -Pkotlin.compiler.execution.strategy=in-process \
+    lintDebug testDebugUnitTest assembleRelease || status=$?
+  # The JUnit XML goes where the report step collects JVM results: the
+  # surefire directory a Maven build leaves (target/surefire-reports/TEST-*.xml).
+  mkdir -p target/surefire-reports
+  copied=0
+  report_list=$(mktemp "${QITS_STEP_TMP:-/tmp}/junit-reports.XXXXXX")
+  find . \( -name .git -o -name target \) -prune \
+    -o -type f -path '*/build/test-results/testDebugUnitTest/TEST-*.xml' -print | sort > "$report_list"
+  while IFS= read -r report; do
+    [ -f "$report" ] || continue
+    # Not cp, here and below: it can wait for all the node's disks (it asks ZFS for holes, qits-5574).
+    cat < "$report" > "target/surefire-reports/${report##*/}"
+    copied=$((copied + 1))
+  done < "$report_list"
+  rm -f "$report_list"
+  echo "copied $copied JUnit report(s) to target/surefire-reports"
+  exit "$status"
+
+### build 4: submit reports
+owner: platform
+builtin: submit-reports, brought by qits-3377
+always: true
+
+## phase publish (3 steps)
+
+### publish 1: assemble aar
+owner: archetype (qits-release-service/internal/archetypes/files/kotlin-android-library.yml)
+runs on: fold
+image: qits/build-images/ci-slot:latest
+user: build
+timeout: 3600s
+lease: 6000 MB, limit 6000 MB
+script:
+  : "${QITS_GRADLE_INIT:?the prologue wrote no Gradle init script}"
+  : "${QITS_VERSION:?this step was told no QITS_VERSION}"
+  : "${QITS_KOTLIN_ANDROID_ARTIFACT:?release.yml declares no maven artifact for kotlin-android-library}"
+  : "${QITS_KOTLIN_ANDROID_DIR:?release.yml declares no maven artifact for kotlin-android-library}"
+  tree=$(pwd -P)
+  if [ -n "${QITS_KOTLIN_ANDROID_SBOM:-}" ]; then
+    mkdir -p "$(dirname "$tree/$QITS_KOTLIN_ANDROID_SBOM")"
+    set -- "-Pqits.sbom=$tree/$QITS_KOTLIN_ANDROID_SBOM" assembleRelease generatePomFileForReleasePublication writeReleaseSbom
+  else
+    set -- assembleRelease generatePomFileForReleasePublication
+  fi
+  JAVA_HOME=/opt/jdk-21 gradle --no-daemon -I "$QITS_GRADLE_INIT" \
+    -Pqits.version="$QITS_VERSION" \
+    -Pkotlin.compiler.execution.strategy=in-process \
+    "$@"
+  dir="$QITS_KOTLIN_ANDROID_DIR"
+  aar_src=
+  for f in "$dir"/build/outputs/aar/*-release.aar; do
+    [ -f "$f" ] || continue
+    if [ -n "$aar_src" ]; then
+      echo "assembleRelease left more than one release AAR in $dir/build/outputs/aar" >&2
+      exit 1
+    fi
+    aar_src=$f
+  done
+  if [ -z "$aar_src" ]; then
+    echo "assembleRelease left no *-release.aar in $dir/build/outputs/aar" >&2
+    exit 1
+  fi
+  pom_src="$dir/build/publications/release/pom-default.xml"
+  if [ ! -f "$pom_src" ]; then
+    echo "generatePomFileForReleasePublication left no $pom_src" >&2
+    exit 1
+  fi
+  mkdir -p "$dir/target"
+  aar_dst="$dir/target/$QITS_KOTLIN_ANDROID_ARTIFACT-$QITS_VERSION.aar"
+  pom_dst="$dir/target/$QITS_KOTLIN_ANDROID_ARTIFACT-$QITS_VERSION.pom"
+  rm -f "$aar_dst" "$pom_dst"
+  # Not cp: it can wait for all the node's disks (qits-5574).
+  cat < "$aar_src" > "$aar_dst"
+  cat < "$pom_src" > "$pom_dst"
+  echo "wrote $aar_dst and $pom_dst"
+  if [ -n "${QITS_KOTLIN_ANDROID_SBOM:-}" ]; then
+    if [ ! -f "$tree/$QITS_KOTLIN_ANDROID_SBOM" ]; then
+      echo "writeReleaseSbom left no $QITS_KOTLIN_ANDROID_SBOM" >&2
+      exit 1
+    fi
+    echo "wrote $QITS_KOTLIN_ANDROID_SBOM"
+  fi
+
+### publish 2: stage artifacts
+owner: platform
+builtin: stage-artifacts, brought by qits-3379
+
+### publish 3: publish artifacts
+owner: platform
+builtin: publish-artifacts, brought by qits-3379

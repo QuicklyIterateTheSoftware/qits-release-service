@@ -109,6 +109,13 @@ func packageFile(a Artifact, version string) string {
 	return ""
 }
 
+// gradlePomFile is the Gradle-generated pom file staged for a
+// kotlin-android-library Maven .aar (qits-6157).
+func gradlePomFile(a Artifact, version string) string {
+	_, artifact, _ := strings.Cut(a.Name, ":")
+	return path.Join(a.Path, "target", artifact+"-"+version+".pom")
+}
+
 // Need is one file stage reads from the worktree, or a directory of files.
 type Need struct {
 	Path      string
@@ -130,6 +137,9 @@ func Needs(a Artifact, version string) []Need {
 	}
 	if p := packageFile(a, version); p != "" {
 		out = append(out, Need{Path: p, Dir: a.Type == TypeDaemon || a.Type == TypeDocs && a.DocsKind == DocsKindDir})
+	}
+	if a.Type == TypeMaven && a.Packaging == PackagingAar && a.GradlePom {
+		out = append(out, Need{Path: gradlePomFile(a, version)})
 	}
 	if a.Sbom != "" {
 		out = append(out, Need{Path: a.Sbom, Sbom: true})
@@ -154,10 +164,15 @@ func stage(wt *os.Root, m Manifest, refs map[string][]docsFile, now time.Time) (
 			err = stageGo(wt, a, m.GoVersion, now, out)
 		case TypeMaven:
 			if a.Packaging == PackagingAar {
-				// The android-library's .aar (qits-4185), beside the pom
-				// the service made.
 				if out[a.ID+".aar"], err = readRegular(wt, packageFile(a, m.Version), capOf(".aar")); err == nil {
-					out[a.ID+".pom"] = a.Pom
+					if a.GradlePom {
+						// The kotlin-android-library's Gradle-generated pom (qits-6157).
+						out[a.ID+".pom"], err = readRegular(wt, gradlePomFile(a, m.Version), capOf(".pom"))
+					} else {
+						// The android-library's .aar (qits-4185), beside the pom
+						// the service made.
+						out[a.ID+".pom"] = a.Pom
+					}
 				}
 				break
 			}

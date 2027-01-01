@@ -427,3 +427,191 @@ func TestAndroidAppEmulatorTests(t *testing.T) {
 		})
 	}
 }
+
+// fakeKotlinAndroidGradle is a gradle on PATH that records its environment and
+// arguments, and writes what a com.android.library build writes: unit-test
+// reports, release AAR, generated POM, and optional CycloneDX SBOM.
+func fakeKotlinAndroidGradle(t *testing.T) (bin string) {
+	t.Helper()
+	bin = t.TempDir()
+	script := `#!/bin/sh
+echo "JAVA_HOME=$JAVA_HOME GRADLE_USER_HOME=$GRADLE_USER_HOME $*" >> ` + filepath.Join(bin, "gradle.calls") + `
+dir="${FAKE_LIB_DIR:-.}"
+sbom=""
+for arg in "$@"; do
+  case "$arg" in
+    -Pqits.sbom=*) sbom="${arg#-Pqits.sbom=}" ;;
+  esac
+done
+case " $* " in
+  *' testDebugUnitTest '*)
+    mkdir -p "$dir/build/test-results/testDebugUnitTest"
+    echo '<testsuite/>' > "$dir/build/test-results/testDebugUnitTest/TEST-a.xml"
+    echo '<testsuite/>' > "$dir/build/test-results/testDebugUnitTest/TEST-b.xml"
+    ;;
+esac
+case " $* " in
+  *' assembleRelease '*)
+    if [ "${FAKE_NO_AAR:-}" != "1" ]; then
+      mkdir -p "$dir/build/outputs/aar"
+      echo aar > "$dir/build/outputs/aar/lib-release.aar"
+      if [ "${FAKE_TWO_AARS:-}" = "1" ]; then
+        echo aar2 > "$dir/build/outputs/aar/other-release.aar"
+      fi
+    fi
+    ;;
+esac
+case " $* " in
+  *' generatePomFileForReleasePublication '*)
+    if [ "${FAKE_NO_POM:-}" != "1" ]; then
+      mkdir -p "$dir/build/publications/release"
+      echo '<project/>' > "$dir/build/publications/release/pom-default.xml"
+    fi
+    ;;
+esac
+case " $* " in
+  *' writeReleaseSbom '*)
+    if [ "${FAKE_NO_SBOM:-}" != "1" ] && [ -n "$sbom" ]; then
+      echo '{"bomFormat":"CycloneDX"}' > "$sbom"
+    fi
+    ;;
+esac
+exit ${FAKE_GRADLE_EXIT:-0}
+`
+	if err := os.WriteFile(filepath.Join(bin, "gradle"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
+const kotlinAndroidLibraryRelease = "archetype: kotlin-android-library\n" +
+	"artifacts:\n  - { type: maven, name: \"eu.wohlben.qits:qits-integrations-android\", path: ., sbom: .sbom/sbom.json }\n"
+
+// qits-6157: kotlin-android-library calls Gradle with JDK 21, no daemon, and
+// QITS_GRADLE_INIT, copies unit test reports, and stages .aar, .pom, and SBOM.
+func TestKotlinAndroidLibraryCallsGradleAndStagesOutputs(t *testing.T) {
+	plan, err := Plan([]byte(kotlinAndroidLibraryRelease), nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.MemoryProbe {
+		t.Fatal("kotlin-android-library probes its memory")
+	}
+	bin := fakeKotlinAndroidGradle(t)
+	tree := t.TempDir()
+	realTree, _ := filepath.EvalSymlinks(tree)
+	env := []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "QITS_DOMAIN=example.test",
+		"QITS_GRADLE_INIT=/tmp/qits-step.x/gradle-init.gradle.kts", "GRADLE_USER_HOME=/workspace/cache/gradle"}
+
+	deps, _ := planStep(t, plan, dsl.Dependencies, "gradle dependencies")
+	if strings.Join(deps.Key, ",") != "settings.gradle.kts,**/build.gradle.kts,gradle/libs.versions.toml" || deps.LimitMB != 3000 {
+		t.Errorf("gradle dependencies: key %v, limit %d", deps.Key, deps.LimitMB)
+	}
+	runIn(t, deps, tree, env...)
+
+	build, _ := planStep(t, plan, dsl.Build, "build and test")
+	out := runIn(t, build, tree, env...)
+	for _, f := range []string{"TEST-a.xml", "TEST-b.xml"} {
+		if _, err := os.Stat(filepath.Join(tree, "target/surefire-reports", f)); err != nil {
+			t.Errorf("the build did not copy %s where the reports are collected: %s", f, out)
+		}
+	}
+
+	publish, _ := planStep(t, plan, dsl.Publish, "assemble aar")
+	runIn(t, publish, tree, append(env, "QITS_VERSION=2027.101.180000")...)
+	if b, err := os.ReadFile(filepath.Join(tree, "target/qits-integrations-android-2027.101.180000.aar")); err != nil || string(b) != "aar\n" {
+		t.Errorf("the publish left no .aar: %q %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(tree, "target/qits-integrations-android-2027.101.180000.pom")); err != nil || string(b) != "<project/>\n" {
+		t.Errorf("the publish left no .pom: %q %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(tree, ".sbom/sbom.json")); err != nil || !strings.Contains(string(b), "CycloneDX") {
+		t.Errorf("the publish left no SBOM: %q %v", b, err)
+	}
+
+	calls, _ := os.ReadFile(filepath.Join(bin, "gradle.calls"))
+	prefix := "JAVA_HOME=/opt/jdk-21 GRADLE_USER_HOME=/workspace/cache/gradle --no-daemon -I /tmp/qits-step.x/gradle-init.gradle.kts "
+	want := []string{
+		prefix + "-Pqits.version=qa dependencies",
+		prefix + "-Pqits.version=qa -Pkotlin.compiler.execution.strategy=in-process lintDebug testDebugUnitTest assembleRelease",
+		prefix + "-Pqits.version=2027.101.180000 -Pkotlin.compiler.execution.strategy=in-process -Pqits.sbom=" + filepath.Join(realTree, ".sbom/sbom.json") + " assembleRelease generatePomFileForReleasePublication writeReleaseSbom",
+	}
+	if got := strings.Split(strings.TrimSpace(string(calls)), "\n"); !slices.Equal(got, want) {
+		t.Errorf("gradle ran\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	// Without SBOM declared, writeReleaseSbom is not invoked.
+	planNoSbom, err := Plan([]byte("archetype: kotlin-android-library\nartifacts:\n  - { type: maven, name: \"eu.wohlben.qits:qits-integrations-android\", path: lib }\n"), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin2 := fakeKotlinAndroidGradle(t)
+	tree2 := t.TempDir()
+	publish2, _ := planStep(t, planNoSbom, dsl.Publish, "assemble aar")
+	runIn(t, publish2, tree2, "PATH="+bin2+":"+os.Getenv("PATH"), "QITS_DOMAIN=example.test",
+		"QITS_GRADLE_INIT=/tmp/qits-step.x/gradle-init.gradle.kts", "GRADLE_USER_HOME=/workspace/cache/gradle",
+		"QITS_VERSION=2027.101.180000", "FAKE_LIB_DIR=lib")
+	if b, err := os.ReadFile(filepath.Join(tree2, "lib/target/qits-integrations-android-2027.101.180000.aar")); err != nil || string(b) != "aar\n" {
+		t.Errorf("subproject .aar missing: %q %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(tree2, "lib/target/qits-integrations-android-2027.101.180000.pom")); err != nil || string(b) != "<project/>\n" {
+		t.Errorf("subproject .pom missing: %q %v", b, err)
+	}
+	calls2, _ := os.ReadFile(filepath.Join(bin2, "gradle.calls"))
+	if strings.Contains(string(calls2), "writeReleaseSbom") || strings.Contains(string(calls2), "qits.sbom") {
+		t.Errorf("without sbom:, gradle still ran SBOM task: %s", calls2)
+	}
+}
+
+func TestKotlinAndroidLibraryFailuresSaySo(t *testing.T) {
+	// Without artifacts, compose works and assemble aar stops naming what is missing.
+	barePlan, err := Plan([]byte("archetype: kotlin-android-library\n"), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	barePub, _ := planStep(t, barePlan, dsl.Publish, "assemble aar")
+	cmd := exec.Command("bash", "-c", "set -eu\n"+barePub.Script)
+	cmd.Env = append(os.Environ(), "QITS_GRADLE_INIT=/x.kts", "QITS_VERSION=2027.101.180000")
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "declares no maven artifact") {
+		t.Fatalf("%v %s", err, out)
+	}
+
+	plan, err := Plan([]byte(kotlinAndroidLibraryRelease), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := fakeKotlinAndroidGradle(t)
+	baseEnv := append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "QITS_DOMAIN=example.test", "QITS_GRADLE_INIT=/x.kts")
+
+	// Failing build still copies JUnit reports and exits non-zero.
+	build, _ := planStep(t, plan, dsl.Build, "build and test")
+	tree := t.TempDir()
+	cmd = exec.Command("bash", "-c", "set -eu\n"+build.Script)
+	cmd.Dir, cmd.Env = tree, append(baseEnv, "FAKE_GRADLE_EXIT=1")
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("a failing Gradle build passed: %s", out)
+	}
+	if _, err := os.Stat(filepath.Join(tree, "target/surefire-reports/TEST-a.xml")); err != nil {
+		t.Error("a failing build copied no reports")
+	}
+
+	publish, _ := planStep(t, plan, dsl.Publish, "assemble aar")
+	for _, c := range []struct {
+		name, flag, want string
+	}{
+		{"missing aar", "FAKE_NO_AAR=1", "no *-release.aar"},
+		{"two aars", "FAKE_TWO_AARS=1", "more than one release AAR"},
+		{"missing pom", "FAKE_NO_POM=1", "pom-default.xml"},
+		{"missing sbom", "FAKE_NO_SBOM=1", "writeReleaseSbom left no"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cmd := exec.Command("bash", "-c", "set -eu\n"+publish.Script)
+			cmd.Dir = t.TempDir()
+			cmd.Env = append(baseEnv, "QITS_VERSION=2027.101.180000", c.flag)
+			out, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), c.want) {
+				t.Fatalf("%v %s", err, out)
+			}
+		})
+	}
+}

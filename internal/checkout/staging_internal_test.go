@@ -69,6 +69,7 @@ func TestAReleasesFilesAreThereOrMade(t *testing.T) {
 		"maven of a daemon":                   {release: "archetype: daemon\nartifacts:\n" + maven},
 		"maven of an oci":                     {release: "archetype: oci\nartifacts:\n" + maven},
 		"an .aar":                             {release: "archetype: android-library\n" + android + "artifacts:\n  - { type: maven, name: \"eu.x:lib\", path: ., sbom: any/sbom.json }\n"},
+		"a kotlin android .aar":               {release: "archetype: kotlin-android-library\nartifacts:\n  - { type: maven, name: \"eu.x:lib\", path: ., sbom: .sbom/sbom.json }\n"},
 		"an apk":                              {release: "archetype: android-app\nartifacts:\n  - { type: apk, name: x, path: app/x.apk }\n"},
 		"npm and its storybook":               {release: "archetype: npm-library\nartifacts:\n" + npm + "  - { type: docs, name: \"@storybook/x\" }\n"},
 		"a daemon":                            {release: "archetype: daemon\nartifacts:\n  - { type: daemon, name: x, sbom: other/sbom.json }\n"},
@@ -93,6 +94,9 @@ func TestAReleasesFilesAreThereOrMade(t *testing.T) {
 			want: []string{"release.yml's go artifact x-golib declares sbom: golib/.sbom/sbom.json, and no step of the release writes that file: " + noStep +
 				"The step \"publish modules\" of .config/qits/release-steps.yml replaces the recipe's step of that name, which writes it. " +
 				"Write it in a publish step of .config/qits/release-steps.yml and say so there: writes: [golib/.sbom/sbom.json]."}},
+		"a replaced kotlin android aar": {release: "archetype: kotlin-android-library\nartifacts:\n  - { type: maven, name: \"eu.x:lib\", path: ., sbom: .sbom/sbom.json }\n",
+			steps: own("assemble aar", "timeout: 60"),
+			want:  []string{"needs target/lib-<version>.aar", "Missing too: target/lib-<version>.pom of the maven artifact eu.x:lib, .sbom/sbom.json of the maven artifact eu.x:lib."}},
 		"a buildkit step": {release: "archetype: oci\nartifacts:\n" + goArtifact, steps: own("mine", "buildkit: true\n    writes: [golib/.sbom/sbom.json]"), files: map[string]string{"golib/go.mod": goMod},
 			want: []string{"The step \"mine\" writes it, but it has buildkit: true, and a release does not run such a step"}},
 		"an SBOM elsewhere": {release: "archetype: maven-library\nartifacts:\n  - { type: maven, name: \"eu.x:lib\", path: lib, sbom: lib/sbom.json }\n",

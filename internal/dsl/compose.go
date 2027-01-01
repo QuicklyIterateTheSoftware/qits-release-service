@@ -125,6 +125,11 @@ type Inputs struct {
 	// build and publish step of the archetype and the repository gets its
 	// values as variables (AndroidLibrary.Exports).
 	AndroidLibrary *AndroidLibrary
+	// KotlinAndroidLibrary is the maven artifact of a
+	// kotlin-android-library repository (qits-6157); every build and
+	// publish step of the archetype and the repository gets its values as
+	// variables (KotlinAndroidLibrary.Exports).
+	KotlinAndroidLibrary *KotlinAndroidLibrary
 	// ArtifactTypes are the types of release.yml's artifacts. An archetype
 	// step with only-when-declared: is in the plan only when one of them is a
 	// type it makes (qits-5801).
@@ -167,6 +172,11 @@ func Compose(arch *Archetype, over *Overrides, in Inputs) (Plan, error) {
 		if in.AndroidLibrary != nil && phase.Leased() {
 			for i := range steps {
 				steps[i].Script = in.AndroidLibrary.Exports() + steps[i].Script
+			}
+		}
+		if in.KotlinAndroidLibrary != nil && phase.Leased() {
+			for i := range steps {
+				steps[i].Script = in.KotlinAndroidLibrary.Exports() + steps[i].Script
 			}
 		}
 		declared[phase] = steps

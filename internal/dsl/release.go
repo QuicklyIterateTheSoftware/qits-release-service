@@ -57,6 +57,10 @@ type ReleaseFacts struct {
 	// android-library archetype binds with gomobile; nil when the file
 	// says nothing.
 	AndroidLibrary *AndroidLibrary
+	// KotlinAndroidLibrary is the maven artifact of a
+	// kotlin-android-library repository (qits-6157); nil when the file
+	// declares no artifacts.
+	KotlinAndroidLibrary *KotlinAndroidLibrary
 	// ArtifactTypes are the types of artifacts:, each once.
 	ArtifactTypes []string
 	// Slots are the refused top-level keys the file declares, in document
@@ -67,13 +71,8 @@ type ReleaseFacts struct {
 // ReadRelease reads the facts of a release.yml.
 func ReadRelease(content []byte) (ReleaseFacts, error) {
 	var doc struct {
-		Archetype string `yaml:"archetype"`
-		Artifacts []struct {
-			Type string `yaml:"type"`
-			Name string `yaml:"name"`
-			Path string `yaml:"path"`
-			Sbom string `yaml:"sbom"`
-		} `yaml:"artifacts"`
+		Archetype string            `yaml:"archetype"`
+		Artifacts []releaseArtifact `yaml:"artifacts"`
 		Contracts struct {
 			Provider        string   `yaml:"provider"`
 			FormerProviders []string `yaml:"former-providers"`
@@ -151,35 +150,19 @@ func ReadRelease(content []byte) (ReleaseFacts, error) {
 			return ReleaseFacts{}, &Error{Source: ReleasePath, Msg: fmt.Sprintf(
 				"declares %s:, which only the %s archetype reads; drop it or write archetype: %s", AndroidLibraryKey, AndroidLibraryArchetype, AndroidLibraryArchetype)}
 		}
-		var mavens []string
-		for _, a := range doc.Artifacts {
-			if strings.TrimSpace(a.Type) != "maven" {
-				continue
-			}
-			name := strings.TrimSpace(a.Name)
-			mavens = append(mavens, name)
-			group, artifact, ok := strings.Cut(name, ":")
-			dir := strings.TrimSpace(a.Path)
-			if dir == "" {
-				dir = "."
-			}
-			sbom := strings.TrimSpace(a.Sbom)
-			switch {
-			case !ok || !mavenPart.MatchString(group) || !mavenPart.MatchString(artifact):
-				return ReleaseFacts{}, &Error{Source: ReleasePath, Msg: fmt.Sprintf("the maven artifact %q is no groupId:artifactId", name)}
-			case !cleanRelPath(dir):
-				return ReleaseFacts{}, &Error{Source: ReleasePath, Msg: fmt.Sprintf("the maven artifact %s names path: %q, which is no clean path inside the worktree", name, dir)}
-			case sbom != "" && (sbom == "." || !cleanRelPath(sbom) || !strings.HasSuffix(sbom, ".json")):
-				return ReleaseFacts{}, &Error{Source: ReleasePath, Msg: fmt.Sprintf("the maven artifact %s names sbom: %q, which is no JSON file inside the worktree", name, sbom)}
-			}
-			android.Artifact, android.Dir, android.Sbom = artifact, dir, sbom
+		artifact, dir, sbom, err := readSingleMavenArtifact(AndroidLibraryArchetype, doc.Artifacts)
+		if err != nil {
+			return ReleaseFacts{}, err
 		}
-		if len(mavens) != 1 {
-			return ReleaseFacts{}, &Error{Source: ReleasePath, Msg: fmt.Sprintf(
-				"the %s archetype publishes its .aar as one maven artifact, and artifacts: declares %d (%s); declare exactly one { type: maven, name: <groupId>:<artifactId>, path: <dir> }",
-				AndroidLibraryArchetype, len(mavens), strings.Join(mavens, ", "))}
-		}
+		android.Artifact, android.Dir, android.Sbom = artifact, dir, sbom
 		f.AndroidLibrary = android
+	}
+	if strings.TrimSpace(doc.Archetype) == KotlinAndroidLibraryArchetype && len(doc.Artifacts) > 0 {
+		artifact, dir, sbom, err := readSingleMavenArtifact(KotlinAndroidLibraryArchetype, doc.Artifacts)
+		if err != nil {
+			return ReleaseFacts{}, err
+		}
+		f.KotlinAndroidLibrary = &KotlinAndroidLibrary{Artifact: artifact, Dir: dir, Sbom: sbom}
 	}
 	if gm := doc.Contracts.GoldenMasters; gm != nil {
 		f.GoldenMasters, f.GoldenMastersFrom = true, gm.From
@@ -292,11 +275,82 @@ func DaemonSbomDir(sbom string) (string, error) {
 }
 
 // The android-library archetype (qits-4185) and the release.yml key it
-// reads.
+// reads, and the kotlin-android-library archetype (qits-6157).
 const (
-	AndroidLibraryArchetype = "android-library"
-	AndroidLibraryKey       = "android-library"
+	AndroidLibraryArchetype       = "android-library"
+	AndroidLibraryKey             = "android-library"
+	KotlinAndroidLibraryArchetype = "kotlin-android-library"
 )
+
+type releaseArtifact struct {
+	Type string `yaml:"type"`
+	Name string `yaml:"name"`
+	Path string `yaml:"path"`
+	Sbom string `yaml:"sbom"`
+}
+
+func readSingleMavenArtifact(archetype string, artifacts []releaseArtifact) (artifact, dir, sbom string, err error) {
+	var mavens []string
+	for _, a := range artifacts {
+		if strings.TrimSpace(a.Type) != "maven" {
+			continue
+		}
+		name := strings.TrimSpace(a.Name)
+		mavens = append(mavens, name)
+		group, art, ok := strings.Cut(name, ":")
+		d := strings.TrimSpace(a.Path)
+		if d == "" {
+			d = "."
+		}
+		s := strings.TrimSpace(a.Sbom)
+		switch {
+		case !ok || !mavenPart.MatchString(group) || !mavenPart.MatchString(art):
+			return "", "", "", &Error{Source: ReleasePath, Msg: fmt.Sprintf("the maven artifact %q is no groupId:artifactId", name)}
+		case !cleanRelPath(d):
+			return "", "", "", &Error{Source: ReleasePath, Msg: fmt.Sprintf("the maven artifact %s names path: %q, which is no clean path inside the worktree", name, d)}
+		case s != "" && (s == "." || !cleanRelPath(s) || !strings.HasSuffix(s, ".json")):
+			return "", "", "", &Error{Source: ReleasePath, Msg: fmt.Sprintf("the maven artifact %s names sbom: %q, which is no JSON file inside the worktree", name, s)}
+		}
+		artifact, dir, sbom = art, d, s
+	}
+	if len(mavens) != 1 {
+		return "", "", "", &Error{Source: ReleasePath, Msg: fmt.Sprintf(
+			"the %s archetype publishes its .aar as one maven artifact, and artifacts: declares %d (%s); declare exactly one { type: maven, name: <groupId>:<artifactId>, path: <dir> }",
+			archetype, len(mavens), strings.Join(mavens, ", "))}
+	}
+	return artifact, dir, sbom, nil
+}
+
+// KotlinAndroidLibrary holds the one maven artifact a kotlin-android-library
+// repository declares (qits-6157). Every value passed the strict patterns of
+// ReadRelease, so it reaches a step as a plain variable (Exports).
+type KotlinAndroidLibrary struct {
+	// Artifact is the maven artifact's artifactId, Dir its path: and Sbom
+	// its sbom: ("" for none). The .aar and .pom go to
+	// <Dir>/target/<Artifact>-<version>.{aar,pom}, where staging reads them.
+	Artifact, Dir, Sbom string
+}
+
+// The variables a kotlin-android-library step reads its values from.
+const (
+	KotlinAndroidArtifactEnv = "QITS_KOTLIN_ANDROID_ARTIFACT"
+	KotlinAndroidDirEnv      = "QITS_KOTLIN_ANDROID_DIR"
+	KotlinAndroidSbomEnv     = "QITS_KOTLIN_ANDROID_SBOM"
+)
+
+// Exports is the shell text that hands k's values to a step: one export per
+// variable, each value single-quoted (they hold no quote; the patterns
+// refuse one).
+func (k KotlinAndroidLibrary) Exports() string {
+	var b strings.Builder
+	b.WriteString("# qits-release: release.yml's kotlin-android-library maven artifact (qits-6157).\n")
+	for _, kv := range [][2]string{
+		{KotlinAndroidArtifactEnv, k.Artifact}, {KotlinAndroidDirEnv, k.Dir}, {KotlinAndroidSbomEnv, k.Sbom},
+	} {
+		b.WriteString("export " + kv[0] + "=" + shellQuote(kv[1]) + "\n")
+	}
+	return b.String()
+}
 
 // AndroidLibrary is release.yml's android-library: {package, javapkg,
 // androidapi} (qits-4185), what `gomobile bind` binds, and the one maven

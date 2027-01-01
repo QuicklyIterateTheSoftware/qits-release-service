@@ -16,8 +16,8 @@ import (
 )
 
 // The ten archetypes of qits-ci, each shipped here, android-library
-// (qits-4185) and android-app (qits-4186).
-var want = []string{"android-app", "android-library", "app", "cli", "daemon", "go-library", "go-service", "java-service", "maven-library", "npm-library", "oci", "spa-frontend"}
+// (qits-4185), android-app (qits-4186), and kotlin-android-library (qits-6157).
+var want = []string{"android-app", "android-library", "app", "cli", "daemon", "go-library", "go-service", "java-service", "kotlin-android-library", "maven-library", "npm-library", "oci", "spa-frontend"}
 
 func TestNames(t *testing.T) {
 	if got := Names(); !slices.Equal(got, want) {
@@ -830,18 +830,19 @@ func TestAGoServicesModuleStepIsThereOnlyForAModule(t *testing.T) {
 func TestTheRecipesSayWhatTheyMake(t *testing.T) {
 	target := "{path}/target/sbom.json"
 	for name, want := range map[string][]dsl.Makes{
-		"android-app":     {{Type: "apk", File: dsl.MakesDeclared}},
-		"android-library": {{Type: "maven", File: dsl.MakesDeclared, Sbom: dsl.MakesDeclared}},
-		"app":             nil,
-		"cli":             nil,
-		"daemon":          {{Type: "maven", File: dsl.MakesDeclared, Sbom: target}},
-		"go-library":      {{Type: "go", Sbom: dsl.MakesDeclared}},
-		"go-service":      {{Type: "go", Sbom: dsl.MakesDeclared}},
-		"java-service":    {{Type: "maven", File: dsl.MakesDeclared, Sbom: target}},
-		"maven-library":   {{Type: "maven", File: dsl.MakesDeclared, Sbom: target}},
-		"npm-library":     {{Type: "npm", File: dsl.MakesDeclared, Sbom: "sbom.json"}, {Type: "docs", File: "storybook-static"}},
-		"oci":             nil,
-		"spa-frontend":    nil,
+		"android-app":            {{Type: "apk", File: dsl.MakesDeclared}},
+		"android-library":        {{Type: "maven", File: dsl.MakesDeclared, Sbom: dsl.MakesDeclared}},
+		"app":                    nil,
+		"cli":                    nil,
+		"daemon":                 {{Type: "maven", File: dsl.MakesDeclared, Sbom: target}},
+		"go-library":             {{Type: "go", Sbom: dsl.MakesDeclared}},
+		"go-service":             {{Type: "go", Sbom: dsl.MakesDeclared}},
+		"java-service":           {{Type: "maven", File: dsl.MakesDeclared, Sbom: target}},
+		"kotlin-android-library": {{Type: "maven", File: dsl.MakesDeclared, Sbom: dsl.MakesDeclared}},
+		"maven-library":          {{Type: "maven", File: dsl.MakesDeclared, Sbom: target}},
+		"npm-library":            {{Type: "npm", File: dsl.MakesDeclared, Sbom: "sbom.json"}, {Type: "docs", File: "storybook-static"}},
+		"oci":                    nil,
+		"spa-frontend":           nil,
 	} {
 		a, err := Load(name)
 		if err != nil {
@@ -858,7 +859,7 @@ func TestTheRecipesSayWhatTheyMake(t *testing.T) {
 			t.Errorf("%s makes %+v, want %+v", name, got, want)
 		}
 	}
-	if len(want) != 12 {
+	if len(want) != 13 {
 		t.Errorf("%d recipes; say here what a new one makes", len(want))
 	}
 }
