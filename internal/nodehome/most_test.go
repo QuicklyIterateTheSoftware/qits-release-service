@@ -6,12 +6,13 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/nodehome"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 )
 
 // laptop is ws-proof with the figures of qits-laptop on 2026-12-30, when qlana-rr-255 waited
-// there without end: of 13397 MB the builder had 6144, the preparer 512, the keeper 128, a
+// there without end: of 13397 MB the builder had 6144, the preparer 512, the keeper 512, a
 // container of nodes-control's own tests 128, and what is no container 1515.
 func laptop(t *testing.T) *env {
 	t.Helper()
@@ -19,7 +20,7 @@ func laptop(t *testing.T) *env {
 	e.api.Others(n1, 1515)
 	e.builder(6144, true)
 	e.files.PreparerID = map[string]string{n1: "prep"}
-	for id, mb := range map[string]int{"prep": 512, "keeper": 128, "nodes-13-check": 128} {
+	for id, mb := range map[string]int{"prep": 512, "keeper": nodehome.KeeperMB, "nodes-13-check": 128} {
 		_, err := e.api.Put(t.Context(), id, nodescontrol.Request{Node: n1, MemoryMB: mb})
 		e.ok(err)
 	}
@@ -40,7 +41,7 @@ func (e *env) never(id string, mb int) *target.NeverFitsError {
 // A step that does not fit beside what others hold is not waited for: after a minute of the
 // same answer, and never on a single reading. Its words name the figures.
 func TestAStepThatDoesNotFitBesideWhatOthersHold(t *testing.T) {
-	for _, mb := range []int{6000, 5000} {
+	for _, mb := range []int{6000, 4650} {
 		e := laptop(t)
 		a := e.request("rel-a")
 		e.resize(a, 3264)
@@ -52,7 +53,7 @@ func TestAStepThatDoesNotFitBesideWhatOthersHold(t *testing.T) {
 		if has(c) || c.NeverFits || c.RoomMB != mb {
 			t.Fatalf("at first: %+v", c)
 		}
-		for _, w := range []string{"no space available", "has at most 4970 MB for one step, and it needs", "of its 13397 MB", "not from nodes-control use 1515 MB", "image builder has 6144 MB", "for releases 640 MB", "other services 128 MB", "release requests hold 3264 MB there now"} {
+		for _, w := range []string{"no space available", "has at most 4586 MB for one step, and it needs", "of its 13397 MB", "not from nodes-control use 1515 MB", "image builder has 6144 MB", "for releases 1024 MB", "other services 128 MB", "release requests hold 3264 MB there now"} {
 			if !strings.Contains(c.Detail, w) {
 				t.Errorf("without %q: %s", w, c.Detail)
 			}
@@ -62,7 +63,7 @@ func TestAStepThatDoesNotFitBesideWhatOthersHold(t *testing.T) {
 			t.Errorf("after 40 seconds: %+v", c)
 		}
 		e.looks(2 * time.Minute)
-		if mb == 5000 {
+		if mb == 4650 {
 			// Without nodes-13-check, 128 MB, it fits.
 			if c := e.get(a); c.NeverFits {
 				t.Errorf("another service may give 128 MB back: %+v", c)
@@ -72,15 +73,15 @@ func TestAStepThatDoesNotFitBesideWhatOthersHold(t *testing.T) {
 		if c := e.get(a); !c.NeverFits {
 			t.Errorf("%d MB after the time: %+v", mb, c)
 		}
-		if never := e.never(a, mb); never == nil || never.Nowhere || never.MostMB != 4970 || never.Node != "ws-proof" || !strings.Contains(never.Detail, "at most 4970 MB for one step beside its image builder, which has 6144 MB, and it needs") {
+		if never := e.never(a, mb); never == nil || never.Nowhere || never.MostMB != 4586 || never.Node != "ws-proof" || !strings.Contains(never.Detail, "at most 4586 MB for one step beside its image builder, which has 6144 MB, and it needs") {
 			t.Errorf("%d MB: %+v", mb, never)
 		}
 		rooms, err := e.Places().Room(t.Context())
 		e.ok(err)
-		if rooms[0].FitsMB != 4970 || rooms[0].MostMB >= mb || rooms[0].FreeMB > 4970 {
+		if rooms[0].FitsMB != 4586 || rooms[0].MostMB >= mb || rooms[0].FreeMB > 4586 {
 			t.Errorf("%d MB: %+v", mb, rooms[0])
 		}
-		if never := e.never(a, 4900); never != nil {
+		if never := e.never(a, 4500); never != nil {
 			t.Errorf("what fits: %+v", never)
 		}
 	}
@@ -118,11 +119,11 @@ func TestOnlyTheSizeOfTheNodesFailsAStep(t *testing.T) {
 	if never := e.never(a, 6000); never == nil || never.Nowhere || !never.Others || !strings.Contains(never.Detail, "1515 MB") {
 		t.Errorf("%+v", never)
 	}
-	// 13397 - 640 - 6144.
-	if never := e.never(a, 6613); never == nil || never.Nowhere || !never.Others {
+	// 13397 - 1024 - 6144.
+	if never := e.never(a, 6229); never == nil || never.Nowhere || !never.Others {
 		t.Errorf("the size of the node: %+v", never)
 	}
-	if never := e.never(a, 6614); never == nil || !never.Nowhere || never.Others || !strings.Contains(never.Detail, "no node can give one step 6614 MB") {
+	if never := e.never(a, 6230); never == nil || !never.Nowhere || never.Others || !strings.Contains(never.Detail, "no node can give one step 6230 MB") {
 		t.Errorf("more than the node: %+v", never)
 	}
 }
@@ -132,7 +133,7 @@ func TestAStepWaitsForAnotherRelease(t *testing.T) {
 	e := laptop(t)
 	a, b := e.request("rel-a"), e.request("rel-b")
 	e.resize(a, 4000)
-	e.resize(b, 4500)
+	e.resize(b, 4400)
 	e.looks(40 * time.Minute)
 	c := e.get(b)
 	if has(c) || c.NeverFits || !strings.Contains(c.Detail, "release requests hold 4128 MB there now") {

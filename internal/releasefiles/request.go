@@ -51,7 +51,7 @@ const (
 	swapMB = 4096
 	// preparerMB is what a preparer begins with; its commands have more (internal/nodehome).
 	preparerMB = 512
-	keeperMB   = 128
+	keeperMB   = nodehome.KeeperMB
 
 	kvm       = "kvm"
 	kvmDevice = "/dev/kvm"
@@ -367,7 +367,7 @@ func PreparerOf(nodeID, containerID, image string, registries map[string]string,
 // mirror status directory it starts no deletion while steps wait for the node's mirror.
 func KeeperOf(nodeID, image, statusVolume string) nodescontrol.Request {
 	r := nodescontrol.Request{
-		Consumer: Consumer, Project: platformProject, Component: Consumer, Reference: "keeper of the release directories", Node: nodeID, MemoryMB: keeperMB, Image: image, User: "0",
+		Consumer: Consumer, Project: platformProject, Component: Consumer, Reference: "keeper of the release directories", Node: nodeID, MemoryMB: keeperMB, SwapMB: keeperMB, Image: image, User: "0",
 		Entrypoint: []string{"/bin/sh"}, Command: []string{"-c", keeperCommand}, Environment: map[string]string{},
 		Restart: &nodescontrol.Restart{Policy: "unless-stopped"}, Init: true, NoNewPrivileges: true,
 		Directories: []nodescontrol.Directory{

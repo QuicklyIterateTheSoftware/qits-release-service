@@ -112,7 +112,7 @@ func TestTheOrderOfMemory(t *testing.T) {
 	for _, urgent := range []bool{false, true} {
 		e := small(t, 10000)
 		a, b, c := e.request("rel-a"), e.request("rel-b"), e.request("rel-c")
-		e.resize(a, 9000)
+		e.resize(a, 8500)
 		e.resize(c, 7000)
 		e.resize(b, 7000)
 		if urgent {
@@ -200,7 +200,7 @@ func TestAStepThatNeverFits(t *testing.T) {
 			t.Errorf("%d MB: %+v, %v", c.mb, never, err)
 		}
 	}
-	if c := e.resize(a, 9300); !has(c) {
+	if c := e.resize(a, 8900); !has(c) {
 		t.Errorf("the most that fits: %+v", c)
 	}
 	// Nor does a node of which nobody knows how large it is.
@@ -240,24 +240,24 @@ func TestAStepBesideTheImageBuilder(t *testing.T) {
 			}
 			return rooms[0].FreeMB
 		}
-		if got := free(); got != 13396-640 {
+		if got := free(); got != 13396-1024 {
 			t.Errorf("without a builder: %d MB", got)
 		}
 		e.builder(6144, accepted)
 		e.pass(time.Minute)
-		if got := free(); got != 13396-640-6144 {
+		if got := free(); got != 13396-1024-6144 {
 			t.Errorf("accepted %v: %d MB are free", accepted, got)
 		}
 		_, err := e.Containers().Resize(t.Context(), a, 6700)
 		never, _ := errors.AsType[*target.NeverFitsError](err)
-		if never == nil || never.Nowhere || never.MostMB != 6612 || !strings.Contains(never.Detail, "at most 6612 MB for one step beside its image builder, which has 6144 MB, and it needs 6700 MB") {
+		if never == nil || never.Nowhere || never.MostMB != 6228 || !strings.Contains(never.Detail, "at most 6228 MB for one step beside its image builder, which has 6144 MB, and it needs 6700 MB") {
 			t.Errorf("accepted %v: %+v, %v", accepted, never, err)
 		}
 		_, err = e.Containers().Resize(t.Context(), a, 13000)
 		if never, _ := errors.AsType[*target.NeverFitsError](err); never == nil || !never.Nowhere || !strings.Contains(never.Detail, "image builder") {
 			t.Errorf("accepted %v: on no node: %+v, %v", accepted, never, err)
 		}
-		if c := e.resize(a, 6612); !has(c) {
+		if c := e.resize(a, 6228); !has(c) {
 			t.Errorf("accepted %v: the most that fits: %+v", accepted, c)
 		}
 		// Switched off, it is no reason any more.
@@ -279,7 +279,7 @@ func TestARequestLeavesRoomForTheImageBuilder(t *testing.T) {
 	e := small(t, 9000)
 	e.builder(6144, false)
 	if _, err := e.Places().HoldVolume(t.Context(), "rel-a", nil); !errors.Is(err, system.ErrTargetsBusy) {
-		t.Errorf("a typical one needs 4000 MB, and 2856 are left: %v", err)
+		t.Errorf("a typical one needs 4000 MB, and 1832 are left: %v", err)
 	}
 	e.exec(`update release_image_builder set enabled = false`)
 	if v := e.hold("rel-a"); v.TargetID != n1 {
@@ -292,7 +292,7 @@ func TestAContainerWaitsForRoom(t *testing.T) {
 	e := small(t, 10000)
 	a := e.request("rel-a")
 	e.hold("rel-b")
-	e.resize(a, 9000)
+	e.resize(a, 8500)
 	c := e.start("rel-b", 1)
 	if c.State != target.Queued || !strings.Contains(c.Detail, "no space available") {
 		t.Errorf("%+v", c)
@@ -317,8 +317,8 @@ func TestAContainerIsNotOvertaken(t *testing.T) {
 	e.hold("rel-b")
 	e.pass(3 * time.Minute)
 	z = e.request("rel-z")
-	e.resize(a, 9000) // 872 MB are free
-	if c := e.start("rel-b", 1); c.State != target.Queued || c.RoomMB != 2048 || !strings.Contains(c.Detail, "no space available: 2048 MiB were asked for, and the most that a fitting node has free is 872 MiB") {
+	e.resize(a, 8800) // 1072 MB are free
+	if c := e.start("rel-b", 1); c.State != target.Queued || c.RoomMB != 2048 || !strings.Contains(c.Detail, "no space available: 2048 MiB were asked for, and the most that a fitting node has free is 1072 MiB") {
 		t.Fatalf("%+v", c)
 	}
 	if c := e.resize(z, 900); has(c) || !strings.Contains(c.Detail, "kept for release requests before") {
@@ -350,7 +350,7 @@ func TestAContainerIsNotOvertaken(t *testing.T) {
 	e.force("rel-b")
 	e.pass(time.Minute)
 	z = e.request("rel-z")
-	e.resize(a, 9000)
+	e.resize(a, 8800)
 	e.start("rel-b", 1)
 	if c := e.resize(z, 700); has(c) {
 		t.Errorf("while it is asked for: %+v", c)
@@ -454,7 +454,7 @@ func TestTheTurnOfAnotherService(t *testing.T) {
 	if c := e.start("rel-c", 1); c.State != target.Queued || c.RoomMB != 2048 || e.api.Count("put") != n {
 		t.Errorf("the younger one: %+v", c)
 	}
-	if c := e.resize(a, 9000); !has(c) {
+	if c := e.resize(a, 8500); !has(c) {
 		t.Errorf("a step that runs: %+v", c)
 	}
 }
@@ -513,7 +513,7 @@ func TestAStepReadsNoResources(t *testing.T) {
 func TestTheLoopGivesOnWhatBecomesFree(t *testing.T) {
 	e := small(t, 10000)
 	a, b := e.request("rel-a"), e.request("rel-b")
-	e.resize(a, 9000)
+	e.resize(a, 8500)
 	e.resize(b, 7000)
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan struct{})

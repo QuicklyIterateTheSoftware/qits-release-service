@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-release-service/internal/nodehome"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/room"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -90,13 +91,13 @@ func TestAnIdleNodeThatIsNotKnownOrTooSmall(t *testing.T) {
 	}
 }
 
-// begins is one listed node, ws-proof, with the 640 MB that always run there, where a typical request needs 1500 MB.
+// begins is one listed node, ws-proof, with the 1024 MB that always run there, where a typical request needs 1500 MB.
 func begins(t *testing.T, usableMB int) *env {
 	e := setup(t)
 	e.api.Node(n1, "ws-proof", usableMB)
 	e.TypicalMB = func(context.Context) (int, error) { return 1500, nil }
 	e.files.PreparerID = map[string]string{n1: "prep"}
-	for id, mb := range map[string]int{"prep": 512, "keeper": 128} {
+	for id, mb := range map[string]int{"prep": 512, "keeper": nodehome.KeeperMB} {
 		_, err := e.api.Put(t.Context(), id, nodescontrol.Request{Node: n1, MemoryMB: mb})
 		e.ok(err)
 	}
@@ -109,11 +110,11 @@ func begins(t *testing.T, usableMB int) *env {
 // not begin.
 func TestANewRequestGoesWhereItCanBegin(t *testing.T) {
 	e := begins(t, 5000)
-	e.api.Others(n1, 5000-640-1780)
+	e.api.Others(n1, 5000-1024-1780)
 	if _, err := e.Places().HoldVolume(t.Context(), "rel-a", nil); !errors.Is(err, system.ErrTargetsBusy) {
 		t.Fatalf("with 1780 MB free: %v", err)
 	}
-	e.api.Others(n1, 5000-640-room.BeginMB)
+	e.api.Others(n1, 5000-1024-room.BeginMB)
 	if v := e.hold("rel-a"); v.TargetID != n1 {
 		t.Fatalf("%+v", v)
 	}
@@ -125,7 +126,7 @@ func TestANewRequestGoesWhereItCanBegin(t *testing.T) {
 // When no node can ever have those 2048 MB, the step fails and says so, and does not wait
 // without end.
 func TestARequestThatCanBeginOnNoNodeFails(t *testing.T) {
-	e := begins(t, 2500)
+	e := begins(t, 2884)
 	e.hold("rel-a")
 	_, err := e.Containers().Start(t.Context(), spec("rel-a", 1))
 	refused, _ := errors.AsType[*target.RefusedError](err)

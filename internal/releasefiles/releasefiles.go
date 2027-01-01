@@ -58,6 +58,7 @@ type Containers interface {
 	Put(ctx context.Context, id string, r nodescontrol.Request) (nodescontrol.Container, error)
 	Container(ctx context.Context, id string) (c nodescontrol.Container, found bool, err error)
 	Start(ctx context.Context, id string) (nodescontrol.Container, error)
+	SetMemory(ctx context.Context, id string, mb int) (nodescontrol.Container, error)
 	GiveUp(ctx context.Context, id string) (found bool, err error)
 	Mirrors(ctx context.Context) ([]nodescontrol.Mirror, error)
 }

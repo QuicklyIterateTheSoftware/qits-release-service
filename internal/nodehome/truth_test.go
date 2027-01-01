@@ -171,7 +171,7 @@ func TestKeptMemoryHoldsUpNobody(t *testing.T) {
 		e.ok(err)
 		return rooms[0].FreeMB
 	}
-	if got := free(); got < 9000 {
+	if got := free(); got < 8500 {
 		t.Errorf("%d MB are free for a new request", got)
 	}
 	if c := e.resize(b, 5000); e.api.MemoryMB(a) != 128 {
@@ -182,7 +182,7 @@ func TestKeptMemoryHoldsUpNobody(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 	e.resize(b, 0)
-	e.resize(a, 9000)
+	e.resize(a, 8500)
 	e.resize(a, 0)
 	e.force("rel-c")
 	e.start("rel-c", 1)
@@ -300,7 +300,7 @@ func TestAnAnswerOf503IsNoRefusal(t *testing.T) {
 func TestTheStreamBreaksAndComesBack(t *testing.T) {
 	e := small(t, 10000)
 	a, b := e.request("rel-a"), e.request("rel-b")
-	e.resize(a, 9000)
+	e.resize(a, 8500)
 	e.resize(b, 7000)
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan struct{})
@@ -342,7 +342,7 @@ func TestTheStreamBreaksAndComesBack(t *testing.T) {
 func TestAnEndTakesAWhile(t *testing.T) {
 	e := small(t, 10000)
 	a, b := e.request("rel-a"), e.request("rel-b")
-	e.resize(a, 9000)
+	e.resize(a, 8500)
 	e.resize(b, 7000)
 	e.api.Linger = true
 	e.ok(e.Places().ReleaseVolume(t.Context(), "rel-a"))

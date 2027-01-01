@@ -5704,7 +5704,7 @@
             ],
             "image": "registry.qits.example.test/qits/build-images/release-tools@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "init": true,
-            "memoryMb": 128,
+            "memoryMb": 512,
             "noNewPrivileges": true,
             "node": "laptop",
             "project": "qits",
@@ -5719,6 +5719,7 @@
             "secrets": {
               "QITS_RELEASE_DAEMON_TOKEN": "qits_tok_contract"
             },
+            "swapMb": 512,
             "user": "0"
           },
           "contentType": "application/json",

@@ -599,7 +599,7 @@ func TestALoginThatIsNotTakenIsDeleted(t *testing.T) {
 	}
 	e.DropLogin = func(_ context.Context, id string) { dropped = append(dropped, id) }
 	a := e.request("rel-a")
-	e.resize(a, 9000)
+	e.resize(a, 8500)
 	e.force("rel-b")
 	for range 3 {
 		e.start("rel-b", 1)
