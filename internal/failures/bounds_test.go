@@ -132,3 +132,34 @@ func TestAHugeLineIsRedactedInBoundedTime(t *testing.T) {
 		t.Errorf("keeping the line took %s", took)
 	}
 }
+
+// TestManyUnknownBlocksAreReadInBoundedTime: thousands of collateral (unknown)
+// blocks around a package timeout are scanned in bounded linear time without
+// losing real failures at the end.
+func TestManyUnknownBlocksAreReadInBoundedTime(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("=== Failed\n")
+	b.WriteString("=== FAIL: internal/checkout  (0.00s)\n")
+	b.WriteString("panic: test timed out after 30m0s\n")
+	b.WriteString("\trunning tests:\n")
+	b.WriteString("\t\tTestHang (30m0s)\n\n")
+	for i := range 10000 {
+		fmt.Fprintf(&b, "=== FAIL: internal/checkout TestParked%05d (unknown)\n\n", i)
+	}
+	b.WriteString("=== FAIL: internal/other TestReal (0.02s)\n")
+	b.WriteString("    other_test.go:10: boom\n\n")
+	b.WriteString("DONE 10002 tests, 10002 failures in 1800s\n")
+	log := b.String()
+
+	took := computing(t)
+	s := Summarize(log)
+	if took := took(); took > 5*time.Second {
+		t.Errorf("reading %d bytes took %s", len(log), took)
+	}
+	if len(s.Failures) != 2 || s.More != 0 || s.Cut {
+		t.Fatalf("got %d failures (More=%d Cut=%v): %+v", len(s.Failures), s.More, s.Cut, s.Failures)
+	}
+	if s.Failures[0].Name != "internal/checkout TestHang" || s.Failures[1].Name != "internal/other TestReal" {
+		t.Fatalf("got %q and %q", s.Failures[0].Name, s.Failures[1].Name)
+	}
+}

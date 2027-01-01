@@ -1,12 +1,15 @@
 package checkout_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/archetypes"
@@ -479,6 +482,92 @@ func TestAMeasuredScriptKeepsItsExitCodeAndReportsItsPeak(t *testing.T) {
 	cmd.Env = append(os.Environ(), "QITS_MEMORY_CGROUP="+t.TempDir())
 	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "ran" {
 		t.Fatalf("%v: %q", err, out)
+	}
+}
+
+// qits-6123: GNU Bash 5.2 drops a SIGTERM delivered to a trapped subshell
+// during a $(...) command substitution, which deadlocked Measured on fast
+// steps when the parent's kill arrived during the sampler's first iteration.
+func TestMeasuredFastStepsDoNotDeadlock(t *testing.T) {
+	const iterations = 60
+	const perStepTimeout = 5 * time.Second
+	for _, shell := range []string{"bash", "dash"} {
+		t.Run(shell, func(t *testing.T) {
+			if _, err := exec.LookPath(shell); err != nil {
+				t.Fatal(err)
+			}
+			t.Run("missing-cgroup", func(t *testing.T) {
+				cg, proc := t.TempDir(), t.TempDir()
+				env := append(os.Environ(), "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+proc)
+				for i := range iterations {
+					ctx, cancel := context.WithTimeout(context.Background(), perStepTimeout)
+					cmd := exec.CommandContext(ctx, shell, "-c", checkout.Measured("echo ran"))
+					cmd.Env = env
+					cmd.WaitDelay = time.Second
+					out, err := cmd.CombinedOutput()
+					ctxErr := ctx.Err()
+					cancel()
+					if ctxErr != nil {
+						t.Fatalf("iter %d timed out (%v): %q", i, ctxErr, out)
+					}
+					if err != nil || strings.TrimSpace(string(out)) != "ran" {
+						t.Fatalf("iter %d: err=%v out=%q", i, err, out)
+					}
+				}
+			})
+			t.Run("cgroup-share", func(t *testing.T) {
+				cg := fakeCgroup(t)
+				if err := os.WriteFile(filepath.Join(cg, "memory.current"), []byte("2726297600\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(cg, "memory.events"), []byte("oom 0\noom_kill 0\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				proc := t.TempDir()
+				writeProc := func(pid, environ string, rssPages int) {
+					t.Helper()
+					dir := filepath.Join(proc, pid)
+					if err := os.MkdirAll(dir, 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(dir, "environ"), []byte("HOME=/x\x00"+environ+"\x00"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+					stat := pid + " (worker) S 0 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 9 9999 " + strconv.Itoa(rssPages) + " 0 0\n"
+					if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(stat), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				// Another command holds 900 pages and an untagged process holds 300 pages,
+				// so qits_share takes its slow path on every sample and yields 300/1200 of 2500 MiB = 625 MiB.
+				writeProc("10", "PATH=/bin", 300)
+				writeProc("20", checkout.MemoryTagEnv+"=0123456789ABCDEF", 900)
+				env := append(os.Environ(), "QITS_MEMORY_CGROUP="+cg, "QITS_MEMORY_PROC="+proc)
+				for i := range iterations {
+					ctx, cancel := context.WithTimeout(context.Background(), perStepTimeout)
+					cmd := exec.CommandContext(ctx, shell, "-c", checkout.Measured("echo ok\nexit 7"))
+					cmd.Env = env
+					cmd.WaitDelay = time.Second
+					out, err := cmd.CombinedOutput()
+					ctxErr := ctx.Err()
+					cancel()
+					if ctxErr != nil {
+						t.Fatalf("iter %d timed out (%v): %q", i, ctxErr, out)
+					}
+					var exitErr *exec.ExitError
+					if !errors.As(err, &exitErr) || exitErr.ExitCode() != 7 {
+						t.Fatalf("iter %d: err=%v, want exit 7; out=%q", i, err, out)
+					}
+					got := string(out)
+					if !strings.Contains(got, "ok\n") {
+						t.Fatalf("iter %d: missing stdout: %q", i, got)
+					}
+					if mb, ok := checkout.PeakOf(got); !ok || mb != 625 {
+						t.Fatalf("iter %d: peak = %d (%v), want 625; out=%q", i, mb, ok, got)
+					}
+				}
+			})
+		})
 	}
 }
 

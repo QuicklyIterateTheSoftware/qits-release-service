@@ -19,11 +19,16 @@ func runOnBuilder(t *testing.T, buildctl string, env ...string) (code int, log, 
 	r := newOwnBuildRun(t, OwnBuildScript, "", append([]string{"QITS_IMAGE_BUILD_BUILDKIT_HOST=tcp://nodes-1:1234", "OUT=" + out, "GONE=" + out + "/gone"}, env...)...)
 	bin := strings.TrimPrefix(strings.SplitN(r.cmd.Env[0], ":", 2)[0], "PATH=")
 	for name, body := range map[string]string{
-		"buildkitd": `env > "$OUT/own"; ls -d /dev/shm/qits-build-tls.* >> "$OUT/own" 2>/dev/null; exec sleep 300`,
+		"buildkitd": `env > "$OUT/own"; ls -d /dev/shm/qits-build-tls.* >> "$OUT/own" 2>/dev/null; touch "$XDG_RUNTIME_DIR/buildkitd.sock"; exec sleep 300`,
 		"buildctl": `echo "$*" >> "$OUT/calls"
 on=${2%%:*}
 for a in "$@"; do case "$a" in */ca.pem|*/cert.pem|*/key.pem) echo "${a##*/} $(stat -c %a "${a%/*}") $(cat "$a")" >> "$OUT/calls";; esac; done
-for a in "$@"; do if [ "$a" = debug ]; then exit 0; fi; done
+for a in "$@"; do
+  if [ "$a" = debug ]; then
+    if [ "$2" = "unix://$XDG_RUNTIME_DIR/buildkitd.sock" ]; then [ -e "$XDG_RUNTIME_DIR/buildkitd.sock" ]; exit; fi
+    exit 0
+  fi
+done
 while [ "$1" != --metadata-file ]; do shift; done
 printf '{"containerimage.digest": "` + timesDigest + `"}' > "$2"
 ` + buildctl,

@@ -604,13 +604,14 @@ qits_ws() {
   [ -r "$qits_cg/memory.stat" ] || return 1
   read -r qits_c < "$qits_cg/memory.current" 2>/dev/null || return 1
   qits_f=0
-  while read -r qits_k qits_v; do
-    case $qits_k in active_file|inactive_file) qits_f=$((qits_f + qits_v)) ;; esac
+  while read -r qits_wk qits_wv; do
+    case $qits_wk in active_file|inactive_file) qits_f=$((qits_f + qits_wv)) ;; esac
   done < "$qits_cg/memory.stat"
-  echo $((qits_c - qits_f))
+  qits_w=$((qits_c - qits_f))
 }
 qits_share() {
-  grep -q -s -e "` + MemoryTagEnv + `=" "$qits_proc"/[0-9]*/environ 2>/dev/null || { echo "$1"; return 0; }
+  qits_w=$1
+  grep -q -s -e "` + MemoryTagEnv + `=" "$qits_proc"/[0-9]*/environ 2>/dev/null || return 0
   (
     qits_w=$1
     for qits_e in $(grep -l -s -e "` + MemoryTagEnv + `=" "$qits_proc"/[0-9]*/environ 2>/dev/null); do
@@ -648,7 +649,11 @@ qits_share() {
     else
       echo "$qits_w"
     fi
-  )
+  ) > "$qits_m/share"
+  if read -r qits_sn < "$qits_m/share" 2>/dev/null && [ -n "$qits_sn" ]; then
+    qits_w=$qits_sn
+  fi
+  return 0
 }
 qits_others() {
   (
@@ -701,36 +706,40 @@ qits_others() {
 qits_peak() {
   qits_p=0
   [ -f "$qits_m/peak" ] && read -r qits_p < "$qits_m/peak"
-  qits_n=$(qits_ws) || return 0
-  qits_n=$(qits_share "$qits_n")
-  [ "$qits_n" -gt "${qits_p:-0}" ] && echo "$qits_n" > "$qits_m/peak"
+  qits_ws || return 0
+  qits_share "$qits_w"
+  [ "$qits_w" -gt "${qits_p:-0}" ] && echo "$qits_w" > "$qits_m/peak"
   return 0
 }
 qits_kills() {
   qits_k=0
-  [ -r "$qits_cg/memory.events" ] || { echo 0; return 0; }
-  while read -r qits_e qits_v; do
-    [ "$qits_e" = oom_kill ] && qits_k=$qits_v
+  [ -r "$qits_cg/memory.events" ] || return 0
+  while read -r qits_ke qits_kv; do
+    [ "$qits_ke" = oom_kill ] && qits_k=$qits_kv
   done < "$qits_cg/memory.events"
-  echo "$qits_k"
+  return 0
 }
 qits_tell() {
-  qits_n=$(qits_kills)
-  [ "$qits_n" -gt "$qits_told" ] 2>/dev/null || return 0
-  qits_told=$qits_n
-  echo "` + OOMKillMarker + ` ($((qits_n - qits_k0)) OOM kills so far)" >&3
+  qits_kills
+  [ "$qits_k" -gt "$qits_told" ] 2>/dev/null || return 0
+  qits_told=$qits_k
+  echo "` + OOMKillMarker + ` ($((qits_k - qits_k0)) OOM kills so far)" >&3
 }
-qits_k0=$(qits_kills)
+qits_kills
+qits_k0=$qits_k
 qits_told=$qits_k0
 qits_self=$$
-( qits_sl=; trap '[ -n "$qits_sl" ] && kill "$qits_sl" 2>/dev/null; wait 2>/dev/null; exit 0' TERM INT; while kill -0 "$qits_self" 2>/dev/null; do qits_peak 3>&-; qits_tell; sleep 1 3>&- & qits_sl=$!; wait "$qits_sl" 2>/dev/null; qits_sl=; done ) </dev/null 3>&2 >/dev/null 2>&1 &
+: > "$qits_m/run"
+( qits_sl=; trap 'trap "" TERM INT; [ -n "$qits_sl" ] && kill "$qits_sl" 2>/dev/null; wait 2>/dev/null; exit 0' TERM INT; while [ -f "$qits_m/run" ] && kill -0 "$qits_self" 2>/dev/null; do qits_peak 3>&-; qits_tell; [ -f "$qits_m/run" ] || break; sleep 1 3>&- & qits_sl=$!; [ -f "$qits_m/run" ] || { kill "$qits_sl" 2>/dev/null; wait "$qits_sl" 2>/dev/null; break; }; wait "$qits_sl" 2>/dev/null; qits_sl=; done ) </dev/null 3>&2 >/dev/null 2>&1 &
 qits_s=$!
 if command -v bash >/dev/null 2>&1; then ` + MemoryTagEnv + `=$qits_tag bash "$qits_m/step"; else ` + MemoryTagEnv + `=$qits_tag sh "$qits_m/step"; fi
 qits_rc=$?
+rm -f "$qits_m/run"
 kill "$qits_s" 2>/dev/null
 wait "$qits_s" 2>/dev/null
 qits_peak
-qits_k1=$(qits_kills)
+qits_kills
+qits_k1=$qits_k
 if [ "$qits_k1" -gt "$qits_k0" ] 2>/dev/null; then
   echo "` + OOMKillMarker + ` ($((qits_k1 - qits_k0)) OOM kills)" >&2
   qits_o=$(qits_others)

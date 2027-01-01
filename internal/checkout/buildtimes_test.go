@@ -33,10 +33,13 @@ func newOwnBuildRun(t *testing.T, script, buildctl string, env ...string) *ownBu
 	bin, root := t.TempDir(), t.TempDir()
 	for name, body := range map[string]string{
 		"rootlesskit": `while [ "${1#--}" != "$1" ]; do shift; done; exec "$@"`,
-		"buildkitd":   `exec sleep 300`,
+		"buildkitd":   `touch "$XDG_RUNTIME_DIR/buildkitd.sock"; exec sleep 300`,
 		"newuidmap":   `exit 0`,
 		"newgidmap":   `exit 0`,
-		"buildctl": `[ "$3" != debug ] || exit 0
+		"buildctl": `if [ "$3" = debug ]; then
+  if [ "$2" = "unix://$XDG_RUNTIME_DIR/buildkitd.sock" ]; then [ -e "$XDG_RUNTIME_DIR/buildkitd.sock" ]; exit; fi
+  exit 0
+fi
 while [ "$1" != --metadata-file ]; do shift; done
 printf '{"containerimage.digest": "` + timesDigest + `"}' > "$2"
 ` + buildctl,
@@ -346,8 +349,8 @@ func TestABuildUsesTheSharedBuilderAndSurvivesItsLoss(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(bin, "buildctl"), []byte(text), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		// The waits take no time here.
-		if err := os.WriteFile(filepath.Join(bin, "sleep"), []byte("#!/bin/bash\n[ \"$1\" = 1 ] || exec /bin/sleep \"$@\"\n"), 0o755); err != nil {
+		// The waits are cut short here, while still letting a delayed fake buildkitd come up.
+		if err := os.WriteFile(filepath.Join(bin, "sleep"), []byte("#!/bin/bash\n[ \"$1\" = 1 ] && set -- 0.05\nexec /bin/sleep \"$@\"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if err := r.cmd.Start(); err != nil {
@@ -437,5 +440,52 @@ func TestAFailureQuotesABuildWithoutItsTimes(t *testing.T) {
 	plain := failures.Summarize(goTest)
 	if got := failures.Summarize(at + strings.ReplaceAll(strings.TrimSuffix(goTest, "\n"), "\n", "\n"+at)); plain.Empty() || got.Text(0) != plain.Text(0) {
 		t.Fatalf("%q, want %q", got.Text(0), plain.Text(0))
+	}
+}
+
+// qits-6111: OwnBuildScript clears its EXIT trap around launching background
+// rootlesskit/buildkitd so killing $bk before child execve never runs cleanup()
+// in the child and leaks "wait_for: No record of process" into the step log.
+func TestABuildDoesNotLeakExitTrapToBuildkitd(t *testing.T) {
+	t.Parallel()
+	// Padding PATH with /dev/null entries before slow/rootlesskit keeps the
+	// forked child inside bash's pre-redirection/pre-execve PATH lookup while
+	// the parent finishes and cleanup() sends SIGTERM to $bk.
+	pad := strings.Repeat("/dev/null:", 10000)
+	for range 5 {
+		r := newOwnBuildRun(t, OwnBuildScript, `echo '#1 one'`)
+		bin := strings.TrimPrefix(strings.SplitN(r.cmd.Env[0], ":", 2)[0], "PATH=")
+		slow := t.TempDir()
+		if err := os.Rename(filepath.Join(bin, "rootlesskit"), filepath.Join(slow, "rootlesskit")); err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range []string{"seq", "rm", "timeout", "sed", "head"} {
+			p, err := exec.LookPath(tool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(p, filepath.Join(bin, tool)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Let debug succeed immediately here so cleanup() races pre-exec $bk,
+		// exercising the production trap - EXIT guard directly.
+		buildctl := `#!/bin/bash
+[ "$3" != debug ] || exit 0
+while [ "$1" != --metadata-file ]; do shift; done
+printf '{"containerimage.digest": "` + timesDigest + `"}' > "$2"
+echo '#1 one'
+`
+		if err := os.WriteFile(filepath.Join(bin, "buildctl"), []byte(buildctl), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		r.cmd.Env[0] = "PATH=" + bin + ":" + pad + slow + ":" + os.Getenv("PATH")
+		if err := r.cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		code, log := r.end(t)
+		if got := timed(t, log, builtLast); code != 0 || got != "T #1 one\n" {
+			t.Fatalf("exit %d, %q, want 0 and %q\nfull log:\n%s", code, got, "T #1 one\n", log)
+		}
 	}
 }

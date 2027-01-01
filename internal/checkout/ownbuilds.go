@@ -775,9 +775,11 @@ own="unix://$run/buildkitd.sock"
 start_own() {
 if [ -n "$special" ]; then not_here; fi
 if [ -n "$tlsdir" ]; then rm -rf -- "$tlsdir"; tls=(); fi
+trap - EXIT
 rootlesskit --state-dir="$run/rk" --net=host --copy-up=/etc --copy-up=/run \
   buildkitd ${bkconfig[@]+"${bkconfig[@]}"} --root "$state" --addr "unix://$run/buildkitd.sock" --oci-worker-no-process-sandbox >"$run/buildkitd.log" 2>&1 &
 bk=$!
+trap cleanup EXIT
 own_up=''
 for _ in $(seq 1 60); do
   if buildctl --addr "$own" debug workers >/dev/null 2>&1; then own_up=1; break; fi
