@@ -1045,3 +1045,292 @@ func TestBuildCompactSizeSummaryOmitsAmbiguousDuplicateKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestAngular22ExternalComponentStyleUrlsSkippedWhenEmittedFilesExist(t *testing.T) {
+	// Mirror real qits-idp-frontend (qidpf-rr-53) Angular 22.2.2 output:
+	// - Emitted initial bundles: main-UL556MTD.js, styles-YID4SKZZ.css
+	// - Emitted lazy chunks: register-page, login-page, cli-page, and shared chunks
+	// - Unemitted inline component CSS with angular:styles/component: prefix
+	// - Unemitted external styleUrls CSS (auth-4EMRRPAL.css) with entryPoint: ""
+	//   and plain source input src/app/ui/auth.css (no angular:styles/ prefix)
+	mainJS := strings.Repeat("console.log('idp-main');", 60)
+	stylesCSS := strings.Repeat("body{font-family:sans-serif}", 8)
+	registerJS := strings.Repeat("export const registerPage=1;", 30)
+	loginJS := strings.Repeat("export const loginPage=2;", 22)
+	cliJS := strings.Repeat("export const cliPage=3;", 16)
+	sharedLazyJS := strings.Repeat("export const webauthn=4;", 14)
+
+	browserMeta := fmt.Sprintf(`{
+		"outputs": {
+			"main-UL556MTD.js": {
+				"bytes": %d,
+				"entryPoint": "src/main.ts",
+				"imports": [
+					{"path": "chunk-DXjjOx_Z.js", "kind": "dynamic-import"},
+					{"path": "chunk-AY1s9_1P.js", "kind": "dynamic-import"},
+					{"path": "chunk-DB2u46Fo.js", "kind": "dynamic-import"}
+				],
+				"inputs": {
+					"src/main.ts": {"bytesInOutput": %d}
+				}
+			},
+			"styles-YID4SKZZ.css": {
+				"bytes": %d,
+				"entryPoint": "angular:styles/global:styles",
+				"imports": [],
+				"inputs": {
+					"src/styles.css": {"bytesInOutput": %d}
+				}
+			},
+			"chunk-DXjjOx_Z.js": {
+				"bytes": %d,
+				"entryPoint": "src/app/register/register-page.ts",
+				"imports": [{"path": "chunk-D72n0erN.js", "kind": "import-statement"}],
+				"inputs": {
+					"src/app/register/register-page.ts": {"bytesInOutput": %d}
+				}
+			},
+			"chunk-AY1s9_1P.js": {
+				"bytes": %d,
+				"entryPoint": "src/app/login/login-page.ts",
+				"imports": [{"path": "chunk-D72n0erN.js", "kind": "import-statement"}],
+				"inputs": {
+					"src/app/login/login-page.ts": {"bytesInOutput": %d}
+				}
+			},
+			"chunk-DB2u46Fo.js": {
+				"bytes": %d,
+				"entryPoint": "src/app/connect/cli-page.ts",
+				"imports": [],
+				"inputs": {
+					"src/app/connect/cli-page.ts": {"bytesInOutput": %d}
+				}
+			},
+			"chunk-D72n0erN.js": {
+				"bytes": %d,
+				"imports": [],
+				"inputs": {
+					"src/app/auth/webauthn.ts": {"bytesInOutput": %d}
+				}
+			},
+			"auth-4EMRRPAL.css": {
+				"bytes": 1184,
+				"entryPoint": "",
+				"imports": [],
+				"inputs": {
+					"src/app/ui/auth.css": {"bytesInOutput": 1183}
+				}
+			},
+			"button-ABCD1234.css": {
+				"bytes": 745,
+				"imports": [],
+				"inputs": {
+					"angular:styles/component:css;1234abcd;src/app/ui/button.ts": {"bytesInOutput": 745}
+				}
+			}
+		}
+	}`,
+		len(mainJS), len(mainJS),
+		len(stylesCSS), len(stylesCSS),
+		len(registerJS), len(registerJS),
+		len(loginJS), len(loginJS),
+		len(cliJS), len(cliJS),
+		len(sharedLazyJS), len(sharedLazyJS),
+	)
+
+	fsys := fstest.MapFS{
+		"dist/qits-idp-frontend/browser-stats.json":          file(browserMeta),
+		"dist/qits-idp-frontend/browser/main-UL556MTD.js":    file(mainJS),
+		"dist/qits-idp-frontend/browser/styles-YID4SKZZ.css": file(stylesCSS),
+		"dist/qits-idp-frontend/browser/chunk-DXjjOx_Z.js":   file(registerJS),
+		"dist/qits-idp-frontend/browser/chunk-AY1s9_1P.js":   file(loginJS),
+		"dist/qits-idp-frontend/browser/chunk-DB2u46Fo.js":   file(cliJS),
+		"dist/qits-idp-frontend/browser/chunk-D72n0erN.js":   file(sharedLazyJS),
+	}
+
+	full := &Full{}
+	var warned []string
+	summary := collect(fsys, full, func(w string) { warned = append(warned, w) })
+	if len(warned) != 0 || summary.Warnings != 0 {
+		t.Fatalf("unexpected warnings: %v", warned)
+	}
+	wantInitialRaw := int64(len(mainJS) + len(stylesCSS))
+	wantInitialGzip := gzipSize(t, mainJS) + gzipSize(t, stylesCSS)
+	wantLazyRaw := int64(len(registerJS) + len(loginJS) + len(cliJS) + len(sharedLazyJS))
+	wantLazyGzip := gzipSize(t, registerJS) + gzipSize(t, loginJS) + gzipSize(t, cliJS) + gzipSize(t, sharedLazyJS)
+	wantTotalRaw := wantInitialRaw + wantLazyRaw
+	wantTotalGzip := wantInitialGzip + wantLazyGzip
+
+	if summary.Sizes == nil || summary.Sizes.Entries != 6 || summary.Sizes.RawBytes != wantTotalRaw {
+		t.Fatalf("summary sizes = %+v, want entries=6 raw=%d", summary.Sizes, wantTotalRaw)
+	}
+	if summary.Sizes.CompressedBytes == nil || *summary.Sizes.CompressedBytes != wantTotalGzip {
+		t.Fatalf("summary compressedBytes = %v, want %d", summary.Sizes.CompressedBytes, wantTotalGzip)
+	}
+
+	r, err := full.finish(summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sz := r.Sizes
+	if sz.Totals.RawBytes != wantTotalRaw {
+		t.Errorf("totals.rawBytes = %d, want %d", sz.Totals.RawBytes, wantTotalRaw)
+	}
+	if sz.Totals.CompressedBytes == nil || *sz.Totals.CompressedBytes != wantTotalGzip {
+		t.Errorf("totals.compressedBytes = %v, want %d", sz.Totals.CompressedBytes, wantTotalGzip)
+	}
+
+	byName := map[string]apigen.BuildSizeEntryDto{}
+	for _, e := range sz.Entries {
+		if e.Name == "auth.css" || e.Name == "button.css" {
+			t.Errorf("unemitted component stylesheet should be skipped: %+v", e)
+		}
+		byName[e.Name] = e
+	}
+	if _, ok := byName["styles.css"]; !ok {
+		t.Fatalf("global styles.css must be kept, entries=%+v", sz.Entries)
+	}
+
+	catByName := map[string]apigen.BuildSizeCategoryDto{}
+	for _, c := range sz.Categories {
+		catByName[c.Category] = c
+	}
+	if c := catByName["initial"]; c.RawBytes != wantInitialRaw || c.CompressedBytes == nil || *c.CompressedBytes != wantInitialGzip || c.Count != 2 {
+		t.Errorf("initial category = %+v, want raw=%d comp=%d count=2", c, wantInitialRaw, wantInitialGzip)
+	}
+	if c := catByName["lazy"]; c.RawBytes != wantLazyRaw || c.CompressedBytes == nil || *c.CompressedBytes != wantLazyGzip || c.Count != 4 {
+		t.Errorf("lazy category = %+v, want raw=%d comp=%d count=4", c, wantLazyRaw, wantLazyGzip)
+	}
+}
+
+func TestAngularEsbuildUnemittedCssEdgeCases(t *testing.T) {
+	t.Run("synthetic stats-only without emitted files preserves plain css", func(t *testing.T) {
+		meta := `{
+			"outputs": {
+				"main-ABC12345.js": {
+					"bytes": 500,
+					"entryPoint": "src/main.ts",
+					"imports": [],
+					"inputs": {"src/main.ts": {"bytesInOutput": 500}}
+				},
+				"extra-4EMRRPAL.css": {
+					"bytes": 300,
+					"entryPoint": "",
+					"imports": [],
+					"inputs": {"src/app/extra.css": {"bytesInOutput": 300}}
+				},
+				"inline-W73YCECL.css": {
+					"bytes": 200,
+					"imports": [],
+					"inputs": {"angular:styles/component:css;abcd1234;src/app/c.ts": {"bytesInOutput": 200}}
+				}
+			}
+		}`
+		full := &Full{}
+		summary := collect(fstest.MapFS{"dist/app/browser-stats.json": file(meta)}, full, func(string) {})
+		r, err := full.finish(summary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for _, e := range r.Sizes.Entries {
+			got[e.Name] = true
+		}
+		if !got["main.js"] || !got["extra.css"] {
+			t.Fatalf("expected main.js and extra.css to be kept when no emitted files exist on disk, got %v", got)
+		}
+		if got["inline.css"] {
+			t.Fatalf("inline angular:styles/component: CSS should still be skipped, got %v", got)
+		}
+	})
+
+	t.Run("unemitted global stylesheet with non-empty entryPoint is kept", func(t *testing.T) {
+		mainJS := strings.Repeat("console.log('main');", 20)
+		meta := fmt.Sprintf(`{
+			"outputs": {
+				"main-ABC12345.js": {
+					"bytes": %d,
+					"entryPoint": "src/main.ts",
+					"imports": [],
+					"inputs": {"src/main.ts": {"bytesInOutput": %d}}
+				},
+				"styles-7X4K2M9P.css": {
+					"bytes": 420,
+					"entryPoint": "angular:styles/global:styles",
+					"imports": [],
+					"inputs": {"src/styles.css": {"bytesInOutput": 420}}
+				},
+				"auth-4EMRRPAL.css": {
+					"bytes": 1184,
+					"entryPoint": "",
+					"imports": [],
+					"inputs": {"src/app/ui/auth.css": {"bytesInOutput": 1183}}
+				}
+			}
+		}`, len(mainJS), len(mainJS))
+		fsys := fstest.MapFS{
+			"dist/app/browser-stats.json":       file(meta),
+			"dist/app/browser/main-ABC12345.js": file(mainJS),
+		}
+		full := &Full{}
+		summary := collect(fsys, full, func(string) {})
+		r, err := full.finish(summary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]apigen.BuildSizeEntryDto{}
+		for _, e := range r.Sizes.Entries {
+			got[e.Name] = e
+		}
+		if _, ok := got["main.js"]; !ok {
+			t.Fatalf("expected main.js in %v", got)
+		}
+		styles, ok := got["styles.css"]
+		if !ok {
+			t.Fatalf("expected unemitted global styles.css with non-empty entryPoint to be kept, got %v", got)
+		}
+		if styles.CompressedBytes != nil {
+			t.Errorf("expected nil compressedBytes for missing styles.css, got %d", *styles.CompressedBytes)
+		}
+		if _, leaked := got["auth.css"]; leaked {
+			t.Fatalf("expected unemitted component auth.css with empty entryPoint to be skipped, got %v", got)
+		}
+	})
+
+	t.Run("server-stats skips unemitted component css when emitted server files exist", func(t *testing.T) {
+		serverMJS := strings.Repeat("export function handler(){}", 20)
+		serverMeta := fmt.Sprintf(`{
+			"outputs": {
+				"server.mjs": {
+					"bytes": %d,
+					"entryPoint": "src/server.ts",
+					"imports": [],
+					"inputs": {"src/server.ts": {"bytesInOutput": %d}}
+				},
+				"auth-4EMRRPAL.css": {
+					"bytes": 1184,
+					"entryPoint": "",
+					"imports": [],
+					"inputs": {"src/app/ui/auth.css": {"bytesInOutput": 1183}}
+				}
+			}
+		}`, len(serverMJS), len(serverMJS))
+		fsys := fstest.MapFS{
+			"dist/app/server-stats.json": file(serverMeta),
+			"dist/app/server/server.mjs": file(serverMJS),
+		}
+		full := &Full{}
+		summary := collect(fsys, full, func(string) {})
+		r, err := full.finish(summary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Sizes.Entries) != 1 || r.Sizes.Entries[0].Name != "server/server.mjs" {
+			t.Fatalf("expected only server/server.mjs, got %+v", r.Sizes.Entries)
+		}
+		wantGzip := gzipSize(t, serverMJS)
+		if r.Sizes.Totals.CompressedBytes == nil || *r.Sizes.Totals.CompressedBytes != wantGzip {
+			t.Fatalf("server totals.compressedBytes = %v, want %d", r.Sizes.Totals.CompressedBytes, wantGzip)
+		}
+	})
+}

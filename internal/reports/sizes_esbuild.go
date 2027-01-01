@@ -261,7 +261,16 @@ func readEsbuildImports(dec *json.Decoder, into *[]esbuildImport) error {
 // and normalizes contributing inputs.
 func buildEsbuildEntries(src *source, worktree, statsDir, prefix string, outputs map[string]*esbuildOutput, nonInjected map[string]bool, forceServer bool) []apigen.BuildSizeEntryDto {
 	categories := classifyEsbuildOutputs(outputs, nonInjected, forceServer)
-	entries := make([]apigen.BuildSizeEntryDto, 0, len(outputs))
+	type measuredOutput struct {
+		outKey     string
+		out        *esbuildOutput
+		cat        string
+		isServer   bool
+		emittedRel string
+		comp       *int64
+	}
+	measured := make([]measuredOutput, 0, len(outputs))
+	hasEmittedFiles := false
 	for outKey, out := range outputs {
 		if isVirtualAngularComponentStyle(outKey, out) {
 			continue
@@ -272,23 +281,40 @@ func buildEsbuildEntries(src *source, worktree, statsDir, prefix string, outputs
 		if comp == nil && isUnemittedAngularVirtualStyle(outKey, out) {
 			continue
 		}
-		normEntry := normalizeInputPath(out.entryPoint, worktree)
-		logicalName := logicalOutputNameForEntry(outKey, normEntry, isServer)
+		if comp != nil {
+			hasEmittedFiles = true
+		}
+		measured = append(measured, measuredOutput{
+			outKey:     outKey,
+			out:        out,
+			cat:        cat,
+			isServer:   isServer,
+			emittedRel: emittedRel,
+			comp:       comp,
+		})
+	}
+	entries := make([]apigen.BuildSizeEntryDto, 0, len(measured))
+	for _, m := range measured {
+		if hasEmittedFiles && m.comp == nil && isUnemittedComponentStyle(m.outKey, m.out) {
+			continue
+		}
+		normEntry := normalizeInputPath(m.out.entryPoint, worktree)
+		logicalName := logicalOutputNameForEntry(m.outKey, normEntry, m.isServer)
 		if prefix != "" {
 			logicalName = prefix + logicalName
-			emittedRel = prefix + emittedRel
+			m.emittedRel = prefix + m.emittedRel
 		}
-		inputs := buildEsbuildInputs(out.inputs, worktree)
-		rawBytes := out.bytes
+		inputs := buildEsbuildInputs(m.out.inputs, worktree)
+		rawBytes := m.out.bytes
 		if rawBytes < 0 {
 			rawBytes = 0
 		}
 		entries = append(entries, apigen.BuildSizeEntryDto{
 			Name:            logicalName,
-			File:            emittedRel,
-			Category:        cat,
+			File:            m.emittedRel,
+			Category:        m.cat,
 			RawBytes:        rawBytes,
-			CompressedBytes: comp,
+			CompressedBytes: m.comp,
 			EntryPoint:      normEntry,
 			Inputs:          inputs,
 			TruncatedInputs: 0,
@@ -330,6 +356,16 @@ func isUnemittedAngularVirtualStyle(outKey string, out *esbuildOutput) bool {
 		}
 	}
 	return true
+}
+
+// isUnemittedComponentStyle reports whether a missing-on-disk .css output
+// alongside real emitted build artifacts is an external Angular component
+// stylesheet (styleUrl / styleUrls). Angular 22 records these as .css outputs
+// with an empty entryPoint and source CSS inputs (no angular:styles/ prefix)
+// while inlining the CSS into JS chunks and never writing a standalone .css
+// file to disk.
+func isUnemittedComponentStyle(outKey string, out *esbuildOutput) bool {
+	return strings.EqualFold(path.Ext(outKey), ".css") && strings.TrimSpace(out.entryPoint) == ""
 }
 
 // classifyEsbuildOutputs partitions outputs into "server", "initial", "lazy",
