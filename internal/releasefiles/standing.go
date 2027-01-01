@@ -318,16 +318,17 @@ func (s *Service) keep(ctx context.Context, r store.ReleaseNodeStanding, image s
 	if r, err = q.WantNodeStanding(ctx, store.WantNodeStandingParams{ContainerID: r.ContainerID, WantedHash: wanted, Now: s.now()}); err != nil {
 		return err
 	}
+	ended := found && slices.Contains([]string{nodescontrol.StateExited, nodescontrol.StateFailed, nodescontrol.StateGone}, c.State)
 	switch {
 	case !found || r.RequestHash == "":
 		return s.put(ctx, r, req, wanted, false)
-	case slices.Contains([]string{nodescontrol.StateExited, nodescontrol.StateFailed, nodescontrol.StateGone}, c.State):
+	case ended:
 		s.log().Warn("a standing container of the releases ended; it is started again", "node", r.NodeName, "kind", called(r.Kind), "state", c.State, "problem", deref(c.Problem))
 		return s.put(ctx, r, req, wanted, true)
 	case r.RequestHash != wanted || r.Exchanging:
 		// Exchanging with the same hash: an answer was lost, or it was to be given up.
 		if !r.Exchanging && (r.WantedSince == nil || s.now().Sub(*r.WantedSince) < settleTime) {
-			return nil
+			return s.reconcileMemory(ctx, r, c, req)
 		}
 		if r.Kind == PreparerKind {
 			idle, err := s.idle(ctx, r)
@@ -337,8 +338,28 @@ func (s *Service) keep(ctx context.Context, r store.ReleaseNodeStanding, image s
 			r.Exchanging = true
 		}
 		return s.put(ctx, r, req, wanted, false)
+	default:
+		return s.reconcileMemory(ctx, r, c, req)
 	}
-	return nil
+}
+
+// reconcileMemory adjusts a running keeper's memory limit in place when it differs from
+// what is wanted (qits-6160): hash omits MemoryMB so a memory-only change would otherwise
+// never reach an existing keeper, and a pending exchange waits settleTime. Preparers are
+// left to internal/nodehome, which resizes them per command.
+func (s *Service) reconcileMemory(ctx context.Context, r store.ReleaseNodeStanding, c nodescontrol.Container, req nodescontrol.Request) error {
+	if r.Kind != Keeper || c.MemoryMB == req.MemoryMB {
+		return nil
+	}
+	c, err := s.Containers.SetMemory(ctx, r.ContainerID, req.MemoryMB)
+	if nodescontrol.Is(err, nodescontrol.CodeEnded) {
+		return s.renew(ctx, r)
+	}
+	if err != nil {
+		return s.refused(ctx, r, "the memory could not be changed", err)
+	}
+	s.log().Info("the memory of a standing container of the releases was changed", "node", r.NodeName, "kind", called(r.Kind), "memory_mb", req.MemoryMB)
+	return s.q().SeeNodeStanding(ctx, store.SeeNodeStandingParams{ContainerID: r.ContainerID, State: c.State, Problem: clip(deref(c.Problem)), Now: s.now()})
 }
 
 func (s *Service) request(ctx context.Context, r store.ReleaseNodeStanding, image string) (nodescontrol.Request, error) {

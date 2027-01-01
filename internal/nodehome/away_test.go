@@ -250,7 +250,7 @@ func TestAnAbsenceAfterALongWait(t *testing.T) {
 	e.list("ws-proof")
 	a := e.request("rel-a")
 	e.hold("rel-b")
-	e.resize(a, 19000)
+	e.resize(a, 18500)
 	ask := func() (target.Container, error) {
 		e.pass(2*time.Minute - time.Second)
 		e.look()

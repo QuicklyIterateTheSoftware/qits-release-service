@@ -37,10 +37,12 @@ const (
 	// preparerMB that of a preparer.
 	idleMB     = 128
 	preparerMB = 512
+	// KeeperMB is the memory limit of a node's keeper of the release directories.
+	KeeperMB = 512
 	// standingMB is what the standing containers of a node take of it at least, the
 	// preparer and the one that keeps the directories: no step ever has that, nor what the
 	// node's image builder has (standing).
-	standingMB = preparerMB + 128
+	standingMB = preparerMB + KeeperMB
 	// askAgain is when a refused ask is repeated although nothing says that it helps:
 	// its turn at nodes-control is kept for 3 minutes.
 	askAgain = 2 * time.Minute

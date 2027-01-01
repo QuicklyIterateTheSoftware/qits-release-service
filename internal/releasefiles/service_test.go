@@ -159,10 +159,25 @@ func (w *world) Put(_ context.Context, id string, r nodescontrol.Request) (nodes
 		c.State = nodescontrol.StatePulling
 		w.requests[id] = r
 	}
+	c.MemoryMB = r.MemoryMB
 	if w.lose {
 		w.lose = false
 		return nodescontrol.Container{}, errors.New("the answer was lost")
 	}
+	return *c, nil
+}
+
+func (w *world) SetMemory(_ context.Context, id string, mb int) (nodescontrol.Container, error) {
+	if err := w.call("memory " + id); err != nil {
+		return nodescontrol.Container{}, err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	c := w.containers[id]
+	if c == nil {
+		return nodescontrol.Container{}, &nodescontrol.Problem{Status: 404, Code: nodescontrol.CodeUnknownContainer, Message: "there is none"}
+	}
+	c.MemoryMB = mb
 	return *c, nil
 }
 
@@ -396,7 +411,7 @@ func TestStandingContainersComeUp(t *testing.T) {
 		{Name: "go-cache", Path: "/caches/go", Cache: true},
 		{Source: "/srv/qits/qits-mirror/node-git", Path: "/run/qits-node-mirror", ReadOnly: true, Create: true, Cache: true},
 	}
-	if k.User != "0" || k.DropCapabilities || k.Job || !slices.Equal(k.Directories, wantKeeperDirs) {
+	if k.User != "0" || k.MemoryMB != 512 || k.SwapMB != 512 || k.DropCapabilities || k.Job || !slices.Equal(k.Directories, wantKeeperDirs) {
 		t.Errorf("the keeper is %s (dirs=%v)", k, k.Directories)
 	}
 	if len(k.Command) != 2 || !strings.Contains(k.Command[1], "chmod 0755 /work ") || !strings.Contains(k.Command[1], "chown 1001:1001 /caches/go ") {
@@ -1231,5 +1246,104 @@ func TestCommandRetriesWhenRunReportsNotFound(t *testing.T) {
 	}
 	if left != 0 {
 		t.Fatalf("%d rows left in release_node_command, want 0", left)
+	}
+}
+
+// Memory drift on an existing keeper is reconciled in place via SetMemory without calling Put
+// or needing an image change (qits-6160). Preparers are left alone: nodehome resizes them.
+func TestKeeperMemoryIsReconciledWithoutExchange(t *testing.T) {
+	w := newWorld(t)
+	w.up()
+	keeperID, preparerID := w.row(Keeper).ContainerID, w.row(PreparerKind).ContainerID
+	puts, gen := w.count("put"), w.containers[keeperID].Generation
+
+	w.containers[keeperID].MemoryMB = 128
+	w.containers[preparerID].MemoryMB = 2048
+	w.converge()
+
+	if w.containers[keeperID].MemoryMB != 512 {
+		t.Errorf("keeper memory = %d, want 512", w.containers[keeperID].MemoryMB)
+	}
+	if w.count("memory") != 1 {
+		t.Errorf("SetMemory called %d times, want 1", w.count("memory"))
+	}
+	if w.count("put") != puts || w.containers[keeperID].Generation != gen {
+		t.Errorf("Put called during memory-only reconciliation: puts=%d (was %d), gen=%d (was %d)", w.count("put"), puts, w.containers[keeperID].Generation, gen)
+	}
+	if w.containers[preparerID].MemoryMB != 2048 {
+		t.Errorf("preparer memory was overwritten to %d, want 2048", w.containers[preparerID].MemoryMB)
+	}
+
+	// Refusal records the problem, backs off for refusedWait, and leaves the connected keeper usable.
+	w.containers[keeperID].MemoryMB = 128
+	w.refuse["memory"] = &nodescontrol.Problem{Status: 409, Code: nodescontrol.CodeNoSpace, Message: "no room"}
+	w.converge()
+	if w.containers[keeperID].MemoryMB != 128 || !strings.Contains(w.row(Keeper).Problem, "no room") {
+		t.Fatalf("after refusal: mem=%d, problem=%q", w.containers[keeperID].MemoryMB, w.row(Keeper).Problem)
+	}
+	if err := w.s.Ready(t.Context(), nodeID); err != nil {
+		t.Errorf("connected keeper stopped serving on SetMemory refusal: %v", err)
+	}
+	calls := w.count("memory")
+	w.converge()
+	if w.count("memory") != calls {
+		t.Errorf("retried SetMemory before refusedWait")
+	}
+	delete(w.refuse, "memory")
+	w.pass(refusedWait)
+	w.converge()
+	if w.containers[keeperID].MemoryMB != 512 || w.row(Keeper).Problem != "" {
+		t.Errorf("after recovery: mem=%d, problem=%q", w.containers[keeperID].MemoryMB, w.row(Keeper).Problem)
+	}
+}
+
+// SwapMB is part of hash(req), so raising an existing keeper from 128/0 to 512/512 raises
+// memory immediately via SetMemory while waiting settleTime, then exchanges via Put for SwapMB.
+func TestKeeperSwapChangeTriggersExchange(t *testing.T) {
+	req := KeeperOf(nodeID, image1, "status")
+	withOldMem := req
+	withOldMem.MemoryMB = 128
+	if hash(req) != hash(withOldMem) {
+		t.Fatal("MemoryMB changed hash(req)")
+	}
+	withOldSwap := req
+	withOldSwap.SwapMB = 0
+	if hash(req) == hash(withOldSwap) {
+		t.Fatal("SwapMB did not change hash(req)")
+	}
+
+	w := newWorld(t)
+	w.up()
+	keeperID := w.row(Keeper).ContainerID
+	puts, gen := w.count("put"), w.containers[keeperID].Generation
+
+	// Simulate an existing keeper created with old 128 MiB memory and 0 MiB swap.
+	oldReq := w.requests[keeperID]
+	oldReq.MemoryMB, oldReq.SwapMB = 128, 0
+	oldHash := hash(oldReq)
+	w.requests[keeperID] = oldReq
+	w.containers[keeperID].MemoryMB = 128
+	w.exec(`update release_node_standing set request_hash = $1, wanted_hash = $1, wanted_since = null where container_id = $2`, oldHash, keeperID)
+
+	// First pass: SetMemory raises memory immediately; Put waits settleTime.
+	w.converge()
+	if w.containers[keeperID].MemoryMB != 512 || w.count("memory") != 1 {
+		t.Fatalf("during settleTime: mem=%d, memory calls=%d", w.containers[keeperID].MemoryMB, w.count("memory"))
+	}
+	if w.count("put") != puts || w.containers[keeperID].Generation != gen {
+		t.Fatalf("exchanged before settleTime: puts=%d (was %d), gen=%d (was %d)", w.count("put"), puts, w.containers[keeperID].Generation, gen)
+	}
+
+	// After settleTime: Put exchanges the keeper with SwapMB=512 and MemoryMB=512; no extra SetMemory.
+	w.pass(settleTime)
+	w.converge()
+	if w.count("put") != puts+1 || w.containers[keeperID].Generation != gen+1 {
+		t.Fatalf("did not exchange after settleTime: puts=%d (was %d), gen=%d (was %d)", w.count("put"), puts, w.containers[keeperID].Generation, gen)
+	}
+	if w.count("memory") != 1 {
+		t.Errorf("SetMemory called %d times, want 1", w.count("memory"))
+	}
+	if got := w.requests[keeperID]; got.MemoryMB != 512 || got.SwapMB != 512 {
+		t.Errorf("exchanged keeper has MemoryMB=%d SwapMB=%d, want 512/512", got.MemoryMB, got.SwapMB)
 	}
 }
