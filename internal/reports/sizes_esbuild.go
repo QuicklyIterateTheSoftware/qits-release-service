@@ -1,6 +1,7 @@
 package reports
 
 import (
+	"cmp"
 	"compress/gzip"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
@@ -25,11 +27,14 @@ const (
 )
 
 var (
-	esbuildStatsRule = regexp.MustCompile(`^dist/(.+/)?stats\.json$`)
+	esbuildStatsRule = regexp.MustCompile(`^dist/(.+/)?(stats|browser-stats|server-stats)\.json$`)
 	// Angular esbuild emits 8-char uppercase alphanumeric hashes (-ABC12345).
+	// Angular 22's Rolldown chunk optimizer emits 8-char base64url hashes
+	// (-WgH4fXoK, -BE5Tco5_, --dirp7TD, -7-xQ_EJn).
 	// Also strip lowercase hex hashes of 8+ chars containing at least one digit.
-	esbuildHashUpper = regexp.MustCompile(`-[A-Z0-9]{8}$`)
-	esbuildHashHex   = regexp.MustCompile(`[.-][0-9a-f]{8,}$`)
+	esbuildHashUpper  = regexp.MustCompile(`-[A-Z0-9]{8}$`)
+	esbuildHashBase64 = regexp.MustCompile(`-[A-Za-z0-9_-]{8}$`)
+	esbuildHashHex    = regexp.MustCompile(`[.-][0-9a-f]{8,}$`)
 )
 
 type angularEsbuildSizeParser struct{}
@@ -55,12 +60,29 @@ func (angularEsbuildSizeParser) Parse(src *source, worktree string, files []stri
 		return nil
 	}
 	nonInjected := readAngularNonInjected(src)
+	// Parse Angular 22 split metafiles (browser-stats.json, server-stats.json)
+	// before legacy stats.json so a directory carrying both browser-stats.json
+	// and stats.json does not double-count browser outputs.
+	ordered := slices.Clone(files)
+	slices.SortFunc(ordered, func(a, b string) int {
+		if c := cmp.Compare(statsFilePriority(a), statsFilePriority(b)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a, b)
+	})
 	type parsedMeta struct {
 		statsPath string
+		isServer  bool
 		outputs   map[string]*esbuildOutput
 	}
 	var parsed []parsedMeta
-	for _, p := range files {
+	browserDirs := map[string]bool{}
+	for _, p := range ordered {
+		dir := path.Dir(p)
+		base := path.Base(p)
+		if base == "stats.json" && browserDirs[dir] {
+			continue
+		}
 		outputs, err := readEsbuildMetafile(src, p)
 		if err != nil {
 			skip(p, err)
@@ -70,12 +92,23 @@ func (angularEsbuildSizeParser) Parse(src *source, worktree string, files []stri
 			skip(p, errors.New("esbuild metafile holds no outputs"))
 			continue
 		}
-		parsed = append(parsed, parsedMeta{statsPath: p, outputs: outputs})
+		if base == "browser-stats.json" {
+			browserDirs[dir] = true
+		}
+		parsed = append(parsed, parsedMeta{
+			statsPath: p,
+			isServer:  base == "server-stats.json",
+			outputs:   outputs,
+		})
 	}
 	if len(parsed) == 0 {
 		return nil
 	}
-	multi := len(parsed) > 1
+	dirs := map[string]struct{}{}
+	for _, m := range parsed {
+		dirs[path.Dir(m.statsPath)] = struct{}{}
+	}
+	multi := len(dirs) > 1
 	var entries []apigen.BuildSizeEntryDto
 	for _, m := range parsed {
 		dir := path.Dir(m.statsPath)
@@ -87,9 +120,20 @@ func (angularEsbuildSizeParser) Parse(src *source, worktree string, files []stri
 				prefix = rel + "/"
 			}
 		}
-		entries = append(entries, buildEsbuildEntries(src, worktree, dir, prefix, m.outputs, nonInjected)...)
+		entries = append(entries, buildEsbuildEntries(src, worktree, dir, prefix, m.outputs, nonInjected, m.isServer)...)
 	}
 	return finalizeSizes(angularEsbuildProducer, entries, maxSizeReportBytes)
+}
+
+func statsFilePriority(p string) int {
+	switch path.Base(p) {
+	case "browser-stats.json":
+		return 0
+	case "server-stats.json":
+		return 1
+	default:
+		return 2
+	}
 }
 
 // readEsbuildMetafile stream-parses an esbuild metafile JSON object, skipping
@@ -213,14 +257,16 @@ func readEsbuildImports(dec *json.Decoder, into *[]esbuildImport) error {
 }
 
 // buildEsbuildEntries classifies every output in outputs, computes gzip sizes
-// from emitted files beside stats.json, and normalizes contributing inputs.
-func buildEsbuildEntries(src *source, worktree, statsDir, prefix string, outputs map[string]*esbuildOutput, nonInjected map[string]bool) []apigen.BuildSizeEntryDto {
-	categories := classifyEsbuildOutputs(outputs, nonInjected)
+// from emitted files beside stats.json / browser-stats.json / server-stats.json,
+// and normalizes contributing inputs.
+func buildEsbuildEntries(src *source, worktree, statsDir, prefix string, outputs map[string]*esbuildOutput, nonInjected map[string]bool, forceServer bool) []apigen.BuildSizeEntryDto {
+	categories := classifyEsbuildOutputs(outputs, nonInjected, forceServer)
 	entries := make([]apigen.BuildSizeEntryDto, 0, len(outputs))
 	for outKey, out := range outputs {
 		cat := categories[outKey]
-		emittedRel, comp := measureEmittedGzip(src, statsDir, outKey, cat == "server")
-		logicalName := logicalOutputName(outKey, cat == "server")
+		isServer := cat == "server"
+		emittedRel, comp := measureEmittedGzip(src, statsDir, outKey, isServer)
+		logicalName := logicalOutputName(outKey, isServer)
 		if prefix != "" {
 			logicalName = prefix + logicalName
 			emittedRel = prefix + emittedRel
@@ -246,19 +292,19 @@ func buildEsbuildEntries(src *source, worktree, statsDir, prefix string, outputs
 
 // classifyEsbuildOutputs partitions outputs into "server", "initial", "lazy",
 // and "asset":
-//   - "server": outputs under server/ (Angular SSR builds)
+//   - "server": all outputs from server-stats.json or under server/ (Angular SSR builds)
 //   - "asset": non-JS/CSS browser outputs (fonts, images, html, etc.)
 //   - "initial": browser JS/CSS entry points (not dynamic-import targets and
 //     not inject:false bundles) plus their transitive non-dynamic-import
 //     JS/CSS closure
 //   - "lazy": all remaining browser JS/CSS chunks
-func classifyEsbuildOutputs(outputs map[string]*esbuildOutput, nonInjected map[string]bool) map[string]string {
+func classifyEsbuildOutputs(outputs map[string]*esbuildOutput, nonInjected map[string]bool, forceServer bool) map[string]string {
 	cats := make(map[string]string, len(outputs))
 	browserCode := map[string]bool{}
 	dynamicTargets := map[string]bool{}
 
 	for k := range outputs {
-		if isServerOutput(k) {
+		if forceServer || isServerOutput(k) {
 			cats[k] = "server"
 			continue
 		}
@@ -367,12 +413,16 @@ func bundleStem(logicalName string) string {
 	return strings.TrimSuffix(base, ext)
 }
 
-// logicalOutputName strips any leading "browser/" prefix for browser outputs
-// and strips bundler content hashes from the filename so releases match across
-// builds.
+// logicalOutputName strips any leading "browser/" prefix for browser outputs,
+// ensures server outputs carry a single "server/" prefix, and strips bundler
+// content hashes from the filename so releases match across builds.
 func logicalOutputName(outKey string, isServer bool) string {
 	p := outKey
-	if !isServer {
+	if isServer {
+		if !strings.HasPrefix(p, "server/") {
+			p = "server/" + p
+		}
+	} else {
 		p = strings.TrimPrefix(p, "browser/")
 	}
 	dir := path.Dir(p)
@@ -394,6 +444,13 @@ func stripContentHash(stem string) string {
 	if loc := esbuildHashUpper.FindStringIndex(stem); loc != nil && loc[0] > 0 {
 		return stem[:loc[0]]
 	}
+	if loc := esbuildHashBase64.FindStringIndex(stem); loc != nil && loc[0] > 0 {
+		prefix := stem[:loc[0]]
+		hash := stem[loc[0]+1:]
+		if prefix == "chunk" || looksLikeBase64Hash(hash) {
+			return prefix
+		}
+	}
 	if loc := esbuildHashHex.FindStringIndex(stem); loc != nil && loc[0] > 0 {
 		// Require at least one digit so hyphenated lowercase words like
 		// "-component" or "-polyfills" are never mistaken for a hex hash.
@@ -404,20 +461,67 @@ func stripContentHash(stem string) string {
 	return stem
 }
 
-// measureEmittedGzip locates the emitted file on disk beside stats.json
-// (checking both <dir>/<outKey> and <dir>/browser/<outKey>), streams it
+// looksLikeBase64Hash distinguishes random 8-char Rolldown base64url hashes
+// (mixed case, digits, or _/- with uppercase) from ordinary lowercase or
+// TitleCase hyphenated words like "vendor-polyfill", "angular-app-manifest",
+// or "app-Settings".
+func looksLikeBase64Hash(h string) bool {
+	upper, digits := 0, 0
+	hasSym := false
+	upperAfterFirst := false
+	for i := 0; i < len(h); i++ {
+		c := h[i]
+		switch {
+		case c >= 'A' && c <= 'Z':
+			upper++
+			if i > 0 {
+				upperAfterFirst = true
+			}
+		case c >= '0' && c <= '9':
+			digits++
+		case c == '_' || c == '-':
+			hasSym = true
+		}
+	}
+	if digits > 0 {
+		return true
+	}
+	return upper >= 2 || (upper == 1 && (upperAfterFirst || hasSym))
+}
+
+// measureEmittedGzip locates the emitted file on disk beside the stats file
+// (checking <dir>/server/<outKey> and <dir>/<outKey> for server outputs, or
+// <dir>/<outKey> and <dir>/browser/<outKey> for browser outputs), streams it
 // through gzip without buffering the output, and returns the relative emitted
 // path and compressed byte count (nil if absent or unreadable).
 func measureEmittedGzip(src *source, statsDir, outKey string, isServer bool) (string, *int64) {
-	candidates := []struct {
+	type candidate struct {
 		rel      string
 		fullPath string
-	}{{rel: outKey, fullPath: path.Join(statsDir, outKey)}}
-	if !isServer && !strings.HasPrefix(outKey, "browser/") {
-		candidates = append(candidates, struct {
-			rel      string
-			fullPath string
-		}{rel: path.Join("browser", outKey), fullPath: path.Join(statsDir, "browser", outKey)})
+	}
+	var candidates []candidate
+	defaultRel := outKey
+	if isServer {
+		if !strings.HasPrefix(outKey, "server/") {
+			defaultRel = path.Join("server", outKey)
+			candidates = append(candidates,
+				candidate{rel: defaultRel, fullPath: path.Join(statsDir, "server", outKey)},
+				candidate{rel: outKey, fullPath: path.Join(statsDir, outKey)},
+			)
+		} else {
+			candidates = append(candidates,
+				candidate{rel: outKey, fullPath: path.Join(statsDir, outKey)},
+			)
+		}
+	} else {
+		candidates = append(candidates,
+			candidate{rel: outKey, fullPath: path.Join(statsDir, outKey)},
+		)
+		if !strings.HasPrefix(outKey, "browser/") {
+			candidates = append(candidates,
+				candidate{rel: path.Join("browser", outKey), fullPath: path.Join(statsDir, "browser", outKey)},
+			)
+		}
 	}
 	for _, c := range candidates {
 		f, _, err := src.open(c.fullPath)
@@ -435,7 +539,7 @@ func measureEmittedGzip(src *source, statsDir, outKey string, isServer bool) (st
 		}
 		return c.rel, nil
 	}
-	return outKey, nil
+	return defaultRel, nil
 }
 
 func buildEsbuildInputs(raw map[string]int64, worktree string) []apigen.BuildSizeInputDto {
