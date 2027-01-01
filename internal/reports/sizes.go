@@ -59,8 +59,12 @@ var sizeParsers = []SizeParser{
 }
 
 // BuildCompactSizeSummary builds the durable, input-free summary persisted in
-// size_summary jsonb. Entries sharing the same logical (name, category) are
-// folded together so cross-release lookups by logical name stay unambiguous.
+// size_summary jsonb. Entries with a unique logical (category, name) are kept
+// for per-entry baseline comparisons; ambiguous keys shared by multiple entries
+// (such as anonymous code-split chunks normalizing to "chunk.js" or
+// "server/chunk.mjs") are omitted from Entries so individual rows are never
+// compared against a summed aggregate, while Totals and Categories remain exact
+// across all entries.
 func BuildCompactSizeSummary(s *apigen.StepReportSizes) CompactSizeSummary {
 	out := CompactSizeSummary{
 		Producer:   s.Producer,
@@ -70,41 +74,24 @@ func BuildCompactSizeSummary(s *apigen.StepReportSizes) CompactSizeSummary {
 	}
 	copy(out.Categories, s.Categories)
 	type key struct{ name, category string }
-	type acc struct {
-		name, category string
-		raw            int64
-		comp           int64
-		allComp        bool
-	}
-	byKey := map[key]*acc{}
-	var order []key
+	counts := make(map[key]int, len(s.Entries))
 	for _, e := range s.Entries {
-		k := key{e.Name, e.Category}
-		a := byKey[k]
-		if a == nil {
-			a = &acc{name: e.Name, category: e.Category, allComp: true}
-			byKey[k] = a
-			order = append(order, k)
-		}
-		a.raw += e.RawBytes
-		if e.CompressedBytes != nil {
-			a.comp += *e.CompressedBytes
-		} else {
-			a.allComp = false
-		}
+		counts[key{e.Name, e.Category}]++
 	}
-	out.Entries = make([]apigen.BuildSizeBaselineEntryDto, 0, len(order))
-	for _, k := range order {
-		a := byKey[k]
+	out.Entries = make([]apigen.BuildSizeBaselineEntryDto, 0, len(s.Entries))
+	for _, e := range s.Entries {
+		if counts[key{e.Name, e.Category}] != 1 {
+			continue
+		}
 		var comp *int64
-		if a.allComp {
-			v := a.comp
+		if e.CompressedBytes != nil {
+			v := *e.CompressedBytes
 			comp = &v
 		}
 		out.Entries = append(out.Entries, apigen.BuildSizeBaselineEntryDto{
-			Name:            a.name,
-			Category:        a.category,
-			RawBytes:        a.raw,
+			Name:            e.Name,
+			Category:        e.Category,
+			RawBytes:        e.RawBytes,
 			CompressedBytes: comp,
 		})
 	}

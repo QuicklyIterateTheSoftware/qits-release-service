@@ -263,10 +263,17 @@ func buildEsbuildEntries(src *source, worktree, statsDir, prefix string, outputs
 	categories := classifyEsbuildOutputs(outputs, nonInjected, forceServer)
 	entries := make([]apigen.BuildSizeEntryDto, 0, len(outputs))
 	for outKey, out := range outputs {
+		if isVirtualAngularComponentStyle(outKey, out) {
+			continue
+		}
 		cat := categories[outKey]
 		isServer := cat == "server"
 		emittedRel, comp := measureEmittedGzip(src, statsDir, outKey, isServer)
-		logicalName := logicalOutputName(outKey, isServer)
+		if comp == nil && isUnemittedAngularVirtualStyle(outKey, out) {
+			continue
+		}
+		normEntry := normalizeInputPath(out.entryPoint, worktree)
+		logicalName := logicalOutputNameForEntry(outKey, normEntry, isServer)
 		if prefix != "" {
 			logicalName = prefix + logicalName
 			emittedRel = prefix + emittedRel
@@ -282,12 +289,47 @@ func buildEsbuildEntries(src *source, worktree, statsDir, prefix string, outputs
 			Category:        cat,
 			RawBytes:        rawBytes,
 			CompressedBytes: comp,
-			EntryPoint:      normalizeInputPath(out.entryPoint, worktree),
+			EntryPoint:      normEntry,
 			Inputs:          inputs,
 			TruncatedInputs: 0,
 		})
 	}
 	return entries
+}
+
+// isVirtualAngularComponentStyle reports whether an output is an Angular
+// virtual component stylesheet (inlined into JS chunks by Angular and never
+// emitted as a standalone .css file on disk).
+func isVirtualAngularComponentStyle(outKey string, out *esbuildOutput) bool {
+	if !strings.EqualFold(path.Ext(outKey), ".css") {
+		return false
+	}
+	if strings.HasPrefix(strings.TrimSpace(out.entryPoint), "angular:styles/component:") {
+		return true
+	}
+	if len(out.inputs) == 0 {
+		return false
+	}
+	for inKey := range out.inputs {
+		if !strings.HasPrefix(strings.TrimSpace(inKey), "angular:styles/component:") {
+			return false
+		}
+	}
+	return true
+}
+
+// isUnemittedAngularVirtualStyle reports whether a missing-on-disk .css output
+// consists exclusively of virtual angular:styles/ inputs.
+func isUnemittedAngularVirtualStyle(outKey string, out *esbuildOutput) bool {
+	if !strings.EqualFold(path.Ext(outKey), ".css") || len(out.inputs) == 0 {
+		return false
+	}
+	for inKey := range out.inputs {
+		if !strings.HasPrefix(strings.TrimSpace(inKey), "angular:styles/") {
+			return false
+		}
+	}
+	return true
 }
 
 // classifyEsbuildOutputs partitions outputs into "server", "initial", "lazy",
@@ -440,6 +482,78 @@ func logicalOutputName(outKey string, isServer bool) string {
 	return name
 }
 
+// logicalOutputNameForEntry refines anonymous hash-stripped chunk names
+// ("chunk.js", "chunk.mjs", "server/chunk.mjs", etc.) using a stable stem
+// derived from normEntryPoint when available (e.g. a lazy Angular route like
+// "src/app/routes/.../release-request.page.ts" -> "release-request.page.js" or
+// "server/release-request.page.mjs"), preserving directory prefixes and file
+// extensions.
+func logicalOutputNameForEntry(outKey, normEntryPoint string, isServer bool) string {
+	name := logicalOutputName(outKey, isServer)
+	if bundleStem(name) != "chunk" || normEntryPoint == "" {
+		return name
+	}
+	stem := entryPointStem(normEntryPoint)
+	if stem == "" {
+		return name
+	}
+	dir := path.Dir(name)
+	ext := path.Ext(path.Base(name))
+	derived := stem + ext
+	if dir != "." && dir != "" {
+		return dir + "/" + derived
+	}
+	return derived
+}
+
+func entryPointStem(entryPoint string) string {
+	p := strings.TrimSpace(entryPoint)
+	if p == "" {
+		return ""
+	}
+	// Skip virtual namespaces (e.g. "angular:...") which are not source file paths.
+	if colon := strings.IndexByte(p, ':'); colon > 0 && !strings.Contains(p[:colon], "/") {
+		return ""
+	}
+	if q := strings.IndexByte(p, '?'); q >= 0 {
+		p = p[:q]
+	}
+	p = path.Clean(p)
+	if p == "." || p == "/" || p == ".." {
+		return ""
+	}
+	base := path.Base(p)
+	ext := path.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	if strings.EqualFold(stem, "index") {
+		dir := path.Dir(p)
+		for dir != "." && dir != "/" && dir != ".." && dir != "" {
+			seg := path.Base(dir)
+			if !isGenericEntryDir(seg) {
+				stem = seg
+				break
+			}
+			next := path.Dir(dir)
+			if next == dir {
+				break
+			}
+			dir = next
+		}
+	}
+	if stem == "" || stem == "." || stem == ".." || stem == "chunk" {
+		return ""
+	}
+	return stem
+}
+
+func isGenericEntryDir(seg string) bool {
+	switch strings.ToLower(seg) {
+	case "src", "dist", "lib", "libs", "esm", "cjs", "es", "build", "out", "fesm2022", "fesm2020", "node_modules":
+		return true
+	}
+	return false
+}
+
 func stripContentHash(stem string) string {
 	if loc := esbuildHashUpper.FindStringIndex(stem); loc != nil && loc[0] > 0 {
 		return stem[:loc[0]]
@@ -581,8 +695,9 @@ func cleanRelPath(p string) string {
 	return strings.TrimPrefix(c, "/")
 }
 
-// normalizeInputPath strips any worktree prefix and redundant path segments
-// while preserving esbuild virtual namespaces like "angular:..." intact.
+// normalizeInputPath strips any worktree prefix or embedded worktree path
+// (e.g. inside virtual prefixes like "angular:styles/component:css;<hash>;<worktree>/...")
+// and redundant path segments while preserving esbuild virtual namespaces intact.
 func normalizeInputPath(p, worktree string) string {
 	p = strings.ReplaceAll(strings.TrimSpace(p), "\\", "/")
 	if p == "" {
@@ -590,8 +705,11 @@ func normalizeInputPath(p, worktree string) string {
 	}
 	if worktree != "" {
 		wt := strings.TrimRight(strings.ReplaceAll(worktree, "\\", "/"), "/")
-		if rest, ok := strings.CutPrefix(p, wt+"/"); ok {
-			p = rest
+		if wt != "" {
+			p = strings.ReplaceAll(p, wt+"/", "")
+			if p == wt {
+				p = "."
+			}
 		}
 	}
 	// Preserve esbuild virtual namespaces (e.g. "angular:styles/global:styles").

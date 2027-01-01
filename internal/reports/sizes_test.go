@@ -179,7 +179,7 @@ func TestAngularEsbuildSizeParser(t *testing.T) {
 	check("browser/main-ABC12345.js", "main.js", "initial", int64(len(mainJS)), gzipSize(t, mainJS))
 	check("browser/chunk-SHRD1234.js", "chunk.js", "initial", int64(len(sharedJS)), gzipSize(t, sharedJS))
 	check("browser/styles-7X4K2M9P.css", "styles.css", "initial", int64(len(stylesCSS)), gzipSize(t, stylesCSS))
-	check("browser/chunk-LAZY5678.js", "chunk.js", "lazy", int64(len(lazyJS)), gzipSize(t, lazyJS))
+	check("browser/chunk-LAZY5678.js", "settings.routes.js", "lazy", int64(len(lazyJS)), gzipSize(t, lazyJS))
 	check("browser/swagger-ui-99887766.css", "swagger-ui.css", "lazy", int64(len(swaggerCSS)), gzipSize(t, swaggerCSS))
 	check("browser/media/logo-a1b2c3d4.svg", "media/logo.svg", "asset", int64(len(logoSVG)), gzipSize(t, logoSVG))
 	check("server/server.mjs", "server/server.mjs", "server", int64(len(serverMJS)), gzipSize(t, serverMJS))
@@ -213,7 +213,7 @@ func TestAngularEsbuildSizeParser(t *testing.T) {
 		t.Errorf("categories = %v", cats)
 	}
 
-	// Compact summary folds duplicate (chunk.js, ...) cleanly without inputs.
+	// Compact summary preserves all unique (category, name) entries without inputs.
 	compact := BuildCompactSizeSummary(sz)
 	if compact.Totals.RawBytes != sz.Totals.RawBytes || len(compact.Entries) != 7 {
 		t.Fatalf("compact summary: %+v", compact)
@@ -708,6 +708,340 @@ func TestAngularEsbuildMultiProjectPrefix(t *testing.T) {
 	for k, w := range want {
 		if got[k] != w {
 			t.Errorf("entry %q = %q, want %q (all=%v)", k, got[k], w, got)
+		}
+	}
+}
+
+func TestAngular22VirtualComponentStylesAndEmbeddedWorktreeSanitization(t *testing.T) {
+	const worktree = "/workspace/agents/01a2d134-test/qits-landing-app"
+	mainJS := strings.Repeat("console.log('main');", 30)
+	stylesCSS := strings.Repeat("body{margin:0}", 20)
+	lazyA := strings.Repeat("export const a=1;", 25)
+	lazyB := strings.Repeat("export const b=2;", 18)
+
+	// Build a metafile with:
+	// - real JS & global CSS outputs emitted on disk
+	// - virtual angular:styles/component: .css outputs NOT emitted on disk
+	// - an unemitted angular:styles/ virtual .css output NOT emitted on disk
+	// - embedded worktree path inside an angular:styles/component:... input on a JS chunk
+	// - > maxSizeEntries lazy entries so "(other)" remainder is exercised too
+	var outParts []string
+	outParts = append(outParts, fmt.Sprintf(`"main-DMZWBZAG.js": {
+		"bytes": %d,
+		"entryPoint": %q,
+		"imports": [{"path": "chunk-LAZY0001.js", "kind": "dynamic-import"}],
+		"inputs": {
+			%q: {"bytesInOutput": 300},
+			%q: {"bytesInOutput": 120}
+		}
+	}`, len(mainJS), worktree+"/src/main.ts", worktree+"/src/main.ts",
+		"angular:styles/component:css;b7d8e29e82d3f2d9;"+worktree+"/src/app/ui/components/work-refs/release-request-ref.ts"))
+	outParts = append(outParts, fmt.Sprintf(`"styles-ZREEIJR6.css": {
+		"bytes": %d,
+		"entryPoint": "angular:styles/global:styles",
+		"imports": [],
+		"inputs": {%q: {"bytesInOutput": 200}}
+	}`, len(stylesCSS), worktree+"/src/styles.css"))
+	outParts = append(outParts, fmt.Sprintf(`"chunk-LAZY0001.js": {
+		"bytes": %d,
+		"entryPoint": %q,
+		"imports": [],
+		"inputs": {%q: {"bytesInOutput": 250}}
+	}`, len(lazyA), worktree+"/src/app/routes/release-requests/release-request.page.ts",
+		worktree+"/src/app/routes/release-requests/release-request.page.ts"))
+	// Virtual Angular 22 component stylesheets (never emitted as .css files on disk).
+	outParts = append(outParts, fmt.Sprintf(`"release-request-ref-W73YCECL.css": {
+		"bytes": 2596,
+		"imports": [],
+		"inputs": {
+			%q: {"bytesInOutput": 2596}
+		}
+	}`, "angular:styles/component:css;b7d8e29e82d3f2d9;"+worktree+"/src/app/ui/components/work-refs/release-request-ref.ts"))
+	outParts = append(outParts, `"badge-EGAOBK5Y.css": {
+		"bytes": 949,
+		"entryPoint": "angular:styles/component:css;1122334455667788;/workspace/agents/01a2d134-test/qits-landing-app/src/app/ui/badge.ts",
+		"imports": [],
+		"inputs": {}
+	}`)
+	// Unemitted virtual angular:styles/ CSS output (non-component prefix).
+	outParts = append(outParts, `"virtual-theme-ABCD1234.css": {
+		"bytes": 300,
+		"imports": [],
+		"inputs": {
+			"angular:styles/virtual:theme": {"bytesInOutput": 300}
+		}
+	}`)
+
+	fsys := fstest.MapFS{
+		"dist/app/browser/main-DMZWBZAG.js":    file(mainJS),
+		"dist/app/browser/styles-ZREEIJR6.css": file(stylesCSS),
+		"dist/app/browser/chunk-LAZY0001.js":   file(lazyA),
+	}
+	// Add enough real emitted lazy chunks so capEntries produces an "(other)" entry
+	// and verify its compressedBytes remains populated (non-nil).
+	for i := 0; i < maxSizeEntries+5; i++ {
+		fname := fmt.Sprintf("extra-%04d-ABCD1234.js", i)
+		outParts = append(outParts, fmt.Sprintf(`%q: {"bytes": %d, "imports": [], "inputs": {}}`, fname, len(lazyB)))
+		fsys["dist/app/browser/"+fname] = file(lazyB)
+	}
+	browserMeta := `{"outputs":{` + strings.Join(outParts, ",") + `}}`
+	fsys["dist/app/browser-stats.json"] = file(browserMeta)
+
+	full := &Full{Worktree: worktree}
+	var warned []string
+	summary := collect(fsys, full, func(w string) { warned = append(warned, w) })
+	if len(warned) != 0 || summary.Warnings != 0 {
+		t.Fatalf("unexpected warnings: %v", warned)
+	}
+	if summary.Sizes == nil || summary.Sizes.CompressedBytes == nil {
+		t.Fatalf("expected non-nil summary CompressedBytes, got %+v", summary.Sizes)
+	}
+	r, err := full.finish(summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sz := r.Sizes
+	if sz == nil {
+		t.Fatal("nil sizes")
+	}
+	if sz.Totals.CompressedBytes == nil || *sz.Totals.CompressedBytes <= 0 {
+		t.Fatalf("totals.compressedBytes = %v, want non-nil > 0", sz.Totals.CompressedBytes)
+	}
+	wantRaw := int64(len(mainJS) + len(stylesCSS) + len(lazyA) + (maxSizeEntries+5)*len(lazyB))
+	if sz.Totals.RawBytes != wantRaw {
+		t.Errorf("totals.rawBytes = %d, want %d (virtual component CSS must not be double-counted)", sz.Totals.RawBytes, wantRaw)
+	}
+	catByName := map[string]apigen.BuildSizeCategoryDto{}
+	for _, c := range sz.Categories {
+		catByName[c.Category] = c
+	}
+	for _, catName := range []string{"initial", "lazy"} {
+		c, ok := catByName[catName]
+		if !ok {
+			t.Fatalf("missing category %q in %+v", catName, sz.Categories)
+		}
+		if c.CompressedBytes == nil || *c.CompressedBytes <= 0 {
+			t.Errorf("category %q compressedBytes = %v, want non-nil > 0", catName, c.CompressedBytes)
+		}
+	}
+	// Verify "(other)" remainder entry exists and has non-nil gzip.
+	foundOther := false
+	for _, e := range sz.Entries {
+		if strings.HasPrefix(e.Name, "release-request-ref") || strings.HasPrefix(e.Name, "badge") || strings.HasPrefix(e.Name, "virtual-theme") {
+			t.Errorf("virtual Angular stylesheet should have been skipped: %+v", e)
+		}
+		if e.Name == remainderLabel {
+			foundOther = true
+			if e.CompressedBytes == nil || *e.CompressedBytes <= 0 {
+				t.Errorf("(other) remainder compressedBytes = %v, want non-nil > 0", e.CompressedBytes)
+			}
+		}
+	}
+	if !foundOther {
+		t.Fatalf("expected %q remainder entry when exceeding %d entries", remainderLabel, maxSizeEntries)
+	}
+
+	// Verify embedded worktree path is never leaked anywhere in serialized StepReport.sizes.
+	rawJSON, err := json.Marshal(sz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawJSON), worktree) || strings.Contains(string(rawJSON), "/workspace/agents/") {
+		t.Fatalf("worktree path leaked into StepReport.sizes JSON: %s", rawJSON)
+	}
+	// Verify the virtual angular:styles/component:... input on main.js preserved its namespace and relative path.
+	wantVirtualInput := "angular:styles/component:css;b7d8e29e82d3f2d9;src/app/ui/components/work-refs/release-request-ref.ts"
+	foundSanitized := false
+	for _, e := range sz.Entries {
+		if e.Name != "main.js" {
+			continue
+		}
+		for _, in := range e.Inputs {
+			if in.Path == wantVirtualInput && in.Group == "angular" {
+				foundSanitized = true
+			}
+		}
+	}
+	if !foundSanitized {
+		t.Errorf("expected sanitized virtual input %q with group 'angular' on main.js", wantVirtualInput)
+	}
+}
+
+func TestNormalizeInputPathStripsEmbeddedWorktree(t *testing.T) {
+	const wt = "/workspace/agents/abc-123/repo"
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{
+			in:   wt + "/src/main.ts",
+			want: "src/main.ts",
+		},
+		{
+			in:   "angular:styles/component:css;b7d8e29e82d3f2d9;" + wt + "/src/app/ui/foo.ts",
+			want: "angular:styles/component:css;b7d8e29e82d3f2d9;src/app/ui/foo.ts",
+		},
+		{
+			in:   "angular:script/global;" + wt + "/src/a.js;" + wt + "/src/b.js",
+			want: "angular:script/global;src/a.js;src/b.js",
+		},
+		{
+			in:   "angular:styles/global:styles",
+			want: "angular:styles/global:styles",
+		},
+		{
+			in:   wt,
+			want: ".",
+		},
+	}
+	for _, tc := range cases {
+		if got := normalizeInputPath(tc.in, wt); got != tc.want {
+			t.Errorf("normalizeInputPath(%q, %q) = %q, want %q", tc.in, wt, got, tc.want)
+		}
+		if got := normalizeInputPath(tc.in, wt+"/"); got != tc.want {
+			t.Errorf("normalizeInputPath(%q, %q) = %q, want %q", tc.in, wt+"/", got, tc.want)
+		}
+	}
+}
+
+func TestLogicalOutputNameDerivedFromEntryPoint(t *testing.T) {
+	cases := []struct {
+		outKey     string
+		entryPoint string
+		isServer   bool
+		want       string
+	}{
+		{
+			outKey:     "chunk-CCfC_Fjl.js",
+			entryPoint: "src/app/routes/release-requests/release-request.page.ts",
+			isServer:   false,
+			want:       "release-request.page.js",
+		},
+		{
+			outKey:     "browser/chunk-LAZY5678.js",
+			entryPoint: "src/app/routes/release-requests/release-request.page.ts",
+			isServer:   false,
+			want:       "release-request.page.js",
+		},
+		{
+			outKey:     "chunk-YNLDLXTH.mjs",
+			entryPoint: "src/app/routes/release-requests/release-request.page.ts",
+			isServer:   true,
+			want:       "server/release-request.page.mjs",
+		},
+		{
+			outKey:     "server/chunk-YNLDLXTH.mjs",
+			entryPoint: "node_modules/swagger-ui-dist/swagger-ui-es-bundle.js",
+			isServer:   true,
+			want:       "server/swagger-ui-es-bundle.mjs",
+		},
+		{
+			outKey:     "chunk-7-xQ_EJn.js",
+			entryPoint: "src/app/routes/settings/index.ts",
+			isServer:   false,
+			want:       "settings.js",
+		},
+		{
+			outKey:     "chunk-7-xQ_EJn.js",
+			entryPoint: "node_modules/@scope/xterm/dist/index.mjs",
+			isServer:   false,
+			want:       "xterm.js",
+		},
+		{
+			outKey:     "chunk-7-xQ_EJn.js",
+			entryPoint: "",
+			isServer:   false,
+			want:       "chunk.js",
+		},
+		{
+			outKey:     "chunk-4TKHJ5WF.mjs",
+			entryPoint: "",
+			isServer:   true,
+			want:       "server/chunk.mjs",
+		},
+		{
+			outKey:     "chunk-7-xQ_EJn.js",
+			entryPoint: "angular:styles/component:css;hash;src/foo.ts",
+			isServer:   false,
+			want:       "chunk.js",
+		},
+		{
+			outKey:     "main-DMZWBZAG.js",
+			entryPoint: "src/app/custom-bootstrap.ts",
+			isServer:   false,
+			want:       "main.js",
+		},
+	}
+	for _, tc := range cases {
+		if got := logicalOutputNameForEntry(tc.outKey, tc.entryPoint, tc.isServer); got != tc.want {
+			t.Errorf("logicalOutputNameForEntry(%q, %q, %v) = %q, want %q", tc.outKey, tc.entryPoint, tc.isServer, got, tc.want)
+		}
+	}
+}
+
+func TestBuildCompactSizeSummaryOmitsAmbiguousDuplicateKeys(t *testing.T) {
+	ptr := func(v int64) *int64 { return &v }
+	sz := finalizeSizes("angular-esbuild", []apigen.BuildSizeEntryDto{
+		{Name: "main.js", File: "browser/main-AAAAAAAA.js", Category: "initial", RawBytes: 1000, CompressedBytes: ptr(400)},
+		{Name: "chunk.js", File: "browser/chunk-INIT0001.js", Category: "initial", RawBytes: 500, CompressedBytes: ptr(200)},
+		{Name: "release-request.page.js", File: "browser/chunk-PAGE0001.js", Category: "lazy", RawBytes: 800, CompressedBytes: ptr(300), EntryPoint: "src/app/routes/release-request.page.ts"},
+		{Name: "chunk.js", File: "browser/chunk-LAZY0001.js", Category: "lazy", RawBytes: 600, CompressedBytes: ptr(250)},
+		{Name: "chunk.js", File: "browser/chunk-LAZY0002.js", Category: "lazy", RawBytes: 400, CompressedBytes: ptr(150)},
+		{Name: "server/server.mjs", File: "server/server.mjs", Category: "server", RawBytes: 900, CompressedBytes: ptr(350)},
+		{Name: "server/chunk.mjs", File: "server/chunk-SRV00001.mjs", Category: "server", RawBytes: 700, CompressedBytes: ptr(280)},
+		{Name: "server/chunk.mjs", File: "server/chunk-SRV00002.mjs", Category: "server", RawBytes: 300, CompressedBytes: ptr(120)},
+	}, maxSizeReportBytes)
+
+	compact := BuildCompactSizeSummary(sz)
+
+	// Totals and Categories remain exact across all 8 entries (including omitted duplicates).
+	if compact.Totals.RawBytes != 5200 {
+		t.Fatalf("totals.rawBytes = %d, want 5200", compact.Totals.RawBytes)
+	}
+	if compact.Totals.CompressedBytes == nil || *compact.Totals.CompressedBytes != 2050 {
+		t.Fatalf("totals.compressedBytes = %v, want 2050", compact.Totals.CompressedBytes)
+	}
+	wantCats := map[string][3]int64{
+		"initial": {1500, 600, 2},
+		"lazy":    {1800, 700, 3},
+		"server":  {1900, 750, 3},
+	}
+	if len(compact.Categories) != len(wantCats) {
+		t.Fatalf("categories = %+v", compact.Categories)
+	}
+	for _, c := range compact.Categories {
+		w := wantCats[c.Category]
+		if c.RawBytes != w[0] || c.CompressedBytes == nil || *c.CompressedBytes != w[1] || int64(c.Count) != w[2] {
+			t.Errorf("category %q = %+v, want raw=%d comp=%d count=%d", c.Category, c, w[0], w[1], w[2])
+		}
+	}
+
+	// Only unique (category, name) entries survive in compact.Entries; duplicate
+	// ("lazy", "chunk.js") and ("server", "server/chunk.mjs") are omitted.
+	type key struct{ cat, name string }
+	baselineByKey := map[key]apigen.BuildSizeBaselineEntryDto{}
+	for _, be := range compact.Entries {
+		baselineByKey[key{be.Category, be.Name}] = be
+	}
+	if len(compact.Entries) != 4 {
+		t.Fatalf("compact.Entries = %+v, want 4 unique entries", compact.Entries)
+	}
+	for _, absent := range []key{{"lazy", "chunk.js"}, {"server", "server/chunk.mjs"}} {
+		if _, exists := baselineByKey[absent]; exists {
+			t.Errorf("ambiguous duplicate key %+v should be omitted from compact.Entries", absent)
+		}
+	}
+	// Comparing an identical build against compact.Entries produces 0 bogus per-row deltas.
+	for _, e := range sz.Entries {
+		be, ok := baselineByKey[key{e.Category, e.Name}]
+		if !ok {
+			continue
+		}
+		if e.RawBytes != be.RawBytes {
+			t.Errorf("identical build raw delta != 0 for (%s, %s): current=%d baseline=%d", e.Category, e.Name, e.RawBytes, be.RawBytes)
+		}
+		if e.CompressedBytes == nil || be.CompressedBytes == nil || *e.CompressedBytes != *be.CompressedBytes {
+			t.Errorf("identical build gzip delta != 0 for (%s, %s): current=%v baseline=%v", e.Category, e.Name, e.CompressedBytes, be.CompressedBytes)
 		}
 	}
 }
