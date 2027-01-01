@@ -49,6 +49,7 @@ func one[T any](f *fixture, q string, args ...any) T {
 // The report step has the address of the door and no token, no other step
 // has it; what it uploaded is stored, and its detail says so or why not.
 func TestTheReportStep(t *testing.T) {
+	parallel(t)
 	const kind, collected = "FOLD", "test-results: collected (1 tests, 0 failed, 0 skipped); "
 	for name, c := range map[string]struct {
 		upload bool
@@ -90,17 +91,19 @@ func TestTheReportStep(t *testing.T) {
 		})
 	}
 
-	f := newFixture(t)
-	r, sha := f.building()
-	f.exit(r.ID, kind, "build", 0, false)
-	f.reported(r.ID, "test-results: collected\n")
-	s := f.step(r.ID, kind, dsl.ReportsStep)
-	if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "printed no report summary") {
-		t.Fatalf("%+v", s)
-	}
-	if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed {
-		t.Fatalf("%+v", v)
-	}
+	t.Run("no summary", func(t *testing.T) {
+		f := newFixture(t)
+		r, sha := f.building()
+		f.exit(r.ID, kind, "build", 0, false)
+		f.reported(r.ID, "test-results: collected\n")
+		s := f.step(r.ID, kind, dsl.ReportsStep)
+		if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "printed no report summary") {
+			t.Fatalf("%+v", s)
+		}
+		if v := f.verdictOf(r.ID, sha); v.State != requests.VerdictRed {
+			t.Fatalf("%+v", v)
+		}
+	})
 	if (checkout.Platform{}).ReportURL() != "" {
 		t.Fatal("an address without a domain")
 	}

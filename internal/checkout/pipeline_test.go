@@ -669,29 +669,34 @@ func TestACommandLostInALiveContainerRunsAgain(t *testing.T) {
 // The preparer runs at most its bound of commands at once, for every
 // request on the target.
 func TestThePreparerRunsABoundedNumberOfCommands(t *testing.T) {
-	f := newFixture(t)
-	tgt := f.usePipeline(1)
-	a, _ := f.folded()
-	b, _ := f.folded()
-	f.until("both requests are ready", func() bool { return f.all(a.ID, checkout.Ready)() && f.all(b.ID, checkout.Ready)() })
-	if tgt.Most() != 1 {
-		t.Fatalf("%d commands ran in the preparer at once", tgt.Most())
-	}
+	parallel(t)
+	t.Run("across requests", func(t *testing.T) {
+		f := newFixture(t)
+		tgt := f.usePipeline(1)
+		a, _ := f.folded()
+		b, _ := f.folded()
+		f.until("both requests are ready", func() bool { return f.all(a.ID, checkout.Ready)() && f.all(b.ID, checkout.Ready)() })
+		if tgt.Most() != 1 {
+			t.Fatalf("%d commands ran in the preparer at once", tgt.Most())
+		}
+		if tgt.Starts() != 2 {
+			t.Fatalf("%d request containers", tgt.Starts())
+		}
+	})
 
 	// With room for more, still one command of a request at a time: its
 	// fold and its source take turns.
-	g := newFixture(t)
-	more := g.usePipeline(4)
-	g.repo.Commit("ticket/qits-1", "a.go", "package a\n")
-	c := g.open(requests.Pending, "ticket/qits-1")
-	g.fold(c, requests.Folded, nil)
-	g.until("both worktrees are ready", g.all(c.ID, checkout.Ready))
-	if more.MostOfOne() != 1 {
-		t.Fatalf("%d commands of one request ran in the preparer at once", more.MostOfOne())
-	}
-	if tgt.Starts() != 2 {
-		t.Fatalf("%d request containers", tgt.Starts())
-	}
+	t.Run("within one request", func(t *testing.T) {
+		g := newFixture(t)
+		more := g.usePipeline(4)
+		g.repo.Commit("ticket/qits-1", "a.go", "package a\n")
+		c := g.open(requests.Pending, "ticket/qits-1")
+		g.fold(c, requests.Folded, nil)
+		g.until("both worktrees are ready", g.all(c.ID, checkout.Ready))
+		if more.MostOfOne() != 1 {
+			t.Fatalf("%d commands of one request ran in the preparer at once", more.MostOfOne())
+		}
+	})
 }
 
 // containerEnds are the details of the request's containers that ended,
@@ -741,40 +746,45 @@ func kept(t *testing.T, tgt *targettest.Fake, why string) {
 // after its idle time (qits-4250); one whose request ends goes before the
 // volume does.
 func TestAContainerEndsForAnApprovalNotGivenYet(t *testing.T) {
-	f, tgt, id := pipelined(t, 2, "true")
-	c := f.clock()
-	f.until("the request is ready", f.all(id, checkout.Ready))
-	g := f.s.Gates.(*gates)
-	g.mu.Lock()
-	g.approval = true
-	g.mu.Unlock()
-	f.pass()
-	kept(t, tgt, "ended before its idle time")
-	c.add(3 * time.Minute)
-	f.pass()
-	if cs := requestContainers(tgt); cs[0].State != target.Ended {
-		t.Fatalf("a container waiting for an approval was kept: %+v", cs)
-	}
-	if ends := f.containerEnds(id); len(ends) != 1 || ends[0] != "its fold waits for an approval not given yet" {
-		t.Fatalf("ends: %q", ends)
-	}
+	parallel(t)
+	t.Run("awaiting approval", func(t *testing.T) {
+		f, tgt, id := pipelined(t, 2, "true")
+		c := f.clock()
+		f.until("the request is ready", f.all(id, checkout.Ready))
+		g := f.s.Gates.(*gates)
+		g.mu.Lock()
+		g.approval = true
+		g.mu.Unlock()
+		f.pass()
+		kept(t, tgt, "ended before its idle time")
+		c.add(3 * time.Minute)
+		f.pass()
+		if cs := requestContainers(tgt); cs[0].State != target.Ended {
+			t.Fatalf("a container waiting for an approval was kept: %+v", cs)
+		}
+		if ends := f.containerEnds(id); len(ends) != 1 || ends[0] != "its fold waits for an approval not given yet" {
+			t.Fatalf("ends: %q", ends)
+		}
+	})
 
 	// A request that ends takes its container with it.
-	g2, tgt2, id2 := pipelined(t, 2, "sleep 600")
-	g2.until("the fetch runs", g2.stepIs(id2, "fetch", apigen.ReleaseStepStateRunning.String()))
-	g2.setState(id2, requests.Withdrawn, nil)
-	g2.until("the volume goes", func() bool {
-		v := g2.view(id2).Volume
-		return v != nil && v.State.String() == apigen.ReleaseVolumeStateReleased.String()
-	})
-	for _, ct := range requestContainers(tgt2) {
-		if ct.State != target.Ended {
-			t.Fatalf("the withdrawn request's container was left: %+v", ct)
+	t.Run("withdrawn request", func(t *testing.T) {
+		g2, tgt2, id2 := pipelined(t, 2, "sleep 600")
+		g2.until("the fetch runs", g2.stepIs(id2, "fetch", apigen.ReleaseStepStateRunning.String()))
+		g2.setState(id2, requests.Withdrawn, nil)
+		g2.until("the volume goes", func() bool {
+			v := g2.view(id2).Volume
+			return v != nil && v.State.String() == apigen.ReleaseVolumeStateReleased.String()
+		})
+		for _, ct := range requestContainers(tgt2) {
+			if ct.State != target.Ended {
+				t.Fatalf("the withdrawn request's container was left: %+v", ct)
+			}
 		}
-	}
-	if ends := g2.containerEnds(id2); len(ends) != 1 || ends[0] != "the request ended" {
-		t.Fatalf("ends: %q", ends)
-	}
+		if ends := g2.containerEnds(id2); len(ends) != 1 || ends[0] != "the request ended" {
+			t.Fatalf("ends: %q", ends)
+		}
+	})
 }
 
 // The automations gate and the upstream gate keep the request's container
@@ -1075,24 +1085,29 @@ func TestATargetThatDoesNotAnswerIsAskedAgain(t *testing.T) {
 
 // The runner answers no log and no lease for what it does not know.
 func TestTheRunnerAnswersNothingForWhatItDoesNotKnow(t *testing.T) {
-	f, _, _ := pipelined(t, 2, "true")
-	p := checkout.Pipeline(f.s)
-	ctx := t.Context()
-	if _, found, err := p.FindStep(ctx, "step-424242-1"); found || err != nil {
-		t.Fatalf("%v %v", found, err)
-	}
-	if _, found, err := p.Step(ctx, "no-ref"); found || err != nil {
-		t.Fatalf("%v %v", found, err)
-	}
-	if _, err := p.LogPage(ctx, "step-424242-1", ""); !errors.Is(err, system.ErrNoLog) {
-		t.Fatalf("%v", err)
-	}
-	if err := p.EndStep(ctx, "step-424242-1", "x"); err != nil {
-		t.Fatal(err)
-	}
-	if checkout.Pipeline(newFixture(t).s) != nil {
-		t.Fatal("a runner without a target")
-	}
+	parallel(t)
+	t.Run("unknown step", func(t *testing.T) {
+		f, _, _ := pipelined(t, 2, "true")
+		p := checkout.Pipeline(f.s)
+		ctx := t.Context()
+		if _, found, err := p.FindStep(ctx, "step-424242-1"); found || err != nil {
+			t.Fatalf("%v %v", found, err)
+		}
+		if _, found, err := p.Step(ctx, "no-ref"); found || err != nil {
+			t.Fatalf("%v %v", found, err)
+		}
+		if _, err := p.LogPage(ctx, "step-424242-1", ""); !errors.Is(err, system.ErrNoLog) {
+			t.Fatalf("%v", err)
+		}
+		if err := p.EndStep(ctx, "step-424242-1", "x"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("without target", func(t *testing.T) {
+		if checkout.Pipeline(newFixture(t).s) != nil {
+			t.Fatal("a runner without a target")
+		}
+	})
 }
 
 // A request's step superseded by a new fold has its command cancelled,

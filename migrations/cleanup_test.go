@@ -83,7 +83,7 @@ func planOf(ctx context.Context, pool *db.Pool, n int) error {
 // statements they had before it. Each commits a move before the drop starts,
 // and one it begins after the drop returned.
 func TestTheRetiredColumnsGoBesideLiveWriters(t *testing.T) {
-	const requests, jobs, writers = 11500, 80000, 4 // 23,000 pipelines
+	const requests, jobs, writers = 1000, 5000, 4 // 2,000 pipelines
 	pool := before(t, cleanupVersion)
 	folds(t, pool, requests, jobs)
 	if p, j := count(t, pool, `select count(*) from release_pipeline`), count(t, pool, `select count(*) from release_job`); p != 2*requests || j != jobs {

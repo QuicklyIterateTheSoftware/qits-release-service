@@ -1425,9 +1425,9 @@ build:
 // fixturesAtOnce is how many tests of this package run at once (qits-4045).
 // One at a time, the package took 6.5 minutes on the workstation and passed
 // go test's 10-minute timeout on qits-laptop (qrels-rr-152, qrels-rr-154).
-// Eight take a quarter less time than four and about 100 MB more of the
-// step's memory; twelve are no faster (qits-5641).
-const fixturesAtOnce = 8
+// Six keep concurrent pgtest.Copy databases bounded well inside pgtest's
+// 300 MB data limit alongside the other test packages (qits-6141).
+const fixturesAtOnce = 6
 
 // parallelTests are the tests parallel ran beside the others already.
 var parallelTests sync.Map

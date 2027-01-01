@@ -102,57 +102,60 @@ func (f *fixture) runsOf(id, name string) []targettest.Ran {
 // which stays; `submit reports` runs there. The parity report is stored as
 // it is from a check that ran in the container.
 func TestTheBuildsChecksRunInThePreparerAndItsReportsInTheContainer(t *testing.T) {
+	parallel(t)
 	report := map[string]string{}
 	for _, place := range []string{apigen.ReleaseStepPlacePreparer.String(), apigen.ReleaseStepPlaceContainer.String()} {
-		f := newFixture(t)
-		tgt := f.usePipeline(2)
-		mirrored(f)
-		r, sha := f.folded()
-		if place == apigen.ReleaseStepPlaceContainer.String() {
-			// As the binary before the rule planned them.
-			f.until("the fold is planned", func() bool { return len(f.pipelines(r.ID)) > 0 })
-			f.sqlExec("update release_job set place = $1 where name = 'build in the preparer'", place)
-		}
-		f.until("the request is ready", f.all(r.ID, checkout.Ready))
-
-		for _, name := range buildChecks {
-			if got := f.ranIn(r.ID, name); got != place {
-				t.Errorf("%s ran in the %s, want the %s", name, got, place)
+		t.Run(place, func(t *testing.T) {
+			f := serialFixtureOf(t, "qits-x")
+			tgt := f.usePipeline(2)
+			mirrored(f)
+			r, sha := f.folded()
+			if place == apigen.ReleaseStepPlaceContainer.String() {
+				// As the binary before the rule planned them.
+				f.until("the fold is planned", func() bool { return len(f.pipelines(r.ID)) > 0 })
+				f.sqlExec("update release_job set place = $1 where name = 'build in the preparer'", place)
 			}
-			for _, ran := range f.runsOf(r.ID, name) {
-				if ran.SecretFiles || ran.Env["QITS_TOKEN"] != "" || ran.Env["QITS_TOKEN_SUBJECT"] != "" {
-					t.Errorf("%s was handed a credential", name)
+			f.until("the request is ready", f.all(r.ID, checkout.Ready))
+
+			for _, name := range buildChecks {
+				if got := f.ranIn(r.ID, name); got != place {
+					t.Errorf("%s ran in the %s, want the %s", name, got, place)
+				}
+				for _, ran := range f.runsOf(r.ID, name) {
+					if ran.SecretFiles || ran.Env["QITS_TOKEN"] != "" || ran.Env["QITS_TOKEN_SUBJECT"] != "" {
+						t.Errorf("%s was handed a credential", name)
+					}
+				}
+				if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), name); s.MemoryMb == nil || *s.MemoryMb != 0 {
+					t.Errorf("%s asks %v MB", name, s.MemoryMb)
 				}
 			}
-			if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), name); s.MemoryMb == nil || *s.MemoryMb != 0 {
-				t.Errorf("%s asks %v MB", name, s.MemoryMb)
+			for _, name := range []string{"fetch", "build", dsl.ReportsStep} {
+				if got := f.ranIn(r.ID, name); got != apigen.ReleaseStepPlaceContainer.String() {
+					t.Errorf("%s ran in the %s", name, got)
+				}
 			}
-		}
-		for _, name := range []string{"fetch", "build", dsl.ReportsStep} {
-			if got := f.ranIn(r.ID, name); got != apigen.ReleaseStepPlaceContainer.String() {
-				t.Errorf("%s ran in the %s", name, got)
+			if cs := requestContainers(tgt); len(cs) != 1 || cs[0].State == target.Ended {
+				t.Errorf("the request's containers: %+v", cs)
 			}
-		}
-		if cs := requestContainers(tgt); len(cs) != 1 || cs[0].State == target.Ended {
-			t.Errorf("the request's containers: %+v", cs)
-		}
-		row, err := f.q.GetReport(f.ctx, store.GetReportParams{RequestID: r.ID, Sha: sha, Kind: checkout.ReportParity})
-		if err != nil || !strings.Contains(string(row.Payload), "getRun") || !strings.Contains(string(row.Payload), apigen.ParityStatusUnmatched.String()) {
-			t.Fatalf("the report: %s %v", row.Payload, err)
-		}
-		report[place] = string(row.Payload)
+			row, err := f.q.GetReport(f.ctx, store.GetReportParams{RequestID: r.ID, Sha: sha, Kind: checkout.ReportParity})
+			if err != nil || !strings.Contains(string(row.Payload), "getRun") || !strings.Contains(string(row.Payload), apigen.ParityStatusUnmatched.String()) {
+				t.Fatalf("the report: %s %v", row.Payload, err)
+			}
+			report[place] = string(row.Payload)
 
-		if place == apigen.ReleaseStepPlaceContainer.String() {
-			continue
-		}
-		places, steps := f.foldPlaces(r.ID)
-		if !slices.Equal(places, []string{"PREPARER", "CONTAINER", "PREPARER", "CONTAINER"}) {
-			t.Fatalf("jobs: %v %v", places, steps)
-		}
-		if !slices.Equal(steps[1], []string{"fetch"}) || !slices.Equal(steps[2], buildChecks) ||
-			!slices.Equal(steps[3], []string{"build", dsl.ReportsStep}) {
-			t.Fatalf("jobs: %v", steps)
-		}
+			if place == apigen.ReleaseStepPlaceContainer.String() {
+				return
+			}
+			places, steps := f.foldPlaces(r.ID)
+			if !slices.Equal(places, []string{"PREPARER", "CONTAINER", "PREPARER", "CONTAINER"}) {
+				t.Fatalf("jobs: %v %v", places, steps)
+			}
+			if !slices.Equal(steps[1], []string{"fetch"}) || !slices.Equal(steps[2], buildChecks) ||
+				!slices.Equal(steps[3], []string{"build", dsl.ReportsStep}) {
+				t.Fatalf("jobs: %v", steps)
+			}
+		})
 	}
 	if report[apigen.ReleaseStepPlacePreparer.String()] != report[apigen.ReleaseStepPlaceContainer.String()] {
 		t.Fatalf("the report differs:\n%s\n%s", report[apigen.ReleaseStepPlacePreparer.String()], report[apigen.ReleaseStepPlaceContainer.String()])

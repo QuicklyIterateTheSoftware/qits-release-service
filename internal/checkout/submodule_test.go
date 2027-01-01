@@ -230,28 +230,33 @@ func TestANewSubmoduleIsCheckedOutAtOnce(t *testing.T) {
 // The .gitmodules entries looked at are bounded in all levels, each costs a
 // githost read; a .gitmodules too large is not read.
 func TestSubmoduleReadsAreBounded(t *testing.T) {
-	f := newFixture(t)
-	var paths []string
-	for i := 0; i < 60; i++ {
-		paths = append(paths, fmt.Sprintf("x/%02d", i), "none")
-	}
-	f.repo.Commit("main", ".gitmodules", gitmodules(paths...))
-	r, _ := f.folded()
-	f.pass()
-	if f.gh.submoduleReads > 40 {
-		t.Fatalf("%d submodule reads", f.gh.submoduleReads)
-	}
-	if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "submodule x/40"); s.State.String() != apigen.ReleaseStepStateQueued.String() {
-		t.Fatalf("%+v", s)
-	}
+	parallel(t)
+	t.Run("entry cap", func(t *testing.T) {
+		f := newFixture(t)
+		var paths []string
+		for i := 0; i < 60; i++ {
+			paths = append(paths, fmt.Sprintf("x/%02d", i), "none")
+		}
+		f.repo.Commit("main", ".gitmodules", gitmodules(paths...))
+		r, _ := f.folded()
+		f.pass()
+		if f.gh.submoduleReads > 40 {
+			t.Fatalf("%d submodule reads", f.gh.submoduleReads)
+		}
+		if s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "submodule x/40"); s.State.String() != apigen.ReleaseStepStateQueued.String() {
+			t.Fatalf("%+v", s)
+		}
+	})
 
-	g := newFixture(t)
-	g.repo.Commit("main", ".gitmodules", strings.Repeat("# padding\n", 7000)+gitmodules("a", "b"))
-	r2, _ := g.folded()
-	g.pass()
-	if s := g.step(r2.ID, apigen.ReleaseWorktreeKindFold.String(), "submodule (refused)"); s.State.String() != apigen.ReleaseStepStateQueued.String() {
-		t.Fatalf("%+v", s)
-	}
+	t.Run("file size cap", func(t *testing.T) {
+		g := newFixture(t)
+		g.repo.Commit("main", ".gitmodules", strings.Repeat("# padding\n", 7000)+gitmodules("a", "b"))
+		r2, _ := g.folded()
+		g.pass()
+		if s := g.step(r2.ID, apigen.ReleaseWorktreeKindFold.String(), "submodule (refused)"); s.State.String() != apigen.ReleaseStepStateQueued.String() {
+			t.Fatalf("%+v", s)
+		}
+	})
 }
 
 // A project wrapper repository (Archetype == "PROJECT", e.g. qits-qits)

@@ -411,7 +411,9 @@ func TestAReleaseImageThatNoBuilderCanTakeIsNotTriedAgainAfterARestart(t *testin
 // The caps: a log of 1 MiB is kept whole, a longer one without its middle, and
 // the line there says how much that is. Its middle is not read.
 func TestALongImageBuildLogKeepsItsStartAndItsEnd(t *testing.T) {
-	keep := func(log string) (string, int) {
+	parallel(t)
+	keep := func(t *testing.T, log string) (string, int) {
+		t.Helper()
 		f := newFixture(t)
 		b := f.imageBuild(f.open(requests.Pending), "qits/x")
 		sb := f.storedBuilds()
@@ -425,25 +427,30 @@ func TestALongImageBuildLogKeepsItsStartAndItsEnd(t *testing.T) {
 	}
 	line := strings.Repeat("x", 99) + "\n"
 	secret := "qits_tok_" + strings.Repeat("y", 90)
-	if whole := "first\n" + strings.Repeat(line, 10_000) + "last\n"; true {
-		if got, _ := keep(whole); got != whole {
+	t.Run("under cap", func(t *testing.T) {
+		whole := "first\n" + strings.Repeat(line, 10_000) + "last\n"
+		if got, _ := keep(t, whole); got != whole {
 			t.Fatalf("%d bytes of %d", len(got), len(whole))
 		}
-	}
+	})
 	// Longer than the cap, and read whole: the lines left out are counted.
-	got, _ := keep("first\n" + strings.Repeat(line, 11_000) + "last\n")
-	if !strings.HasPrefix(got, "first\n") || !strings.HasSuffix(got, "last\n") || !strings.Contains(got, " lines cut here] …\n") || len(got) > 1<<20+200 {
-		t.Fatalf("%d bytes", len(got))
-	}
+	t.Run("over cap read whole", func(t *testing.T) {
+		got, _ := keep(t, "first\n"+strings.Repeat(line, 11_000)+"last\n")
+		if !strings.HasPrefix(got, "first\n") || !strings.HasSuffix(got, "last\n") || !strings.Contains(got, " lines cut here] …\n") || len(got) > 1<<20+200 {
+			t.Fatalf("%d bytes", len(got))
+		}
+	})
 	// 20 MB: the middle is not read, and its size is said.
-	got, reads := keep("first\n" + strings.Repeat(line, 100_000) + strings.Repeat(secret+"\n", 100_000) + "last\n")
-	if !strings.HasPrefix(got, "first\n") || !strings.HasSuffix(got, "last\n") || !strings.Contains(got, " bytes, unread, cut here] …\n") ||
-		len(got) > 1<<20+400 || strings.Contains(got, "yyyy") || !strings.Contains(got, "<redacted>\n") {
-		t.Fatalf("%d bytes", len(got))
-	}
-	if reads > 40 {
-		t.Fatalf("%d pages read", reads)
-	}
+	t.Run("20 MB middle unread", func(t *testing.T) {
+		got, reads := keep(t, "first\n"+strings.Repeat(line, 100_000)+strings.Repeat(secret+"\n", 100_000)+"last\n")
+		if !strings.HasPrefix(got, "first\n") || !strings.HasSuffix(got, "last\n") || !strings.Contains(got, " bytes, unread, cut here] …\n") ||
+			len(got) > 1<<20+400 || strings.Contains(got, "yyyy") || !strings.Contains(got, "<redacted>\n") {
+			t.Fatalf("%d bytes", len(got))
+		}
+		if reads > 40 {
+			t.Fatalf("%d pages read", reads)
+		}
+	})
 }
 
 // The limits of the table: age, the size of all, and a batch at a time.

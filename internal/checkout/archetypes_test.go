@@ -39,7 +39,12 @@ var archetypeOutcomes = map[string]archetypeOutcome{
 // archetypeFold is a fixture whose repository declares only its
 // archetype, folded once, with the service as deployed.
 func archetypeFold(t *testing.T, name string) (*fixture, string, string) {
-	f := newFixture(t)
+	t.Helper()
+	return archetypeFoldWith(newFixture(t), name)
+}
+
+func archetypeFoldWith(f *fixture, name string) (*fixture, string, string) {
+	f.t.Helper()
 	f.repo.Commit("main", ".config/qits/release.yml", "archetype: "+name+"\nartifacts: []\n")
 	f.repo.Commit("main", ".config/qits/release-steps.yml", "memory: {}\n")
 	r, sha := f.folded()
@@ -117,19 +122,23 @@ func TestEveryArchetypeEndToEnd(t *testing.T) {
 	}
 	for _, name := range archetypes.Names() {
 		t.Run(name, func(t *testing.T) {
+			parallel(t)
 			want, ok := archetypeOutcomes[name]
 			if !ok {
 				t.Fatalf("no outcome for %s", name)
 			}
-			f, id, sha := archetypeFold(t, name)
-			ran := f.drive(id, "")
-			v := f.verdictOf(id, sha)
-			if v.State != want.verdict || text(v.Reason) != want.reason || !strings.HasPrefix(text(v.Detail), want.step) {
-				t.Fatalf("%s: %s %s %s\n%s", name, v.State, text(v.Reason), text(v.Detail), f.describe())
-			}
-			if want.reason == checkout.FailBuildkit && !strings.Contains(text(v.Detail), "qits-3379") {
-				t.Fatalf("the BUILDKIT detail does not say what is missing: %s", text(v.Detail))
-			}
+			var ran []string
+			t.Run("passing", func(t *testing.T) {
+				f, id, sha := archetypeFoldWith(serialFixtureOf(t, "qits-x"), name)
+				ran = f.drive(id, "")
+				v := f.verdictOf(id, sha)
+				if v.State != want.verdict || text(v.Reason) != want.reason || !strings.HasPrefix(text(v.Detail), want.step) {
+					t.Fatalf("%s: %s %s %s\n%s", name, v.State, text(v.Reason), text(v.Detail), f.describe())
+				}
+				if want.reason == checkout.FailBuildkit && !strings.Contains(text(v.Detail), "qits-3379") {
+					t.Fatalf("the BUILDKIT detail does not say what is missing: %s", text(v.Detail))
+				}
+			})
 			for _, step := range ran {
 				t.Run("failing "+step, func(t *testing.T) {
 					f, id, sha := archetypeFold(t, name)

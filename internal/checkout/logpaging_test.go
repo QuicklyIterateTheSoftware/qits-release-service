@@ -116,23 +116,26 @@ func TestALeasesLogIsPagedToItsLastLine(t *testing.T) {
 // STORED and with no next: the end of the log, not a continuation. Both of
 // a command's cursor (a byte offset) and a lease's own (an instant).
 func TestALeasesCursorAfterTheLeaseEndedReadsTheStoredTail(t *testing.T) {
+	parallel(t)
 	for _, cursor := range []string{"262078", "2026-12-08T10:00:01.5Z"} {
-		f := newFixture(t)
-		r, _ := f.building()
-		s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
-		f.sys.pages = map[string][]system.LogPage{*s.LeaseID: {
-			{Text: "one\n", Truncated: true, Next: cursor},
-			{Text: "two\nfailed: exit 2\n", Next: ""},
-		}}
-		p, err := f.s.StepLog(f.ctx, r.ID, s.ID, "")
-		if err != nil || p.Source.String() != "LEASE" || p.Next != cursor {
-			t.Fatalf("%+v %v", p, err)
-		}
-		f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 2, false)
-		f.sys.logErr = system.ErrNoLog
-		p, err = f.s.StepLog(f.ctx, r.ID, s.ID, cursor)
-		if err != nil || p.Source.String() != "STORED" || p.Next != "" || !strings.HasSuffix(p.Text, "failed: exit 2\n") {
-			t.Fatalf("after %q: %+v %v", cursor, p, err)
-		}
+		t.Run(cursor, func(t *testing.T) {
+			f := newFixture(t)
+			r, _ := f.building()
+			s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
+			f.sys.pages = map[string][]system.LogPage{*s.LeaseID: {
+				{Text: "one\n", Truncated: true, Next: cursor},
+				{Text: "two\nfailed: exit 2\n", Next: ""},
+			}}
+			p, err := f.s.StepLog(f.ctx, r.ID, s.ID, "")
+			if err != nil || p.Source.String() != "LEASE" || p.Next != cursor {
+				t.Fatalf("%+v %v", p, err)
+			}
+			f.exit(r.ID, apigen.ReleaseWorktreeKindFold.String(), "build", 2, false)
+			f.sys.logErr = system.ErrNoLog
+			p, err = f.s.StepLog(f.ctx, r.ID, s.ID, cursor)
+			if err != nil || p.Source.String() != "STORED" || p.Next != "" || !strings.HasSuffix(p.Text, "failed: exit 2\n") {
+				t.Fatalf("after %q: %+v %v", cursor, p, err)
+			}
+		})
 	}
 }

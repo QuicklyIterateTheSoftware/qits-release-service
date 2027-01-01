@@ -780,6 +780,7 @@ func (n *atNodesControl) says(id, what string) func() bool {
 // An image build that has the builder of its node does not need the memory of one of its own: it
 // takes what is left beside it, and waits while the builder is exchanged.
 func TestAnImageBuildBesideTheImageBuilder(t *testing.T) {
+	parallel(t)
 	const waits = "takes no builds now"
 	setup := func(t *testing.T, builderOn ...string) (*fixture, *atNodesControl) {
 		f := newFixture(t)

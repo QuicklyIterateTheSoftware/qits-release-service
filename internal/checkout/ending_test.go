@@ -419,31 +419,34 @@ func TestAPublishStepIsNotEndedForAKill(t *testing.T) {
 // pass ends it is judged by its exit: one that failed runs again, one that
 // exited 0 succeeded. Either learns its kill once.
 func TestABrokenStepThatExitsByItselfIsJudgedByItsExit(t *testing.T) {
+	parallel(t)
 	for _, code := range []string{"0", "1"} {
-		k := killFixture(t)
-		k.readyRequest()
-		id := k.runs(isKilled + waitsFor("fail") + failsATest + "echo last\n" + waitsFor("end") + "exit " + code + "\n")
-		k.logged(id, checkout.OOMKillMarker)
-		k.write("fail", "")
-		k.logged(id, "last")
-		k.count()
-		if !k.marked(id) {
-			t.Fatal("not marked")
-		}
-		k.write("end", "")
-		for end := time.Now().Add(60 * time.Second); k.tgt.Working(); time.Sleep(20 * time.Millisecond) {
-			if time.Now().After(end) {
-				t.Fatal("the command never ended")
+		t.Run("exit "+code, func(t *testing.T) {
+			k := killFixture(t)
+			k.readyRequest()
+			id := k.runs(isKilled + waitsFor("fail") + failsATest + "echo last\n" + waitsFor("end") + "exit " + code + "\n")
+			k.logged(id, checkout.OOMKillMarker)
+			k.write("fail", "")
+			k.logged(id, "last")
+			k.count()
+			if !k.marked(id) {
+				t.Fatal("not marked")
 			}
-		}
-		if code == "1" {
-			k.repeated(id)
-			continue
-		}
-		k.untilLong("the step passed", k.stepIs(id, "test", apigen.ReleaseStepStateSucceeded.String()))
-		if s := k.testStep(id); s.Attempt != 1 || k.kills() != 1 {
-			t.Fatalf("%d kills learned, %+v", k.kills(), s)
-		}
+			k.write("end", "")
+			for end := time.Now().Add(60 * time.Second); k.tgt.Working(); time.Sleep(20 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatal("the command never ended")
+				}
+			}
+			if code == "1" {
+				k.repeated(id)
+				return
+			}
+			k.untilLong("the step passed", k.stepIs(id, "test", apigen.ReleaseStepStateSucceeded.String()))
+			if s := k.testStep(id); s.Attempt != 1 || k.kills() != 1 {
+				t.Fatalf("%d kills learned, %+v", k.kills(), s)
+			}
+		})
 	}
 }
 

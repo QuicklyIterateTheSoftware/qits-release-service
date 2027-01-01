@@ -180,30 +180,35 @@ func TestAStepThatEndsWhileItsLogCannotBeRead(t *testing.T) {
 // A step ended by its time limit keeps its whole log, and one cancelled while
 // its log is withheld a log that says so.
 func TestAWithheldLogOfAStepEndedByTheService(t *testing.T) {
-	f := newFixture(t)
-	c := f.clock()
-	r, _ := f.folded()
-	f.pass()
-	f.pass()
-	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
-	f.sys.set(*s.LeaseID, system.Running, nil, false)
-	f.sys.pages = map[string][]system.LogPage{*s.LeaseID: {{Text: "cloning\n"}}}
-	f.pass()
-	c.add(20 * time.Minute)
-	f.pass()
-	f.sys.logErr = errWithheld
-	if got, _ := f.allPages(r.ID, s.ID, ""); got != "cloning\n" {
-		t.Fatalf("%q", got)
-	}
+	parallel(t)
+	t.Run("time limit", func(t *testing.T) {
+		f := newFixture(t)
+		c := f.clock()
+		r, _ := f.folded()
+		f.pass()
+		f.pass()
+		s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
+		f.sys.set(*s.LeaseID, system.Running, nil, false)
+		f.sys.pages = map[string][]system.LogPage{*s.LeaseID: {{Text: "cloning\n"}}}
+		f.pass()
+		c.add(20 * time.Minute)
+		f.pass()
+		f.sys.logErr = errWithheld
+		if got, _ := f.allPages(r.ID, s.ID, ""); got != "cloning\n" {
+			t.Fatalf("%q", got)
+		}
+	})
 
-	g := newFixture(t)
-	q, _ := g.building()
-	b := g.step(q.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
-	g.sys.logErr = errWithheld
-	if _, err := g.s.Cancel(g.ctx, q.ID, b.ID, "ann", ""); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := g.allPages(q.ID, b.ID, ""); !strings.HasPrefix(got, checkout.UnreadLogPrefix) {
-		t.Fatalf("%q", got)
-	}
+	t.Run("cancelled", func(t *testing.T) {
+		g := newFixture(t)
+		q, _ := g.building()
+		b := g.step(q.ID, apigen.ReleaseWorktreeKindFold.String(), "build")
+		g.sys.logErr = errWithheld
+		if _, err := g.s.Cancel(g.ctx, q.ID, b.ID, "ann", ""); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := g.allPages(q.ID, b.ID, ""); !strings.HasPrefix(got, checkout.UnreadLogPrefix) {
+			t.Fatalf("%q", got)
+		}
+	})
 }

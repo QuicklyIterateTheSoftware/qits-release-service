@@ -481,85 +481,97 @@ func TestAnErrorWithATokenIsRedacted(t *testing.T) {
 // answer is asked again under the same owner ref; one whose answer was
 // lost is found, not made twice.
 func TestALeaseRefusedOrUnanswered(t *testing.T) {
-	f := newFixture(t)
-	f.sys.startErr = system.Unreachable("createLease")
-	r, _ := f.folded()
-	f.pass()
-	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
-	if s.State.String() != apigen.ReleaseStepStateStarting.String() || !strings.Contains(detail(s.Detail), "asked again") {
-		t.Fatalf("%+v", s)
-	}
-	f.sys.startErr = nil
-	f.sys.existing = true
-	f.pass()
-	s = f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
-	if s.State.String() != apigen.ReleaseStepStateLeased.String() || len(f.sys.leaseList()) != 1 || f.sys.get(*s.LeaseID).OwnerRef != "step-"+itoa(s.ID)+"-1" {
-		t.Fatalf("%+v %v", s, f.sys.leaseList())
-	}
+	parallel(t)
+	t.Run("unanswered then existing", func(t *testing.T) {
+		f := newFixture(t)
+		f.sys.startErr = system.Unreachable("createLease")
+		r, _ := f.folded()
+		f.pass()
+		s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
+		if s.State.String() != apigen.ReleaseStepStateStarting.String() || !strings.Contains(detail(s.Detail), "asked again") {
+			t.Fatalf("%+v", s)
+		}
+		f.sys.startErr = nil
+		f.sys.existing = true
+		f.pass()
+		s = f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
+		if s.State.String() != apigen.ReleaseStepStateLeased.String() || len(f.sys.leaseList()) != 1 || f.sys.get(*s.LeaseID).OwnerRef != "step-"+itoa(s.ID)+"-1" {
+			t.Fatalf("%+v %v", s, f.sys.leaseList())
+		}
+	})
 
-	g := newFixture(t)
-	g.sys.startErr = system.Refusal("createLease", 400, "INVALID_SPEC")
-	r, _ = g.folded()
-	g.pass()
-	s = g.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
-	if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "The step was refused: ") {
-		t.Fatalf("%+v", s)
-	}
-	if w := g.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()); w.State.String() != checkout.Failed {
-		t.Fatalf("%+v", w)
-	}
+	t.Run("refused", func(t *testing.T) {
+		g := newFixture(t)
+		g.sys.startErr = system.Refusal("createLease", 400, "INVALID_SPEC")
+		r, _ := g.folded()
+		g.pass()
+		s := g.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
+		if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "The step was refused: ") {
+			t.Fatalf("%+v", s)
+		}
+		if w := g.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()); w.State.String() != checkout.Failed {
+			t.Fatalf("%+v", w)
+		}
+	})
 
 	// LEASE_EXISTS with no lease listed: asked again.
-	h := newFixture(t)
-	h.sys.existing, h.sys.hide = true, true
-	r, _ = h.folded()
-	h.pass()
-	if s := h.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); s.State.String() != apigen.ReleaseStepStateStarting.String() || !strings.Contains(detail(s.Detail), "it is not found") {
-		t.Fatalf("%+v", s)
-	}
+	t.Run("existing not found", func(t *testing.T) {
+		h := newFixture(t)
+		h.sys.existing, h.sys.hide = true, true
+		r, _ := h.folded()
+		h.pass()
+		if s := h.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); s.State.String() != apigen.ReleaseStepStateStarting.String() || !strings.Contains(detail(s.Detail), "it is not found") {
+			t.Fatalf("%+v", s)
+		}
+	})
 }
 
 // A lease that ends without a verdict (the runner went) runs its step
 // again, at most three times; then the step fails with the reason.
 func TestALostLeaseRunsAgainABoundedNumberOfTimes(t *testing.T) {
-	f := newFixture(t)
-	r, _ := f.folded()
-	f.pass()
-	f.pass()
-	for attempt := 1; attempt <= checkout.DefaultMaxAttempts; attempt++ {
+	parallel(t)
+	t.Run("failed or ended", func(t *testing.T) {
+		f := newFixture(t)
+		r, _ := f.folded()
+		f.pass()
+		f.pass()
+		for attempt := 1; attempt <= checkout.DefaultMaxAttempts; attempt++ {
+			s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
+			if s.Attempt != int32(attempt) || s.State.String() != apigen.ReleaseStepStateLeased.String() {
+				t.Log(detail(s.Detail))
+				t.Fatalf("attempt %d: %+v", attempt, s)
+			}
+			if attempt == 1 {
+				f.sys.set(*s.LeaseID, system.Failed, nil, false)
+			} else {
+				f.sys.set(*s.LeaseID, system.Ended, nil, false)
+			}
+			f.pass()
+			f.pass()
+		}
 		s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
-		if s.Attempt != int32(attempt) || s.State.String() != apigen.ReleaseStepStateLeased.String() {
-			t.Log(detail(s.Detail))
-			t.Fatalf("attempt %d: %+v", attempt, s)
+		if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "lost the step 3 times") {
+			t.Log(f.describe())
+			t.Fatalf("%+v", s)
 		}
-		if attempt == 1 {
-			f.sys.set(*s.LeaseID, system.Failed, nil, false)
-		} else {
-			f.sys.set(*s.LeaseID, system.Ended, nil, false)
+		if len(f.sys.leaseList()) != 3 {
+			t.Fatalf("%d leases", len(f.sys.leaseList()))
 		}
-		f.pass()
-		f.pass()
-	}
-	s := f.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout")
-	if s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "lost the step 3 times") {
-		t.Log(f.describe())
-		t.Fatalf("%+v", s)
-	}
-	if len(f.sys.leaseList()) != 3 {
-		t.Fatalf("%d leases", len(f.sys.leaseList()))
-	}
+	})
 
 	// A lease qits-system no longer knows is lost too.
-	g := newFixture(t)
-	g.s.MaxAttempts = 1
-	r, _ = g.folded()
-	g.pass()
-	g.pass()
-	g.sys.hide = true
-	g.pass()
-	if s := g.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "has the command no more") {
-		t.Fatalf("%+v", s)
-	}
+	t.Run("unknown to system", func(t *testing.T) {
+		g := newFixture(t)
+		g.s.MaxAttempts = 1
+		r, _ := g.folded()
+		g.pass()
+		g.pass()
+		g.sys.hide = true
+		g.pass()
+		if s := g.step(r.ID, apigen.ReleaseWorktreeKindFold.String(), "checkout"); s.State.String() != apigen.ReleaseStepStateFailed.String() || !strings.Contains(detail(s.Detail), "has the command no more") {
+			t.Fatalf("%+v", s)
+		}
+	})
 }
 
 // A lease that cannot be read is read again; nothing changes meanwhile.
@@ -828,38 +840,43 @@ func TestARejectedRequestDoesNotWaitForAnOldBranchWorktree(t *testing.T) {
 
 // A githost that does not answer holds the plan until it does; a commit without release.yml fails its worktree with the reason.
 func TestAGithostThatIsDown(t *testing.T) {
-	f := newFixture(t)
-	f.repo.Commit("ticket/qits-1", "a.go", "1\n")
-	r := f.open(requests.Pending, "ticket/qits-1")
-	f.gh.setDown(true)
-	f.fold(r, requests.Folded, nil)
-	f.pass()
-	// qits-4173: the volume is not placed before what release.yml requires
-	// is read, so no worktree is made yet.
-	if v := f.view(r.ID).Volume; v.State.String() != apigen.ReleaseVolumeStateCommissioning.String() || !strings.Contains(detail(v.Detail), "once the githost answers") {
-		t.Fatalf("%+v", v)
-	}
-	if len(f.view(r.ID).Worktrees) != 0 || f.view(r.ID).Volume.SyncedSha != nil {
-		t.Fatalf("worktrees before the volume is held: %+v", f.view(r.ID))
-	}
-	f.gh.setDown(false)
-	f.clock().add(time.Minute)
-	f.pass()
-	if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()); w.State.String() != checkout.InCheckout {
-		t.Fatalf("%+v", w)
-	}
+	parallel(t)
+	t.Run("holds until githost answers", func(t *testing.T) {
+		f := newFixture(t)
+		f.repo.Commit("ticket/qits-1", "a.go", "1\n")
+		r := f.open(requests.Pending, "ticket/qits-1")
+		f.gh.setDown(true)
+		f.fold(r, requests.Folded, nil)
+		f.pass()
+		// qits-4173: the volume is not placed before what release.yml requires
+		// is read, so no worktree is made yet.
+		if v := f.view(r.ID).Volume; v.State.String() != apigen.ReleaseVolumeStateCommissioning.String() || !strings.Contains(detail(v.Detail), "once the githost answers") {
+			t.Fatalf("%+v", v)
+		}
+		if len(f.view(r.ID).Worktrees) != 0 || f.view(r.ID).Volume.SyncedSha != nil {
+			t.Fatalf("worktrees before the volume is held: %+v", f.view(r.ID))
+		}
+		f.gh.setDown(false)
+		f.clock().add(time.Minute)
+		f.pass()
+		if w := f.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()); w.State.String() != checkout.InCheckout {
+			t.Fatalf("%+v", w)
+		}
+	})
 
 	// A fold without release.yml.
-	g := newFixture(t)
-	r = g.open(requests.Pending)
-	g.repo.Commit(r.FoldBranch, "x", "1")
-	gitserver.Git(t, g.repo.Bare(), "update-ref", "refs/heads/"+r.FoldBranch, orphan(t, g.repo))
-	sha := g.repo.Head(r.FoldBranch)
-	g.setState(r.ID, requests.Folded, &sha)
-	g.pass()
-	if w := g.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()); w.State.String() != checkout.Failed || !strings.Contains(detail(w.Detail), "release.yml is not in the repository") {
-		t.Fatalf("%+v", w)
-	}
+	t.Run("missing release.yml", func(t *testing.T) {
+		g := newFixture(t)
+		r := g.open(requests.Pending)
+		g.repo.Commit(r.FoldBranch, "x", "1")
+		gitserver.Git(t, g.repo.Bare(), "update-ref", "refs/heads/"+r.FoldBranch, orphan(t, g.repo))
+		sha := g.repo.Head(r.FoldBranch)
+		g.setState(r.ID, requests.Folded, &sha)
+		g.pass()
+		if w := g.worktree(r.ID, apigen.ReleaseWorktreeKindFold.String()); w.State.String() != checkout.Failed || !strings.Contains(detail(w.Detail), "release.yml is not in the repository") {
+			t.Fatalf("%+v", w)
+		}
+	})
 }
 
 // orphan is a commit with one file and no release files.
@@ -1184,17 +1201,24 @@ func TestAHeldPassIsLeft(t *testing.T) {
 // A step is told the module prefix only where it is not the domain's
 // (qits-4823): the environment of every other platform's steps stands.
 func TestAStepIsToldAnotherModulePrefix(t *testing.T) {
+	parallel(t)
 	for prefix, told := range map[string]string{"": "", "qits.example.org": "", "qits.sources.example": "qits.sources.example"} {
-		f := newFixture(t)
-		f.s.Platform.GoModulePrefix = prefix
-		f.folded()
-		f.pass()
-		f.pass()
-		env := f.sys.leaseList()[0].Env
-		got, ok := env["QITS_GO_MODULE_PREFIX"]
-		if got != told || ok != (told != "") || env["QITS_DOMAIN"] != "example.org" ||
-			!strings.HasPrefix(env["GOPROXY"], "https://registry.qits.example.org/") {
-			t.Errorf("prefix %q: told %q (%t) of %q", prefix, got, ok, env["QITS_DOMAIN"])
+		name := prefix
+		if name == "" {
+			name = "empty"
 		}
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.s.Platform.GoModulePrefix = prefix
+			f.folded()
+			f.pass()
+			f.pass()
+			env := f.sys.leaseList()[0].Env
+			got, ok := env["QITS_GO_MODULE_PREFIX"]
+			if got != told || ok != (told != "") || env["QITS_DOMAIN"] != "example.org" ||
+				!strings.HasPrefix(env["GOPROXY"], "https://registry.qits.example.org/") {
+				t.Errorf("prefix %q: told %q (%t) of %q", prefix, got, ok, env["QITS_DOMAIN"])
+			}
+		})
 	}
 }

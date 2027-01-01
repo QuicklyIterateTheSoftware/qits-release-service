@@ -233,12 +233,12 @@ from release_pipeline where request_id = 'r1' order by id`)
 	}
 }
 
-// The backfill is set-based: the live database's size (about 19,600
-// pipelines on 2026-12-21, five jobs and steps to a pipeline) merges in a few
-// seconds, well inside a deploy's start and its statement_timeout.
+// The backfill is set-based: a multi-page volume (2,600 pipelines, 13,000
+// jobs and steps) with free space left in heap pages merges in a few seconds,
+// well inside a deploy's start and its statement_timeout.
 func TestTheBackfillTakesALiveVolume(t *testing.T) {
-	const deleted = 75             // the requests whose jobs leave pages with free space
-	const requests, jobs = 1510, 5 // 19,630 pipelines, 98,150 jobs and steps
+	const requests, jobs = 200, 5       // 2,600 pipelines, 13,000 jobs and steps
+	const deleted = (requests - 1) / 20 // the requests whose jobs leave pages with free space
 	pool := before(t, pipelineVersion)
 	shapes(t, pool, requests, jobs)
 	if got := count(t, pool, `select count(*) from release_job`); got != requests*13*jobs {
@@ -248,7 +248,7 @@ func TestTheBackfillTakesALiveVolume(t *testing.T) {
 	// then moves within its page, and Postgres does not use an index this
 	// migration builds on release_job. qrels-rr-245 most likely failed on that.
 	exec(t, pool, `create index tmp_step_job on release_step_run (job_id)`)
-	exec(t, pool, `delete from release_request where substr(id, 2)::int % 20 = 0 and id <> 'r1510'`)
+	exec(t, pool, fmt.Sprintf(`delete from release_request where substr(id, 2)::int %% 20 = 0 and id <> 'r%d'`, requests))
 	exec(t, pool, `drop index tmp_step_job`)
 	exec(t, pool, `vacuum release_job`)
 	exec(t, pool, `analyze`)

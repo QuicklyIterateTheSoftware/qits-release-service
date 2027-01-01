@@ -282,29 +282,35 @@ func TestAPushedImageTheRegistryLacksFails(t *testing.T) {
 // qits-5285: while the registry does not answer, a pushed image is not
 // decided; it is BUILT once the registry answers, and FAILED at the bound.
 func TestAPushedImageWaitsForTheRegistry(t *testing.T) {
-	for _, back := range []bool{true, false} {
-		f, c, dir, b, builder := pushOf(t)
-		f.held.lacks(errors.New("HEAD answered 503"))
-		sb := builder()
-		f.until("the registry is asked for the pushed image", func() bool {
-			st, err := sb.Build(f.ctx, b)
-			if err != nil || st.State != checkout.ImageBuilding {
-				t.Fatalf("%+v %v", st, err)
+	parallel(t)
+	for _, tc := range []struct {
+		name string
+		back bool
+	}{{"recovers", true}, {"times out", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, c, dir, b, builder := pushOf(t)
+			f.held.lacks(errors.New("HEAD answered 503"))
+			sb := builder()
+			f.until("the registry is asked for the pushed image", func() bool {
+				st, err := sb.Build(f.ctx, b)
+				if err != nil || st.State != checkout.ImageBuilding {
+					t.Fatalf("%+v %v", st, err)
+				}
+				return strings.Contains(st.Detail, "the registry is asked again")
+			})
+			if tc.back {
+				f.held.lacks(nil)
+				builtBy(t, f, sb, b)
+			} else {
+				c.add(31 * time.Minute)
+				if st, err := sb.Build(f.ctx, b); err != nil || st.State != checkout.ImageFailed || !strings.Contains(st.Detail, "run the publish phase again") {
+					t.Fatalf("%+v %v", st, err)
+				}
 			}
-			return strings.Contains(st.Detail, "the registry is asked again")
+			if n, _ := filepath.Glob(filepath.Join(dir, "skopeo-args.*")); len(n) != 1 {
+				t.Fatalf("%d pushes, want 1", len(n))
+			}
 		})
-		if back {
-			f.held.lacks(nil)
-			builtBy(t, f, sb, b)
-		} else {
-			c.add(31 * time.Minute)
-			if st, err := sb.Build(f.ctx, b); err != nil || st.State != checkout.ImageFailed || !strings.Contains(st.Detail, "run the publish phase again") {
-				t.Fatalf("%+v %v", st, err)
-			}
-		}
-		if n, _ := filepath.Glob(filepath.Join(dir, "skopeo-args.*")); len(n) != 1 {
-			t.Fatalf("%d pushes, want 1", len(n))
-		}
 	}
 }
 

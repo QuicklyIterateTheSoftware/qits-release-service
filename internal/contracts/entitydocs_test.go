@@ -91,7 +91,7 @@ var entityDocs = entitydocs.Options{
 // automation runs it with QITS_GOLDEN_UPDATE=true.
 func TestEntityDiagram(t *testing.T) {
 	o := entityDocs
-	o.DSN = pgtest.DSN(t)
+	o.DSN = pgtest.Database(t, nil)
 	entitydocs.CheckDiagrams(t, o)
 }
 
@@ -99,6 +99,6 @@ func TestEntityDiagram(t *testing.T) {
 // The entity-exposure automation runs it with QITS_GOLDEN_UPDATE=true.
 func TestEntityExposure(t *testing.T) {
 	o := entityDocs
-	o.DSN = pgtest.DSN(t)
+	o.DSN = pgtest.Database(t, nil)
 	entitydocs.CheckExposure(t, o)
 }
