@@ -1050,9 +1050,7 @@ func (s *Service) imageAsks(ctx context.Context, r store.ReleaseRequest, rel sto
 		return nil, why, nil
 	}
 	if facts.Archetype == dsl.GoServiceArchetype {
-		if err := s.applyGoServiceDockerfile(ctx, r.RepoID, sha, decls, plans); err != nil {
-			return nil, "", err
-		}
+		applyGoServiceDockerfile(decls, plans)
 	}
 	prev, err := s.previousVersion(ctx, r.RepoID, rel.Version)
 	if err != nil {
@@ -1073,14 +1071,29 @@ func (s *Service) imageAsks(ctx context.Context, r store.ReleaseRequest, rel sto
 	return imagePlanAsks(r, generation, sha, relWorktree, host, prev, gitURL, plans), "", nil
 }
 
-// applyGoServiceDockerfile resolves the Dockerfile for each planned image of a
-// go-service repository (qits-3026): an artifact with build.dockerfile keeps its
-// declared file on disk; one with go-service build options always uses the
-// shared embedded Dockerfile; otherwise, during Phase 1-3, docker/Dockerfile
-// on disk is used when present and the shared embedded Dockerfile when absent.
-func (s *Service) applyGoServiceDockerfile(ctx context.Context, repoID, sha string, decls map[string]dsl.ImageDecl, plans []imagePlan) error {
+// applyGoServiceDockerfile assigns the shared embedded Dockerfile to every
+// planned image of a go-service repository whose build: map does not declare
+// an explicit dockerfile: (qits-3026). Any docker/Dockerfile on disk is ignored.
+func applyGoServiceDockerfile(decls map[string]dsl.ImageDecl, plans []imagePlan) {
+	for i := range plans {
+		if b := decls[plans[i].ib.Name].Build; b != nil && b.Dockerfile != "" {
+			continue
+		}
+		plans[i].ib.DockerfileDir = ""
+		plans[i].ib.Dockerfile = "Dockerfile"
+		plans[i].ib.DockerfileContent = dsl.GoServiceDockerfile
+	}
+}
+
+// applyLegacyGoServiceDockerfile resolves the Dockerfile for historical SBOM
+// backfill (legacy == true) of a go-service repository at an earlier commit
+// sha: explicit build.dockerfile keeps its file on disk, go-service build
+// options always use dsl.GoServiceDockerfile, and earlier pre-migration
+// commits with docker/Dockerfile on disk use that file (otherwise
+// dsl.GoServiceDockerfile).
+func (s *Service) applyLegacyGoServiceDockerfile(ctx context.Context, repoID, sha string, decls map[string]dsl.ImageDecl, plans []imagePlan) error {
 	checkedDisk := false
-	hasDisk := false
+	var disk []byte
 	for i := range plans {
 		b := decls[plans[i].ib.Name].Build
 		if b != nil && b.Dockerfile != "" {
@@ -1093,16 +1106,17 @@ func (s *Service) applyGoServiceDockerfile(ctx context.Context, repoID, sha stri
 			continue
 		}
 		if !checkedDisk {
-			disk, err := s.file(ctx, repoID, sha, "docker/Dockerfile")
+			var err error
+			disk, err = s.raw(ctx, repoID, sha, "docker/Dockerfile")
 			if err != nil {
 				return err
 			}
-			checkedDisk, hasDisk = true, disk != nil
+			checkedDisk = true
 		}
-		if hasDisk {
+		if disk != nil {
 			plans[i].ib.DockerfileDir = "docker"
 			plans[i].ib.Dockerfile = "Dockerfile"
-			plans[i].ib.DockerfileContent = nil
+			plans[i].ib.DockerfileContent = disk
 		} else {
 			plans[i].ib.DockerfileDir = ""
 			plans[i].ib.Dockerfile = "Dockerfile"

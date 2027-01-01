@@ -1,7 +1,7 @@
 # How this repository releases: the packaged go-service recipe (qits-ci-service
 # ci/src/main/resources/release-archetypes/go-service.yml). QA vets and tests every module and builds
 # the image; a release pushes the image with its SBOM.
-# The step daemon in the tools image says the version below (QITS_VERSION) in its Hello (qits-5338).
+# The step daemon in the tools image says the version stamped via version-var below in its Hello (qits-5338).
 archetype: go-service
 
 artifacts:
@@ -9,8 +9,7 @@ artifacts:
     name: qits/qits-release
     sbom: .sbom/sbom.json
     build:
-      args:
-        QITS_VERSION: "${VERSION}"
+      version-var: qits.wohlben.eu/qits-release-service/internal/buildinfo.Version
 
 # THE CONTRACTS.
 # - golden-masters: this service's answers to every operation of docs/openapi.yml (qits-3669), in

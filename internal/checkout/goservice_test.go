@@ -104,10 +104,10 @@ build:
 	}
 }
 
-// qits-3026: Publish wires dsl.GoServiceDockerfile and resolved build args
-// (including automatic QITS_VERSION when version-var is set) for migrated
-// go-service repositories, falls back to docker/Dockerfile when present without
-// options, and respects explicit build.dockerfile.
+// qits-3026: Publish always wires dsl.GoServiceDockerfile and resolved build
+// args (including automatic QITS_VERSION when version-var is set) for
+// go-service repositories without build.dockerfile — ignoring any stray
+// docker/Dockerfile on disk — and respects explicit build.dockerfile.
 func TestGoServicePublishImageSelection(t *testing.T) {
 	for name, c := range map[string]struct {
 		yml       string
@@ -134,7 +134,7 @@ artifacts:
       runtime-dirs: [/data:0770]
       version-var: main.Version
 `,
-			withDisk:  true, // options always select embedded even if disk file exists
+			withDisk:  true, // stray disk file is ignored when build.dockerfile is unset
 			wantEmbed: true,
 			wantFile:  "Dockerfile",
 			wantArgs: map[string]string{
@@ -144,11 +144,11 @@ artifacts:
 				dsl.GoServiceVersionArg:         relVersion,
 			},
 		},
-		"transitional disk fallback": {
+		"stray disk Dockerfile ignored without build.dockerfile": {
 			yml:       "archetype: go-service\nartifacts:\n  - { type: docker, name: qits/x, sbom: .sbom/sbom.json }\n",
 			withDisk:  true,
-			wantEmbed: false,
-			wantDir:   "docker",
+			wantEmbed: true,
+			wantDir:   "",
 			wantFile:  "Dockerfile",
 		},
 		"custom build.dockerfile": {
@@ -187,5 +187,22 @@ artifacts:
 				t.Errorf("args = %v, want %v", ib.BuildArgs, c.wantArgs)
 			}
 		})
+	}
+}
+
+// qits-3026: a go-service repository without build.dockerfile ignores a stray
+// docker/Dockerfile on disk and always builds with dsl.GoServiceDockerfile
+// (matching TestAnAppWithoutBuildDockerfileIgnoresDiskDockerfile).
+func TestAGoServiceWithoutBuildDockerfileIgnoresDiskDockerfile(t *testing.T) {
+	f := newFixture(t)
+	r, rel := f.declaredRelease("archetype: go-service\nartifacts:\n  - { type: docker, name: qits/x, sbom: .sbom/sbom.json }\n")
+	b := &routedImages{states: map[string]checkout.ImageState{"qits/x": {State: checkout.ImageBuilding, Detail: "lease 7"}}}
+	f.s.Builds = b
+	if _, err := f.s.Publish(f.ctx, r, rel, release.Plan{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.builds) != 1 || b.builds[0].DockerfileDir != "" || b.builds[0].Dockerfile != "Dockerfile" ||
+		string(b.builds[0].DockerfileContent) != string(dsl.GoServiceDockerfile) {
+		t.Fatalf("%+v, want embedded GoServiceDockerfile with empty DockerfileDir", b.builds)
 	}
 }

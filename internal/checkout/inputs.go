@@ -311,10 +311,10 @@ func (s *Service) imageBuildOf(repoName string, w store.ReleaseWorktree, step ds
 
 // resolveQAImageBuild resolves the Dockerfile and build args for a QA "build
 // image" step (qits-3026). For go-service repositories, it supplies the shared
-// embedded Dockerfile when build.dockerfile is unset and either go-service
-// build options are declared or no transitional docker/Dockerfile exists in
-// the checkout; otherwise it builds the declared or transitional Dockerfile on
-// disk. Build args from release.yml's build: map are merged into ib.BuildArgs.
+// embedded Dockerfile whenever build.dockerfile is unset (ignoring any
+// docker/Dockerfile on disk); when build.dockerfile is declared, it builds
+// that file on disk. Build args from release.yml's build: map are merged into
+// ib.BuildArgs.
 func (s *Service) resolveQAImageBuild(ctx context.Context, r store.ReleaseRequest, sha string, ib *system.ImageBuild) error {
 	if ib == nil || text(r.RepoName) == "qits-build-images-oci" {
 		return nil
@@ -354,24 +354,6 @@ func (s *Service) resolveQAImageBuild(ctx context.Context, r store.ReleaseReques
 			ib.DockerfileContent = nil
 			return nil
 		}
-		if b.HasGoServiceOptions() {
-			ib.DockerfileDir = ""
-			ib.Dockerfile = "Dockerfile"
-			ib.DockerfileContent = dsl.GoServiceDockerfile
-			return nil
-		}
-	}
-	// Transitional fallback (qits-3026 Phase 1-3): use docker/Dockerfile if
-	// present in the checkout, otherwise the shared embedded Dockerfile.
-	disk, err := s.file(ctx, r.RepoID, sha, "docker/Dockerfile")
-	if err != nil {
-		return err
-	}
-	if disk != nil {
-		ib.DockerfileDir = "docker"
-		ib.Dockerfile = "Dockerfile"
-		ib.DockerfileContent = nil
-		return nil
 	}
 	ib.DockerfileDir = ""
 	ib.Dockerfile = "Dockerfile"

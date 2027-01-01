@@ -286,7 +286,9 @@ func (s *Service) imageSbomsOf(ctx context.Context, repoID, sha, version string,
 		return nil, nil // the image build fails the release on it, saying so
 	}
 	if facts.Archetype == dsl.GoServiceArchetype {
-		if err := s.applyGoServiceDockerfile(ctx, repoID, sha, decls, plans); err != nil {
+		if !legacy {
+			applyGoServiceDockerfile(decls, plans)
+		} else if err := s.applyLegacyGoServiceDockerfile(ctx, repoID, sha, decls, plans); err != nil {
 			return nil, err
 		}
 	}

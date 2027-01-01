@@ -1532,7 +1532,7 @@ artifacts:
 
 | Key | What it does |
 |---|---|
-| `dockerfile` | The Dockerfile, relative to the repository; its directory and name go to the lease apart. Without it, `Dockerfile` in the repository's root, or in `docker/` when only that one exists. |
+| `dockerfile` | The Dockerfile, relative to the repository; its directory and name go to the lease apart. Without it, `archetype: go-service` and `archetype: app` always use their platform-shipped shared Dockerfile regardless of any `docker/Dockerfile` on disk (a custom Dockerfile must be declared here explicitly); other archetypes use `Dockerfile` in the repository's root, or in `docker/` when only that one exists. |
 | `target` | The stage built and pushed. Default: the last. |
 | `check` | Stages built before the push, from the same Dockerfile and args, pushing nothing, each a lease of its own. One that fails fails the image and the release, naming the stage, and nothing of the image is pushed; `publish artifacts` is then skipped like after any failed image (qits-3884). |
 | `args` | Build args, `[A-Za-z_][A-Za-z0-9_]*` names. A value may hold `${QITS_DOMAIN}`, `${VERSION}` (the release's) and `${IMAGE:<name>}`, which is `registry.qits.<domain>/<name>:<version>`: the image `<name>` this release pushes. `<name>` must be another docker artifact of the same `release.yml`; the image is then built after it is pushed. A reference to an image that is not declared, to itself, or a cycle refuses the file. Every build also gets `QITS_DOMAIN` and `GONOSUMDB`. |
@@ -1588,6 +1588,18 @@ with before they declared `build:` (qits-platform-access-mcp-service, qits-syste
 qits-mirror-node, the build-images, qits/project-agent after the daemon image of its release) are
 kept only to make the SBOMs of earlier versions (qits-3949) whose release.yml declares no `build:`
 map for the image; the SBOM of the version being released is made from the plain build it gets.
+
+### The shared go-service Dockerfile
+
+qits-3026. Every `archetype: go-service` repository without `build.dockerfile:` builds its image
+(both QA `build image` and release publish) and its image SBOM from the platform's embedded
+Dockerfile (`internal/dsl/goservice/Dockerfile`: static Go binary on UBI minimal, `/work/service`,
+uid 1001, ports 8080 and 443), regardless of whether a `docker/Dockerfile` exists on disk. A
+`go-service` repository that needs a custom Dockerfile must declare `build.dockerfile:` explicitly
+in `.config/qits/release.yml`. Standard customization uses `build.runtime-packages`,
+`build.runtime-dirs`, and `build.version-var` (mutually exclusive with `build.dockerfile`).
+Historical SBOM backfill for pre-migration releases still reads `docker/Dockerfile` at the older
+commit when present.
 
 ### The image of an app without a Dockerfile
 

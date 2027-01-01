@@ -46,9 +46,8 @@ func TestOwnBuildLeaseWithEmbeddedDockerfile(t *testing.T) {
 }
 
 // qits-3026: resolveQAImageBuild supplies dsl.GoServiceDockerfile and build
-// args for standard go-service repositories, falls back to docker/Dockerfile
-// during Phase 1-3 when present without go-service options, and respects
-// explicit build.dockerfile.
+// args for go-service repositories without build.dockerfile (ignoring any stray
+// docker/Dockerfile on disk) and respects explicit build.dockerfile.
 func TestResolveQAImageBuildForGoService(t *testing.T) {
 	repoName := "qits-githost-goservice"
 	r := store.ReleaseRequest{RepoID: "repo", RepoName: &repoName}
@@ -72,7 +71,7 @@ func TestResolveQAImageBuildForGoService(t *testing.T) {
 		"migrated with options": {
 			files: map[string]string{
 				dsl.ReleasePath: "archetype: go-service\nartifacts:\n  - type: docker\n    name: qits/qits-githost\n    sbom: .sbom/sbom.json\n    build:\n      runtime-packages: [git-core]\n      runtime-dirs: [/data:0770]\n      version-var: main.Version\n",
-				// Even if docker/Dockerfile is still present, options always use embedded.
+				// Stray docker/Dockerfile on disk is ignored when build.dockerfile is unset.
 				"docker/Dockerfile": "FROM scratch\n",
 			},
 			wantEmbed: true,
@@ -85,13 +84,13 @@ func TestResolveQAImageBuildForGoService(t *testing.T) {
 				dsl.GoServiceVersionVarArg:      "main.Version",
 			},
 		},
-		"transitional disk fallback": {
+		"stray disk Dockerfile ignored without build.dockerfile": {
 			files: map[string]string{
 				dsl.ReleasePath:     "archetype: go-service\nartifacts:\n  - { type: docker, name: qits/qits-events, sbom: .sbom/sbom.json }\n",
 				"docker/Dockerfile": "FROM scratch\n",
 			},
-			wantEmbed: false,
-			wantDir:   "docker",
+			wantEmbed: true,
+			wantDir:   "",
 			wantFile:  "Dockerfile",
 			wantArgs:  map[string]string{"QITS_DOMAIN": "example.org", "GONOSUMDB": "qits.example.org"},
 		},
@@ -139,10 +138,10 @@ func TestResolveQAImageBuildForGoService(t *testing.T) {
 	}
 }
 
-// qits-3026: go-service SBOMs come from the shared embedded Dockerfile when
-// migrated or using go-service options, from docker/Dockerfile during the
-// transitional fallback or historical backfill, and from custom build.dockerfile
-// when declared.
+// qits-3026: go-service SBOMs come from the shared embedded Dockerfile whenever
+// build.dockerfile is unset (ignoring any stray docker/Dockerfile on disk),
+// from docker/Dockerfile during historical backfill (legacy == true) of
+// pre-migration commits, and from custom build.dockerfile when declared.
 func TestGoServiceImageSboms(t *testing.T) {
 	const plain = "archetype: go-service\nartifacts:\n  - { type: docker, name: qits/qits-events, sbom: .sbom/sbom.json }\n"
 	const withOpts = "archetype: go-service\nartifacts:\n  - { type: docker, name: qits/qits-githost, sbom: .sbom/sbom.json, build: { runtime-packages: [git-core], runtime-dirs: [/data:0770] } }\n"
@@ -175,11 +174,14 @@ func TestGoServiceImageSboms(t *testing.T) {
 			},
 		},
 		{
-			name:      "transitional disk fallback uses docker/Dockerfile",
-			image:     "qits/qits-events",
-			dfDir:     "docker",
-			files:     map[string]string{dsl.ReleasePath: plain, "docker/Dockerfile": "FROM alpine:3.20\n"},
-			wantPurls: []string{"pkg:docker/alpine@3.20"},
+			name:  "stray disk Dockerfile ignored for current release",
+			image: "qits/qits-events",
+			dfDir: "docker",
+			files: map[string]string{dsl.ReleasePath: plain, "docker/Dockerfile": "FROM alpine:3.20\n"},
+			wantPurls: []string{
+				"pkg:docker/registry.qits.example.org/hub/library/golang@1.27",
+				"pkg:docker/registry.qits.example.org/redhat/ubi9/ubi-minimal@9.6",
+			},
 		},
 		{
 			name:      "legacy backfill finds docker/Dockerfile at older commit",
@@ -188,6 +190,28 @@ func TestGoServiceImageSboms(t *testing.T) {
 			legacy:    true,
 			files:     map[string]string{dsl.ReleasePath: plain, "docker/Dockerfile": "FROM alpine:3.19\n"},
 			wantPurls: []string{"pkg:docker/alpine@3.19"},
+		},
+		{
+			name:   "legacy backfill uses embedded Dockerfile for migrated older commit",
+			image:  "qits/qits-events",
+			dfDir:  "",
+			legacy: true,
+			files:  map[string]string{dsl.ReleasePath: plain},
+			wantPurls: []string{
+				"pkg:docker/registry.qits.example.org/hub/library/golang@1.27",
+				"pkg:docker/registry.qits.example.org/redhat/ubi9/ubi-minimal@9.6",
+			},
+		},
+		{
+			name:   "legacy backfill with options uses embedded Dockerfile",
+			image:  "qits/qits-githost",
+			dfDir:  "",
+			legacy: true,
+			files:  map[string]string{dsl.ReleasePath: withOpts, "docker/Dockerfile": "FROM alpine:3.19\n"},
+			wantPurls: []string{
+				"pkg:docker/registry.qits.example.org/hub/library/golang@1.27",
+				"pkg:docker/registry.qits.example.org/redhat/ubi9/ubi-minimal@9.6",
+			},
 		},
 		{
 			name:      "custom build.dockerfile uses disk file",

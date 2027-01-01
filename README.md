@@ -1390,12 +1390,12 @@ step daemon").
   over through an inherited pipe (`QITS_RELEASE_DAEMON_TOKEN_FD`), and turns itself non-dumpable:
   the token is in no `/proc/*/environ`, and no step (same uid) reads the daemon's memory. None of
   these variables reaches a step.
-- **Version.** The Hello's `version` is the release the binary was built for: `docker/Dockerfile`
-  links it into `internal/buildinfo` from the `QITS_VERSION` build argument, which
-  `.config/qits/release.yml` sets to the release's version. A binary built otherwise says its
-  module version or its revision, and `dev` from the Dockerfile without the argument. The daemon
-  in a release container is the binary of the release-tools image, so it says the qits-release
-  version that image pins, which may be older than the running service.
+- **Version.** The Hello's `version` is the release the binary was built for: the shared
+  `go-service` Dockerfile links it into `internal/buildinfo` from `build.version-var` in
+  `.config/qits/release.yml`, which supplies `QITS_VERSION` automatically on release. A binary built
+  otherwise says its module version or its revision, and `dev` from the Dockerfile without the
+  argument. The daemon in a release container is the binary of the release-tools image, so it says
+  the qits-release version that image pins, which may be older than the running service.
 - **Spec.** A preparer's Hello names the `spec` its container was made from: the mark in
   `QITS_RELEASE_PREPARER_SPEC`, which reaches no step (qits-5451, "The door").
 - **Connection.** `Authorization: Bearer`, a 5 s handshake, frames up to 16 MiB, the system trust
@@ -1814,8 +1814,8 @@ client:
     QITS_RESOURCE_IDP_CLIENT_ID=… QITS_RESOURCE_IDP_CLIENT_SECRET=… \
     go run .
 
-The image: `docker build -f docker/Dockerfile .` (the Dockerfile says which build args and secrets
-it takes).
+The image is built by `qits-release` from the shared `go-service` Dockerfile
+(`internal/dsl/goservice/Dockerfile`, configured via `.config/qits/release.yml`).
 
 ## Building and tests
 
