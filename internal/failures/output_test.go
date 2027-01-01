@@ -66,6 +66,75 @@ func TestAPanicAfterLogLinesIsTheError(t *testing.T) {
 	check(t, failures.Summarize(log), test("p TestSlow", "panic: test timed out after 30m0s", "running tests:", "TestSlow (30m0s)"))
 }
 
+// A single-test timeout block drops parked (unknown) blocks both before (even
+// past 2*MaxSeen) and after it, preserves its own log and panic output, and
+// does not stop scanning before a later package's failure.
+func TestSingleTestTimeoutDropsParkedBeforeAndAfter(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("=== Failed\n")
+	for i := range 220 {
+		fmt.Fprintf(&b, "=== FAIL: p TestBefore%03d (unknown)\n\n", i)
+	}
+	b.WriteString("=== FAIL: p TestSlow (unknown)\n")
+	b.WriteString("    a_test.go:1: waiting\n")
+	b.WriteString("panic: test timed out after 30m0s\n")
+	b.WriteString("\trunning tests:\n")
+	b.WriteString("\t\tTestSlow (30m0s)\n\n")
+	b.WriteString("goroutine 5 [running]:\n\n")
+	for i := range 50 {
+		fmt.Fprintf(&b, "=== FAIL: p TestAfter%03d (unknown)\n\n", i)
+	}
+	b.WriteString("=== FAIL: q TestLater (0.01s)\n")
+	b.WriteString("    q_test.go:9: boom\n\n")
+	b.WriteString("DONE 272 tests, 272 failures in 1800s\n")
+
+	s := failures.Summarize(b.String())
+	if s.More != 0 || s.Cut {
+		t.Fatalf("got More=%d Cut=%v, want 0 and false", s.More, s.Cut)
+	}
+	out := outputOf(t, s, "p TestSlow")
+	if !strings.Contains(out, "a_test.go:1: waiting") || !strings.Contains(out, "goroutine 5 [running]:") {
+		t.Errorf("single-test timeout output missing log or stack:\n%s", out)
+	}
+	check(t, s,
+		test("p TestSlow", "panic: test timed out after 30m0s", "running tests:", "TestSlow (30m0s)"),
+		test("q TestLater", "q_test.go:9: boom"))
+}
+
+// Separate non-blank (unknown) output of a running test is preserved alongside
+// the package timeout dump, and non-running (unknown) blocks with a panic or
+// marked Go error are not dropped as collateral.
+func TestPackageTimeoutCombinesSeparateOutputAndKeepsMarkedOrPanickingUnknowns(t *testing.T) {
+	log := "=== Failed\n" +
+		"=== FAIL: internal/pkg  (0.00s)\n" +
+		"panic: test timed out after 30m0s\n" +
+		"\trunning tests:\n" +
+		"\t\tTestHang (30m0s)\n\n" +
+		"goroutine 42 [running]:\n" +
+		"internal/pkg.TestHang()\n\n" +
+		"=== FAIL: internal/pkg TestHang (unknown)\n" +
+		"    hang_test.go:10: waiting on lock\n\n" +
+		"=== FAIL: internal/pkg TestParked (unknown)\n\n" +
+		"=== FAIL: internal/pkg TestPanicked (unknown)\n" +
+		"panic: nil pointer dereference\n" +
+		"goroutine 12 [running]:\n\n" +
+		"=== FAIL: internal/pkg TestMarked (unknown)\n" +
+		"    m_test.go:1: noise\n" +
+		"    m_test.go:2: failed assertion\n\n" +
+		"DONE 4 tests, 4 failures in 1800s\n" +
+		failures.GoErrorPrefix + `{"Action":"output","Package":"example.com/x/internal/pkg","Test":"TestMarked","Output":"    m_test.go:2: failed assertion\n","OutputType":"error"}` + "\n"
+
+	s := marked(log)
+	out := outputOf(t, s, "internal/pkg TestHang")
+	if !strings.Contains(out, "hang_test.go:10: waiting on lock") || !strings.Contains(out, "goroutine 42 [running]:") {
+		t.Errorf("combined timeout output missing test log or goroutine dump:\n%s", out)
+	}
+	check(t, s,
+		test("internal/pkg TestHang", "panic: test timed out after 30m0s", "running tests:", "TestHang (30m0s)"),
+		test("internal/pkg TestPanicked", "panic: nil pointer dereference", "goroutine 12 [running]:"),
+		test("internal/pkg TestMarked", "m_test.go:2: failed assertion"))
+}
+
 // One test name in three packages: each gets its own lines, though gotestsum
 // shows the end of the package's path only.
 func TestGoErrorsOfTheSameTestInSeveralPackages(t *testing.T) {

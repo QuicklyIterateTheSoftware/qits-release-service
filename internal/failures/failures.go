@@ -379,8 +379,10 @@ func cut(s string, n int) string {
 
 var (
 	// "=== FAIL: <package> <test> (0.06s)"; no test: the package failed.
-	gotestsumFail = regexp.MustCompile(`^=== FAIL: (\S+) (\S*)\s*(?:\([^)]*\))?\s*$`)
+	gotestsumFail = regexp.MustCompile(`^=== FAIL: (\S+) (\S*)\s*(?:\(([^)]*)\))?\s*$`)
 	gotestsumHead = regexp.MustCompile(`^=== [A-Z]`)
+	goTestTimeout = regexp.MustCompile(`^panic: test timed out after \S+`)
+	goRunningTest = regexp.MustCompile(`^\s+(\S+)\s+\([^)]*\)\s*$`)
 	goTestFail    = regexp.MustCompile(`^(\s*)--- FAIL: (\S+) \(\S+\)\s*$`)
 	goTestOther   = regexp.MustCompile(`^\s*(?:--- (?:PASS|SKIP|FAIL)|=== (?:RUN|PAUSE|CONT|NAME))|^(?:PASS|FAIL|ok)(?:\s|$)`)
 	// A test's own message: file_test.go:12: message.
@@ -391,33 +393,187 @@ var (
 // runner does not name it.
 type goBlock struct {
 	goTestID
-	body []string
+	body     []string
+	unknown  bool
+	timedOut bool
+	running  []string
+}
+
+// goTimeout records the actively running tests reported by a package's timeout
+// panic, so collateral (unknown) blocks from parked tests in that package can
+// be dropped.
+type goTimeout struct {
+	running map[string]bool
+}
+
+// timeoutRunning reports whether body contains a Go test timeout panic and,
+// when present, the test names listed under its "running tests:" section.
+func timeoutRunning(body []string) (running []string, timedOut bool) {
+	i := slices.IndexFunc(body, goTestTimeout.MatchString)
+	if i < 0 {
+		return nil, false
+	}
+	if i+1 < len(body) && strings.TrimSpace(body[i+1]) == "running tests:" {
+		for _, l := range body[i+2:] {
+			m := goRunningTest.FindStringSubmatch(l)
+			if m == nil {
+				break
+			}
+			running = append(running, m[1])
+		}
+	}
+	return running, true
+}
+
+func trimBlankLines(lines []string) []string {
+	blank := func(l string) bool { return strings.TrimSpace(l) == "" }
+	for len(lines) > 0 && blank(lines[0]) {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && blank(lines[len(lines)-1]) {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
+func combineOutput(extra, body []string) []string {
+	extra = trimBlankLines(extra)
+	if len(extra) == 0 {
+		return body
+	}
+	out := make([]string, 0, len(extra)+1+len(body))
+	out = append(out, extra...)
+	out = append(out, "")
+	out = append(out, body...)
+	return out
 }
 
 // gotestsum reads gotestsum's "=== Failed" section: one block per failing
 // test, the test's output below it. A test whose subtest failed is left
 // out: the subtest is what failed. A package that did not build is left to
-// the compiler errors. It reports whether the log has the section.
+// the compiler errors. When a package times out, collateral (unknown) blocks
+// from parked tests in that package are dropped and the timeout is attributed
+// to the leaf tests in "running tests:" (or to the package/block itself when
+// none are listed). It reports whether the log has the section.
 func gotestsum(lines []string, marked GoErrors, c *collector) bool {
+	var markedNames map[string]bool
+	if len(marked) > 0 {
+		markedNames = make(map[string]bool, len(marked))
+		for id := range marked {
+			markedNames[id.name] = true
+		}
+	}
 	var blocks []goBlock
-	// The tests with a failing subtest, by package and name.
-	parents := map[string]bool{}
-	for i := 0; i < len(lines) && len(blocks) < 2*MaxSeen; i++ {
+	timedOut := map[string]*goTimeout{}
+	regular, unknowns := 0, 0
+	found := false
+	for i := 0; i < len(lines) && regular < 2*MaxSeen; i++ {
+		if !strings.HasPrefix(lines[i], "=== FAIL: ") {
+			continue
+		}
 		m := gotestsumFail.FindStringSubmatch(lines[i])
 		if m == nil {
 			continue
 		}
-		b := goBlock{goTestID: goTestID{pkg: m[1], name: m[2]}}
+		found = true
+		b := goBlock{
+			goTestID: goTestID{pkg: m[1], name: m[2]},
+			unknown:  m[3] == "unknown",
+		}
 		first := i + 1
 		for i+1 < len(lines) && !gotestsumHead.MatchString(lines[i+1]) && lines[i+1] != "DONE" && !strings.HasPrefix(lines[i+1], "DONE ") {
 			i++
 		}
 		b.body = lines[first : i+1]
+		b.running, b.timedOut = timeoutRunning(b.body)
+		if b.timedOut {
+			t := timedOut[b.pkg]
+			if t == nil {
+				t = &goTimeout{running: map[string]bool{}}
+				timedOut[b.pkg] = t
+			}
+			for _, r := range b.running {
+				t.running[r] = true
+			}
+			regular++
+			blocks = append(blocks, b)
+			continue
+		}
+		if b.unknown && b.name != "" {
+			hasPanic := slices.ContainsFunc(b.body, goPanic.MatchString)
+			if t := timedOut[b.pkg]; t != nil {
+				if !t.running[b.name] && !hasPanic && !markedNames[b.name] {
+					continue
+				}
+				regular++
+				blocks = append(blocks, b)
+				continue
+			}
+			if hasPanic {
+				regular++
+				blocks = append(blocks, b)
+			} else if unknowns < 2*MaxSeen {
+				unknowns++
+				blocks = append(blocks, b)
+			}
+			continue
+		}
+		regular++
 		blocks = append(blocks, b)
-		markParents(parents, b.pkg+" ", b.name)
 	}
 	errors := marked.of(blocks)
+
+	kept := make([]goBlock, 0, len(blocks))
+	runningBody := map[goTestID][]string{}
+	// The tests with a failing subtest, by package and name.
+	parents := map[string]bool{}
 	for _, b := range blocks {
+		if b.timedOut {
+			kept = append(kept, b)
+			for _, r := range b.running {
+				markParents(parents, b.pkg+" ", r)
+			}
+			if len(b.running) == 0 && b.name != "" {
+				markParents(parents, b.pkg+" ", b.name)
+			}
+			continue
+		}
+		if b.unknown && b.name != "" {
+			if t := timedOut[b.pkg]; t != nil {
+				if t.running[b.name] {
+					if len(trimBlankLines(runningBody[b.goTestID])) == 0 {
+						runningBody[b.goTestID] = b.body
+					}
+					continue
+				}
+				if !slices.ContainsFunc(b.body, goPanic.MatchString) && len(errors[b.goTestID]) == 0 {
+					continue
+				}
+			}
+		}
+		kept = append(kept, b)
+		if b.name != "" {
+			markParents(parents, b.pkg+" ", b.name)
+		}
+	}
+
+	for _, b := range kept {
+		if b.timedOut && len(b.running) > 0 {
+			panicLines := fromPanic(b.body)
+			for _, r := range b.running {
+				if parents[b.pkg+" "+r] {
+					continue
+				}
+				full := b.pkg + " " + r
+				dump := b.body
+				if b.name != "" && r != b.name && !strings.HasPrefix(r, b.name+"/") {
+					dump = panicLines
+				}
+				c.add(apigen.ReleaseStepFailureDtoKindTest.String(), full, panicLines)
+				c.output(full, combineOutput(runningBody[goTestID{pkg: b.pkg, name: r}], dump))
+			}
+			continue
+		}
 		if b.name == "" {
 			// The package failed outside a test: it did not build (the
 			// compiler errors say why), or its TestMain or init failed.
@@ -428,15 +584,20 @@ func gotestsum(lines []string, marked GoErrors, c *collector) bool {
 			continue
 		}
 		if !parents[b.pkg+" "+b.name] {
-			own := errors[b.goTestID]
-			if len(own) == 0 {
-				own = goMessages(b.body)
+			var own []string
+			if b.timedOut {
+				own = fromPanic(b.body)
+			} else {
+				own = errors[b.goTestID]
+				if len(own) == 0 {
+					own = goMessages(b.body)
+				}
 			}
 			c.add(apigen.ReleaseStepFailureDtoKindTest.String(), b.pkg+" "+b.name, own)
 			c.output(b.pkg+" "+b.name, b.body)
 		}
 	}
-	return len(blocks) > 0
+	return found
 }
 
 // goTest reads plain go test output: --- FAIL: blocks, nested by indent.

@@ -1,6 +1,7 @@
 package failures_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -239,4 +240,141 @@ func TestTheLinesOfASecondReportAreRedactedAndCut(t *testing.T) {
 		"=== FAIL: pkg TestX (0.00s)\n    x_test.go:3: " + pad + jwt + "\n    x_test.go:4: " + long + "\n"
 	check(t, failures.Summarize(log), test("pkg TestX", "x_test.go:3: "+pad+"<redacted>",
 		("x_test.go:4: " + long)[:failures.MaxLineLength-1]+"…"))
+}
+
+// qits-6124 (qrels-rr-540 step 672014): a package timeout emits over 200
+// collateral (unknown) blocks for parked parallel tests, plus the running
+// test's own (unknown) block with only coverage output, before a real failure
+// in a later package. Only the hanging test and the later failure are reported.
+func TestGotestsumPackageTimeoutDropsCollateralAndKeepsLaterFailures(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("=== Failed\n")
+	b.WriteString("=== FAIL: internal/checkout  (0.00s)\n")
+	b.WriteString("panic: test timed out after 30m0s\n")
+	b.WriteString("\trunning tests:\n")
+	b.WriteString("\t\tTestAMeasuredScriptKeepsItsExitCodeAndReportsItsPeak (30m0s)\n\n")
+	b.WriteString("goroutine 99 [running]:\n")
+	b.WriteString("testing.(*M).startAlarm.func1()\n")
+	b.WriteString("\t/usr/local/go/src/testing/testing.go:2484 +0x394\n\n")
+	for i := 1; i <= 227; i++ {
+		if i == 78 {
+			b.WriteString("=== FAIL: internal/checkout TestAMeasuredScriptKeepsItsExitCodeAndReportsItsPeak (unknown)\n")
+			b.WriteString("coverage: 12.2% of statements in ./...\n\n")
+			continue
+		}
+		fmt.Fprintf(&b, "=== FAIL: internal/checkout TestParked%03d (unknown)\n\n", i)
+	}
+	b.WriteString("=== FAIL: internal/stepdaemon TestAStepTheNodeMirrorWasStoppedUnderIsLost/it_was_cancelled (0.05s)\n")
+	b.WriteString("    mirror_test.go:123: expected cancelled, got running\n\n")
+	b.WriteString("=== FAIL: internal/stepdaemon TestAStepTheNodeMirrorWasStoppedUnderIsLost (0.05s)\n\n")
+	b.WriteString("DONE 229 tests, 229 failures in 1800s\n")
+
+	s := failures.Summarize(b.String())
+	if s.More != 0 || s.Cut {
+		t.Fatalf("got More=%d Cut=%v, want 0 and false", s.More, s.Cut)
+	}
+	out := outputOf(t, s, "internal/checkout TestAMeasuredScriptKeepsItsExitCodeAndReportsItsPeak")
+	if !strings.Contains(out, "panic: test timed out after 30m0s") || !strings.Contains(out, "goroutine 99 [running]:") {
+		t.Errorf("timeout output missing panic/goroutine dump:\n%s", out)
+	}
+	check(t, s,
+		test("internal/checkout TestAMeasuredScriptKeepsItsExitCodeAndReportsItsPeak",
+			"panic: test timed out after 30m0s",
+			"running tests:",
+			"TestAMeasuredScriptKeepsItsExitCodeAndReportsItsPeak (30m0s)"),
+		test("internal/stepdaemon TestAStepTheNodeMirrorWasStoppedUnderIsLost/it_was_cancelled",
+			"mirror_test.go:123: expected cancelled, got running"))
+}
+
+// A real timed failure in the same package that later timed out is kept
+// alongside the hanging test, while collateral (unknown) blocks are dropped.
+func TestGotestsumPackageTimeoutSamePackageTimedFailure(t *testing.T) {
+	log := "=== Failed\n" +
+		"=== FAIL: internal/checkout  (0.00s)\n" +
+		"panic: test timed out after 30m0s\n" +
+		"\trunning tests:\n" +
+		"\t\tTestHang (30m0s)\n\n" +
+		"goroutine 7 [running]:\n\n" +
+		"=== FAIL: internal/checkout TestParked (unknown)\n\n" +
+		"=== FAIL: internal/checkout TestRealTimed (0.05s)\n" +
+		"    checkout_test.go:42: wrong status\n\n" +
+		"DONE 3 tests, 3 failures in 1800s\n"
+	check(t, failures.Summarize(log),
+		test("internal/checkout TestHang", "panic: test timed out after 30m0s", "running tests:", "TestHang (30m0s)"),
+		test("internal/checkout TestRealTimed", "checkout_test.go:42: wrong status"))
+}
+
+// Running tests with subtests keep only leaf tests, preserve parentheses in
+// subtest names, accept space or tab indentation, and are not suppressed by
+// dropped collateral subtests.
+func TestGotestsumPackageTimeoutRunningSubtestsAndIndentation(t *testing.T) {
+	log := "=== Failed\n" +
+		"=== FAIL: internal/doors  (0.00s)\n" +
+		"panic: test timed out after 10m0s\n" +
+		"    running tests:\n" +
+		"        TestDoors (10m0s)\n" +
+		"        TestDoors/a_service_reads(own) (9m59s)\n" +
+		"        TestOther (10m0s)\n\n" +
+		"goroutine 11 [running]:\n\n" +
+		"=== FAIL: internal/doors TestDoors (unknown)\n\n" +
+		"=== FAIL: internal/doors TestDoors/a_service_reads(own) (unknown)\n\n" +
+		"=== FAIL: internal/doors TestOther/parked (unknown)\n\n" +
+		"=== FAIL: internal/doors TestDoors/a_service_reads(other) (0.02s)\n" +
+		"    doors_test.go:19: forbidden\n\n" +
+		"DONE 5 tests, 5 failures in 600s\n"
+	check(t, failures.Summarize(log),
+		test("internal/doors TestDoors/a_service_reads(own)",
+			"panic: test timed out after 10m0s",
+			"running tests:",
+			"TestDoors (10m0s)"),
+		test("internal/doors TestOther",
+			"panic: test timed out after 10m0s",
+			"running tests:",
+			"TestDoors (10m0s)"),
+		test("internal/doors TestDoors/a_service_reads(other)",
+			"doors_test.go:19: forbidden"))
+}
+
+// A package timeout with no "running tests:" list (e.g. a TestMain hang) keeps
+// reporting the package-level failure while still dropping collateral blocks.
+func TestGotestsumPackageTimeoutWithoutRunningTests(t *testing.T) {
+	log := "=== Failed\n" +
+		"=== FAIL: internal/checkout  (0.00s)\n" +
+		"panic: test timed out after 30m0s\n\n" +
+		"goroutine 1 [chan receive]:\n" +
+		"internal/checkout.TestMain(0xc000123456)\n\n" +
+		"=== FAIL: internal/checkout TestParked1 (unknown)\n\n" +
+		"=== FAIL: internal/checkout TestParked2 (unknown)\n\n" +
+		"DONE 3 tests, 3 failures in 1800s\n"
+	s := failures.Summarize(log)
+	if out := outputOf(t, s, "internal/checkout"); !strings.Contains(out, "TestMain") {
+		t.Errorf("package timeout output missing TestMain stack:\n%s", out)
+	}
+	check(t, s, test("internal/checkout",
+		"panic: test timed out after 30m0s",
+		"goroutine 1 [chan receive]:",
+		"internal/checkout.TestMain(0xc000123456)"))
+}
+
+// Multiple timed-out packages each drop their own collateral blocks, while
+// (unknown) blocks in packages that did not time out keep existing behavior.
+func TestGotestsumMultipleTimedOutPackagesAndNonTimeoutUnknowns(t *testing.T) {
+	log := "=== Failed\n" +
+		"=== FAIL: pkg/killed TestOOM (unknown)\n" +
+		"    oom_test.go:7: allocating\n\n" +
+		"=== FAIL: pkg/a  (0.00s)\n" +
+		"panic: test timed out after 5m0s\n" +
+		"\trunning tests:\n" +
+		"\t\tTestHangA (5m0s)\n\n" +
+		"=== FAIL: pkg/a TestParkedA (unknown)\n\n" +
+		"=== FAIL: pkg/b  (0.00s)\n" +
+		"panic: test timed out after 5m0s\n" +
+		"\trunning tests:\n" +
+		"\t\tTestHangB (5m0s)\n\n" +
+		"=== FAIL: pkg/b TestParkedB (unknown)\n\n" +
+		"DONE 6 tests, 6 failures in 300s\n"
+	check(t, failures.Summarize(log),
+		test("pkg/killed TestOOM", "oom_test.go:7: allocating"),
+		test("pkg/a TestHangA", "panic: test timed out after 5m0s", "running tests:", "TestHangA (5m0s)"),
+		test("pkg/b TestHangB", "panic: test timed out after 5m0s", "running tests:", "TestHangB (5m0s)"))
 }
