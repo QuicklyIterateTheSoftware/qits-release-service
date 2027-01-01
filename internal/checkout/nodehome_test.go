@@ -686,8 +686,12 @@ func TestAStepWaitsForAnotherOneOfItsRequest(t *testing.T) {
 	n.until("the first one runs", is("run screenshot-baselines", apigen.ReleaseStepStateRunning))
 	begin("golden-recordings-npm")
 	on := n.nodeOf(r.ID)
+	wantMost := "10858 MB"
+	if on == "target-2" {
+		wantMost = "10772 MB"
+	}
 	n.until("the second one waits", func() bool {
-		return strings.Contains(detail(stepOf("run golden-recordings-npm").Detail), "waits until run screenshot-baselines has ended: both together need 13000 MB, and "+on+" has at most 11")
+		return strings.Contains(detail(stepOf("run golden-recordings-npm").Detail), "waits until run screenshot-baselines has ended: both together need 13000 MB, and "+on+" has at most "+wantMost)
 	})
 	for range 30 {
 		n.clock.add(20 * time.Second)
