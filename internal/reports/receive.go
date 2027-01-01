@@ -61,6 +61,8 @@ func Read(body io.Reader, compressed bool) (apigen.StepReport, error) {
 			return readOther(dec, &r.Contracts)
 		case "goldenMasterCoverage":
 			return readOther(dec, &r.GoldenMasterCoverage)
+		case "sizes":
+			return readOther(dec, &r.Sizes)
 		case "warnings":
 			return dec.Decode(&r.Warnings)
 		}
@@ -81,6 +83,9 @@ func Read(body io.Reader, compressed bool) (apigen.StepReport, error) {
 				return r, fmt.Errorf("%s has %d of %d lines covered", clip(f.Path), f.Covered, f.Lines)
 			}
 		}
+	}
+	if err := sanitizeSizes(r.Sizes); err != nil {
+		return r, err
 	}
 	return r, nil
 }

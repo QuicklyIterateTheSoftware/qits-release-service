@@ -82,10 +82,11 @@ const (
 // Summary is what the collection found, kind by kind. A nil kind had no
 // inputs and is not reported.
 type Summary struct {
-	TestResults          *Tests     `json:"testResults,omitempty"`
-	Coverage             *Coverage  `json:"coverage,omitempty"`
-	Contracts            *Contracts `json:"contracts,omitempty"`
-	GoldenMasterCoverage *Uncovered `json:"goldenMasterCoverage,omitempty"`
+	TestResults          *Tests        `json:"testResults,omitempty"`
+	Coverage             *Coverage     `json:"coverage,omitempty"`
+	Contracts            *Contracts    `json:"contracts,omitempty"`
+	GoldenMasterCoverage *Uncovered    `json:"goldenMasterCoverage,omitempty"`
+	Sizes                *SizesSummary `json:"sizes,omitempty"`
 	// Warnings counts the files skipped because they did not parse.
 	Warnings int `json:"warnings"`
 }
@@ -157,6 +158,15 @@ func (s Summary) Lines() []string {
 		out = append(out, fmt.Sprintf("golden-master-coverage: collected (%d uncovered operations)", u.Operations))
 	} else {
 		out = append(out, "golden-master-coverage: not reported (no coverage check in this step)")
+	}
+	if sz := s.Sizes; sz != nil {
+		if sz.CompressedBytes != nil {
+			out = append(out, fmt.Sprintf("build-sizes: collected (%s, %d entries, %d B raw, %d B compressed)", sz.Producer, sz.Entries, sz.RawBytes, *sz.CompressedBytes))
+		} else {
+			out = append(out, fmt.Sprintf("build-sizes: collected (%s, %d entries, %d B raw)", sz.Producer, sz.Entries, sz.RawBytes))
+		}
+	} else {
+		out = append(out, "build-sizes: not reported (no inputs)")
 	}
 	out = append(out, "stale-outputs: not reported (no stale outputs)",
 		"entity-changes: not reported (needs the baseline's tree; not compared yet)",
@@ -387,6 +397,22 @@ func collect(fsys fs.FS, full *Full, warn func(string)) Summary {
 			s.GoldenMasterCoverage = &u
 		}
 	}
+	worktree := ""
+	if full != nil {
+		worktree = full.Worktree
+	}
+	for i, sp := range sizeParsers {
+		if i >= len(files.sizeFiles) || len(files.sizeFiles[i]) == 0 {
+			continue
+		}
+		if sz := sp.Parse(src, worktree, files.sizeFiles[i], skip); sz != nil {
+			s.Sizes = sizesSummary(sz)
+			if full != nil {
+				full.sizes(sz)
+			}
+			break
+		}
+	}
 	// Last, so that no other report is past the total for their size.
 	for _, j := range joins {
 		if err := full.join(src, j); err != nil {
@@ -406,6 +432,8 @@ type inputs struct {
 	goMod []string
 	// goEvents are the events of go test, beside gotestsum's JUnit files.
 	goEvents []string
+	// sizeFiles holds matched inputs per registered SizeParser.
+	sizeFiles [][]string
 }
 
 var (
@@ -464,7 +492,20 @@ func find(fsys fs.FS) (in inputs, cut string) {
 		case p == ".qits-reports/uncovered-operations.tsv":
 			in.uncovered = p
 		default:
-			files--
+			matched := false
+			for i, sp := range sizeParsers {
+				if sp.Match(p) {
+					if in.sizeFiles == nil {
+						in.sizeFiles = make([][]string, len(sizeParsers))
+					}
+					in.sizeFiles[i] = append(in.sizeFiles[i], p)
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				files--
+			}
 		}
 		if files >= maxFiles {
 			cut = fmt.Sprintf("the worktree holds %d report files or more; those after %s are not read", maxFiles, p)

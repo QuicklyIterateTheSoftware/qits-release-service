@@ -932,6 +932,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "getReleaseRequestSizeReport",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/size-report",
+          "dto": "ReleaseRequestSizeReportDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "getReleaseRequestTestReport",
           "method": "GET",
           "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/test-report",
@@ -1010,6 +1018,14 @@
           "method": "GET",
           "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/reports",
           "dto": "ReleaseRequestReportsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getReleaseRequestSizeReport",
+          "method": "GET",
+          "path": "/release/api/repositories/{repoId}/release-requests/{requestId}/size-report",
+          "dto": "ReleaseRequestSizeReportDto",
           "kind": "schema",
           "cardinality": "single"
         },

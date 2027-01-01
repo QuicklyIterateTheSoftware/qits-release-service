@@ -1,6 +1,7 @@
 package parity
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -115,5 +116,20 @@ func TestCover(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
+func TestSizeReportActionIsValid(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/openapi.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := ReadSpec(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op, ok := spec["getReleaseRequestSizeReport"]
+	if !ok || !op.Command {
+		t.Fatalf("getReleaseRequestSizeReport not recognized as CLI action: found=%v op=%+v", ok, op)
 	}
 }

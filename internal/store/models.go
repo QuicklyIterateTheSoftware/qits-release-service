@@ -477,19 +477,22 @@ type ReleaseRelease struct {
 }
 
 type ReleaseReport struct {
-	RequestID  string
-	StepRunID  int64
-	Sha        string
-	StoredAt   time.Time
-	Tests      int32
-	Failed     int32
-	Skipped    int32
-	DurationMs int64
-	Lines      *int64
-	Covered    *int64
-	Payload    []byte
-	Bytes      int64
-	PrunedAt   *time.Time
+	RequestID           string
+	StepRunID           int64
+	Sha                 string
+	StoredAt            time.Time
+	Tests               int32
+	Failed              int32
+	Skipped             int32
+	DurationMs          int64
+	Lines               *int64
+	Covered             *int64
+	Payload             []byte
+	Bytes               int64
+	PrunedAt            *time.Time
+	SizeBytes           *int64
+	SizeCompressedBytes *int64
+	SizeSummary         []byte
 }
 
 type ReleaseReportTest struct {
@@ -506,19 +509,22 @@ type ReleaseReportTest struct {
 }
 
 type ReleaseReportTotal struct {
-	RepoID      string
-	Basis       string
-	QualifiedID string
-	Sha         string
-	Version     *string
-	At          time.Time
-	Tests       int32
-	Failed      int32
-	Skipped     int32
-	DurationMs  int64
-	Lines       *int64
-	Covered     *int64
-	Suites      []byte
+	RepoID              string
+	Basis               string
+	QualifiedID         string
+	Sha                 string
+	Version             *string
+	At                  time.Time
+	Tests               int32
+	Failed              int32
+	Skipped             int32
+	DurationMs          int64
+	Lines               *int64
+	Covered             *int64
+	Suites              []byte
+	SizeBytes           *int64
+	SizeCompressedBytes *int64
+	SizeSummary         []byte
 }
 
 type ReleaseRequest struct {

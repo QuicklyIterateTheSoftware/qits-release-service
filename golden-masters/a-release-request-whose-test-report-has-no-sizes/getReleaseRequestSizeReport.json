@@ -1,0 +1,92 @@
+{
+  "report": {
+    "sha": "0000000000000000000000000000000000000001",
+    "outdated": false,
+    "storedAt": "2026-01-01T00:00:00Z",
+    "stepRunId": 105,
+    "prunedAt": null,
+    "warnings": 1,
+    "numbers": {
+      "tests": 4,
+      "failed": 2,
+      "skipped": 1,
+      "durationMs": 1320,
+      "lines": 40,
+      "covered": 31
+    }
+  },
+  "state": "NO_SIZES",
+  "producer": null,
+  "totals": null,
+  "categories": [],
+  "entries": [],
+  "released": {
+    "request": "csa-rr-0",
+    "version": "2026.1209.104500",
+    "sha": "0000000000000000000000000000000000000002",
+    "at": "2026-01-01T00:00:00Z",
+    "producer": "angular-esbuild",
+    "totals": {
+      "rawBytes": 398000,
+      "compressedBytes": 114200
+    },
+    "categories": [
+      {
+        "category": "initial",
+        "rawBytes": 232000,
+        "compressedBytes": 68000,
+        "count": 2
+      },
+      {
+        "category": "lazy",
+        "rawBytes": 74000,
+        "compressedBytes": 21200,
+        "count": 1
+      },
+      {
+        "category": "asset",
+        "rawBytes": 12000,
+        "compressedBytes": 6000,
+        "count": 1
+      },
+      {
+        "category": "server",
+        "rawBytes": 80000,
+        "compressedBytes": 19000,
+        "count": 1
+      }
+    ],
+    "entries": [
+      {
+        "name": "main.js",
+        "category": "initial",
+        "rawBytes": 200000,
+        "compressedBytes": 60000
+      },
+      {
+        "name": "server/server.mjs",
+        "category": "server",
+        "rawBytes": 80000,
+        "compressedBytes": 19000
+      },
+      {
+        "name": "chunk-settings.js",
+        "category": "lazy",
+        "rawBytes": 74000,
+        "compressedBytes": 21200
+      },
+      {
+        "name": "styles.css",
+        "category": "initial",
+        "rawBytes": 32000,
+        "compressedBytes": 8000
+      },
+      {
+        "name": "media/logo.svg",
+        "category": "asset",
+        "rawBytes": 12000,
+        "compressedBytes": 6000
+      }
+    ]
+  }
+}

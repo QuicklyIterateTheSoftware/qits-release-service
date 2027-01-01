@@ -209,6 +209,11 @@ func (a API) GetReleaseRequestChangedCoverage(ctx context.Context, call apigen.G
 	return calls.Refusals[apigen.GetReleaseRequestChangedCoverageAnswer]{400: apigen.GetReleaseRequestChangedCoverage400, 404: apigen.GetReleaseRequestChangedCoverage404, 409: apigen.GetReleaseRequestChangedCoverage409, 503: apigen.GetReleaseRequestChangedCoverage503}.In(ctx, a.Log)(a.getReleaseRequestChangedCoverage(ctx, call))
 }
 
+// GetReleaseRequestSizeReport answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/size-report.
+func (a API) GetReleaseRequestSizeReport(ctx context.Context, call apigen.GetReleaseRequestSizeReportCall) (apigen.GetReleaseRequestSizeReportAnswer, error) {
+	return calls.Refusals[apigen.GetReleaseRequestSizeReportAnswer]{400: apigen.GetReleaseRequestSizeReport400, 404: apigen.GetReleaseRequestSizeReport404, 409: apigen.GetReleaseRequestSizeReport409, 503: apigen.GetReleaseRequestSizeReport503}.In(ctx, a.Log)(a.getReleaseRequestSizeReport(ctx, call))
+}
+
 // ListReleaseRequestAutomations answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/automations.
 func (a API) ListReleaseRequestAutomations(ctx context.Context, call apigen.ListReleaseRequestAutomationsCall) (apigen.ListReleaseRequestAutomationsAnswer, error) {
 	return calls.Refusals[apigen.ListReleaseRequestAutomationsAnswer]{400: apigen.ListReleaseRequestAutomations400, 404: apigen.ListReleaseRequestAutomations404, 409: apigen.ListReleaseRequestAutomations409, 503: apigen.ListReleaseRequestAutomations503}.In(ctx, a.Log)(a.listReleaseRequestAutomations(ctx, call))

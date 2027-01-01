@@ -126,6 +126,7 @@ var Routes = []Route{
 	op(apigen.OpListReleaseRequestTests, callers...),
 	op(apigen.OpGetReleaseRequestTest, callers...),
 	op(apigen.OpGetReleaseRequestTestReportDetails, callers...),
+	op(apigen.OpGetReleaseRequestSizeReport, callers...),
 	// Review threads (qits-3639) have no Java equivalent: no Java
 	// controller serves them, and nothing is ported. They take approve's
 	// roles: people and agents, no machine.

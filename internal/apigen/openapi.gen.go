@@ -70,6 +70,7 @@ type StepReport struct {
 	Coverage             *StepReportCoverage  `json:"coverage,omitempty"`
 	Contracts            *StepReportContracts `json:"contracts,omitempty"`
 	GoldenMasterCoverage *StepReportUncovered `json:"goldenMasterCoverage,omitempty"`
+	Sizes                *StepReportSizes     `json:"sizes,omitempty"`
 	// The report files skipped because they did not parse.
 	Warnings int64 `json:"warnings"`
 }
@@ -181,6 +182,63 @@ type StepReportUncovered struct {
 	Operations int64 `json:"operations"`
 	// The names of the first of them.
 	First []string `json:"first"`
+}
+
+// StepReportSizes is the document's schema.
+type StepReportSizes struct {
+	// Identifies the producer/parser that extracted the build sizes (e.g. angular-esbuild).
+	Producer string             `json:"producer"`
+	Totals   BuildSizeTotalsDto `json:"totals"`
+	// Per-category size totals, sorted deterministically.
+	Categories []BuildSizeCategoryDto `json:"categories"`
+	// Individual emitted outputs with raw/compressed sizes and contributing inputs.
+	Entries []BuildSizeEntryDto `json:"entries"`
+}
+
+// BuildSizeTotalsDto is the document's schema.
+type BuildSizeTotalsDto struct {
+	// Total uncompressed size in bytes.
+	RawBytes int64 `json:"rawBytes"`
+	// Total gzip-compressed size in bytes when available; null otherwise.
+	CompressedBytes *int64 `json:"compressedBytes"`
+}
+
+// BuildSizeCategoryDto is the document's schema.
+type BuildSizeCategoryDto struct {
+	// Generic open category identifier (e.g. initial, lazy, asset, server, binary, other).
+	Category        string `json:"category"`
+	RawBytes        int64  `json:"rawBytes"`
+	CompressedBytes *int64 `json:"compressedBytes"`
+	// Number of entries in this category.
+	Count int32 `json:"count"`
+}
+
+// BuildSizeEntryDto is the document's schema.
+type BuildSizeEntryDto struct {
+	// Stable logical name with content hashes stripped for cross-release matching.
+	Name string `json:"name"`
+	// Emitted relative output path.
+	File string `json:"file"`
+	// Category matching one of categories.
+	Category        string `json:"category"`
+	RawBytes        int64  `json:"rawBytes"`
+	CompressedBytes *int64 `json:"compressedBytes"`
+	// Source entry point when known; empty string otherwise.
+	EntryPoint string `json:"entryPoint"`
+	// Contributing modules or source files.
+	Inputs []BuildSizeInputDto `json:"inputs"`
+	// Count of tail inputs rolled into a remainder or omitted due to payload caps; 0 when
+	// complete.
+	TruncatedInputs int32 `json:"truncatedInputs"`
+}
+
+// BuildSizeInputDto is the document's schema.
+type BuildSizeInputDto struct {
+	// Contributing module path normalized relative to the repository root.
+	Path string `json:"path"`
+	// Package name (@scope/pkg or pkg) or leading app folder.
+	Group string `json:"group"`
+	Bytes int64  `json:"bytes"`
 }
 
 // StartReleaseThreadAnchor is the document's schema.
@@ -2296,6 +2354,93 @@ func (e ChangedCoverageLeftOutReason) MarshalText() ([]byte, error) {
 func (e *ChangedCoverageLeftOutReason) UnmarshalText(text []byte) (err error) {
 	*e, err = ParseChangedCoverageLeftOutReason(string(text))
 	return err
+}
+
+// ReleaseRequestSizeReportDto is the document's schema.
+type ReleaseRequestSizeReportDto struct {
+	Report *TestReportDto  `json:"report"`
+	State  SizeReportState `json:"state"`
+	// The producer that generated the build sizes; null when no sizes were captured.
+	Producer   *string                `json:"producer"`
+	Totals     *BuildSizeTotalsDto    `json:"totals"`
+	Categories []BuildSizeCategoryDto `json:"categories"`
+	// Emitted build outputs with raw/compressed sizes and contributing inputs.
+	Entries  []BuildSizeEntryDto   `json:"entries"`
+	Released *BuildSizeBaselineDto `json:"released"`
+}
+
+// SizeReportState: NO_REPORT: the request has no build report yet. PRUNED: the report's full
+// entry/input breakdown was pruned; durable totals and categories stay when recorded.
+// NO_SIZES: the build report contains no size data. AVAILABLE: full build size entries and
+// contributing inputs are present.
+type SizeReportState struct{ isSizeReportState string }
+
+// The values of SizeReportState. There are no others: the zero SizeReportState is no value, and is not written.
+var (
+	SizeReportStateNoReport  = SizeReportState{"NO_REPORT"}
+	SizeReportStatePruned    = SizeReportState{"PRUNED"}
+	SizeReportStateNoSizes   = SizeReportState{"NO_SIZES"}
+	SizeReportStateAvailable = SizeReportState{"AVAILABLE"}
+)
+
+// ParseSizeReportState is the SizeReportState that s names, or an *apicall.EnumError.
+func ParseSizeReportState(s string) (SizeReportState, error) {
+	switch s {
+	case "NO_REPORT":
+		return SizeReportStateNoReport, nil
+	case "PRUNED":
+		return SizeReportStatePruned, nil
+	case "NO_SIZES":
+		return SizeReportStateNoSizes, nil
+	case "AVAILABLE":
+		return SizeReportStateAvailable, nil
+	}
+	return SizeReportState{}, &apicall.EnumError{Enum: "SizeReportState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero SizeReportState.
+func (e SizeReportState) String() string { return e.isSizeReportState }
+
+// IsZero reports whether e is no value.
+func (e SizeReportState) IsZero() bool { return e == SizeReportState{} }
+
+// MarshalText refuses the zero SizeReportState.
+func (e SizeReportState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "SizeReportState"}
+	}
+	return []byte(e.isSizeReportState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *SizeReportState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseSizeReportState(string(text))
+	return err
+}
+
+// BuildSizeBaselineDto is the document's schema.
+type BuildSizeBaselineDto struct {
+	// The qualified id of the released request.
+	Request string `json:"request"`
+	// The released version.
+	Version string `json:"version"`
+	Sha     string `json:"sha"`
+	// When the version was tagged.
+	At time.Time `json:"at"`
+	// The producer that recorded the baseline sizes.
+	Producer   string                      `json:"producer"`
+	Totals     BuildSizeTotalsDto          `json:"totals"`
+	Categories []BuildSizeCategoryDto      `json:"categories"`
+	Entries    []BuildSizeBaselineEntryDto `json:"entries"`
+}
+
+// BuildSizeBaselineEntryDto is the document's schema.
+type BuildSizeBaselineEntryDto struct {
+	// Stable logical name with content hashes stripped for cross-release matching.
+	Name            string `json:"name"`
+	Category        string `json:"category"`
+	RawBytes        int64  `json:"rawBytes"`
+	CompressedBytes *int64 `json:"compressedBytes"`
 }
 
 // ReleaseRequestContractChangesDto is the document's schema.
@@ -6054,6 +6199,80 @@ func GetReleaseRequestChangedCoverage503(body APIError) GetReleaseRequestChanged
 	return GetReleaseRequestChangedCoverageAnswer{apicall.JSON(503, body)}
 }
 
+// OpGetReleaseRequestSizeReport is the operation getReleaseRequestSizeReport.
+var OpGetReleaseRequestSizeReport = apicall.Operation{ID: "getReleaseRequestSizeReport", Pattern: "GET /release/api/repositories/{repoId}/release-requests/{requestId}/size-report"}
+
+// GetReleaseRequestSizeReportCall is a call of getReleaseRequestSizeReport.
+type GetReleaseRequestSizeReportCall struct{ isGetReleaseRequestSizeReportCall apicall.Call }
+
+// Project is the query parameter project. The project whose repositories and requests the
+// names are of: its slug, name or id. Left out, a name of two projects is refused.
+func (c GetReleaseRequestSizeReportCall) Project() string {
+	return c.isGetReleaseRequestSizeReportCall.Text("query", "project")
+}
+
+// HasProject reports whether the call has the parameter project, be it empty.
+func (c GetReleaseRequestSizeReportCall) HasProject() bool {
+	return c.isGetReleaseRequestSizeReportCall.Given("query", "project")
+}
+
+// RepoID is the path parameter repoId. The repository: its name or id, or - for the
+// repository of the request.
+func (c GetReleaseRequestSizeReportCall) RepoID() string {
+	return c.isGetReleaseRequestSizeReportCall.Text("path", "repoId")
+}
+
+// RequestID is the path parameter requestId. The release request: its qualified id
+// (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the
+// repository's only open request.
+func (c GetReleaseRequestSizeReportCall) RequestID() string {
+	return c.isGetReleaseRequestSizeReportCall.Text("path", "requestId")
+}
+
+// GetReleaseRequestSizeReportAnswer is an answer of getReleaseRequestSizeReport. Only the functions below make one.
+type GetReleaseRequestSizeReportAnswer struct{ isGetReleaseRequestSizeReportAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetReleaseRequestSizeReportAnswer) With(name, value string) GetReleaseRequestSizeReportAnswer {
+	return GetReleaseRequestSizeReportAnswer{a.isGetReleaseRequestSizeReportAnswer.With(name, value)}
+}
+
+// GetReleaseRequestSizeReport200 answers 200. OK
+func GetReleaseRequestSizeReport200(body ReleaseRequestSizeReportDto) GetReleaseRequestSizeReportAnswer {
+	return GetReleaseRequestSizeReportAnswer{apicall.JSON(200, body)}
+}
+
+// GetReleaseRequestSizeReport400 answers 400. A malformed request
+func GetReleaseRequestSizeReport400(body APIError) GetReleaseRequestSizeReportAnswer {
+	return GetReleaseRequestSizeReportAnswer{apicall.JSON(400, body)}
+}
+
+// GetReleaseRequestSizeReport401 answers 401. Not Authorized
+func GetReleaseRequestSizeReport401() GetReleaseRequestSizeReportAnswer {
+	return GetReleaseRequestSizeReportAnswer{apicall.Empty(401)}
+}
+
+// GetReleaseRequestSizeReport403 answers 403. Not Allowed
+func GetReleaseRequestSizeReport403() GetReleaseRequestSizeReportAnswer {
+	return GetReleaseRequestSizeReportAnswer{apicall.Empty(403)}
+}
+
+// GetReleaseRequestSizeReport404 answers 404. NO_SUCH_RELEASE_REQUEST: no such request in the
+// repository
+func GetReleaseRequestSizeReport404(body APIError) GetReleaseRequestSizeReportAnswer {
+	return GetReleaseRequestSizeReportAnswer{apicall.JSON(404, body)}
+}
+
+// GetReleaseRequestSizeReport409 answers 409. The name names several
+func GetReleaseRequestSizeReport409(body APIError) GetReleaseRequestSizeReportAnswer {
+	return GetReleaseRequestSizeReportAnswer{apicall.JSON(409, body)}
+}
+
+// GetReleaseRequestSizeReport503 answers 503. A service this one needs is not there
+func GetReleaseRequestSizeReport503(body APIError) GetReleaseRequestSizeReportAnswer {
+	return GetReleaseRequestSizeReportAnswer{apicall.JSON(503, body)}
+}
+
 // OpListReleaseRequestAutomations is the operation listReleaseRequestAutomations.
 var OpListReleaseRequestAutomations = apicall.Operation{ID: "listReleaseRequestAutomations", Pattern: "GET /release/api/repositories/{repoId}/release-requests/{requestId}/automations"}
 
@@ -9242,6 +9461,9 @@ type ReleaseRequestControllerEndpoints interface {
 	// GetReleaseRequestChangedCoverage answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/test-report/changed-coverage.
 	// The changed lines no test ran
 	GetReleaseRequestChangedCoverage(ctx context.Context, call GetReleaseRequestChangedCoverageCall) (GetReleaseRequestChangedCoverageAnswer, error)
+	// GetReleaseRequestSizeReport answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/size-report.
+	// The build output sizes of the request's newest build
+	GetReleaseRequestSizeReport(ctx context.Context, call GetReleaseRequestSizeReportCall) (GetReleaseRequestSizeReportAnswer, error)
 	// ListReleaseRequestAutomations answers GET /release/api/repositories/{repoId}/release-requests/{requestId}/automations.
 	// The release-request automations of this request's current fold
 	ListReleaseRequestAutomations(ctx context.Context, call ListReleaseRequestAutomationsCall) (ListReleaseRequestAutomationsAnswer, error)
@@ -9398,6 +9620,10 @@ func RegisterReleaseRequestController(mux apicall.Mux, h ReleaseRequestControlle
 	mux.Handle(OpGetReleaseRequestChangedCoverage.Pattern, gate(OpGetReleaseRequestChangedCoverage, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetReleaseRequestChangedCoverage(ctx, GetReleaseRequestChangedCoverageCall{c})
 		return a.isGetReleaseRequestChangedCoverageAnswer, err
+	}, options...)))
+	mux.Handle(OpGetReleaseRequestSizeReport.Pattern, gate(OpGetReleaseRequestSizeReport, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetReleaseRequestSizeReport(ctx, GetReleaseRequestSizeReportCall{c})
+		return a.isGetReleaseRequestSizeReportAnswer, err
 	}, options...)))
 	mux.Handle(OpListReleaseRequestAutomations.Pattern, gate(OpListReleaseRequestAutomations, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListReleaseRequestAutomations(ctx, ListReleaseRequestAutomationsCall{c})

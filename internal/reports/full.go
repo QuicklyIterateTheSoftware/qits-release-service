@@ -289,6 +289,10 @@ func (f *Full) contracts() *apigen.StepReportContracts {
 	return f.report.Contracts
 }
 
+func (f *Full) sizes(s *apigen.StepReportSizes) {
+	f.report.Sizes = s
+}
+
 // finish answers the report of the collection that found s, or why there is
 // none.
 func (f *Full) finish(s Summary) (apigen.StepReport, error) {
@@ -309,6 +313,17 @@ func (f *Full) finish(s Summary) (apigen.StepReport, error) {
 	tests := r.Tests
 	r.Tests = []apigen.StepReportTest{}
 	rest := sizeOf(*r)
+	if rest > maxOther && r.Sizes != nil {
+		// Shrink sizes to keep total non-test payload within maxOther.
+		saved := r.Sizes
+		r.Sizes = nil
+		baseRest := sizeOf(*r)
+		r.Sizes = saved
+		if room := maxOther - baseRest - 1024; room > 0 {
+			shrinkSizesToFit(r.Sizes, room)
+			rest = sizeOf(*r)
+		}
+	}
 	if rest > maxOther {
 		return *r, fmt.Errorf("its coverage and contracts are larger than %d MiB", maxOther>>20)
 	}

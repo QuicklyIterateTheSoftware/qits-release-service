@@ -120,6 +120,8 @@ components:
           $ref: "#/components/schemas/StepReportContracts"
         goldenMasterCoverage:
           $ref: "#/components/schemas/StepReportUncovered"
+        sizes:
+          $ref: "#/components/schemas/StepReportSizes"
         warnings:
           type: integer
           description: "The report files skipped because they did not parse."
@@ -231,6 +233,98 @@ components:
           description: "The names of the first of them."
           items:
             type: string
+    StepReportSizes:
+      type: object
+      required: [producer, totals, categories, entries]
+      properties:
+        producer:
+          type: string
+          description: "Identifies the producer/parser that extracted the build sizes (e.g. angular-esbuild)."
+        totals:
+          $ref: "#/components/schemas/BuildSizeTotalsDto"
+        categories:
+          type: array
+          description: "Per-category size totals, sorted deterministically."
+          items:
+            $ref: "#/components/schemas/BuildSizeCategoryDto"
+        entries:
+          type: array
+          description: "Individual emitted outputs with raw/compressed sizes and contributing inputs."
+          items:
+            $ref: "#/components/schemas/BuildSizeEntryDto"
+    BuildSizeTotalsDto:
+      type: object
+      required: [rawBytes, compressedBytes]
+      properties:
+        rawBytes:
+          type: integer
+          format: int64
+          description: "Total uncompressed size in bytes."
+        compressedBytes:
+          type: [integer, "null"]
+          format: int64
+          description: "Total gzip-compressed size in bytes when available; null otherwise."
+    BuildSizeCategoryDto:
+      type: object
+      required: [category, rawBytes, compressedBytes, count]
+      properties:
+        category:
+          type: string
+          description: "Generic open category identifier (e.g. initial, lazy, asset, server, binary, other)."
+        rawBytes:
+          type: integer
+          format: int64
+        compressedBytes:
+          type: [integer, "null"]
+          format: int64
+        count:
+          type: integer
+          format: int32
+          description: "Number of entries in this category."
+    BuildSizeEntryDto:
+      type: object
+      required: [name, file, category, rawBytes, compressedBytes, entryPoint, inputs, truncatedInputs]
+      properties:
+        name:
+          type: string
+          description: "Stable logical name with content hashes stripped for cross-release matching."
+        file:
+          type: string
+          description: "Emitted relative output path."
+        category:
+          type: string
+          description: "Category matching one of categories."
+        rawBytes:
+          type: integer
+          format: int64
+        compressedBytes:
+          type: [integer, "null"]
+          format: int64
+        entryPoint:
+          type: string
+          description: "Source entry point when known; empty string otherwise."
+        inputs:
+          type: array
+          description: "Contributing modules or source files."
+          items:
+            $ref: "#/components/schemas/BuildSizeInputDto"
+        truncatedInputs:
+          type: integer
+          format: int32
+          description: "Count of tail inputs rolled into a remainder or omitted due to payload caps; 0 when complete."
+    BuildSizeInputDto:
+      type: object
+      required: [path, group, bytes]
+      properties:
+        path:
+          type: string
+          description: "Contributing module path normalized relative to the repository root."
+        group:
+          type: string
+          description: "Package name (@scope/pkg or pkg) or leading app folder."
+        bytes:
+          type: integer
+          format: int64
     StartReleaseThreadAnchor:
       type: object
       required:
@@ -1830,6 +1924,84 @@ components:
       type: string
       enum: [TOO_MANY_FILES, TIME, PATCH_TOO_LARGE, SUBMODULE, CHANGES_CUT]
       description: "TOO_MANY_FILES: past the number of files one read compares. TIME: the time of one read ran out. PATCH_TOO_LARGE: its patch is over the githost's limit of 1 MiB. SUBMODULE: it is in a submodule the request moves. CHANGES_CUT: the githost did not list every changed file, and this one was not among them."
+    ReleaseRequestSizeReportDto:
+      type: object
+      required: [report, state, producer, totals, categories, entries, released]
+      properties:
+        report:
+          oneOf:
+            - $ref: "#/components/schemas/TestReportDto"
+            - type: "null"
+        state:
+          $ref: "#/components/schemas/SizeReportState"
+        producer:
+          type: [string, "null"]
+          description: "The producer that generated the build sizes; null when no sizes were captured."
+        totals:
+          oneOf:
+            - $ref: "#/components/schemas/BuildSizeTotalsDto"
+            - type: "null"
+        categories:
+          type: array
+          items:
+            $ref: "#/components/schemas/BuildSizeCategoryDto"
+        entries:
+          type: array
+          description: "Emitted build outputs with raw/compressed sizes and contributing inputs."
+          items:
+            $ref: "#/components/schemas/BuildSizeEntryDto"
+        released:
+          oneOf:
+            - $ref: "#/components/schemas/BuildSizeBaselineDto"
+            - type: "null"
+    SizeReportState:
+      type: string
+      enum: [NO_REPORT, PRUNED, NO_SIZES, AVAILABLE]
+      description: "NO_REPORT: the request has no build report yet. PRUNED: the report's full entry/input breakdown was pruned; durable totals and categories stay when recorded. NO_SIZES: the build report contains no size data. AVAILABLE: full build size entries and contributing inputs are present."
+    BuildSizeBaselineDto:
+      type: object
+      required: [request, version, sha, at, producer, totals, categories, entries]
+      properties:
+        request:
+          type: string
+          description: "The qualified id of the released request."
+        version:
+          type: string
+          description: "The released version."
+        sha:
+          type: string
+        at:
+          type: string
+          format: date-time
+          description: "When the version was tagged."
+        producer:
+          type: string
+          description: "The producer that recorded the baseline sizes."
+        totals:
+          $ref: "#/components/schemas/BuildSizeTotalsDto"
+        categories:
+          type: array
+          items:
+            $ref: "#/components/schemas/BuildSizeCategoryDto"
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/BuildSizeBaselineEntryDto"
+    BuildSizeBaselineEntryDto:
+      type: object
+      required: [name, category, rawBytes, compressedBytes]
+      properties:
+        name:
+          type: string
+          description: "Stable logical name with content hashes stripped for cross-release matching."
+        category:
+          type: string
+        rawBytes:
+          type: integer
+          format: int64
+        compressedBytes:
+          type: [integer, "null"]
+          format: int64
     ReleaseRequestContractChangesDto:
       type: object
       required: [state, mergedSha, base, baseTag, pacts, providerStates, leftOut, leftOutTotal]
@@ -5715,6 +5887,89 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ReleaseRequestChangedCoverageDto"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "NO_SUCH_RELEASE_REQUEST: no such request in the repository"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "The name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Release Request Controller
+      security:
+        - SecurityScheme:
+            - qits:admin
+            - qits:admin-agent
+            - qits:desk-admin
+            - qits:system
+            - qits:agent
+  /release/api/repositories/{repoId}/release-requests/{requestId}/size-report:
+    get:
+      summary: "The build output sizes of the request's newest build"
+      description: "The generic build output size report captured by the request's newest build (qits-6145), alongside the durable size summary of the newest released version before it for delta comparison. state says whether full entries are available (AVAILABLE), the report was pruned (PRUNED), the build captured no sizes (NO_SIZES), or no report exists yet (NO_REPORT). Durable totals and baseline summaries survive 14-day payload pruning."
+      operationId: getReleaseRequestSizeReport
+      x-qits-action:
+        version: 1
+        command: release-request sizes
+        summary: "Show the build output sizes of a release request and its baseline delta."
+        notes:
+          - "Entries are the logical outputs emitted by the build (for example bundles, chunks, assets, or server code)."
+          - "Use -o json for totals, categories, per-entry contributing modules, and the released baseline."
+        examples:
+          - "qits release-request --project qits sizes --request qits-landing-app-rr-12"
+        args:
+          project: {required: true, completes: "projects list"}
+          repoId: {option: "--repository", completes: "repositories list", default: "-"}
+          requestId: {option: "--request", completes: "release-request list"}
+        output:
+          rows: entries
+          columns: [name, category, rawBytes, compressedBytes, file]
+      parameters:
+        - name: project
+          in: query
+          description: "The project whose repositories and requests the names are of: its slug, name or id. Left out, a name of two projects is refused."
+          schema:
+            type: string
+        - name: repoId
+          in: path
+          description: "The repository: its name or id, or - for the repository of the request."
+          required: true
+          schema:
+            type: string
+        - name: requestId
+          in: path
+          description: "The release request: its qualified id (qits-ci-service-rr-12) in any case, its id or the start of it, or open for the repository's only open request."
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseRequestSizeReportDto"
         "400":
           description: "A malformed request"
           content:

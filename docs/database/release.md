@@ -484,6 +484,9 @@ erDiagram
     jsonb payload "not null"
     timestamptz pruned_at
     varchar sha "not null, length 40"
+    bigint size_bytes
+    bigint size_compressed_bytes
+    jsonb size_summary
     integer skipped "not null"
     bigint step_run_id "not null"
     timestamptz stored_at "not null"
@@ -513,6 +516,9 @@ erDiagram
     bigint lines
     varchar qualified_id "not null, length 80"
     varchar sha "not null, length 40"
+    bigint size_bytes
+    bigint size_compressed_bytes
+    jsonb size_summary
     integer skipped "not null"
     jsonb suites "not null"
     integer tests "not null"

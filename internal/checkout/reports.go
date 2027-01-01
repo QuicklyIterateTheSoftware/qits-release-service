@@ -144,6 +144,19 @@ func (s *Service) StoreReport(ctx context.Context, nonce string, r apigen.StepRe
 			*row.Covered += f.Covered
 		}
 	}
+	if r.Sizes != nil {
+		raw := r.Sizes.Totals.RawBytes
+		row.SizeBytes = &raw
+		if r.Sizes.Totals.CompressedBytes != nil {
+			comp := *r.Sizes.Totals.CompressedBytes
+			row.SizeCompressedBytes = &comp
+		}
+		summary, err := reports.MarshalCompactSizeSummary(r.Sizes, tool.Redact)
+		if err != nil {
+			return err
+		}
+		row.SizeSummary = summary
+	}
 	if n, err := q.PutStepReport(ctx, row); err != nil {
 		return err
 	} else if n == 0 {

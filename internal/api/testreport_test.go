@@ -212,7 +212,7 @@ func TestTheTestReportIsReadAsItsRequest(t *testing.T) {
 				path := "/release/api/repositories/" + request
 				want, _ := c.do("GET", path+"?project="+project, "")
 				seen[want] = true
-				for _, tail := range []string{"/test-report?", "/test-report/tests?", "/test-report/details?", "/test-report/changed-coverage?", "/changes/contracts?", fmt.Sprintf("/test-report/tests/0?stepRunId=%d&", run)} {
+				for _, tail := range []string{"/test-report?", "/test-report/tests?", "/test-report/details?", "/test-report/changed-coverage?", "/size-report?", "/changes/contracts?", fmt.Sprintf("/test-report/tests/0?stepRunId=%d&", run)} {
 					if code, body := c.do("GET", path+tail+"project="+project, ""); code != want {
 						t.Errorf("%s, %s%sproject=%s: %d %v, the request itself %d", who, path, tail, project, code, body, want)
 					}
@@ -224,5 +224,79 @@ func TestTheTestReportIsReadAsItsRequest(t *testing.T) {
 		if !seen[code] {
 			t.Errorf("no caller got %d", code)
 		}
+	}
+}
+
+// A request's size report through every state (qits-6145): NO_REPORT, NO_SIZES,
+// AVAILABLE (outdated and current, with durable released baseline surviving
+// pruning), and PRUNED (preserving durable totals and categories).
+func TestTheSizeReportIsRead(t *testing.T) {
+	env, _, nonce := reporting(t)
+	agent := client{t, env, env.Idp.MintWith(t, map[string]any{"project": "p1"}, "qits:agent")}
+	const sizePath = "/release/api/repositories/-/release-requests/ci-rr-1/size-report"
+	get := func(want int) map[string]any {
+		t.Helper()
+		code, body := agent.do("GET", sizePath, "")
+		if code != want {
+			t.Fatalf("%s: %d %v", sizePath, code, body)
+		}
+		return body
+	}
+
+	// NO_REPORT: before any report step uploads.
+	got := get(200)
+	if got["report"] != nil || got["state"] != "NO_REPORT" || got["producer"] != nil || got["totals"] != nil ||
+		len(got["categories"].([]any)) != 0 || len(got["entries"].([]any)) != 0 || got["released"] != nil {
+		t.Fatalf("NO_REPORT: %v", got)
+	}
+
+	// NO_SIZES: report uploaded without sizes.
+	upload(t, env, nonce, `{"warnings":0,"tests":[]}`)
+	got = get(200)
+	if got["report"] == nil || got["state"] != "NO_SIZES" || got["producer"] != nil || got["totals"] != nil ||
+		len(got["categories"].([]any)) != 0 || len(got["entries"].([]any)) != 0 {
+		t.Fatalf("NO_SIZES: %v", got)
+	}
+
+	// Seed a prior finalized real release whose payload was already pruned,
+	// leaving only durable size_summary on release_report.
+	exec(t, env, `insert into release_request (id, repo_id, project_id, short_slug, number, qualified_id, fold_branch, main_branch, state, created_at, updated_at)
+		values ('prev-rel', 'r1', 'p1', 'ci', 0, 'ci-rr-0', 'f', 'main', 'FINALIZED', now() - interval '20 days', now() - interval '20 days')`)
+	exec(t, env, `insert into release_release (request_id, fold_sha, mode, stage, version, tag, plan, created_at, updated_at, tagged_at)
+		values ('prev-rel', 'oldsha', 'REAL', 'FINALIZED', '2026.1.1', '2026.1.1', '{}', now() - interval '20 days', now() - interval '20 days', now() - interval '20 days')`)
+	exec(t, env, `insert into release_report (request_id, step_run_id, sha, stored_at, tests, failed, skipped, duration_ms, size_bytes, size_compressed_bytes, size_summary, payload, bytes, pruned_at)
+		values ('prev-rel', 1, 'oldsha', now() - interval '20 days', 2, 0, 0, 10, 1000, 300,
+			'{"producer":"angular-esbuild","totals":{"rawBytes":1000,"compressedBytes":300},"categories":[{"category":"initial","rawBytes":1000,"compressedBytes":300,"count":1}],"entries":[{"name":"main.js","category":"initial","rawBytes":1000,"compressedBytes":300}]}',
+			'{}', 0, now() - interval '5 days')`)
+
+	// AVAILABLE: upload report with sizes.
+	upload(t, env, nonce, `{"warnings":0,"tests":[],"sizes":{"producer":"angular-esbuild","totals":{"rawBytes":1200,"compressedBytes":350},
+		"categories":[{"category":"initial","rawBytes":1200,"compressedBytes":350,"count":1}],
+		"entries":[{"name":"main.js","file":"browser/main-ABC12345.js","category":"initial","rawBytes":1200,"compressedBytes":350,"entryPoint":"src/main.ts",
+			"inputs":[{"path":"src/main.ts","group":"src","bytes":1200}],"truncatedInputs":0}]}}`)
+
+	// Initially outdated because merged_sha differs from step sha ('abc').
+	got = get(200)
+	if got["state"] != "AVAILABLE" || field(got, "report", "outdated") != true || got["producer"] != "angular-esbuild" ||
+		field(got, "totals", "rawBytes") != 1200.0 || field(got, "totals", "compressedBytes") != 350.0 ||
+		len(got["entries"].([]any)) != 1 || field(got, "released", "version") != "2026.1.1" ||
+		field(got, "released", "totals", "rawBytes") != 1000.0 {
+		t.Fatalf("AVAILABLE (outdated): %v", got)
+	}
+
+	// Current commit: outdated becomes false.
+	exec(t, env, `update release_request set merged_sha = 'abc'`)
+	got = get(200)
+	if got["state"] != "AVAILABLE" || field(got, "report", "outdated") != false {
+		t.Fatalf("AVAILABLE (current): %v", got)
+	}
+
+	// PRUNED: payload cleared, durable summary and released baseline survive.
+	exec(t, env, `update release_report set payload = '{}', bytes = 0, pruned_at = now() where request_id <> 'prev-rel'`)
+	got = get(200)
+	if got["state"] != "PRUNED" || field(got, "report", "prunedAt") == nil || got["producer"] != "angular-esbuild" ||
+		field(got, "totals", "rawBytes") != 1200.0 || len(got["categories"].([]any)) != 1 ||
+		len(got["entries"].([]any)) != 0 || field(got, "released", "version") != "2026.1.1" {
+		t.Fatalf("PRUNED: %v", got)
 	}
 }

@@ -10,12 +10,13 @@ where s.nonce = @nonce::text and s.phase = @phase and s.step = @step and s.owner
 -- name: PutStepReport :execrows
 -- The request's report, in the place of the one before; none in the place of
 -- a later step's.
-insert into release_report (request_id, step_run_id, sha, stored_at, tests, failed, skipped, duration_ms, lines, covered, payload, bytes)
-values (@request_id, @step_run_id, @sha, @stored_at, @tests, @failed, @skipped, @duration_ms, @lines, @covered, @payload, @bytes)
+insert into release_report (request_id, step_run_id, sha, stored_at, tests, failed, skipped, duration_ms, lines, covered, size_bytes, size_compressed_bytes, size_summary, payload, bytes)
+values (@request_id, @step_run_id, @sha, @stored_at, @tests, @failed, @skipped, @duration_ms, @lines, @covered, @size_bytes, @size_compressed_bytes, @size_summary, @payload, @bytes)
 on conflict (request_id) do update
 set step_run_id = excluded.step_run_id, sha = excluded.sha, stored_at = excluded.stored_at, tests = excluded.tests,
     failed = excluded.failed, skipped = excluded.skipped, duration_ms = excluded.duration_ms, lines = excluded.lines,
-    covered = excluded.covered, payload = excluded.payload, bytes = excluded.bytes, pruned_at = null
+    covered = excluded.covered, size_bytes = excluded.size_bytes, size_compressed_bytes = excluded.size_compressed_bytes,
+    size_summary = excluded.size_summary, payload = excluded.payload, bytes = excluded.bytes, pruned_at = null
 where release_report.step_run_id <= excluded.step_run_id;
 
 -- name: DeleteStepReportTests :exec
@@ -47,15 +48,17 @@ with bases as (
       and not exists (select 1 from release_report_totals t where t.repo_id = q.repo_id and t.basis = b.basis and t.at >= b.at)
     order by q.repo_id, b.basis, b.at desc
 )
-insert into release_report_totals (repo_id, basis, qualified_id, sha, version, at, tests, failed, skipped, duration_ms, lines, covered, suites)
+insert into release_report_totals (repo_id, basis, qualified_id, sha, version, at, tests, failed, skipped, duration_ms, lines, covered, size_bytes, size_compressed_bytes, size_summary, suites)
 select n.repo_id, n.basis, n.qualified_id, n.sha, n.version, n.at, n.tests, n.failed, n.skipped, n.duration_ms, n.lines, n.covered,
+    n.size_bytes, n.size_compressed_bytes, n.size_summary,
     coalesce((select jsonb_object_agg(c.suite, c.tests) from (
         select t.suite, count(*) as tests from release_report_test t where t.request_id = n.request_id group by t.suite) c), '{}')
 from newest n
 on conflict (repo_id, basis) do update
 set qualified_id = excluded.qualified_id, sha = excluded.sha, version = excluded.version, at = excluded.at, tests = excluded.tests,
     failed = excluded.failed, skipped = excluded.skipped, duration_ms = excluded.duration_ms, lines = excluded.lines,
-    covered = excluded.covered, suites = excluded.suites;
+    covered = excluded.covered, size_bytes = excluded.size_bytes, size_compressed_bytes = excluded.size_compressed_bytes,
+    size_summary = excluded.size_summary, suites = excluded.suites;
 
 -- name: PruneStepReports :execrows
 -- Drops the tests and the payload of at most batch reports: those of ended
@@ -87,6 +90,9 @@ from release_report where request_id = @request_id;
 -- name: GetStepReportPayload :one
 select payload from release_report where request_id = @request_id;
 
+-- name: GetStepReportSizeData :one
+select payload, size_summary from release_report where request_id = @request_id;
+
 -- name: ListStepReportTests :many
 -- A report's tests without their long texts, the failed first, then the
 -- skipped. No statuses and an empty text are no filter. Of the
@@ -116,6 +122,25 @@ from release_report r
 join release_release l on l.request_id = r.request_id and l.fold_sha = r.sha
 join release_request q on q.id = r.request_id
 where q.repo_id = @repo_id and l.mode = 'REAL' and l.tagged_at is not null
+  and r.request_id <> @not_request::text
+  and l.tagged_at < coalesce(
+      (select min(o.tagged_at) from release_release o
+       where o.request_id = @not_request::text and o.mode = 'REAL' and o.tagged_at is not null),
+      (select max(f.started_at) from release_request_fold f join release_request e on e.id = f.request_id
+       where e.id = @not_request::text and e.state = any (@ended_states::text[]) and f.sha = e.merged_sha),
+      'infinity'::timestamptz)
+order by l.tagged_at desc, l.id desc
+limit 1;
+
+-- name: GetReleasedSizeBaseline :one
+-- The compact size summary of the last release before not_request that
+-- recorded build sizes, by the exact cutoff rule of GetReleasedNumbers.
+select q.qualified_id, l.version, l.tagged_at::timestamptz as tagged_at, r.sha, r.size_summary
+from release_report r
+join release_release l on l.request_id = r.request_id and l.fold_sha = r.sha
+join release_request q on q.id = r.request_id
+where q.repo_id = @repo_id and l.mode = 'REAL' and l.tagged_at is not null
+  and r.size_summary is not null
   and r.request_id <> @not_request::text
   and l.tagged_at < coalesce(
       (select min(o.tagged_at) from release_release o

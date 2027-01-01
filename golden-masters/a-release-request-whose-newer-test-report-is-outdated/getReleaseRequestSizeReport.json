@@ -1,0 +1,215 @@
+{
+  "report": {
+    "sha": "0000000000000000000000000000000000000001",
+    "outdated": true,
+    "storedAt": "2026-01-01T00:00:00Z",
+    "stepRunId": 105,
+    "prunedAt": null,
+    "warnings": 1,
+    "numbers": {
+      "tests": 4,
+      "failed": 2,
+      "skipped": 1,
+      "durationMs": 1320,
+      "lines": 40,
+      "covered": 31
+    }
+  },
+  "state": "AVAILABLE",
+  "producer": "angular-esbuild",
+  "totals": {
+    "rawBytes": 412000,
+    "compressedBytes": 118500
+  },
+  "categories": [
+    {
+      "category": "initial",
+      "rawBytes": 242000,
+      "compressedBytes": 71000,
+      "count": 2
+    },
+    {
+      "category": "lazy",
+      "rawBytes": 78000,
+      "compressedBytes": 22500,
+      "count": 1
+    },
+    {
+      "category": "asset",
+      "rawBytes": 12000,
+      "compressedBytes": 6000,
+      "count": 1
+    },
+    {
+      "category": "server",
+      "rawBytes": 80000,
+      "compressedBytes": 19000,
+      "count": 1
+    }
+  ],
+  "entries": [
+    {
+      "name": "main.js",
+      "file": "browser/main-ABC12345.js",
+      "category": "initial",
+      "rawBytes": 210000,
+      "compressedBytes": 63000,
+      "entryPoint": "src/main.ts",
+      "inputs": [
+        {
+          "path": "node_modules/@angular/core/fesm2022/core.mjs",
+          "group": "@angular/core",
+          "bytes": 128000
+        },
+        {
+          "path": "src/app/app.ts",
+          "group": "src/app",
+          "bytes": 54000
+        },
+        {
+          "path": "src/main.ts",
+          "group": "src",
+          "bytes": 28000
+        }
+      ],
+      "truncatedInputs": 0
+    },
+    {
+      "name": "server/server.mjs",
+      "file": "server/server.mjs",
+      "category": "server",
+      "rawBytes": 80000,
+      "compressedBytes": 19000,
+      "entryPoint": "src/server.ts",
+      "inputs": [
+        {
+          "path": "node_modules/@angular/ssr/fesm2022/ssr.mjs",
+          "group": "@angular/ssr",
+          "bytes": 56000
+        },
+        {
+          "path": "src/server.ts",
+          "group": "src",
+          "bytes": 24000
+        }
+      ],
+      "truncatedInputs": 0
+    },
+    {
+      "name": "chunk-settings.js",
+      "file": "browser/chunk-XYZ98765.js",
+      "category": "lazy",
+      "rawBytes": 78000,
+      "compressedBytes": 22500,
+      "entryPoint": "src/app/pages/settings/settings.routes.ts",
+      "inputs": [
+        {
+          "path": "src/app/pages/settings/settings.page.ts",
+          "group": "src/app/pages",
+          "bytes": 52000
+        },
+        {
+          "path": "node_modules/rxjs/dist/esm/internal/Observable.js",
+          "group": "rxjs",
+          "bytes": 26000
+        }
+      ],
+      "truncatedInputs": 0
+    },
+    {
+      "name": "styles.css",
+      "file": "browser/styles-DEF67890.css",
+      "category": "initial",
+      "rawBytes": 32000,
+      "compressedBytes": 8000,
+      "entryPoint": "angular:styles/global:styles",
+      "inputs": [
+        {
+          "path": "src/styles.css",
+          "group": "src",
+          "bytes": 32000
+        }
+      ],
+      "truncatedInputs": 0
+    },
+    {
+      "name": "media/logo.svg",
+      "file": "browser/media/logo-11223344.svg",
+      "category": "asset",
+      "rawBytes": 12000,
+      "compressedBytes": 6000,
+      "entryPoint": "",
+      "inputs": [],
+      "truncatedInputs": 0
+    }
+  ],
+  "released": {
+    "request": "csa-rr-0",
+    "version": "2026.1209.104500",
+    "sha": "0000000000000000000000000000000000000002",
+    "at": "2026-01-01T00:00:00Z",
+    "producer": "angular-esbuild",
+    "totals": {
+      "rawBytes": 398000,
+      "compressedBytes": 114200
+    },
+    "categories": [
+      {
+        "category": "initial",
+        "rawBytes": 232000,
+        "compressedBytes": 68000,
+        "count": 2
+      },
+      {
+        "category": "lazy",
+        "rawBytes": 74000,
+        "compressedBytes": 21200,
+        "count": 1
+      },
+      {
+        "category": "asset",
+        "rawBytes": 12000,
+        "compressedBytes": 6000,
+        "count": 1
+      },
+      {
+        "category": "server",
+        "rawBytes": 80000,
+        "compressedBytes": 19000,
+        "count": 1
+      }
+    ],
+    "entries": [
+      {
+        "name": "main.js",
+        "category": "initial",
+        "rawBytes": 200000,
+        "compressedBytes": 60000
+      },
+      {
+        "name": "server/server.mjs",
+        "category": "server",
+        "rawBytes": 80000,
+        "compressedBytes": 19000
+      },
+      {
+        "name": "chunk-settings.js",
+        "category": "lazy",
+        "rawBytes": 74000,
+        "compressedBytes": 21200
+      },
+      {
+        "name": "styles.css",
+        "category": "initial",
+        "rawBytes": 32000,
+        "compressedBytes": 8000
+      },
+      {
+        "name": "media/logo.svg",
+        "category": "asset",
+        "rawBytes": 12000,
+        "compressedBytes": 6000
+      }
+    ]
+  }
+}

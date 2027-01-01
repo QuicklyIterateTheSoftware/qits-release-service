@@ -69,3 +69,11 @@ func (a API) getReleaseRequestChangedCoverage(ctx context.Context, call apigen.G
 	}
 	return apigen.GetReleaseRequestChangedCoverage200(v), nil
 }
+
+func (a API) getReleaseRequestSizeReport(ctx context.Context, call apigen.GetReleaseRequestSizeReportCall) (none apigen.GetReleaseRequestSizeReportAnswer, _ error) {
+	v, err := a.Requests.SizeReport(ctx, call.RepoID(), call.RequestID())
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetReleaseRequestSizeReport200(v), nil
+}

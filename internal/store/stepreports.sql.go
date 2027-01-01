@@ -54,7 +54,7 @@ func (q *Queries) DeleteStepReportTests(ctx context.Context, requestID string) e
 }
 
 const getGreenNumbers = `-- name: GetGreenNumbers :one
-select repo_id, basis, qualified_id, sha, version, at, tests, failed, skipped, duration_ms, lines, covered, suites from release_report_totals where repo_id = $1 and basis = 'GREEN'
+select repo_id, basis, qualified_id, sha, version, at, tests, failed, skipped, duration_ms, lines, covered, suites, size_bytes, size_compressed_bytes, size_summary from release_report_totals where repo_id = $1 and basis = 'GREEN'
 `
 
 // The numbers of a repository's last green build.
@@ -75,6 +75,9 @@ func (q *Queries) GetGreenNumbers(ctx context.Context, repoID string) (ReleaseRe
 		&i.Lines,
 		&i.Covered,
 		&i.Suites,
+		&i.SizeBytes,
+		&i.SizeCompressedBytes,
+		&i.SizeSummary,
 	)
 	return i, err
 }
@@ -132,6 +135,53 @@ func (q *Queries) GetReleasedNumbers(ctx context.Context, arg GetReleasedNumbers
 		&i.DurationMs,
 		&i.Lines,
 		&i.Covered,
+	)
+	return i, err
+}
+
+const getReleasedSizeBaseline = `-- name: GetReleasedSizeBaseline :one
+select q.qualified_id, l.version, l.tagged_at::timestamptz as tagged_at, r.sha, r.size_summary
+from release_report r
+join release_release l on l.request_id = r.request_id and l.fold_sha = r.sha
+join release_request q on q.id = r.request_id
+where q.repo_id = $1 and l.mode = 'REAL' and l.tagged_at is not null
+  and r.size_summary is not null
+  and r.request_id <> $2::text
+  and l.tagged_at < coalesce(
+      (select min(o.tagged_at) from release_release o
+       where o.request_id = $2::text and o.mode = 'REAL' and o.tagged_at is not null),
+      (select max(f.started_at) from release_request_fold f join release_request e on e.id = f.request_id
+       where e.id = $2::text and e.state = any ($3::text[]) and f.sha = e.merged_sha),
+      'infinity'::timestamptz)
+order by l.tagged_at desc, l.id desc
+limit 1
+`
+
+type GetReleasedSizeBaselineParams struct {
+	RepoID      string
+	NotRequest  string
+	EndedStates []string
+}
+
+type GetReleasedSizeBaselineRow struct {
+	QualifiedID string
+	Version     string
+	TaggedAt    time.Time
+	Sha         string
+	SizeSummary []byte
+}
+
+// The compact size summary of the last release before not_request that
+// recorded build sizes, by the exact cutoff rule of GetReleasedNumbers.
+func (q *Queries) GetReleasedSizeBaseline(ctx context.Context, arg GetReleasedSizeBaselineParams) (GetReleasedSizeBaselineRow, error) {
+	row := q.db.QueryRow(ctx, getReleasedSizeBaseline, arg.RepoID, arg.NotRequest, arg.EndedStates)
+	var i GetReleasedSizeBaselineRow
+	err := row.Scan(
+		&i.QualifiedID,
+		&i.Version,
+		&i.TaggedAt,
+		&i.Sha,
+		&i.SizeSummary,
 	)
 	return i, err
 }
@@ -222,6 +272,22 @@ func (q *Queries) GetStepReportPayload(ctx context.Context, requestID string) ([
 	return payload, err
 }
 
+const getStepReportSizeData = `-- name: GetStepReportSizeData :one
+select payload, size_summary from release_report where request_id = $1
+`
+
+type GetStepReportSizeDataRow struct {
+	Payload     []byte
+	SizeSummary []byte
+}
+
+func (q *Queries) GetStepReportSizeData(ctx context.Context, requestID string) (GetStepReportSizeDataRow, error) {
+	row := q.db.QueryRow(ctx, getStepReportSizeData, requestID)
+	var i GetStepReportSizeDataRow
+	err := row.Scan(&i.Payload, &i.SizeSummary)
+	return i, err
+}
+
 const getStepReportTest = `-- name: GetStepReportTest :one
 select request_id, position, suite, name, file, status, duration_ms, message, stack, output from release_report_test where request_id = $1 and position = $2
 `
@@ -275,21 +341,23 @@ with bases as (
     from release_report r join release_release l on l.request_id = r.request_id and l.fold_sha = r.sha
     where l.mode = 'REAL' and l.tagged_at is not null
 ), newest as (
-    select distinct on (q.repo_id, b.basis) q.repo_id, q.qualified_id, b.basis, b.version, b.at, r.request_id, r.step_run_id, r.sha, r.stored_at, r.tests, r.failed, r.skipped, r.duration_ms, r.lines, r.covered, r.payload, r.bytes, r.pruned_at
+    select distinct on (q.repo_id, b.basis) q.repo_id, q.qualified_id, b.basis, b.version, b.at, r.request_id, r.step_run_id, r.sha, r.stored_at, r.tests, r.failed, r.skipped, r.duration_ms, r.lines, r.covered, r.payload, r.bytes, r.pruned_at, r.size_bytes, r.size_compressed_bytes, r.size_summary
     from bases b join release_report r on r.request_id = b.request_id join release_request q on q.id = b.request_id
     where r.pruned_at is null
       and not exists (select 1 from release_report_totals t where t.repo_id = q.repo_id and t.basis = b.basis and t.at >= b.at)
     order by q.repo_id, b.basis, b.at desc
 )
-insert into release_report_totals (repo_id, basis, qualified_id, sha, version, at, tests, failed, skipped, duration_ms, lines, covered, suites)
+insert into release_report_totals (repo_id, basis, qualified_id, sha, version, at, tests, failed, skipped, duration_ms, lines, covered, size_bytes, size_compressed_bytes, size_summary, suites)
 select n.repo_id, n.basis, n.qualified_id, n.sha, n.version, n.at, n.tests, n.failed, n.skipped, n.duration_ms, n.lines, n.covered,
+    n.size_bytes, n.size_compressed_bytes, n.size_summary,
     coalesce((select jsonb_object_agg(c.suite, c.tests) from (
         select t.suite, count(*) as tests from release_report_test t where t.request_id = n.request_id group by t.suite) c), '{}')
 from newest n
 on conflict (repo_id, basis) do update
 set qualified_id = excluded.qualified_id, sha = excluded.sha, version = excluded.version, at = excluded.at, tests = excluded.tests,
     failed = excluded.failed, skipped = excluded.skipped, duration_ms = excluded.duration_ms, lines = excluded.lines,
-    covered = excluded.covered, suites = excluded.suites
+    covered = excluded.covered, size_bytes = excluded.size_bytes, size_compressed_bytes = excluded.size_compressed_bytes,
+    size_summary = excluded.size_summary, suites = excluded.suites
 `
 
 // Keeps the numbers of each repository's last green build and of its newest
@@ -410,28 +478,32 @@ func (q *Queries) PruneStepReports(ctx context.Context, arg PruneStepReportsPara
 }
 
 const putStepReport = `-- name: PutStepReport :execrows
-insert into release_report (request_id, step_run_id, sha, stored_at, tests, failed, skipped, duration_ms, lines, covered, payload, bytes)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+insert into release_report (request_id, step_run_id, sha, stored_at, tests, failed, skipped, duration_ms, lines, covered, size_bytes, size_compressed_bytes, size_summary, payload, bytes)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 on conflict (request_id) do update
 set step_run_id = excluded.step_run_id, sha = excluded.sha, stored_at = excluded.stored_at, tests = excluded.tests,
     failed = excluded.failed, skipped = excluded.skipped, duration_ms = excluded.duration_ms, lines = excluded.lines,
-    covered = excluded.covered, payload = excluded.payload, bytes = excluded.bytes, pruned_at = null
+    covered = excluded.covered, size_bytes = excluded.size_bytes, size_compressed_bytes = excluded.size_compressed_bytes,
+    size_summary = excluded.size_summary, payload = excluded.payload, bytes = excluded.bytes, pruned_at = null
 where release_report.step_run_id <= excluded.step_run_id
 `
 
 type PutStepReportParams struct {
-	RequestID  string
-	StepRunID  int64
-	Sha        string
-	StoredAt   time.Time
-	Tests      int32
-	Failed     int32
-	Skipped    int32
-	DurationMs int64
-	Lines      *int64
-	Covered    *int64
-	Payload    []byte
-	Bytes      int64
+	RequestID           string
+	StepRunID           int64
+	Sha                 string
+	StoredAt            time.Time
+	Tests               int32
+	Failed              int32
+	Skipped             int32
+	DurationMs          int64
+	Lines               *int64
+	Covered             *int64
+	SizeBytes           *int64
+	SizeCompressedBytes *int64
+	SizeSummary         []byte
+	Payload             []byte
+	Bytes               int64
 }
 
 // The request's report, in the place of the one before; none in the place of
@@ -448,6 +520,9 @@ func (q *Queries) PutStepReport(ctx context.Context, arg PutStepReportParams) (i
 		arg.DurationMs,
 		arg.Lines,
 		arg.Covered,
+		arg.SizeBytes,
+		arg.SizeCompressedBytes,
+		arg.SizeSummary,
 		arg.Payload,
 		arg.Bytes,
 	)

@@ -246,3 +246,45 @@ func TestReportsArePrunedAndTheirTotalsStay(t *testing.T) {
 		t.Fatalf("the totals went: %s", got)
 	}
 }
+
+// qits-6145: durable size_bytes, size_compressed_bytes and size_summary survive
+// PruneStepReports on release_report and are copied to release_report_totals.
+func TestSizeSummarySurvivesPruningAndCopiesToTotals(t *testing.T) {
+	f := newFixture(t)
+	c := f.clock()
+	r, _ := f.building()
+	f.exit(r.ID, "FOLD", "build", 0, false)
+	comp := int64(340)
+	withSizes := fullReport
+	withSizes.Sizes = &apigen.StepReportSizes{
+		Producer: "angular-esbuild",
+		Totals:   apigen.BuildSizeTotalsDto{RawBytes: 1200, CompressedBytes: &comp},
+		Categories: []apigen.BuildSizeCategoryDto{
+			{Category: "initial", RawBytes: 1200, CompressedBytes: &comp, Count: 1},
+		},
+		Entries: []apigen.BuildSizeEntryDto{{
+			Name: "main.js", File: "browser/main-ABC12345.js", Category: "initial",
+			RawBytes: 1200, CompressedBytes: &comp, EntryPoint: "src/main.ts",
+			Inputs:          []apigen.BuildSizeInputDto{{Path: "src/main.ts", Group: "src", Bytes: 1200}},
+			TruncatedInputs: 0,
+		}},
+	}
+	if err := f.s.StoreReport(f.ctx, f.started(r.ID, dsl.ReportsStep).Env[tool.EnvNonce], withSizes); err != nil {
+		t.Fatal(err)
+	}
+	f.reported(r.ID, uploadedLog+reportLog)
+	f.pass()
+
+	if got := one[string](f, `select concat_ws('|', size_bytes, size_compressed_bytes, size_summary->>'producer') from release_report_totals where basis = 'GREEN'`); got != "1200|340|angular-esbuild" {
+		t.Fatalf("release_report_totals size summary: %q", got)
+	}
+
+	c.add(15 * 24 * time.Hour)
+	f.setState(r.ID, requests.Withdrawn, nil)
+	c.add(11 * time.Minute)
+	f.pass()
+
+	if got := one[string](f, `select concat_ws('|', payload = '{}', pruned_at is not null, size_bytes, size_compressed_bytes, size_summary->>'producer', jsonb_array_length(size_summary->'entries')) from release_report where request_id = $1`, r.ID); got != "t|t|1200|340|angular-esbuild|1" {
+		t.Fatalf("pruned release_report lost durable size summary: %q", got)
+	}
+}

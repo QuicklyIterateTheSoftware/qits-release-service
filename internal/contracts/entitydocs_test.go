@@ -54,10 +54,10 @@ var entityDocs = entitydocs.Options{
 		"release_preparer_spec":     entitydocs.Domain("getReleasePreparers"),
 		"release_queue_wait":        entitydocs.Technical("Recorded queue wait durations for release-time metrics; bookkeeping no API hands it out"),
 		"release_release":           entitydocs.Domain("listProjectLastReleases", "getReleaseRequest", "getProjectReleaseRequest", "listReleaseRequests", "listProjectReleaseRequests", "listRepositoryReleaseRequests", "getReleaseRequestArtifacts"),
-		"release_report":            entitydocs.Domain("getReleaseRequestReports", "getReleaseRequestTestReport", "getReleaseRequestTestReportDetails", "getReleaseRequestChangedCoverage", "putStepReport"),
+		"release_report":            entitydocs.Domain("getReleaseRequestReports", "getReleaseRequestTestReport", "getReleaseRequestTestReportDetails", "getReleaseRequestChangedCoverage", "getReleaseRequestSizeReport", "putStepReport"),
 		"release_report_test": entitydocs.Domain("listReleaseRequestTests", "getReleaseRequestTest", "getReleaseRequestTestReportDetails").
 			NotBackedUp("history of individual test results, nothing needs it to run"),
-		"release_report_totals":       entitydocs.Domain("getReleaseRequestReports", "getReleaseRequestTestReport", "getReleaseRequestTestReportDetails"),
+		"release_report_totals":       entitydocs.Domain("getReleaseRequestReports", "getReleaseRequestTestReport", "getReleaseRequestTestReportDetails", "getReleaseRequestSizeReport"),
 		"release_request":             entitydocs.Domain("createReleaseRequest", "getReleaseRequest", "getProjectReleaseRequest", "getReleaseRequestByRef", "listReleaseRequests", "listProjectReleaseRequests", "listRepositoryReleaseRequests", "withdrawReleaseRequest", "setReleaseRequestDeployHold", "relocateReleaseRequest", "streamReleaseRequests"),
 		"release_request_fold":        entitydocs.Domain("getReleaseRequest", "getProjectReleaseRequest", "getReleaseRequestCheckout", "listReleaseRequestChanges", "listReleaseRequestCommits", "getReleaseRequestChangeDiff", "getReleaseRequestSubmoduleChanges", "getReleaseRequestSubmoduleChangeDiff", "getReleaseRequestContractChanges"),
 		"release_request_participant": entitydocs.Domain("getReleaseRequest", "getProjectReleaseRequest", "listReleaseRequests", "listProjectReleaseRequests"),

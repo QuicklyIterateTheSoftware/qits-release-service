@@ -997,6 +997,30 @@
         }
       ]
     },
+    "release-request sizes": {
+      "args": [
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--request"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "release-request steps": {
       "args": [
         {

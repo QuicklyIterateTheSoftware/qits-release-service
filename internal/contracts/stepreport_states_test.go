@@ -28,6 +28,7 @@ const (
 	stateChangesCovered = "a release request whose changed lines a test ran"
 	stateChangesInPart  = "a release request whose changed lines are compared in part"
 	stateNoCoverage     = "a release request whose test report has no coverage"
+	stateNoSizes        = "a release request whose test report has no sizes"
 )
 
 func (s *states) stepReportStates() map[string]func() params {
@@ -60,6 +61,10 @@ func (s *states) stepReportStates() map[string]func() params {
 	}, stateNoCoverage: func() params {
 		s.testReport(foldSHA)
 		s.exec(`update release_report set lines = null, covered = null, payload = '{"warnings": 0, "coverage": {"unmeasured": [".qits-reports/jacoco.exec"], "files": []}}' where request_id = $1`, requestID)
+		return p
+	}, stateNoSizes: func() params {
+		s.testReport(foldSHA)
+		s.exec(`update release_report set size_bytes = null, size_compressed_bytes = null, size_summary = null, payload = payload - 'sizes' where request_id = $1`, requestID)
 		return p
 	}, stateReporting: func() params {
 		s.building(apigen.ReleaseStepStateRunning.String(), 2048, true)
@@ -105,26 +110,72 @@ func (s *states) changedClock(diff string, truncated bool) {
 func (s *states) testReport(sha string) {
 	s.green()
 	s.changedClock(clockDiff, false)
-	s.exec(`insert into release_report (request_id, step_run_id, sha, stored_at, tests, failed, skipped, duration_ms, lines, covered, payload, bytes)
-		values ($1, 105, $2, $3, 4, 2, 1, 1320, 40, 31, $4, 600)`, requestID, sha, instant(300), `{"warnings": 1,
+	const currentSizesSummary = `{"producer":"angular-esbuild","totals":{"rawBytes":412000,"compressedBytes":118500},` +
+		`"categories":[{"category":"initial","rawBytes":242000,"compressedBytes":71000,"count":2},` +
+		`{"category":"lazy","rawBytes":78000,"compressedBytes":22500,"count":1},` +
+		`{"category":"asset","rawBytes":12000,"compressedBytes":6000,"count":1},` +
+		`{"category":"server","rawBytes":80000,"compressedBytes":19000,"count":1}],` +
+		`"entries":[{"name":"main.js","category":"initial","rawBytes":210000,"compressedBytes":63000},` +
+		`{"name":"server/server.mjs","category":"server","rawBytes":80000,"compressedBytes":19000},` +
+		`{"name":"chunk-settings.js","category":"lazy","rawBytes":78000,"compressedBytes":22500},` +
+		`{"name":"styles.css","category":"initial","rawBytes":32000,"compressedBytes":8000},` +
+		`{"name":"media/logo.svg","category":"asset","rawBytes":12000,"compressedBytes":6000}]}`
+	const releasedSizesSummary = `{"producer":"angular-esbuild","totals":{"rawBytes":398000,"compressedBytes":114200},` +
+		`"categories":[{"category":"initial","rawBytes":232000,"compressedBytes":68000,"count":2},` +
+		`{"category":"lazy","rawBytes":74000,"compressedBytes":21200,"count":1},` +
+		`{"category":"asset","rawBytes":12000,"compressedBytes":6000,"count":1},` +
+		`{"category":"server","rawBytes":80000,"compressedBytes":19000,"count":1}],` +
+		`"entries":[{"name":"main.js","category":"initial","rawBytes":200000,"compressedBytes":60000},` +
+		`{"name":"server/server.mjs","category":"server","rawBytes":80000,"compressedBytes":19000},` +
+		`{"name":"chunk-settings.js","category":"lazy","rawBytes":74000,"compressedBytes":21200},` +
+		`{"name":"styles.css","category":"initial","rawBytes":32000,"compressedBytes":8000},` +
+		`{"name":"media/logo.svg","category":"asset","rawBytes":12000,"compressedBytes":6000}]}`
+	s.exec(`insert into release_report (request_id, step_run_id, sha, stored_at, tests, failed, skipped, duration_ms, lines, covered, size_bytes, size_compressed_bytes, size_summary, payload, bytes)
+		values ($1, 105, $2, $3, 4, 2, 1, 1320, 40, 31, 412000, 118500, $4, $5, 1800)`, requestID, sha, instant(300), currentSizesSummary, `{"warnings": 1,
 		"coverage": {"unmeasured": ["web/dist/app.js"], "files": [{"path": "clock/clock.go", "lines": 40, "covered": 31, "uncovered": [[4, 9], [20, 22]]}]},
 		"contracts": {"goldenMasters": true, "pacts": [{"file": "contract-suite-app_contract-suite-lib.json", "consumer": "contract-suite-app", "provider": "contract-suite-lib"}],
 			"verifications": [{"file": "contract-suite-app.json", "provider": "contract-suite-app", "consumers": ["contract-suite-cli"]}]},
-		"goldenMasterCoverage": {"operations": 1, "first": ["getClock"]}}`)
+		"goldenMasterCoverage": {"operations": 1, "first": ["getClock"]},
+		"sizes": {"producer": "angular-esbuild", "totals": {"rawBytes": 412000, "compressedBytes": 118500},
+			"categories": [
+				{"category": "initial", "rawBytes": 242000, "compressedBytes": 71000, "count": 2},
+				{"category": "lazy", "rawBytes": 78000, "compressedBytes": 22500, "count": 1},
+				{"category": "asset", "rawBytes": 12000, "compressedBytes": 6000, "count": 1},
+				{"category": "server", "rawBytes": 80000, "compressedBytes": 19000, "count": 1}
+			],
+			"entries": [
+				{"name": "main.js", "file": "browser/main-ABC12345.js", "category": "initial", "rawBytes": 210000, "compressedBytes": 63000, "entryPoint": "src/main.ts", "inputs": [
+					{"path": "node_modules/@angular/core/fesm2022/core.mjs", "group": "@angular/core", "bytes": 128000},
+					{"path": "src/app/app.ts", "group": "src/app", "bytes": 54000},
+					{"path": "src/main.ts", "group": "src", "bytes": 28000}
+				], "truncatedInputs": 0},
+				{"name": "server/server.mjs", "file": "server/server.mjs", "category": "server", "rawBytes": 80000, "compressedBytes": 19000, "entryPoint": "src/server.ts", "inputs": [
+					{"path": "node_modules/@angular/ssr/fesm2022/ssr.mjs", "group": "@angular/ssr", "bytes": 56000},
+					{"path": "src/server.ts", "group": "src", "bytes": 24000}
+				], "truncatedInputs": 0},
+				{"name": "chunk-settings.js", "file": "browser/chunk-XYZ98765.js", "category": "lazy", "rawBytes": 78000, "compressedBytes": 22500, "entryPoint": "src/app/pages/settings/settings.routes.ts", "inputs": [
+					{"path": "src/app/pages/settings/settings.page.ts", "group": "src/app/pages", "bytes": 52000},
+					{"path": "node_modules/rxjs/dist/esm/internal/Observable.js", "group": "rxjs", "bytes": 26000}
+				], "truncatedInputs": 0},
+				{"name": "styles.css", "file": "browser/styles-DEF67890.css", "category": "initial", "rawBytes": 32000, "compressedBytes": 8000, "entryPoint": "angular:styles/global:styles", "inputs": [
+					{"path": "src/styles.css", "group": "src", "bytes": 32000}
+				], "truncatedInputs": 0},
+				{"name": "media/logo.svg", "file": "browser/media/logo-11223344.svg", "category": "asset", "rawBytes": 12000, "compressedBytes": 6000, "entryPoint": "", "inputs": [], "truncatedInputs": 0}
+			]}}`)
 	s.exec(`insert into release_report_test (request_id, position, suite, name, file, status, duration_ms, message, stack, output) values
 		($1, 0, 'example.test/x/clock', 'TestReads', '', 'passed', 20, '', '', ''),
 		($1, 1, 'example.test/x/clock', 'TestTick', '', 'failed', 1250, 'Failed', '', 'clock_test.go:19: too late'),
 		($1, 2, 'example.test/x/clock', 'TestZone', '', 'skipped', 0, 'no zone data here', '', ''),
 		($1, 3, 'src/app/clock.spec.ts', 'shows <b>12:00</b>', 'src/app/clock.spec.ts', 'error', 50, $2, $3, 'rendered')`,
 		requestID, "Error: expected 12:00\nreceived 11:59", "at src/app/clock.spec.ts:12:5")
-	s.exec(`insert into release_report_totals (repo_id, basis, qualified_id, sha, at, tests, failed, skipped, duration_ms, lines, covered, suites) values
-		($1, 'GREEN', $2, $3, $4, 3, 0, 1, 950, 40, 31, '{}')`, repoID, qualifiedID, earlierSHA, instant(-3600))
+	s.exec(`insert into release_report_totals (repo_id, basis, qualified_id, sha, at, tests, failed, skipped, duration_ms, lines, covered, size_bytes, size_compressed_bytes, size_summary, suites) values
+		($1, 'GREEN', $2, $3, $4, 3, 0, 1, 950, 40, 31, 398000, 114200, $5, '{}')`, repoID, qualifiedID, earlierSHA, instant(-3600), releasedSizesSummary)
 	// The release main stood on when the request folded (qits-5227).
 	s.insertRequest(request{id: otherRequestID, qualifiedID: shortSlug + "-rr-0", number: 0, state: requests.Finalized, mergedSHA: ptr(mainSHA),
 		version: ptr(appVersion), created: instant(-9000), updated: instant(-7000)})
 	s.exec(`insert into release_release (request_id, fold_sha, mode, stage, version, tag, plan, attempts, release_sha, tagged_at, merged_sha, merged_at, created_at, updated_at)
 		values ($1, $2, $3, $4, $5, $5, '{}', 1, $2, $6, $2, $7, $6, $7)`,
 		otherRequestID, mainSHA, requests.ModeReal, requests.StageFinalized, appVersion, instant(-7200), instant(-7000))
-	s.exec(`insert into release_report (request_id, step_run_id, sha, stored_at, tests, failed, skipped, duration_ms, lines, covered, payload, bytes)
-		values ($1, 85, $2, $3, 3, 0, 1, 900, 38, 30, '{}', 0)`, otherRequestID, mainSHA, instant(-7300))
+	s.exec(`insert into release_report (request_id, step_run_id, sha, stored_at, tests, failed, skipped, duration_ms, lines, covered, size_bytes, size_compressed_bytes, size_summary, payload, bytes)
+		values ($1, 85, $2, $3, 3, 0, 1, 900, 38, 30, 398000, 114200, $4, '{}', 0)`, otherRequestID, mainSHA, instant(-7300), releasedSizesSummary)
 }
