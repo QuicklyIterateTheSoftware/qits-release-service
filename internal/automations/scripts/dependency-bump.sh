@@ -59,15 +59,28 @@ count=$(grep -c '' "$work"/bump-changes.txt)
 cat > "$work"/bump-from.awk <<'AWK'
 BEGIN { n = 0; pfx = img ":" }
 {
-  if (match($0, /^[ \t]*[Ff][Rr][Oo][Mm][ \t]+/)) {
+  if (match($0, /^[ \t]*[Ff][Rr][Oo][Mm][ \t]+(--[^ \t]+[ \t]+)*/)) {
     # Both halves are cut BEFORE the next match(), which overwrites RSTART.
     head = substr($0, 1, RSTART + RLENGTH - 1)
     rest = substr($0, RSTART + RLENGTH)
+    host = ""
+    slash = index(rest, "/")
+    if (slash > 1) {
+      first = substr(rest, 1, slash - 1)
+      if (first !~ /[ \t]/ && (first ~ /[.:$]/ || first == "localhost")) {
+        nopen = gsub(/\{/, "&", first)
+        nclose = gsub(/\}/, "&", first)
+        if (nopen == nclose) {
+          host = substr(rest, 1, slash)
+          rest = substr(rest, slash + 1)
+        }
+      }
+    }
     if (index(rest, pfx) == 1) {
       tail = substr(rest, length(pfx) + 1)
       after = ""
       if (match(tail, /[ \t]/)) after = substr(tail, RSTART)
-      $0 = head pfx to after
+      $0 = head host pfx to after
       n++
     }
   }
@@ -96,9 +109,13 @@ BEGIN { n = 0; pfx = img ":" }
     slash = index(rest, "/")
     if (slash > 1) {
       first = substr(rest, 1, slash - 1)
-      if (first ~ /[.:]/ || first == "localhost") {
-        host = substr(rest, 1, slash)
-        rest = substr(rest, slash + 1)
+      if (first !~ /[ \t]/ && (first ~ /[.:$]/ || first == "localhost")) {
+        nopen = gsub(/\{/, "&", first)
+        nclose = gsub(/\}/, "&", first)
+        if (nopen == nclose) {
+          host = substr(rest, 1, slash)
+          rest = substr(rest, slash + 1)
+        }
       }
     }
     if (index(rest, pfx) == 1) {

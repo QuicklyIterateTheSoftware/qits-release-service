@@ -315,9 +315,23 @@ func oneOf(vs []string) []string {
 }
 
 var (
-	dockerFrom = regexp.MustCompile(`^[ \t]*[Ff][Rr][Oo][Mm][ \t]+`)
+	dockerFrom = regexp.MustCompile(`^[ \t]*[Ff][Rr][Oo][Mm][ \t]+(?:--[^ \t]+[ \t]+)*`)
 	blankRun   = regexp.MustCompile(`[ \t]`)
 )
+
+// stripDockerHost steps over an optional leading registry host segment in rest,
+// matching bump-from.awk and bump-arg.awk.
+func stripDockerHost(rest string) string {
+	if slash := strings.IndexByte(rest, '/'); slash > 0 {
+		first := rest[:slash]
+		if !strings.ContainsAny(first, " \t") &&
+			(strings.ContainsAny(first, ".:$") || first == "localhost") &&
+			strings.Count(first, "{") == strings.Count(first, "}") {
+			return rest[slash+1:]
+		}
+	}
+	return rest
+}
 
 // tagOf is the tag of `<img>:<tag>[ ...]` in rest, as bump-from.awk and
 // bump-arg.awk cut it, without a digest.
@@ -338,7 +352,7 @@ func dockerFromTags(content, img string) []string {
 	var tags []string
 	for _, line := range strings.Split(content, "\n") {
 		if loc := dockerFrom.FindStringIndex(line); loc != nil {
-			if tag, ok := tagOf(line[loc[1]:], img); ok {
+			if tag, ok := tagOf(stripDockerHost(line[loc[1]:]), img); ok {
 				tags = append(tags, tag)
 			}
 		}
@@ -358,13 +372,7 @@ func dockerArgTags(content, arg, img string) []string {
 		if loc == nil {
 			continue
 		}
-		rest := line[loc[1]:]
-		if slash := strings.Index(rest, "/"); slash > 0 {
-			if first := rest[:slash]; strings.ContainsAny(first, ".:") || first == "localhost" {
-				rest = rest[slash+1:]
-			}
-		}
-		if tag, ok := tagOf(rest, img); ok {
+		if tag, ok := tagOf(stripDockerHost(line[loc[1]:]), img); ok {
 			tags = append(tags, tag)
 		}
 	}

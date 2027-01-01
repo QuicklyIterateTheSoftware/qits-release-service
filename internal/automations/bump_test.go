@@ -596,6 +596,89 @@ func TestBumpMavenFixture(t *testing.T) {
 	}
 }
 
+// Templated registry hosts and --<flag> options on FROM (and $REG hosts on ARG)
+// are stepped over and preserved intact when dependency-bump rewrites tags (qits-6134).
+func TestBumpDockerTemplatedAndFlaggedFromFixture(t *testing.T) {
+	df := strings.Join([]string{
+		"ARG QITS_DOMAIN",
+		"ARG REG",
+		"ARG BASE=$REG/qits/arg-img:1 # arg comment",
+		"FROM ${IMAGE:-registry.qits.wohlben.eu/qits/x:1} AS fallback",
+		"FROM registry.qits.${QITS_DOMAIN}/qits/build-images/backup-runner:1",
+		"FROM --platform=linux/amd64 registry.qits.${QITS_DOMAIN}/qits/x:1 AS build # keep",
+		"FROM --platform=$BUILDPLATFORM ${REG}/qits/y:1",
+		"FROM $REG/qits/z:1 AS run",
+		"",
+	}, "\n")
+	f := newFixture(t, "dependency-bump", nil, "Dockerfile", df)
+	in := inputs(
+		chg(EcoDocker, "Dockerfile", "qits/arg-img", "1", "2", "arg:BASE"),
+		chg(EcoDocker, "Dockerfile", "qits/build-images/backup-runner", "1", "2026.1231.103218", "FROM:qits/build-images/backup-runner"),
+		chg(EcoDocker, "Dockerfile", "qits/x", "1", "2", "FROM:qits/x"),
+		chg(EcoDocker, "Dockerfile", "qits/y", "1", "3", "FROM:qits/y"),
+		chg(EcoDocker, "Dockerfile", "qits/z", "1", "4", "FROM:qits/z"),
+	)
+	in.tree = []string{"Dockerfile"}
+	in.read = files(map[string]string{"Dockerfile": df})
+	rules, err := planBump(in, modulePrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.runBump(rules)
+	commit := f.published(rules, "Dockerfile")
+	want := strings.Join([]string{
+		"ARG QITS_DOMAIN",
+		"ARG REG",
+		"ARG BASE=$REG/qits/arg-img:2 # arg comment",
+		"FROM ${IMAGE:-registry.qits.wohlben.eu/qits/x:1} AS fallback",
+		"FROM registry.qits.${QITS_DOMAIN}/qits/build-images/backup-runner:2026.1231.103218",
+		"FROM --platform=linux/amd64 registry.qits.${QITS_DOMAIN}/qits/x:2 AS build # keep",
+		"FROM --platform=$BUILDPLATFORM ${REG}/qits/y:3",
+		"FROM $REG/qits/z:4 AS run",
+	}, "\n")
+	if got := f.show(commit, "Dockerfile"); got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// The downgrade guard reads current tags on FROM lines with templated registry
+// hosts and --<flag> options, and on ARG lines with $REG hosts (qits-6134).
+func TestPlanBumpDowngradeGuardOnTemplatedAndFlaggedFrom(t *testing.T) {
+	df := strings.Join([]string{
+		"ARG BASE=$REG/qits/arg-img:2026.1231.200000",
+		"FROM registry.qits.${QITS_DOMAIN}/qits/build-images/backup-runner:2026.1231.200000",
+		"FROM --platform=linux/amd64 registry.qits.${QITS_DOMAIN}/qits/x:2026.1231.200000 AS build",
+		"FROM ${REG}/qits/y:2026.1231.200000",
+		"FROM --platform=$BUILDPLATFORM registry.qits.${QITS_DOMAIN}/qits/older:2026.1230.100000",
+		"",
+	}, "\n")
+	in := inputs(
+		chg(EcoDocker, "Dockerfile", "qits/arg-img", "2026.1230.1", "2026.1231.100000", "arg:BASE"),
+		chg(EcoDocker, "Dockerfile", "qits/build-images/backup-runner", "2026.1230.1", "2026.1231.100000", "FROM:qits/build-images/backup-runner"),
+		chg(EcoDocker, "Dockerfile", "qits/x", "2026.1230.1", "2026.1231.100000", "FROM:qits/x"),
+		chg(EcoDocker, "Dockerfile", "qits/y", "2026.1230.1", "2026.1231.100000", "FROM:qits/y"),
+		chg(EcoDocker, "Dockerfile", "qits/older", "2026.1230.100000", "2026.1231.100000", "FROM:qits/older"),
+	)
+	in.tree = []string{"Dockerfile"}
+	in.read = files(map[string]string{"Dockerfile": df})
+	rules, err := planBump(in, modulePrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSkipped := []string{
+		"docker qits/arg-img -> 2026.1231.100000 (Dockerfile arg:BASE): the fold pins 2026.1231.200000, which is newer",
+		"docker qits/build-images/backup-runner -> 2026.1231.100000 (Dockerfile FROM:qits/build-images/backup-runner): the fold pins 2026.1231.200000, which is newer",
+		"docker qits/x -> 2026.1231.100000 (Dockerfile FROM:qits/x): the fold pins 2026.1231.200000, which is newer",
+		"docker qits/y -> 2026.1231.100000 (Dockerfile FROM:qits/y): the fold pins 2026.1231.200000, which is newer",
+	}
+	if strings.Join(rules.Skipped, "\n") != strings.Join(wantSkipped, "\n") {
+		t.Fatalf("skipped:\n%s\nwant:\n%s", strings.Join(rules.Skipped, "\n"), strings.Join(wantSkipped, "\n"))
+	}
+	if len(rules.Changes) != 1 || rules.Changes[0].Name != "qits/older" {
+		t.Fatalf("kept changes = %+v, want only qits/older", rules.Changes)
+	}
+}
+
 // A pact adopt copies the template's pin in every pom that names it, as
 // the service planned (bump-pact-template.awk, bump-pact-adopt.awk).
 func TestBumpPactAdoptFixture(t *testing.T) {
