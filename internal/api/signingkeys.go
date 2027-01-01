@@ -55,19 +55,6 @@ func (a API) importSigningKey(ctx context.Context, call apigen.ImportSigningKeyC
 	return apigen.ImportSigningKey200(k), nil
 }
 
-// exportSigningKey takes the stored key's certificateSha256 as the confirmation.
-func (a API) exportSigningKey(ctx context.Context, call apigen.ExportSigningKeyCall) (none apigen.ExportSigningKeyAnswer, _ error) {
-	b, err := calls.Body(call.Body)
-	if err != nil {
-		return none, err
-	}
-	e, err := a.Keys.Export(ctx, b.Confirm, requests.CallerFrom(ctx).AdminName())
-	if err != nil {
-		return none, keyProblem(err)
-	}
-	return apigen.ExportSigningKey200(e), nil
-}
-
 func (a API) getDaemonSigningKeys(ctx context.Context, _ apigen.GetDaemonSigningKeysCall) (none apigen.GetDaemonSigningKeysAnswer, _ error) {
 	ks, err := a.Keys.ListDaemonKeys(ctx)
 	if err != nil {
@@ -121,9 +108,6 @@ func keyProblem(err error) error {
 		return problem(http.StatusConflict, "signing-key-differs",
 			"The stored Android signing key is "+differs.Stored+"; the offered keystore holds "+differs.Offered+
 				". A signing key is never replaced: apps signed with one key can never be updated by another.")
-	case errors.Is(err, signingkeys.ErrConfirmMismatch):
-		return problem(http.StatusBadRequest, "confirm-mismatch",
-			"confirm is not the stored key's certificateSha256; name the fingerprint to export the key.")
 	case errors.Is(err, signingkeys.ErrInvalidKeystore):
 		return problem(http.StatusBadRequest, "invalid-keystore", "The keystore was refused: "+err.Error()+".")
 	}

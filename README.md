@@ -369,7 +369,7 @@ comes fails, and has to be rerun (`qits release-request rerun-step`).
 once per state: `OPEN`, `SATISFIED`, `DECLINED`, and `VOID` when the fold moved on): the Java names
 and fields, with the new ids. The review threads add `ReleaseRequestThreadCommented` and
 `ReleaseRequestThreadResolved`, which are new (see "Review threads"). The signing key adds
-`SigningKeyCreated` and `SigningKeyExported`, new too (see "The signing key").
+`SigningKeyCreated`, new too (see "The signing key").
 
 Each event declares how long qits-events keeps it (qits-5391, the table in `internal/events`):
 `ReleaseRequestStateChanged` and `SoftwareRelease` for good; `ReleaseRequestStepChanged`,
@@ -1351,8 +1351,8 @@ with it (epic qits-2397). `internal/signingkeys` keeps it.
   setting of `qits-release` at qits-deployments: it lives in another database, so a dump of this
   one opens nothing. The first stored key also stores a check value (`sealing_check`) sealed under
   it. A start whose sealing key does not open it stops with an error that says so; nothing is ever
-  overwritten. Without the setting the service starts, `GET` still answers, and generate, import,
-  export and the sign step's `Unseal` answer 503 `sealing-key-missing`.
+  overwritten. Without the setting the service starts, `GET` still answers, and generate, import
+  and the sign step's `Unseal` answer 503 `sealing-key-missing`.
 - **The key**: RSA 4096, a self-signed SHA256withRSA certificate for `CN=qits, O=<QITS_DOMAIN>`, valid
   50 years, in a PKCS#12 keystore written with go-pkcs12's Modern encoder (PBES2, AES-256-CBC,
   HMAC-SHA-256). Store and key share one password, 32 random bytes in base64url. go-pkcs12 names no
@@ -1367,12 +1367,9 @@ with it (epic qits-2397). `internal/signingkeys` keeps it.
 | `GET /release/api/signing-keys/android` | `getSigningKey` | the request reads' roles | `{kind, certificateSha256, source, createdAt, createdBy}`; 404 `no-signing-key` |
 | `POST /release/api/signing-keys/android` | `createSigningKey` | `qits:admin`, `qits:admin-agent` | 201 and the `GET` body; 409 `signing-key-exists` |
 | `PUT /release/api/signing-keys/android/keystore` `{keystore, password}` | `importSigningKey` | `qits:admin`, `qits:admin-agent` | 201 stored; 200 the same fingerprint, no change; 409 `signing-key-differs` naming both; 400 `invalid-keystore` |
-| `POST /release/api/signing-keys/android/export` `{confirm}` | `exportSigningKey` | `qits:admin`, `qits:admin-agent` | `{keystore, password, alias, certificateSha256}`; 400 `confirm-mismatch` unless `confirm` is the fingerprint |
 
-The desk and ordinary agents are refused on every write and on export. Generate and import publish `SigningKeyCreated{kind, certificateSha256, source,
-createdBy}`; every export publishes `SigningKeyExported{kind, certificateSha256, exportedBy,
-exportedAt}`, `exportedBy` the caller's principal name, or `agent:<its id>` for an admin agent (`createdBy` too), and an export whose event cannot be written
-is refused. An export may be done again: a one-time download is a trap.
+The desk and ordinary agents are refused on every write. Generate and import publish `SigningKeyCreated{kind, certificateSha256, source,
+createdBy}`, `createdBy` the caller's principal name, or `agent:<its id>` for an admin agent.
 
 ## The step daemon (qits-5338)
 
@@ -1592,7 +1589,7 @@ operation's own words.
 | `GET …/projects/{projectId}/flaky-tests` (new: the project's flaky tests, each with how often it failed, its newest failure and its ticket) | 1 | qits-4741, served |
 | `GET /release/api/release-requests` (new: the release requests of some projects (`project`, repeatable) or of all, each with its `projectSlug`; with `agent` those an agent takes part in; at most the 200 newest ended ones without `limit`) | 1 | qits-5418, qits-5892, served |
 | `GET /release/api/release-requests/places`, `…/release-requests/{ref}`, `GET /release/api/steps`, `…/steps/{stepRunId}`, `GET /release/api/flaky-tests` (new: the project's doors of the same names without a project in the path; see "Several projects in one list") | 5 | qits-5892, served |
-| `/release/api/signing-keys/android` (get, generate), `…/keystore` (import), `…/export` (new: the Android signing key, see "The signing key") | 4 | qits-4180, served |
+| `/release/api/signing-keys/android` (get, generate), `…/keystore` (import) (new: the Android signing key, see "The signing key") | 3 | qits-4180, served |
 | `GET /release/q/health/ready`, `…/live`, `…/started`, `GET /release/q/openapi` | | |
 
 A route checks the caller first: no or an invalid bearer is 401, a token without one of the route's

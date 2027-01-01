@@ -31,7 +31,6 @@ var allowedEvents = map[string][]string{
 	events.NameRelease:                    nil,
 	events.NameSoftwareRelease:            nil,
 	events.NameSigningKeyCreated:          nil,
-	events.NameSigningKeyExported:         nil,
 	// Each state of a request is one: its release waits on them.
 	events.NameStateChanged: nil,
 	// SUCCEEDED of `build and test` alone, FAILED of every step. The end of any

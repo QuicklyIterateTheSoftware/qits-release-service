@@ -1,7 +1,6 @@
 // Package signingkeys keeps the platform's Android signing key (qits-4180,
 // epic qits-2397): one key, generated once or imported, sealed at rest under
-// the sealing key, exported only to an admin who names its fingerprint, and
-// unsealed for the release's sign step.
+// the sealing key, and unsealed for the release's sign step.
 //
 // The sealing key (QITS_RELEASE_SEALING_KEY) is a qits-deployments secret
 // setting: it lives in another database than the sealed key, so a dump of
@@ -17,8 +16,6 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
-	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -55,8 +52,6 @@ var (
 	ErrSealingKeyMissing = errors.New("no sealing key is set (QITS_RELEASE_SEALING_KEY)")
 	// ErrNoKey: no key of the kind is stored.
 	ErrNoKey = errors.New("no signing key is stored")
-	// ErrConfirmMismatch: an export's confirm is not the key's fingerprint.
-	ErrConfirmMismatch = errors.New("confirm is not the stored key's certificateSha256")
 )
 
 // ExistsError: a key is stored already, and none is ever replaced.
@@ -98,10 +93,6 @@ type Service struct {
 
 // Key is what is shown of a stored key: never the key itself.
 type Key = apigen.SigningKeyDto
-
-// Export is the key handed to an admin: the PKCS#12 keystore (base64), its
-// password, the key's alias and its fingerprint.
-type Export = apigen.SigningKeyExportDto
 
 // CheckSealing refuses a sealing key that does not open the stored check
 // value. Without a sealing key, or without a check value (no key was ever
@@ -195,37 +186,6 @@ func (s *Service) Import(ctx context.Context, keystore []byte, password, by stri
 		return Key{}, false, err
 	}
 	return same(row)
-}
-
-// Export unseals the key for an admin who confirms its fingerprint, and
-// records the export as SigningKeyExported naming by. It may be done again:
-// a one-time download is a trap. An export whose record cannot be written
-// is refused.
-func (s *Service) Export(ctx context.Context, confirm, by string) (Export, error) {
-	if s.Sealer == nil {
-		return Export{}, ErrSealingKeyMissing
-	}
-	row, err := s.row(ctx)
-	if err != nil {
-		return Export{}, err
-	}
-	if !strings.EqualFold(strings.TrimSpace(confirm), row.CertificateSha256) {
-		return Export{}, ErrConfirmMismatch
-	}
-	keystore, password, err := s.unseal(row)
-	if err != nil {
-		return Export{}, err
-	}
-	at := s.now()
-	if s.Events != nil {
-		if err := s.Events.Publish(ctx, events.NameSigningKeyExported, at, events.SigningKeyExported{
-			Kind: row.Kind, CertificateSha256: row.CertificateSha256, ExportedBy: by, ExportedAt: events.Instant(at),
-		}); err != nil {
-			return Export{}, fmt.Errorf("the export could not be recorded: %w", err)
-		}
-	}
-	return Export{Keystore: base64.StdEncoding.EncodeToString(keystore), Password: password, Alias: enum.Of(apigen.ParseSigningKeyExportDtoAlias, apigen.SigningKeyExportDtoAliasQitsRelease.String()),
-		CertificateSha256: row.CertificateSha256}, nil
 }
 
 // Unseal is the stored key for the release's sign step: the PKCS#12

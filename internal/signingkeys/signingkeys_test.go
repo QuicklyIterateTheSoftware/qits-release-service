@@ -113,7 +113,7 @@ func TestGenerate(t *testing.T) {
 		!regexp.MustCompile(`^[0-9A-F]{2}(:[0-9A-F]{2}){31}$`).MatchString(ks.Fingerprint) {
 		t.Fatalf("fingerprint %q", ks.Fingerprint)
 	}
-	if got := friendlyNames(t, ks); got != "PRIVATE KEY:"+apigen.SigningKeyExportDtoAliasQitsRelease.String() {
+	if got := friendlyNames(t, ks); got != "PRIVATE KEY:"+signingkeys.Alias {
 		t.Fatalf("friendly names: %q", got)
 	}
 }
@@ -147,7 +147,7 @@ func TestCanonical(t *testing.T) {
 	if err != nil || ks.Fingerprint != a.Fingerprint || ks.Password != "their-password" {
 		t.Fatalf("%+v, %v", ks.Fingerprint, err)
 	}
-	if got := friendlyNames(t, ks); got != "PRIVATE KEY:"+apigen.SigningKeyExportDtoAliasQitsRelease.String() {
+	if got := friendlyNames(t, ks); got != "PRIVATE KEY:"+signingkeys.Alias {
 		t.Fatalf("friendly names: %q", got)
 	}
 	for name, c := range map[string]struct {
@@ -202,9 +202,8 @@ func service(t *testing.T) (*signingkeys.Service, *published) {
 }
 
 // A key is generated once: a second generate is refused, naming the stored
-// key, and the stored key unseals to the keystore made. An export needs the
-// fingerprint and is recorded each time.
-func TestGenerateOnceAndExport(t *testing.T) {
+// key, and the stored key unseals to the keystore made.
+func TestGenerateOnce(t *testing.T) {
 	ctx := context.Background()
 	s, pub := service(t)
 	a, b := keys(t)
@@ -238,32 +237,6 @@ func TestGenerateOnceAndExport(t *testing.T) {
 	if err := s.DB.QueryRow(ctx, "select keystore_sealed from signing_key").Scan(&sealed); err != nil ||
 		bytes.Contains(sealed, a.PKCS12[:64]) {
 		t.Fatalf("the keystore is stored in the clear, or not at all: %v", err)
-	}
-
-	if _, err := s.Export(ctx, b.Fingerprint, "admin"); !errors.Is(err, signingkeys.ErrConfirmMismatch) {
-		t.Fatalf("export with another fingerprint: %v", err)
-	}
-	if len(pub.got) != 1 {
-		t.Fatalf("a refused export was recorded: %v", pub.got)
-	}
-	for range 2 {
-		e, err := s.Export(ctx, strings.ToLower(a.Fingerprint), "admin")
-		if err != nil || e.Keystore != base64.StdEncoding.EncodeToString(a.PKCS12) || e.Password != a.Password ||
-			e.Alias.String() != "qits-release" || e.CertificateSha256 != a.Fingerprint {
-			t.Fatalf("export: %+v, %v", e, err)
-		}
-	}
-	if len(pub.got) != 3 || pub.got[2] != events.NameSigningKeyExported {
-		t.Fatalf("events: %v", pub.got)
-	}
-	if e := pub.body[2].(events.SigningKeyExported); e.ExportedBy != "admin" || e.CertificateSha256 != a.Fingerprint ||
-		e.Kind != "android" || e.ExportedAt == "" {
-		t.Fatalf("exported: %+v", e)
-	}
-	// An export that cannot be recorded is not handed out.
-	pub.fail = errors.New("down")
-	if _, err := s.Export(ctx, a.Fingerprint, "admin"); err == nil {
-		t.Fatal("an unrecorded export was handed out")
 	}
 }
 
@@ -326,9 +299,6 @@ func TestNoSealingKey(t *testing.T) {
 	}
 	if _, _, err := s.Import(ctx, a.PKCS12, a.Password, "admin"); !errors.Is(err, signingkeys.ErrSealingKeyMissing) {
 		t.Errorf("import: %v", err)
-	}
-	if _, err := s.Export(ctx, a.Fingerprint, "admin"); !errors.Is(err, signingkeys.ErrSealingKeyMissing) {
-		t.Errorf("export: %v", err)
 	}
 	if _, _, _, err := s.Unseal(ctx); !errors.Is(err, signingkeys.ErrSealingKeyMissing) {
 		t.Errorf("unseal: %v", err)

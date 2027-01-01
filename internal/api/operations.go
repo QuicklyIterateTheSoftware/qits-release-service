@@ -384,11 +384,6 @@ func (a API) ImportSigningKey(ctx context.Context, call apigen.ImportSigningKeyC
 	return calls.Refusals[apigen.ImportSigningKeyAnswer]{400: apigen.ImportSigningKey400, 409: apigen.ImportSigningKey409, 503: apigen.ImportSigningKey503}.In(ctx, a.Log)(a.importSigningKey(ctx, call))
 }
 
-// ExportSigningKey answers POST /release/api/signing-keys/android/export.
-func (a API) ExportSigningKey(ctx context.Context, call apigen.ExportSigningKeyCall) (apigen.ExportSigningKeyAnswer, error) {
-	return calls.Refusals[apigen.ExportSigningKeyAnswer]{400: apigen.ExportSigningKey400, 404: apigen.ExportSigningKey404, 503: apigen.ExportSigningKey503}.In(ctx, a.Log)(a.exportSigningKey(ctx, call))
-}
-
 // GetDaemonSigningKeys answers GET /release/api/signing-keys/daemon.
 func (a API) GetDaemonSigningKeys(ctx context.Context, call apigen.GetDaemonSigningKeysCall) (apigen.GetDaemonSigningKeysAnswer, error) {
 	return calls.Refusals[apigen.GetDaemonSigningKeysAnswer]{}.In(ctx, a.Log)(a.getDaemonSigningKeys(ctx, call))

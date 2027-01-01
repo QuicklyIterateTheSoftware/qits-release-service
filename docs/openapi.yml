@@ -2881,29 +2881,6 @@ components:
         password:
           type: string
           description: The keystore's password, which is also its key's; the stored keystore keeps it.
-    ExportSigningKey:
-      type: object
-      required: [confirm]
-      properties:
-        confirm:
-          type: string
-          description: The stored key's certificateSha256 (case does not matter); it is the confirmation.
-    SigningKeyExportDto:
-      type: object
-      required: [keystore, password, alias, certificateSha256]
-      properties:
-        keystore:
-          type: string
-          contentEncoding: base64
-          description: The PKCS#12 keystore, its key under alias.
-        password:
-          type: string
-          description: The keystore's password, which is also its key's.
-        alias:
-          type: string
-          enum: [qits-release]
-        certificateSha256:
-          type: string
     DaemonSigningKeyDto:
       type: object
       description: "One Ed25519 daemon release-signing public key (qits-6018); never the private seed."
@@ -8769,53 +8746,6 @@ paths:
             - qits:admin
             - qits:admin-agent
             - qits:system
-  /release/api/signing-keys/android/export:
-    post:
-      summary: Export the Android signing key
-      description: "Hands the key to an admin who names its fingerprint (qits-4180): the PKCS#12 keystore (base64), its password, the alias and the fingerprint. confirm must equal the stored certificateSha256 (400 confirm-mismatch otherwise): that is the confirmation. Every export is published as SigningKeyExported naming the caller, and an export that cannot be recorded is refused (500). It may be done again. For qits:admin and qits:admin-agent (qits-5558): the desk and ordinary agents are refused. 404 no-signing-key, 503 sealing-key-missing."
-      operationId: exportSigningKey
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ExportSigningKey"
-        required: true
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/SigningKeyExportDto"
-        "400":
-          description: "confirm-mismatch, or a body that is no JSON"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "401":
-          description: Not Authorized
-        "403":
-          description: Not Allowed
-        "404":
-          description: "no-signing-key"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "503":
-          description: "sealing-key-missing"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-      tags:
-        - Signing Keys
-      security:
-        - SecurityScheme:
-            - qits:admin
-            - qits:admin-agent
-            - qits:system
   /release/api/signing-keys/daemon:
     get:
       summary: Trusted daemon release-signing public keys
@@ -8975,7 +8905,7 @@ x-qits-action-groups:
   signing-keys:
     summary: The platform's Android signing key.
     notes:
-      - show names the stored key by its fingerprint, generate makes it once, export writes it to a local directory.
+      - show names the stored key by its fingerprint, generate makes it once.
       - The key is never replaced.
 x-qits-subtrees:
   /release/q/:
