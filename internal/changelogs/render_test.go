@@ -40,7 +40,6 @@ func TestRenderGroupingSyntheticFilteringAndFooter(t *testing.T) {
 		Version:        "2026.1231.120000",
 		PrevTag:        "2026.1230.100000",
 		Domain:         "example.test",
-		ProjectSlug:    "qits",
 		Commits:        commits,
 		Truncated:      true,
 		SourceBranches: []string{"ticket/qits-6109", "epic/alpha-10", "maintenance/bump", "main"},
@@ -85,11 +84,11 @@ func TestRenderGroupingSyntheticFilteringAndFooter(t *testing.T) {
 		"## Other changes\n\n- Revert previous experiment (`aaaaaaa`)",
 		"_Additional older commits omitted._",
 		"## Tickets\n\n",
-		"- [`alpha-2`](https://qits.example.test/projects/qits/work/detail/alpha-2)",
-		"- [`alpha-10`](https://qits.example.test/projects/qits/work/detail/alpha-10)",
-		"- [`qits-9`](https://qits.example.test/projects/qits/work/detail/qits-9) — Handle empty responses",
-		"- [`qits-10`](https://qits.example.test/projects/qits/work/detail/qits-10)",
-		"- [`qits-6109`](https://qits.example.test/projects/qits/work/detail/qits-6109) — Restore per-release changelog publication",
+		"- [`alpha-2`](https://qits.example.test/work/detail/alpha-2)",
+		"- [`alpha-10`](https://qits.example.test/work/detail/alpha-10)",
+		"- [`qits-9`](https://qits.example.test/work/detail/qits-9) — Handle empty responses",
+		"- [`qits-10`](https://qits.example.test/work/detail/qits-10)",
+		"- [`qits-6109`](https://qits.example.test/work/detail/qits-6109) — Restore per-release changelog publication",
 		"## Report highlights\n\n",
 		"- Tests: 150 (2 skipped) (+4 vs 2026.1230.100000)",
 		"- Line coverage: 85.5% (855/1000) (+0.5% vs 2026.1230.100000)",
@@ -97,6 +96,9 @@ func TestRenderGroupingSyntheticFilteringAndFooter(t *testing.T) {
 		if !strings.Contains(md, want) {
 			t.Errorf("missing %q in:\n%s", want, md)
 		}
+	}
+	if strings.Contains(md, "/projects/") {
+		t.Errorf("unexpected /projects/ path in:\n%s", md)
 	}
 
 	// Footer must exclude bump transitive tickets (qits-500/501/502), body-only
@@ -207,6 +209,16 @@ func TestRenderTicketWithoutDomainAndReportNoChange(t *testing.T) {
 	})
 	if !strings.Contains(md, "- `qits-5` — Plain title") {
 		t.Errorf("expected plain ticket bullet without domain:\n%s", md)
+	}
+	ws := Render(Input{
+		Repository:     "qits-x",
+		Version:        "2026.1231.3",
+		Domain:         "   ",
+		SourceBranches: []string{"ticket/qits-5"},
+		TicketTitles:   map[string]string{"qits-5": "Plain title"},
+	})
+	if !strings.Contains(ws, "- `qits-5` — Plain title") {
+		t.Errorf("expected plain ticket bullet with whitespace-only domain:\n%s", ws)
 	}
 	if !strings.Contains(md, "- Tests: 10 (no change vs 2026.1231.2)") ||
 		!strings.Contains(md, "- Line coverage: 80.0% (80/100) (no change vs 2026.1231.2)") {
