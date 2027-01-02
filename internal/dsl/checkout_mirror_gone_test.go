@@ -36,6 +36,9 @@ func borrowed(t *testing.T, release bool) *goneMirror {
 	}
 	node := newNodeGit(t, repo)
 	g := &goneMirror{volume: newVolume(t, srv).borrowing(node), repo: repo, node: node}
+	// Pre-cutover borrowing store: bare store with objects/info/alternates pointing at the mirror.
+	g.git("", "init", "--quiet", "--bare", "--template=", g.root+"/git")
+	write(t, g.root+"/git/objects/info/alternates", node.objects()+"\n", 0o644)
 	if release {
 		g.ok(g.releaseCheckout(repo.URL, repo.Head(fold)))
 	} else {

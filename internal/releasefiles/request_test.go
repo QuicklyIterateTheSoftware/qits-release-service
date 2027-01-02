@@ -56,13 +56,12 @@ func TestRequestHasWhatALeaseHas(t *testing.T) {
 	is("how it shows", r.Consumer == "qits-release" && r.Reference == "rel-a-rr-1-c1")
 	is("the command", slices.Equal(r.Entrypoint, []string{"/bin/sh"}) && len(r.Command) == 2 && strings.HasPrefix(r.Command[1], "cd /workspace ") && strings.Contains(r.Command[1], `exec bash -c "$QITS_RELEASE_STEP"`))
 	wantDirectories := []nodescontrol.Directory{
-		{Source: "/srv/qits/qits-release/releases/rel-a-rr-1", Path: "/workspace"},
-		{Source: "/srv/qits/qits-release/releases/rel-a-rr-1", Path: "/work/rel-a-rr-1"},
+		{Source: "/srv/qits/qits-workspaces/node-work/releases/rel-a-rr-1", Path: "/workspace"},
+		{Source: "/srv/qits/qits-workspaces/node-work/releases/rel-a-rr-1", Path: "/work/rel-a-rr-1"},
 		{Name: "go-cache", Path: "/caches/go", Cache: true},
 		{Source: "/srv/qits/qits-mirror/node-git", Path: "/run/qits-node-mirror", ReadOnly: true, Create: true, Cache: true},
-		{Source: "/srv/qits/qits-release/releases/rel-a-rr-1/git", Path: "/workspace/git", ReadOnly: true},
-		{Source: "/srv/qits/qits-release/releases/rel-a-rr-1/git", Path: "/work/rel-a-rr-1/git", ReadOnly: true},
-		{Source: "/srv/qits/mirror/githost/project/repo.git/objects", Path: "/qits-node-git/project/repo.git/objects", ReadOnly: true},
+		{Source: "/srv/qits/qits-workspaces/node-work/releases/rel-a-rr-1/git", Path: "/workspace/git", ReadOnly: true},
+		{Source: "/srv/qits/qits-workspaces/node-work/releases/rel-a-rr-1/git", Path: "/work/rel-a-rr-1/git", ReadOnly: true},
 	}
 	if !slices.Equal(r.Directories, wantDirectories) {
 		t.Errorf("the directories are\n%v, want\n%v", r.Directories, wantDirectories)
@@ -72,11 +71,14 @@ func TestRequestHasWhatALeaseHas(t *testing.T) {
 		t.Errorf("its own image builder does not use the node's image cache: %v\n%s", err, tables)
 	}
 	want := nodeEnvironment()
-	maps.Copy(want, map[string]string{"QITS_GO_TMP": "/go-tmp", "QITS_LEASE_ID": "c-1", "QITS_TARGET_ID": nodeID, "QITS_NODE_GIT_OBJECTS": "/qits-node-git/project/repo.git/objects",
+	maps.Copy(want, map[string]string{"QITS_GO_TMP": "/go-tmp", "QITS_LEASE_ID": "c-1", "QITS_TARGET_ID": nodeID,
 		"QITS_RELEASE_STEP": "exec daemon", daemonproto.EnvURL: "wss://door", "QITS_RELEASE_IMAGE_BUILDER": "rootless-buildkit",
 		"QITS_RELEASE_NO_RUNNER_BUILDER": "1", "QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG": r.Environment["QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG"]})
 	if !maps.Equal(r.Environment, want) {
 		t.Errorf("the environment is\n%v, want\n%v", r.Environment, want)
+	}
+	if _, has := r.Environment["QITS_NODE_GIT_OBJECTS"]; has {
+		t.Errorf("QITS_NODE_GIT_OBJECTS must not be set on request containers: %q", r.Environment["QITS_NODE_GIT_OBJECTS"])
 	}
 	if !maps.Equal(r.Secrets, map[string]string{daemonproto.EnvToken: secret}) {
 		t.Errorf("%d secrets, want the token of the step daemon alone", len(r.Secrets))
@@ -111,14 +113,5 @@ func TestRequestWithoutWhatIsNotAskedFor(t *testing.T) {
 	}
 	if err := w.s.Prepare(t.Context(), a); err == nil {
 		t.Error("a path was made")
-	}
-}
-
-func TestObjectsOfNamesThatAreNoPath(t *testing.T) {
-	m := *mirror().Reported
-	for _, c := range [][2]string{{"", "r"}, {"p", ""}, {"..", "r"}, {"p", "../r"}, {"p/q", "r"}, {".hidden", "r"}} {
-		if at := objects(m, c[0], c[1]); at != "" {
-			t.Errorf("%v is %s", c, at)
-		}
 	}
 }

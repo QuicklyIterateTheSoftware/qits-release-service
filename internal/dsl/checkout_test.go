@@ -479,7 +479,7 @@ func TestCheckoutOutlastsAGithostRedeploy(t *testing.T) {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
 	srv.Unavailable(0)
-	out, code = v.checkout(srv.URL+"/git/qits/nothing", "main", sha, "/workspace/fold")
+	out, code = newVolume(t, srv).checkout(srv.URL+"/git/qits/nothing", "main", sha, "/workspace/fold")
 	if code == 0 || strings.Contains(out, "trying again") {
 		t.Fatalf("(%d):\n%s", code, out)
 	}

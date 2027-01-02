@@ -8,12 +8,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-integrations-golib/workspacefill"
 	"qits.wohlben.eu/qits-release-service/internal/pglock"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
@@ -48,7 +47,8 @@ func storeOf(workKey string) string {
 }
 
 func directoryEnv(d store.ReleaseNodeDirectory) map[string]string {
-	return map[string]string{"QITS_FILES_ROOT": WorkRoot, "QITS_FILES_KEY": d.WorkKey, "QITS_FILES_ID": d.ID,
+	return map[string]string{"QITS_FILES_ROOT": workspacefill.Releases, "QITS_FILL_ROOT": workspacefill.Root,
+		"QITS_FILES_KEY": d.WorkKey, "QITS_FILES_ID": d.ID,
 		"QITS_FILES_STORE": storeOf(d.WorkKey), "QITS_FILES_USER": User + ":" + User,
 		"QITS_FILES_LINK_SECONDS": strconv.Itoa(int(linkWithin.Seconds()))}
 }
@@ -84,8 +84,10 @@ func (s *Service) prepare(ctx context.Context, a Ask) error {
 	if err != nil {
 		return err
 	}
-	m, err := s.mirrorOf(ctx, a.NodeID)
-	if err != nil {
+	if _, err := s.standing(ctx, a.NodeID, PreparerKind); err != nil {
+		return err
+	}
+	if _, err := s.mirrorOf(ctx, a.NodeID); err != nil {
 		return err
 	}
 	q := s.q()
@@ -100,29 +102,14 @@ func (s *Service) prepare(ctx context.Context, a Ask) error {
 	if err != nil {
 		return err
 	}
-	from := ""
-	if objects(m, a.Spec.ProjectID, a.Spec.Repository) != "" {
-		from = dsl.NodeGitObjects(a.Spec.ProjectID, a.Spec.Repository)
-	}
-	// The two are side by side: each is a round trip to the node.
-	var wg sync.WaitGroup
-	var made, looked error
-	there := false
-	wg.Go(func() { made = s.make(ctx, keeper.ContainerID, d) })
-	if from != "" {
-		wg.Go(func() { there, looked = s.hasObjects(ctx, a.NodeID, d.ID, from) })
-	}
-	wg.Wait()
-	if why := s.keepsFailing(a, errors.Join(made, looked)); why != nil {
+	made := s.make(ctx, keeper.ContainerID, d, a.Spec.ProjectID, a.Spec.Repository)
+	if why := s.keepsFailing(a, made); why != nil {
 		return why
 	}
 	if made != nil {
 		return notYet("the directory of the request is being made", made)
 	}
-	if looked != nil {
-		return notYet("the preparer is asked for the repository's objects", looked)
-	}
-	return q.SeeNodeDirectory(ctx, store.SeeNodeDirectoryParams{ID: d.ID, GitObjects: there,
+	return q.SeeNodeDirectory(ctx, store.SeeNodeDirectoryParams{ID: d.ID, GitObjects: false,
 		Socket: s.Builder != nil && s.Builder.HasSocket(ctx, a.NodeID)})
 }
 
@@ -136,10 +123,14 @@ func notYet(what string, err error) error {
 
 // make runs also for a directory that was made: one that is gone would fail every
 // container of the request. The pnpm store is linked the first time only.
-func (s *Service) make(ctx context.Context, keeper string, d store.ReleaseNodeDirectory) error {
+func (s *Service) make(ctx context.Context, keeper string, d store.ReleaseNodeDirectory, projectID, repo string) error {
 	q, env := s.q(), directoryEnv(d)
 	if d.MadeAt != nil {
 		delete(env, "QITS_FILES_STORE")
+	}
+	if projectID != "" && repo != "" {
+		env["QITS_FILES_PROJECT_ID"] = projectID
+		env["QITS_FILES_REPO"] = repo
 	}
 	// One that ended has the same place until it is moved.
 	old, err := q.ListEndedNodeDirectories(ctx, store.ListEndedNodeDirectoriesParams{NodeID: d.NodeID, WorkKey: &d.WorkKey})
@@ -165,7 +156,10 @@ func (s *Service) make(ctx context.Context, keeper string, d store.ReleaseNodeDi
 		return fmt.Errorf("%w did not make the directory: %s", errCommand, clip(out))
 	}
 	for _, line := range said {
-		if strings.HasSuffix(line, "was not linked") {
+		switch {
+		case strings.HasPrefix(line, "the git store") && strings.HasSuffix(line, "was not linked"):
+			s.log().Warn("a release fetches its git objects from the git host", "work_key", d.WorkKey, "why", clip(out))
+		case strings.HasSuffix(line, "was not linked"):
 			s.log().Warn("a release downloads its npm packages", "work_key", d.WorkKey, "why", clip(out))
 		}
 	}
@@ -179,16 +173,6 @@ func (s *Service) make(ctx context.Context, keeper string, d store.ReleaseNodeDi
 		return nil
 	}
 	return q.MadeNodeDirectory(ctx, store.MadeNodeDirectoryParams{ID: d.ID, MadeAt: s.now()})
-}
-
-// hasObjects asks the preparer, which has the whole mirror.
-func (s *Service) hasObjects(ctx context.Context, nodeID, id, path string) (bool, error) {
-	p, err := s.standing(ctx, nodeID, PreparerKind)
-	if err != nil {
-		return false, err
-	}
-	out, err := s.command(ctx, p.ContainerID, "files-objects-"+id, objectsScript, map[string]string{"QITS_FILES_OBJECTS": path}, answerWithin)
-	return strings.TrimSpace(out) == "there", err
 }
 
 // Delete says that no container of a request is on a node any more, nor will be. The
@@ -329,8 +313,15 @@ func (s *Service) delete(ctx context.Context, keeper string, d store.ReleaseNode
 
 func (s *Service) sweep(ctx context.Context, keeper string) error {
 	minutes := func(d time.Duration) string { return strconv.Itoa(int(d.Minutes())) }
-	out, err := s.command(ctx, keeper, "files-sweep", sweepScript, map[string]string{"QITS_FILES_ROOT": WorkRoot, "QITS_FILES_GO": goCachePath,
-		"QITS_FILES_DAY": s.now().Add(-goGrace).Format("20060102"), "QITS_FILES_GO_MINUTES": minutes(goUnused), "QITS_FILES_STORE_MINUTES": minutes(storeUnused)}, deleteWithin)
+	out, err := s.command(ctx, keeper, "files-sweep", sweepScript, map[string]string{
+		"QITS_FILES_ROOT":           workspacefill.Releases,
+		"QITS_FILES_GO":             goCachePath,
+		"QITS_FILES_DAY":            s.now().Add(-goGrace).Format("20060102"),
+		"QITS_FILES_GO_MINUTES":     minutes(goUnused),
+		"QITS_FILES_STORE_MINUTES":  minutes(storeUnused),
+		"QITS_FILES_LEGACY":         legacyReleasesPath,
+		"QITS_FILES_LEGACY_MINUTES": minutes(storeUnused),
+	}, deleteWithin)
 	if err != nil {
 		return err
 	}

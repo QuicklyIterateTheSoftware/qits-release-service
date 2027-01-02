@@ -128,46 +128,20 @@ func TestAnEmptyStoreGetsTheFoldBelowAReleaseCommit(t *testing.T) {
 	}
 }
 
-// Where the node mirror is mounted, an empty store borrows it as the
-// checkout does: it has the whole history, is not shallow, and the githost
-// sends only what the mirror lacks.
-func TestAnEmptyStoreBorrowsTheNodeMirror(t *testing.T) {
+// Even when QITS_CI_PROJECT_ID and QITS_CI_REPO_NAME are set, an empty store
+// does not write objects/info/alternates (qits-5405); it stays shallow until
+// a non-release checkout completes it (qits-5087).
+func TestAnEmptyStoreDoesNotWriteAlternates(t *testing.T) {
 	f := history(t)
-	dir := t.TempDir()
-	was := nodeGitDir
-	nodeGitDir = dir
-	t.Cleanup(func() { nodeGitDir = was })
 	f.env["QITS_CI_PROJECT_ID"], f.env["QITS_CI_REPO_NAME"] = testProject, "x"
-	mirror := filepath.Join(dir, testProject, "x.git")
-	gitserver.Git(t, "", "clone", "--quiet", "--mirror", "--", f.remote.Bare(), mirror)
-	f.fold = f.remote.Commit(foldBranch, "f", "newer than the mirror")
-	f.env["QITS_CI_SHA"] = f.fold
-	before := tree(t, mirror)
 	if code := f.run(); code != 0 {
 		t.Fatalf("%d %s", code, f.stderr.String())
 	}
-	if f.isShallow() || f.commits(f.store, f.fold) != f.commits(f.remote.Bare(), f.fold) {
-		t.Fatal("the store lacks history")
+	if !f.isShallow() || f.commits(f.store, f.fold) != 2 {
+		t.Fatalf("empty store shallow=%v commits=%d, want shallow with 2 commits", f.isShallow(), f.commits(f.store, f.fold))
 	}
-	if b, _ := os.ReadFile(filepath.Join(f.store, "objects", "info", "alternates")); string(b) != mirror+"/objects\n" {
-		t.Fatalf("alternates: %q", b)
-	}
-	if err := os.Remove(filepath.Join(f.store, "objects", "info", "alternates")); err != nil {
-		t.Fatal(err)
-	}
-	// Of its own: two commits (the new fold, the release's), and their two
-	// trees and files.
-	if out := gitserver.Git(t, f.store, "count-objects", "-v"); !strings.Contains(out, "count: 6\n") || !strings.Contains(out, "in-pack: 0\n") {
-		t.Fatalf("the store holds more than the mirror lacks:\n%s", out)
-	}
-	if tree(t, mirror) != before {
-		t.Fatal("the node mirror was written")
-	}
-	for _, bad := range [][2]string{{"../x", "x"}, {testProject, "../x"}, {testProject, "a..b"}, {testProject, "gone"}, {"", ""}} {
-		env := map[string]string{"QITS_CI_PROJECT_ID": bad[0], "QITS_CI_REPO_NAME": bad[1]}
-		if got := mirrorOf(func(k string) string { return env[k] }); got != "" {
-			t.Fatalf("%v names the mirror %s", bad, got)
-		}
+	if _, err := os.Lstat(filepath.Join(f.store, "objects", "info", "alternates")); err == nil {
+		t.Fatal("empty store must not write objects/info/alternates")
 	}
 }
 

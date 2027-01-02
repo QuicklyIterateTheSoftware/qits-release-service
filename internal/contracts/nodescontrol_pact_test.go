@@ -145,7 +145,7 @@ func releaseFileRows(t *testing.T, client string, auth map[string]string, on fun
 	}
 	release, err := releasefiles.RequestOf(releasefiles.Ask{NodeID: node, ContainerID: node, WorkKey: "rel-qrels-rr-12", OwnerRef: "rel-qrels-rr-12-c1",
 		Spec: target.Spec{Image: pinned, User: "1001", Env: map[string]string{"QITS_RELEASE_IMAGE_BUILDER": "rootless-buildkit"}, ProjectID: node, Repository: "repo", GitReadOnly: true}},
-		m, "registry.qits.example.test", true, true, 0)
+		m, "registry.qits.example.test", true, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

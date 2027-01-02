@@ -131,7 +131,7 @@ func TestARequestKeepsItsPlace(t *testing.T) {
 
 	id := e.request("rel-new")
 	e.list()
-	if v := e.hold("rel-new"); v.TargetID != n1 || v.VolumeName != "/srv/qits/qits-release/releases/rel-new" {
+	if v := e.hold("rel-new"); v.TargetID != n1 || v.VolumeName != "/srv/qits/qits-workspaces/node-work/releases/rel-new" {
 		t.Errorf("once its node is off the list: %+v", v)
 	}
 	if c := e.start("rel-new", 1); c.ID != id || c.State != target.Running {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-integrations-golib/workspacefill"
 	"qits.wohlben.eu/qits-release-service/internal/checkout"
 	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
@@ -31,6 +32,9 @@ const (
 	// Root is where a node has the directories of the requests, one for each work key.
 	Root        = nodehome.Root
 	releasesDir = "releases"
+	// legacyReleasesPath is where the keeper mounts the pre-cutover releases directory
+	// during Stage 2 so sweepScript drains old request directories (qits-5405).
+	legacyReleasesPath = "/legacy-releases"
 	// WorkRoot is where a container has them: the preparer all, a request's its own.
 	WorkRoot = "/work"
 	// User is the build user of the tools image, by number.
@@ -62,12 +66,16 @@ const (
 const (
 	requestCommand = "cd " + dsl.VolumeRoot + " || exit\nexec 2>&1\nexec bash -c \"$" + daemontarget.StepEnv + "\"\n"
 	workCommand    = "cd " + WorkRoot + " || exit\nexec 2>&1\nexec bash -c \"$" + daemontarget.StepEnv + "\"\n"
-	// keeperCommand makes /work traversable by the build user (nodes-agent creates the
-	// root-owned managed releases directory 0750 while preparers run as User and cd /work, qits-6048)
-	// and ensures go-cache is owned by the build user even when the root keeper creates it first.
-	keeperCommand = "chmod 0755 " + WorkRoot + " 2>/dev/null || true\n" +
+	// keeperCommand creates workspacefill.Releases (0755 root:root with CACHEDIR.TAG) inside
+	// workspacefill.Root so preparers (running as User) can traverse it, ensures go-cache is
+	// owned by the build user even when the root keeper creates it first, and runs the step
+	// daemon from workspacefill.Releases (qits-5405, qits-6048).
+	keeperCommand = "mkdir -p " + workspacefill.Releases + "\n" +
+		"chown 0:0 " + workspacefill.Releases + " 2>/dev/null || true\n" +
+		"chmod 0755 " + workspacefill.Releases + " 2>/dev/null || true\n" +
+		"if [ ! -e " + workspacefill.Releases + "/CACHEDIR.TAG ]; then printf 'Signature: 8a477f597d28d172789f06886806bc55\\n# This directory holds release request stores and caches recreated from the git mirror.\\n' > " + workspacefill.Releases + "/CACHEDIR.TAG; fi\n" +
 		"chown " + User + ":" + User + " " + goCachePath + " 2>/dev/null || true\n" +
-		workCommand
+		"cd " + workspacefill.Releases + " || exit\nexec 2>&1\nexec bash -c \"$" + daemontarget.StepEnv + "\"\n"
 )
 
 var workKeyRule = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,99}$`)
@@ -237,17 +245,6 @@ func sharedDirectories() []nodescontrol.Directory {
 	}
 }
 
-// objects is where the node has the objects of a repository; "" for names that are no
-// path.
-func objects(m nodescontrol.ReportedMirror, projectID, repository string) string {
-	for _, name := range []string{projectID, repository} {
-		if name == "" || strings.HasPrefix(name, ".") || strings.ContainsAny(name, "/\\") {
-			return ""
-		}
-	}
-	return m.Directory + "/" + projectID + "/" + repository + ".git/objects"
-}
-
 // apart takes the secrets out of env: nodes-control stores and shows an environment.
 func apart(env map[string]string) (secrets map[string]string) {
 	secrets = map[string]string{}
@@ -283,13 +280,13 @@ func (s *Service) Request(ctx context.Context, a Ask) (nodescontrol.Request, err
 	if err != nil {
 		return nodescontrol.Request{}, err
 	}
-	return RequestOf(a, m, s.Registry, d.GitObjects, d.Socket, int(largest))
+	return RequestOf(a, m, s.Registry, d.Socket, int(largest))
 }
 
-// RequestOf is Request from what is known of the node: its mirror, and whether that has
-// the objects of the repository and the node's image builder a socket. largestMB is the
-// most memory that a step of the repository asked for lately.
-func RequestOf(a Ask, m nodescontrol.ReportedMirror, registry string, gitObjects, socket bool, largestMB int) (nodescontrol.Request, error) {
+// RequestOf is Request from what is known of the node: its mirror, and whether the
+// node's image builder has a socket. largestMB is the most memory that a step of the
+// repository asked for lately.
+func RequestOf(a Ask, m nodescontrol.ReportedMirror, registry string, socket bool, largestMB int) (nodescontrol.Request, error) {
 	for _, c := range a.Spec.Requires {
 		if c != kvm {
 			return nodescontrol.Request{}, fmt.Errorf("the capability %s is not known", c)
@@ -329,11 +326,6 @@ func RequestOf(a Ask, m nodescontrol.ReportedMirror, registry string, gitObjects
 			nodescontrol.Directory{Source: git, Path: dsl.GitDir, ReadOnly: true},
 			nodescontrol.Directory{Source: git, Path: work + "/git", ReadOnly: true})
 	}
-	if from := objects(m, a.Spec.ProjectID, a.Spec.Repository); gitObjects && from != "" {
-		at := dsl.NodeGitObjects(a.Spec.ProjectID, a.Spec.Repository)
-		r.Directories = append(r.Directories, nodescontrol.Directory{Source: from, Path: at, ReadOnly: true})
-		env["QITS_NODE_GIT_OBJECTS"] = at
-	}
 	if socket {
 		r.Directories = append(r.Directories, nodescontrol.Directory{Name: imagebuilder.SocketDir, Path: imagebuilder.SocketPath, ReadOnly: true, Cache: true})
 	}
@@ -345,7 +337,8 @@ func RequestOf(a Ask, m nodescontrol.ReportedMirror, registry string, gitObjects
 }
 
 // PreparerOf is the standing preparer of a node: it has the directories of all
-// requests, and the whole git mirror, from which a checkout borrows (qits-3545).
+// requests, and the whole git mirror, from which checkouts and submodules fetch
+// (qits-5405, qits-6037).
 func PreparerOf(nodeID, containerID, image string, registries map[string]string, m nodescontrol.ReportedMirror) nodescontrol.Request {
 	env := environment(registries, m)
 	env["QITS_NODE_GIT_MIRROR"] = dsl.NodeGitDir
@@ -362,17 +355,20 @@ func PreparerOf(nodeID, containerID, image string, registries map[string]string,
 }
 
 // KeeperOf is the container that makes and deletes the directories. It is root, as
-// nodes-agent makes Root for root and a request's own BuildKit leaves files of other users. It
-// stays: on ws-proof the end of a short container can take a minute (qits-5028). With the
-// mirror status directory it starts no deletion while steps wait for the node's mirror.
+// nodes-agent makes workspacefill.Root for root and a request's own BuildKit leaves files
+// of other users. It mounts workspacefill.Root as a single bind mount so git clone --local
+// hardlinks from mirror/githost into releases without EXDEV (qits-5405). It stays: on
+// ws-proof the end of a short container can take a minute (qits-5028). With the mirror
+// status directory it starts no deletion while steps wait for the node's mirror.
 func KeeperOf(nodeID, image, statusVolume string) nodescontrol.Request {
 	r := nodescontrol.Request{
 		Consumer: Consumer, Project: platformProject, Component: Consumer, Reference: "keeper of the release directories", Node: nodeID, MemoryMB: keeperMB, SwapMB: keeperMB, Image: image, User: "0",
 		Entrypoint: []string{"/bin/sh"}, Command: []string{"-c", keeperCommand}, Environment: map[string]string{},
 		Restart: &nodescontrol.Restart{Policy: "unless-stopped"}, Init: true, NoNewPrivileges: true,
 		Directories: []nodescontrol.Directory{
-			{Name: releasesDir, Path: WorkRoot, Cache: true},
+			{Source: workspacefill.Root, Path: workspacefill.Root},
 			{Name: goCacheDir, Path: goCachePath, Cache: true},
+			{Name: releasesDir, Path: legacyReleasesPath, Cache: true},
 		},
 	}
 	if statusVolume != "" {

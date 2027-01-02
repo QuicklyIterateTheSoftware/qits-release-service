@@ -5468,11 +5468,11 @@
             "directories": [
               {
                 "path": "/workspace",
-                "source": "/srv/qits/qits-release/releases/rel-qrels-rr-12"
+                "source": "/srv/qits/qits-workspaces/node-work/releases/rel-qrels-rr-12"
               },
               {
                 "path": "/work/rel-qrels-rr-12",
-                "source": "/srv/qits/qits-release/releases/rel-qrels-rr-12"
+                "source": "/srv/qits/qits-workspaces/node-work/releases/rel-qrels-rr-12"
               },
               {
                 "cache": true,
@@ -5489,17 +5489,12 @@
               {
                 "path": "/workspace/git",
                 "readOnly": true,
-                "source": "/srv/qits/qits-release/releases/rel-qrels-rr-12/git"
+                "source": "/srv/qits/qits-workspaces/node-work/releases/rel-qrels-rr-12/git"
               },
               {
                 "path": "/work/rel-qrels-rr-12/git",
                 "readOnly": true,
-                "source": "/srv/qits/qits-release/releases/rel-qrels-rr-12/git"
-              },
-              {
-                "path": "/qits-node-git/0198c0de-0000-4000-8000-000000000001/repo.git/objects",
-                "readOnly": true,
-                "source": "/srv/qits/mirror/githost/0198c0de-0000-4000-8000-000000000001/repo.git/objects"
+                "source": "/srv/qits/qits-workspaces/node-work/releases/rel-qrels-rr-12/git"
               },
               {
                 "cache": true,
@@ -5515,7 +5510,6 @@
             "environment": {
               "QITS_GO_TMP": "/go-tmp",
               "QITS_LEASE_ID": "0198c0de-0000-4000-8000-000000000001",
-              "QITS_NODE_GIT_OBJECTS": "/qits-node-git/0198c0de-0000-4000-8000-000000000001/repo.git/objects",
               "QITS_NODE_GO_CACHE": "/caches/go",
               "QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG": "W3JlZ2lzdHJ5LiJkb2NrZXIuaW8iXQogIG1pcnJvcnMgPSBbIjE3Mi4yMS4wLjE6NDczODEvci9odWIiLCAicmVnaXN0cnkucWl0cy5leGFtcGxlLnRlc3QvaHViIl0KW3JlZ2lzdHJ5LiJxdWF5LmlvIl0KICBtaXJyb3JzID0gWyIxNzIuMjEuMC4xOjQ3MzgxL3IvcXVheSIsICJyZWdpc3RyeS5xaXRzLmV4YW1wbGUudGVzdC9xdWF5Il0KW3JlZ2lzdHJ5LiJyZWdpc3RyeS5hY2Nlc3MucmVkaGF0LmNvbSJdCiAgbWlycm9ycyA9IFsiMTcyLjIxLjAuMTo0NzM4MS9yL3JlZGhhdCIsICJyZWdpc3RyeS5xaXRzLmV4YW1wbGUudGVzdC9yZWRoYXQiXQpbcmVnaXN0cnkuInJlZ2lzdHJ5LnFpdHMuZXhhbXBsZS50ZXN0Il0KICBtaXJyb3JzID0gWyIxNzIuMjEuMC4xOjQ3MzgxL3IiXQpbcmVnaXN0cnkuIjE3Mi4yMS4wLjE6NDczODEiXQogIGh0dHAgPSB0cnVlCg==",
               "QITS_RELEASE_IMAGE_BUILDER": "rootless-buildkit",
@@ -5676,20 +5670,24 @@
           "content": {
             "command": [
               "-c",
-              "chmod 0755 /work 2>/dev/null || true\nchown 1001:1001 /caches/go 2>/dev/null || true\ncd /work || exit\nexec 2>&1\nexec bash -c \"$QITS_RELEASE_STEP\"\n"
+              "mkdir -p /srv/qits/qits-workspaces/node-work/releases\nchown 0:0 /srv/qits/qits-workspaces/node-work/releases 2>/dev/null || true\nchmod 0755 /srv/qits/qits-workspaces/node-work/releases 2>/dev/null || true\nif [ ! -e /srv/qits/qits-workspaces/node-work/releases/CACHEDIR.TAG ]; then printf 'Signature: 8a477f597d28d172789f06886806bc55\\n# This directory holds release request stores and caches recreated from the git mirror.\\n' > /srv/qits/qits-workspaces/node-work/releases/CACHEDIR.TAG; fi\nchown 1001:1001 /caches/go 2>/dev/null || true\ncd /srv/qits/qits-workspaces/node-work/releases || exit\nexec 2>&1\nexec bash -c \"$QITS_RELEASE_STEP\"\n"
             ],
             "component": "qits-release",
             "consumer": "qits-release",
             "directories": [
               {
-                "cache": true,
-                "name": "releases",
-                "path": "/work"
+                "path": "/srv/qits/qits-workspaces/node-work",
+                "source": "/srv/qits/qits-workspaces/node-work"
               },
               {
                 "cache": true,
                 "name": "go-cache",
                 "path": "/caches/go"
+              },
+              {
+                "cache": true,
+                "name": "releases",
+                "path": "/legacy-releases"
               },
               {
                 "cache": true,
@@ -5858,7 +5856,7 @@
             "directories": [
               {
                 "path": "/work",
-                "source": "/srv/qits/qits-release/releases"
+                "source": "/srv/qits/qits-workspaces/node-work/releases"
               },
               {
                 "path": "/qits-node-git",

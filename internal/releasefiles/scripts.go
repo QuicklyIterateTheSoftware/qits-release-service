@@ -1,8 +1,11 @@
 package releasefiles
 
+import "qits.wohlben.eu/qits-integrations-golib/workspacefill"
+
 // The scripts of the keeper. It runs them as root, in bash, through its step daemon.
-// QITS_FILES_ROOT is /work there, which is Root of the node, and QITS_FILES_GO the node's
-// Go cache; a test has directories of its own.
+// QITS_FILES_ROOT is workspacefill.Releases there, which is Root of the node,
+// QITS_FILL_ROOT is workspacefill.Root (parent of mirror/githost and releases), and
+// QITS_FILES_GO is the node's Go cache; a test has directories of its own.
 //
 // Root and what begins with a '.' in it belong to root and nobody else may write there.
 // What is below belongs to steps, which may run at the same time and may have made any
@@ -35,22 +38,33 @@ own_directory .purged
 entry=.purged/$key.$id
 `
 
-// makeScript makes a request's directory with its git store, and gives it links to the
-// pnpm store of its repository (qits-5495). What is there stays. The files of the store
-// are linked, as pnpm links them into node_modules, and pnpm's index is copied, since
-// pnpm writes it.
+// makeScript makes a request's directory with its git store (hardlinked from the node's
+// git mirror via workspacefill.BareScript when the mirror holds the repository, qits-5405),
+// and gives it links to the pnpm store of its repository (qits-5495). What is there stays.
+// The files of the store are linked, as pnpm links them into node_modules, and pnpm's index
+// is copied, since pnpm writes it.
 //
-// The directory is put together aside and appears whole, with the store. The preparer
-// takes a request's first step once the directory is there, and every step makes the
+// The directory is put together aside and appears whole, with the git and pnpm stores. The
+// preparer takes a request's first step once the directory is there, and every step makes the
 // caches that are missing: a store that came later found cache in its place, and the
 // request downloaded its packages (qits-5342). For the same reason one that is there
 // already gets no store.
 //
 // A lock on .pnpm keeps the stores as they are while they are linked: deleteScript and
 // sweepScript wait for it. Without a store, or when linking takes longer than a download,
-// the request downloads its packages.
-const makeScript = entryHead + `if [ -e "$entry" ] || [ -L "$entry" ]; then echo ended; exit 0; fi
-aside=.making/$key.$id store_in=.pnpm/.in.$key.$id linked=
+// the request downloads its packages. When the mirror does not hold the repository or linking
+// fails, an empty git/ directory is created so checkout.sh or release-commit falls back to the
+// git host (qits-5087). Hardlinked packfiles keep the mirror's owner and mode untouched.
+var makeScript = entryHead + `if [ -e "$entry" ] || [ -L "$entry" ]; then echo ended; exit 0; fi
+aside=.making/$key.$id store_in=.pnpm/.in.$key.$id linked= git_linked=
+project_id=${QITS_FILES_PROJECT_ID:-} repo_name=${QITS_FILES_REPO:-} fill_root=${QITS_FILL_ROOT:-}
+link_git() {
+  local bare_script
+  IFS= read -r -d '' bare_script <<'QITS_BARE_LINK_EOF' || true
+` + workspacefill.BareScript() + `
+QITS_BARE_LINK_EOF
+  QITS_FILL_ROOT="$fill_root" sh -c "$bare_script" qits-bare-link "$project_id" "$repo_name" "$root/$aside/git" "$QITS_FILES_USER"
+}
 copy_store() (
   set -e
   own_directory .pnpm
@@ -77,7 +91,20 @@ copy_store() (
 if [ ! -e "$key" ] && [ ! -L "$key" ]; then
   own_directory .making
   rm -rf --one-file-system -- "$aside"
-  mkdir -- "$aside" "$aside/git"
+  mkdir -- "$aside"
+  if [ -n "$project_id" ] && [ -n "$repo_name" ]; then
+    # Not "link_git || ...": set -e would not count inside.
+    set +e; link_git; st=$?; set -e
+    if [ "$st" != 0 ]; then
+      rm -rf --one-file-system -- "$aside/git"
+      mkdir -- "$aside/git"
+      chown -h -- "$QITS_FILES_USER" "$aside/git"
+      git_linked="the git store was not linked"
+    fi
+  else
+    mkdir -- "$aside/git"
+    chown -h -- "$QITS_FILES_USER" "$aside/git"
+  fi
   if [ -n "$store" ]; then
     # Not "copy_store || ...": set -e would not count inside.
     set +e; copy_store; st=$?; set -e
@@ -88,7 +115,7 @@ if [ ! -e "$key" ] && [ ! -L "$key" ]; then
       linked=linked
     fi
   fi
-  chown -h -- "$QITS_FILES_USER" "$aside" "$aside/git"
+  chown -h -- "$QITS_FILES_USER" "$aside"
   # It may have ended meanwhile.
   if [ -e "$entry" ] || [ -L "$entry" ]; then rm -rf --one-file-system -- "$aside"; echo ended; exit 0; fi
   mv -T -- "$aside" "$key"
@@ -103,6 +130,7 @@ chown -h -- "$QITS_FILES_USER" git
 cd -P -- "$root"
 echo made
 [ -z "$linked" ] || echo "$linked"
+[ -z "$git_linked" ] || echo "$git_linked"
 # What a failed or cut off run left: last, as the first step does not wait for it.
 [ -L .pnpm ] || rm -rf --one-file-system -- "$store_in" || true
 `
@@ -148,9 +176,11 @@ rm -rf --one-file-system -- "$entry"
 echo deleted
 `
 
-// sweepScript deletes the pnpm stores that no request handed on for a day, and of the Go
+// sweepScript deletes the pnpm stores that no request handed on for a day, of the Go
 // cache (qits-5474) the days before QITS_FILES_DAY and the compiled results that nobody
-// used for hours. The steps own the days, and may put a link in the place of one at any
+// used for hours, and during Stage 2 entries older than QITS_FILES_LEGACY_MINUTES under
+// QITS_FILES_LEGACY (/legacy-releases) so pre-cutover release directories drain cleanly
+// (qits-5405). The steps own the days, and may put a link in the place of one at any
 // moment: the script goes into each and looks where it is.
 const sweepScript = scriptHead + `if [ ! -L .pnpm ] && [ -d .pnpm ]; then
   cd -P -- .pnpm
@@ -173,9 +203,20 @@ for d in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]; do
     find . -xdev -type f -mmin "+$QITS_FILES_GO_MINUTES" -delete
   )
 done
-`
-
-// objectsScript says whether the preparer sees the objects of a repository in the node's
-// git mirror. A container that mounts a directory which is not there fails.
-const objectsScript = `if [ -d "$QITS_FILES_OBJECTS" ] && [ ! -L "$QITS_FILES_OBJECTS" ]; then echo there; else echo missing; fi
+legacy=${QITS_FILES_LEGACY:-}
+legacy_minutes=${QITS_FILES_LEGACY_MINUTES:-1440}
+if [ -n "$legacy" ] && [ ! -L "$legacy" ] && [ -d "$legacy" ]; then
+  [[ $legacy_minutes =~ ^[0-9]+$ ]] || refuse "no legacy minutes: $legacy_minutes"
+  legacy=$(cd -P -- "$legacy" && pwd -P)
+  [ "$legacy" != / ] || refuse 'the root of the machine is no legacy release directory'
+  cd -P -- "$legacy"
+  find . -ignore_readdir_race -xdev -mindepth 1 -maxdepth 1 -mmin "+$legacy_minutes" -print0 |
+    while IFS= read -r -d '' l; do
+      if [ ! -L "$l" ] && [ -d "$l" ] && [ -n "$(find "$l" -ignore_readdir_race -xdev -mmin "-$legacy_minutes" -print -quit 2>/dev/null)" ]; then
+        continue
+      fi
+      rm -rf --one-file-system -- "$l"
+      printf 'legacy %q\n' "${l#./}"
+    done
+fi
 `

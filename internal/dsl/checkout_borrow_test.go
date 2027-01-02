@@ -3,10 +3,12 @@ package dsl
 import (
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-integrations-golib/workspacefill"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
 
@@ -117,12 +119,106 @@ func (v *volume) ownBytes() int64 {
 	return total
 }
 
-// A checkout of a repository the node mirror holds transfers only the fold
-// and what the mirror lacks: the githost sends the new MiB and not the old
-// one, which the store borrows and does not hold. Its one alternate is the
-// mirror's objects. A commit, a derived branch made and reset, and a push
-// from the store then leave the unwritable mirror byte for byte as it was.
-func TestACheckoutBorrowsTheNodeMirrorsObjects(t *testing.T) {
+// hardlinkFrom populates v's bare git store from n using workspacefill.BareCommand,
+// exactly as the keeper's makeScript does (qits-5405).
+func (v *volume) hardlinkFrom(n *nodeGit) *volume {
+	v.t.Helper()
+	argv, err := workspacefill.BareCommand(borrowProject, "qits-x", v.root+"/git", "")
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env = append(os.Environ(), "QITS_FILL_MIRROR="+n.dir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		v.t.Fatalf("bare link failed: %v\n%s", err, out)
+	}
+	return v
+}
+
+// A checkout on a hardlinked store that already holds the commit skips
+// fetching the branch from both mirror and githost (qits-5405). A release
+// checkout (QITS_VERSION) still fetches refs/heads/main for migration checks.
+func TestHardlinkedCheckoutSkipsFetchWhenCommitPresent(t *testing.T) {
+	t.Parallel()
+	srv := gitserver.New(t)
+	repo := srv.Repo(t, "qits", "qits-x")
+	big(t, repo, "main", "blob1")
+	sha := repo.Commit(fold, "f", "1\n")
+	node := newNodeGit(t, repo)
+	before := treeHash(t, node.dir)
+
+	v := newVolume(t, srv).hardlinkFrom(node).borrowing(node)
+	served := len(srv.Served())
+	out, code := v.checkoutOf(repo.URL, fold, sha, "/workspace/fold")
+	if code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if got := len(srv.Served()) - served; got != 0 {
+		t.Fatalf("githost served %d requests when commit was already in hardlinked store, want 0", got)
+	}
+	if v.git("/workspace/fold", "rev-parse", "HEAD") != sha {
+		t.Fatal("not at the expected commit")
+	}
+	if _, err := os.Lstat(v.root + "/git/objects/info/alternates"); err == nil {
+		t.Fatal("hardlinked checkout wrote objects/info/alternates")
+	}
+	if treeHash(t, node.dir) != before {
+		t.Fatal("the node mirror was written")
+	}
+
+	// Release checkout still refreshes refs/heads/main even when sha is already present.
+	newMain := repo.Commit("main", "migrations/V2.sql", "select 2;\n")
+	if out, code := v.releaseCheckout(repo.URL, sha); code != 0 {
+		t.Fatalf("release checkout (%d):\n%s", code, out)
+	}
+	if got := v.git("/workspace/git", "rev-parse", "refs/qits/migration-check-main"); got != newMain {
+		t.Fatalf("migration-check-main = %s, want %s", got, newMain)
+	}
+	v.noToken()
+}
+
+// When a newer commit has landed in the node mirror after the store was
+// linked, checkout fetches it from /qits-node-git first without hitting the
+// githost, leaving the unwritable mirror untouched and writing no alternates.
+func TestHardlinkedCheckoutFetchesLocalMirrorFirst(t *testing.T) {
+	t.Parallel()
+	srv := gitserver.New(t)
+	repo := srv.Repo(t, "qits", "qits-x")
+	big(t, repo, "main", "blob1")
+	node := newNodeGit(t, repo)
+	v := newVolume(t, srv).hardlinkFrom(node).borrowing(node)
+
+	big(t, repo, fold, "blob2")
+	sha := repo.Commit(fold, "f", "1\n")
+	node.sync(repo)
+	before := treeHash(t, node.dir)
+
+	served := len(srv.Served())
+	out, code := v.checkoutOf(repo.URL, fold, sha, "/workspace/fold")
+	if code != 0 || !strings.Contains(out, "fetched "+sha+" from the node mirror") {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if got := len(srv.Served()) - served; got != 0 {
+		t.Fatalf("githost served %d requests when commit was in the local mirror, want 0", got)
+	}
+	if v.git("/workspace/fold", "rev-parse", "HEAD") != sha {
+		t.Fatal("not at the mirror's commit")
+	}
+	if _, err := os.Lstat(v.root + "/git/objects/info/alternates"); err == nil {
+		t.Fatal("checkout wrote objects/info/alternates")
+	}
+	v.git("/workspace/git", "fsck", "--no-progress", "--no-dangling")
+	v.noToken()
+	if treeHash(t, node.dir) != before {
+		t.Fatal("the node mirror was written")
+	}
+}
+
+// When the mirror is behind and lacks the target commit, checkout falls back
+// to the githost, which sends only the delta because the hardlinked store
+// already holds the repository's packs and refs. A commit, a derived branch
+// made and reset, and a push leave the unwritable mirror untouched.
+func TestHardlinkedCheckoutFallsBackToGithostForDelta(t *testing.T) {
 	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
@@ -142,27 +238,24 @@ func TestACheckoutBorrowsTheNodeMirrorsObjects(t *testing.T) {
 		t.Fatal("a store without a mirror names an alternate")
 	}
 
-	v := newVolume(t, srv).borrowing(node)
+	v := newVolume(t, srv).hardlinkFrom(node).borrowing(node)
 	n = len(srv.Served())
 	out, code := v.checkoutOf(repo.URL, fold, sha, "/workspace/fold")
-	if code != 0 || !strings.Contains(out, "borrowing the node mirror's objects of qits-x; the git host sends only what the mirror lacks") {
+	if code != 0 {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
 	got := bytesSince(srv, n)
-	t.Logf("the githost sent %d bytes without the mirror, %d with it", full, got)
-	// Two incompressible MiB of history, one of them in the mirror: with it
-	// the githost sends about half, whatever git's compression makes of each.
+	t.Logf("the githost sent %d bytes without the linked store, %d with it", full, got)
+	// Two incompressible MiB of history, one of them already hardlinked in the
+	// store: the githost sends about half.
 	if full < 2<<20 || got < 1<<20 || got*10 > full*6 {
-		t.Fatalf("the githost sent %d bytes with the mirror (%d without); want about the one new MiB", got, full)
+		t.Fatalf("the githost sent %d bytes with the linked store (%d without); want about the one new MiB", got, full)
 	}
 	if v.git("/workspace/fold", "rev-parse", "HEAD") != sha {
 		t.Fatal("not at the githost's commit")
 	}
-	if b, err := os.ReadFile(v.root + "/git/objects/info/alternates"); err != nil || string(b) != node.objects()+"\n" {
-		t.Fatalf("alternates = %q (%v), want the mirror's objects", b, err)
-	}
-	if own, plainOwn := v.ownBytes(), plain.ownBytes(); own*10 > plainOwn*6 {
-		t.Fatalf("the store holds %d bytes of its own (%d without the mirror); want only the new MiB", own, plainOwn)
+	if _, err := os.Lstat(v.root + "/git/objects/info/alternates"); err == nil {
+		t.Fatal("checkout wrote objects/info/alternates")
 	}
 	v.git("/workspace/git", "fsck", "--no-progress", "--no-dangling")
 	v.noToken()
@@ -195,48 +288,56 @@ func TestACheckoutBorrowsTheNodeMirrorsObjects(t *testing.T) {
 	}
 }
 
-// Where the mirror's refs are not mounted (a request's lease sees its
-// objects alone), the store still borrows them, and copies what the commit
-// needs into its own packs, as no tip says what the mirror keeps.
-func TestABorrowWithoutTheMirrorsRefs(t *testing.T) {
+// Because the store's objects are hardlinked rather than borrowed via
+// alternates, deleting or resetting the node mirror between steps never
+// breaks the store or triggers a refetch.
+func TestHardlinkedCheckoutSurvivesMirrorDeletionBetweenSteps(t *testing.T) {
 	t.Parallel()
 	srv := gitserver.New(t)
 	repo := srv.Repo(t, "qits", "qits-x")
 	big(t, repo, "main", "blob1")
-	sha := repo.Commit(fold, "f", "1\n")
+	sha1 := repo.Commit(fold, "f", "1\n")
 	node := newNodeGit(t, repo)
-	node.writable(true)
-	for _, p := range []string{"HEAD", "packed-refs", "refs", "config"} {
-		if err := os.RemoveAll(filepath.Join(node.repo(), p)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	node.writable(false)
 
-	v := newVolume(t, srv).borrowing(node)
-	out, code := v.checkoutOf(repo.URL, fold, sha, "/workspace/fold")
-	if code != 0 || !strings.Contains(out, "borrowing the node mirror's objects of qits-x\n") ||
-		!strings.Contains(out, "objects into the store that no tip of the node mirror keeps") {
-		t.Fatalf("(%d):\n%s", code, out)
+	v := newVolume(t, srv).hardlinkFrom(node).borrowing(node)
+	if out, code := v.checkoutOf(repo.URL, fold, sha1, "/workspace/fold"); code != 0 {
+		t.Fatalf("step 1 (%d):\n%s", code, out)
 	}
-	// The store holds the commit's objects on its own: the mirror may go.
-	v.git("/workspace/git", "-c", "core.alternateRefsCommand=true", "fsck", "--no-progress", "--no-dangling")
+
+	// Delete the entire mirror between steps (mirror reset).
 	node.writable(true)
-	moved := node.dir + ".gone"
-	if err := os.Rename(node.dir, moved); err != nil {
+	if err := os.RemoveAll(node.dir); err != nil {
 		t.Fatal(err)
 	}
-	if got := v.git("/workspace/fold", "cat-file", "-t", sha+":blob1"); got != "blob" {
-		t.Fatalf("the store lost a borrowed object: %s", got)
+
+	// Step 2 at the same commit needs zero githost requests.
+	served := len(srv.Served())
+	out, code := v.checkoutOf(repo.URL, fold, sha1, "/workspace/auto/check")
+	if code != 0 || strings.Contains(out, "fetches what it borrowed") {
+		t.Fatalf("step 2 after mirror delete (%d):\n%s", code, out)
 	}
-	if err := os.Rename(moved, node.dir); err != nil {
-		t.Fatal(err)
+	if len(srv.Served()) != served {
+		t.Fatalf("step 2 hit githost %d times after mirror delete, want 0", len(srv.Served())-served)
 	}
-	node.writable(false)
+
+	// Step 3 at a new commit fetches only the small delta from githost.
+	sha2 := repo.Commit(fold, "f", "2\n")
+	n := len(srv.Served())
+	out, code = v.checkoutOf(repo.URL, fold, sha2, "/workspace/fold")
+	if code != 0 || strings.Contains(out, "fetches what it borrowed") {
+		t.Fatalf("step 3 after mirror delete (%d):\n%s", code, out)
+	}
+	if got := bytesSince(srv, n); got > 16<<10 {
+		t.Fatalf("step 3 downloaded %d bytes after mirror delete, want only the small delta", got)
+	}
+	if got := v.git("/workspace/fold", "cat-file", "-t", sha2+":blob1"); got != "blob" {
+		t.Fatalf("blob1 missing after mirror delete: %s", got)
+	}
+	v.git("/workspace/git", "fsck", "--no-progress", "--no-dangling")
 }
 
-// Malformed project ids and repository names borrow nothing: the step
-// fetches everything from the githost and the store names no alternate.
+// Malformed project ids and repository names ignore the mirror: the step
+// fetches from the githost and writes no alternate.
 func TestABorrowNeedsAProjectIDAndARepositoryName(t *testing.T) {
 	t.Parallel()
 	srv := gitserver.New(t)
@@ -256,7 +357,7 @@ func TestABorrowNeedsAProjectIDAndARepositoryName(t *testing.T) {
 		v := newVolume(t, srv).borrowing(node)
 		env["QITS_CI_REPOSITORY_URL"], env["QITS_CI_BRANCH"], env["QITS_CI_SHA"], env["QITS_WORKTREE"] = repo.URL, fold, sha, "/workspace/fold"
 		out, code := v.run(step, env)
-		if code != 0 || strings.Contains(out, "borrowing") {
+		if code != 0 || strings.Contains(out, "from the node mirror") {
 			t.Fatalf("%s (%d):\n%s", name, code, out)
 		}
 		if _, err := os.Lstat(v.root + "/git/objects/info/alternates"); err == nil {
@@ -265,9 +366,9 @@ func TestABorrowNeedsAProjectIDAndARepositoryName(t *testing.T) {
 	}
 }
 
-// A store that borrowed, checked out where the mirror is not mounted (a
-// node without it, a lease made before the mirror held the repository),
-// drops its line and fetches what the commit needs from the githost.
+// A pre-cutover store that borrowed via alternates, checked out where the
+// mirror is not mounted, still drops its line and fetches what the commit
+// needs from the githost during Stage 2.
 func TestAStoreDropsItsLineWhereTheMirrorIsNotMounted(t *testing.T) {
 	t.Parallel()
 	srv := gitserver.New(t)
@@ -276,6 +377,8 @@ func TestAStoreDropsItsLineWhereTheMirrorIsNotMounted(t *testing.T) {
 	sha := repo.Commit(fold, "f", "1\n")
 	node := newNodeGit(t, repo)
 	v := newVolume(t, srv).borrowing(node)
+	v.git("", "init", "--quiet", "--bare", "--template=", v.root+"/git")
+	write(t, v.root+"/git/objects/info/alternates", node.objects()+"\n", 0o644)
 	if out, code := v.checkoutOf(repo.URL, fold, sha, "/workspace/fold"); code != 0 {
 		t.Fatalf("(%d):\n%s", code, out)
 	}

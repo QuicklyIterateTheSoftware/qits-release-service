@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-integrations-golib/workspacefill"
 	"qits.wohlben.eu/qits-release-service/internal/daemonproto"
-	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/target"
@@ -282,13 +282,16 @@ func (w *world) Run(_ context.Context, id string, e target.Exec) (target.ExecSta
 // places is the environment of a command, with the places of the disk.
 func (d *disk) places(of map[string]string) map[string]string {
 	env := maps.Clone(of)
-	for k, v := range map[string]string{"QITS_FILES_ROOT": d.root, "QITS_FILES_GO": d.go_, "QITS_FILES_USER": fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())} {
+	for k, v := range map[string]string{
+		"QITS_FILES_ROOT":   d.root,
+		"QITS_FILL_ROOT":    d.fill,
+		"QITS_FILES_GO":     d.go_,
+		"QITS_FILES_LEGACY": d.legacy,
+		"QITS_FILES_USER":   fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+	} {
 		if _, has := env[k]; has {
 			env[k] = v
 		}
-	}
-	if p, has := env["QITS_FILES_OBJECTS"]; has {
-		env["QITS_FILES_OBJECTS"] = strings.Replace(p, dsl.NodeGitDir, d.out, 1)
 	}
 	return env
 }
@@ -407,15 +410,22 @@ func TestStandingContainersComeUp(t *testing.T) {
 	keeper, preparer := w.row(Keeper), w.row(PreparerKind)
 	k, p := w.requests[keeper.ContainerID], w.requests[preparer.ContainerID]
 	wantKeeperDirs := []nodescontrol.Directory{
-		{Name: "releases", Path: "/work", Cache: true},
+		{Source: workspacefill.Root, Path: workspacefill.Root},
 		{Name: "go-cache", Path: "/caches/go", Cache: true},
+		{Name: "releases", Path: "/legacy-releases", Cache: true},
 		{Source: "/srv/qits/qits-mirror/node-git", Path: "/run/qits-node-mirror", ReadOnly: true, Create: true, Cache: true},
 	}
 	if k.User != "0" || k.MemoryMB != 512 || k.SwapMB != 512 || k.DropCapabilities || k.Job || !slices.Equal(k.Directories, wantKeeperDirs) {
 		t.Errorf("the keeper is %s (dirs=%v)", k, k.Directories)
 	}
-	if len(k.Command) != 2 || !strings.Contains(k.Command[1], "chmod 0755 /work ") || !strings.Contains(k.Command[1], "chown 1001:1001 /caches/go ") {
-		t.Errorf("the keeper command does not set /work 0755 and /caches/go owner: %v", k.Command)
+	if len(k.Command) != 2 ||
+		!strings.Contains(k.Command[1], "mkdir -p "+workspacefill.Releases) ||
+		!strings.Contains(k.Command[1], "chown 0:0 "+workspacefill.Releases) ||
+		!strings.Contains(k.Command[1], "chmod 0755 "+workspacefill.Releases) ||
+		!strings.Contains(k.Command[1], "CACHEDIR.TAG") ||
+		!strings.Contains(k.Command[1], "chown 1001:1001 /caches/go ") ||
+		!strings.Contains(k.Command[1], "cd "+workspacefill.Releases) {
+		t.Errorf("the keeper command does not prepare %s and /caches/go: %v", workspacefill.Releases, k.Command)
 	}
 	if !p.Job || p.User != "1001" || p.MemoryMB != 512 || p.SwapMB == 0 || !p.Init || !p.DropCapabilities || !p.NoNewPrivileges || p.ImageBuilds || p.Restart.Policy != "unless-stopped" ||
 		len(p.Tmpfs) != 0 || p.SharedMemoryMB != 0 {
@@ -651,10 +661,9 @@ func TestPrepareAndRequest(t *testing.T) {
 	if err != nil || r.Environment["QITS_NODE_GIT_OBJECTS"] != "" || slices.ContainsFunc(r.Directories, func(d nodescontrol.Directory) bool { return strings.Contains(d.Source, "objects") }) {
 		t.Errorf("a repository that the mirror has not: %v, %v", r.Directories, err)
 	}
-	// The mirror has it now, and the builder a socket: the next container gets both.
-	if err := os.MkdirAll(w.disk.out+"/project/repo.git/objects", 0o755); err != nil {
-		t.Fatal(err)
-	}
+	// The mirror has the repo now, and the builder a socket: an existing directory keeps its
+	// files and the next container gets the socket, never QITS_NODE_GIT_OBJECTS.
+	w.disk.seedMirror("project", "repo")
 	w.builder = true
 	w.disk.write(w.disk.root+"/rel-a-rr-1/fold/x", "")
 	w.disk.write(w.disk.root+"/.pnpm/a/v11/files/00/x", "") // too late for this one: it works already
@@ -663,15 +672,20 @@ func TestPrepareAndRequest(t *testing.T) {
 	}
 	w.disk.wants(true, w.disk.root+"/rel-a-rr-1/fold/x")
 	w.disk.wants(false, w.disk.root+"/rel-a-rr-1/cache")
-	if r, err = w.s.Request(t.Context(), ask()); err != nil || r.Environment["QITS_NODE_GIT_OBJECTS"] != "/qits-node-git/project/repo.git/objects" {
-		t.Errorf("a repository that the mirror has: %v", err)
+	if r, err = w.s.Request(t.Context(), ask()); err != nil || r.Environment["QITS_NODE_GIT_OBJECTS"] != "" || slices.ContainsFunc(r.Directories, func(d nodescontrol.Directory) bool { return strings.Contains(d.Source, "objects") }) {
+		t.Errorf("request container must not mount QITS_NODE_GIT_OBJECTS: %v, %v", r.Directories, err)
 	}
 	if !slices.Contains(r.Directories, nodescontrol.Directory{Name: "image-builder-socket", Path: "/builder", ReadOnly: true, Cache: true}) {
 		t.Errorf("no socket: %v", r.Directories)
 	}
-	if err := os.RemoveAll(w.disk.out + "/project"); err != nil { // disk looks at what is left
+	// A new release links its bare git store from the mirror at Prepare time.
+	a2 := ask()
+	a2.WorkKey = "rel-a-rr-2"
+	if err := w.s.Prepare(t.Context(), a2); err != nil {
 		t.Fatal(err)
 	}
+	w.disk.wants(true, w.disk.root+"/rel-a-rr-2/git/HEAD")
+	w.disk.wants(false, w.disk.root+"/rel-a-rr-2/git/objects/info/alternates")
 	w.mirrors[0].Serves = false
 	w.pass(time.Minute)
 	_, err = w.s.Request(t.Context(), ask())
@@ -960,7 +974,7 @@ func TestADirectoryMadeAfterItWasDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.clean()
-	if err := w.s.make(t.Context(), w.row(Keeper).ContainerID, late); err == nil {
+	if err := w.s.make(t.Context(), w.row(Keeper).ContainerID, late, "project", "repo"); err == nil {
 		t.Error("the directory of a request that left counts as made")
 	}
 	w.disk.wants(true, w.disk.root+"/rel-a-rr-1")
