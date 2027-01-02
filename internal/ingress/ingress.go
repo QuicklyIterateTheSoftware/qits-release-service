@@ -53,7 +53,10 @@ func Wrap(h http.Handler, o Options) http.Handler {
 		out = o.Gate.Middleware(h)
 	}
 	if o.CORS {
-		out = cors.Middleware(o.Domain)(out)
+		out = cors.MiddlewareWithOptions(cors.Options{
+			Domain:                           o.Domain,
+			AllowPrivateSubdomainsBearerOnly: true,
+		})(out)
 	}
 	return out
 }
