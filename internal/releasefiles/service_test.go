@@ -283,11 +283,10 @@ func (w *world) Run(_ context.Context, id string, e target.Exec) (target.ExecSta
 func (d *disk) places(of map[string]string) map[string]string {
 	env := maps.Clone(of)
 	for k, v := range map[string]string{
-		"QITS_FILES_ROOT":   d.root,
-		"QITS_FILL_ROOT":    d.fill,
-		"QITS_FILES_GO":     d.go_,
-		"QITS_FILES_LEGACY": d.legacy,
-		"QITS_FILES_USER":   fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+		"QITS_FILES_ROOT": d.root,
+		"QITS_FILL_ROOT":  d.fill,
+		"QITS_FILES_GO":   d.go_,
+		"QITS_FILES_USER": fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 	} {
 		if _, has := env[k]; has {
 			env[k] = v
@@ -412,7 +411,6 @@ func TestStandingContainersComeUp(t *testing.T) {
 	wantKeeperDirs := []nodescontrol.Directory{
 		{Source: workspacefill.Root, Path: workspacefill.Root},
 		{Name: "go-cache", Path: "/caches/go", Cache: true},
-		{Name: "releases", Path: "/legacy-releases", Cache: true},
 		{Source: "/srv/qits/qits-mirror/node-git", Path: "/run/qits-node-mirror", ReadOnly: true, Create: true, Cache: true},
 	}
 	if k.User != "0" || k.MemoryMB != 512 || k.SwapMB != 512 || k.DropCapabilities || k.Job || !slices.Equal(k.Directories, wantKeeperDirs) {

@@ -18,17 +18,17 @@ const (
 )
 
 // disk is a node's workspacefill.Root (holding releases and mirror/githost), Go cache,
-// legacy releases directory, and beside them what no script may touch.
+// and beside them what no script may touch.
 type disk struct {
-	t                            *testing.T
-	fill, root, go_, legacy, out string
+	t                    *testing.T
+	fill, root, go_, out string
 }
 
 func newDisk(t *testing.T) *disk {
 	t.Helper()
 	top := t.TempDir()
-	d := &disk{t: t, fill: top, root: top + "/releases", go_: top + "/go", legacy: top + "/legacy-releases", out: top + "/outside"}
-	for _, dir := range []string{d.root, d.go_, d.legacy, d.fill + "/mirror/githost", d.out + "/cache/pnpm/v11/files/00", d.out + "/build", d.out + "/git"} {
+	d := &disk{t: t, fill: top, root: top + "/releases", go_: top + "/go", out: top + "/outside"}
+	for _, dir := range []string{d.root, d.go_, d.fill + "/mirror/githost", d.out + "/cache/pnpm/v11/files/00", d.out + "/build", d.out + "/git"} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -83,7 +83,7 @@ func (d *disk) age(path string, by time.Duration) {
 }
 
 func (d *disk) env(key, id string) map[string]string {
-	return map[string]string{"QITS_FILES_ROOT": d.root, "QITS_FILL_ROOT": d.fill, "QITS_FILES_GO": d.go_, "QITS_FILES_LEGACY": d.legacy, "QITS_FILES_LEGACY_MINUTES": "1440",
+	return map[string]string{"QITS_FILES_ROOT": d.root, "QITS_FILL_ROOT": d.fill, "QITS_FILES_GO": d.go_,
 		"QITS_FILES_KEY": key, "QITS_FILES_ID": id, "QITS_FILES_STORE": storeOf(key),
 		"QITS_FILES_USER": fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "QITS_FILES_DAY": "20261229", "QITS_FILES_GO_MINUTES": "180", "QITS_FILES_STORE_MINUTES": "1440", "QITS_FILES_LINK_SECONDS": "30"}
 }
@@ -643,22 +643,13 @@ func TestSweep(t *testing.T) {
 	d.write(d.root+"/rel-a-rr-1/x", "")
 	d.age(d.root+"/.pnpm/old one", 25*time.Hour)
 	d.age(d.root+"/rel-a-rr-1", 25*time.Hour)
-	// Legacy releases: entries older than 24h are drained; active/recent ones stay.
-	d.write(d.legacy+"/rel-old-rr-1/x", "old")
-	d.age(d.legacy+"/rel-old-rr-1/x", 25*time.Hour)
-	d.age(d.legacy+"/rel-old-rr-1", 25*time.Hour)
-	d.write(d.legacy+"/rel-active-rr-2/fold/recent", "active")
-	d.age(d.legacy+"/rel-active-rr-2", 25*time.Hour)
-	d.write(d.legacy+"/rel-fresh-rr-3/x", "fresh")
-	d.link(d.out, d.legacy+"/old-link")
 	said := strings.Split(d.run(sweepScript, "", ""), "\n")
 	slices.Sort(said)
-	if want := []string{"day 20261227", "legacy rel-old-rr-1", `store old\ one`}; !slices.Equal(said, want) {
+	if want := []string{"day 20261227", `store old\ one`}; !slices.Equal(said, want) {
 		t.Errorf("deleted %q, want %q", said, want)
 	}
-	d.wants(false, d.go_+"/20261227", d.go_+"/20261229/build/00/old", d.root+"/.pnpm/old one", d.legacy+"/rel-old-rr-1")
-	d.wants(true, d.go_+"/20261229/build/00/new", d.go_+"/20261229/mod/y@v1/go.mod", d.go_+"/pnpm/x", d.root+"/.pnpm/a/x", d.root+"/rel-a-rr-1/x",
-		d.legacy+"/rel-active-rr-2/fold/recent", d.legacy+"/rel-fresh-rr-3/x")
+	d.wants(false, d.go_+"/20261227", d.go_+"/20261229/build/00/old", d.root+"/.pnpm/old one")
+	d.wants(true, d.go_+"/20261229/build/00/new", d.go_+"/20261229/mod/y@v1/go.mod", d.go_+"/pnpm/x", d.root+"/.pnpm/a/x", d.root+"/rel-a-rr-1/x")
 
 	empty := newDisk(t)
 	if out := empty.run(sweepScript, "", ""); out != "" {

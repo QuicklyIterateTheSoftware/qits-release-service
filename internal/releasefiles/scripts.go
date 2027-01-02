@@ -176,11 +176,9 @@ rm -rf --one-file-system -- "$entry"
 echo deleted
 `
 
-// sweepScript deletes the pnpm stores that no request handed on for a day, of the Go
+// sweepScript deletes the pnpm stores that no request handed on for a day, and of the Go
 // cache (qits-5474) the days before QITS_FILES_DAY and the compiled results that nobody
-// used for hours, and during Stage 2 entries older than QITS_FILES_LEGACY_MINUTES under
-// QITS_FILES_LEGACY (/legacy-releases) so pre-cutover release directories drain cleanly
-// (qits-5405). The steps own the days, and may put a link in the place of one at any
+// used for hours. The steps own the days, and may put a link in the place of one at any
 // moment: the script goes into each and looks where it is.
 const sweepScript = scriptHead + `if [ ! -L .pnpm ] && [ -d .pnpm ]; then
   cd -P -- .pnpm
@@ -203,20 +201,4 @@ for d in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]; do
     find . -xdev -type f -mmin "+$QITS_FILES_GO_MINUTES" -delete
   )
 done
-legacy=${QITS_FILES_LEGACY:-}
-legacy_minutes=${QITS_FILES_LEGACY_MINUTES:-1440}
-if [ -n "$legacy" ] && [ ! -L "$legacy" ] && [ -d "$legacy" ]; then
-  [[ $legacy_minutes =~ ^[0-9]+$ ]] || refuse "no legacy minutes: $legacy_minutes"
-  legacy=$(cd -P -- "$legacy" && pwd -P)
-  [ "$legacy" != / ] || refuse 'the root of the machine is no legacy release directory'
-  cd -P -- "$legacy"
-  find . -ignore_readdir_race -xdev -mindepth 1 -maxdepth 1 -mmin "+$legacy_minutes" -print0 |
-    while IFS= read -r -d '' l; do
-      if [ ! -L "$l" ] && [ -d "$l" ] && [ -n "$(find "$l" -ignore_readdir_race -xdev -mmin "-$legacy_minutes" -print -quit 2>/dev/null)" ]; then
-        continue
-      fi
-      rm -rf --one-file-system -- "$l"
-      printf 'legacy %q\n' "${l#./}"
-    done
-fi
 `

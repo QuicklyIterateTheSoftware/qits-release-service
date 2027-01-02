@@ -203,8 +203,7 @@ func TestEachCommandRunsAgain(t *testing.T) {
 	for _, c := range []struct{ name, script, says string }{{"files-make-x", makeScript, "made"},
 		{"files-move-x", moveScript, "moved"}, {"files-delete-x", deleteScript, "deleted"}, {"files-sweep", sweepScript, ""}} {
 		env := directoryEnv(store.ReleaseNodeDirectory{ID: uuid.NewString(), WorkKey: "rel-a-rr-1"})
-		for k, v := range map[string]string{"QITS_FILES_GO": goCachePath, "QITS_FILES_DAY": "20260101", "QITS_FILES_GO_MINUTES": "1", "QITS_FILES_STORE_MINUTES": "1",
-			"QITS_FILES_LEGACY": legacyReleasesPath, "QITS_FILES_LEGACY_MINUTES": "1440"} {
+		for k, v := range map[string]string{"QITS_FILES_GO": goCachePath, "QITS_FILES_DAY": "20260101", "QITS_FILES_GO_MINUTES": "1", "QITS_FILES_STORE_MINUTES": "1"} {
 			env[k] = v
 		}
 		for n := 1; n <= 3; n++ {

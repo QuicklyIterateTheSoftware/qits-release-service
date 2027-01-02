@@ -30,11 +30,7 @@ const (
 	Consumer        = "qits-release"
 	platformProject = "qits"
 	// Root is where a node has the directories of the requests, one for each work key.
-	Root        = nodehome.Root
-	releasesDir = "releases"
-	// legacyReleasesPath is where the keeper mounts the pre-cutover releases directory
-	// during Stage 2 so sweepScript drains old request directories (qits-5405).
-	legacyReleasesPath = "/legacy-releases"
+	Root = nodehome.Root
 	// WorkRoot is where a container has them: the preparer all, a request's its own.
 	WorkRoot = "/work"
 	// User is the build user of the tools image, by number.
@@ -368,7 +364,6 @@ func KeeperOf(nodeID, image, statusVolume string) nodescontrol.Request {
 		Directories: []nodescontrol.Directory{
 			{Source: workspacefill.Root, Path: workspacefill.Root},
 			{Name: goCacheDir, Path: goCachePath, Cache: true},
-			{Name: releasesDir, Path: legacyReleasesPath, Cache: true},
 		},
 	}
 	if statusVolume != "" {

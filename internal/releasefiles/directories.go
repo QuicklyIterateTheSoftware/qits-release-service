@@ -314,13 +314,11 @@ func (s *Service) delete(ctx context.Context, keeper string, d store.ReleaseNode
 func (s *Service) sweep(ctx context.Context, keeper string) error {
 	minutes := func(d time.Duration) string { return strconv.Itoa(int(d.Minutes())) }
 	out, err := s.command(ctx, keeper, "files-sweep", sweepScript, map[string]string{
-		"QITS_FILES_ROOT":           workspacefill.Releases,
-		"QITS_FILES_GO":             goCachePath,
-		"QITS_FILES_DAY":            s.now().Add(-goGrace).Format("20060102"),
-		"QITS_FILES_GO_MINUTES":     minutes(goUnused),
-		"QITS_FILES_STORE_MINUTES":  minutes(storeUnused),
-		"QITS_FILES_LEGACY":         legacyReleasesPath,
-		"QITS_FILES_LEGACY_MINUTES": minutes(storeUnused),
+		"QITS_FILES_ROOT":          workspacefill.Releases,
+		"QITS_FILES_GO":            goCachePath,
+		"QITS_FILES_DAY":           s.now().Add(-goGrace).Format("20060102"),
+		"QITS_FILES_GO_MINUTES":    minutes(goUnused),
+		"QITS_FILES_STORE_MINUTES": minutes(storeUnused),
 	}, deleteWithin)
 	if err != nil {
 		return err

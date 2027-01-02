@@ -5686,11 +5686,6 @@
               },
               {
                 "cache": true,
-                "name": "releases",
-                "path": "/legacy-releases"
-              },
-              {
-                "cache": true,
                 "create": true,
                 "path": "/run/qits-node-mirror",
                 "readOnly": true,

@@ -88,8 +88,6 @@ func (d *nodesDaemons) Run(_ context.Context, id string, e target.Exec) (target.
 			v = filepath.Join(d.disk, node)
 		case "QITS_FILES_GO":
 			v = filepath.Join(d.disk, node, "go")
-		case "QITS_FILES_LEGACY":
-			v = filepath.Join(d.disk, node, "legacy-releases")
 		case "QITS_FILES_USER":
 			v = fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
 		}
