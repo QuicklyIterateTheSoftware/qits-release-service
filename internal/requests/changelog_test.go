@@ -191,7 +191,7 @@ func TestChangelogPublishedForZeroArtifactFirstRelease(t *testing.T) {
 		"## Features",
 		"feat(qits-6109): publish release notes",
 		"## Tickets",
-		"[`qits-6109`](https://qits.example.test/projects/qits/work/detail/qits-6109) — Restore changelogs",
+		"[`qits-6109`](https://qits.example.test/work/detail/qits-6109) — Restore changelogs",
 		"associated tickets: `qits-6109`",
 	} {
 		if !strings.Contains(up.markdown, want) {
@@ -332,7 +332,7 @@ func TestChangelogSubsequentReleaseReportHighlightsAndProjectsDown(t *testing.T)
 		t.Errorf("r2 missing report highlights with deltas:\n%s", md2)
 	}
 	// Projects unreachable degrades gracefully to ID link without title.
-	if !strings.Contains(md2, "- [`qits-2`](https://qits.example.test/projects/qits/work/detail/qits-2)\n") {
+	if !strings.Contains(md2, "- [`qits-2`](https://qits.example.test/work/detail/qits-2)\n") {
 		t.Errorf("r2 did not degrade gracefully without ticket title:\n%s", md2)
 	}
 }

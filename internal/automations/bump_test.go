@@ -1804,7 +1804,6 @@ func TestRenderedChangelogParsesWithAssociatedTickets(t *testing.T) {
 		Repository:     "qits-release-service",
 		Version:        "2026.1231.120000",
 		Domain:         "example.test",
-		ProjectSlug:    "qits",
 		SourceBranches: []string{"ticket/qits-6109", "epic/qits-42"},
 		Commits: []githost.Commit{
 			{Hash: "abc1234", Message: "feat(qits-6109): restore changelogs"},

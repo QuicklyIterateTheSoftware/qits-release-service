@@ -94,7 +94,6 @@ func (p *RegistryChangelogPublisher) Publish(ctx context.Context, req ChangelogR
 		Version:        req.Version,
 		PrevTag:        req.PrevTag,
 		Domain:         p.Domain,
-		ProjectSlug:    req.ProjectSlug,
 		Commits:        req.Commits,
 		Truncated:      req.Truncated,
 		SourceBranches: req.SourceBranches,

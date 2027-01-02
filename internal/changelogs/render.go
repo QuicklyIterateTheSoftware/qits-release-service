@@ -33,7 +33,6 @@ type Input struct {
 	Version        string
 	PrevTag        string
 	Domain         string
-	ProjectSlug    string
 	Commits        []githost.Commit
 	Truncated      bool
 	SourceBranches []string
@@ -240,7 +239,7 @@ func Render(in Input) string {
 	if len(tickets) > 0 {
 		lines := make([]string, 0, len(tickets))
 		for _, id := range tickets {
-			lines = append(lines, formatTicketBullet(id, in.TicketTitles[id], in.Domain, in.ProjectSlug))
+			lines = append(lines, formatTicketBullet(id, in.TicketTitles[id], in.Domain))
 		}
 		sections = append(sections, "## Tickets\n\n"+strings.Join(lines, "\n"))
 	}
@@ -305,10 +304,10 @@ func formatCommitBullet(subject, shortHash string) string {
 	return fmt.Sprintf("- %s (`%s`)", subject, shortHash)
 }
 
-func formatTicketBullet(id, title, domain, projectSlug string) string {
+func formatTicketBullet(id, title, domain string) string {
 	label := "`" + id + "`"
-	if domain != "" && projectSlug != "" {
-		label = fmt.Sprintf("[`%s`](https://qits.%s/projects/%s/work/detail/%s)", id, domain, projectSlug, id)
+	if domain = strings.TrimSpace(domain); domain != "" {
+		label = fmt.Sprintf("[`%s`](https://qits.%s/work/detail/%s)", id, domain, id)
 	}
 	title = cleanSingleLine(title)
 	if title == "" {
