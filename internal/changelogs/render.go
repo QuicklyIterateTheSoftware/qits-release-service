@@ -48,6 +48,9 @@ var (
 	conventionalRe   = regexp.MustCompile(`^([A-Za-z]+)(?:\(([^)]*)\))?(!)?:\s*(.+)$`)
 	branchItemRe     = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9-]*?-[0-9]{1,18})(?:[-/].*)?$`)
 	ticketSplitRe    = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9-]*)-([0-9]{1,18})$`)
+	numSegmentRe     = regexp.MustCompile(`^[0-9]{1,18}$`)
+	depLinkRe        = regexp.MustCompile(`^- ([0-9A-Za-z._-]+) ([0-9A-Za-z._+-]+): (https?://\S+)$`)
+	depFallbackRe    = regexp.MustCompile(`^- ([0-9A-Za-z._-]+) ([0-9A-Za-z._+-]+) \(([^)]+)\)$`)
 	maintenanceTypes = map[string]bool{
 		"chore":     true,
 		"build":     true,
@@ -235,6 +238,14 @@ func Render(in Input) string {
 		sections = append(sections, "_Additional older commits omitted._")
 	}
 
+	if deps := ExtractDependencies(in.Commits); len(deps) > 0 {
+		lines := make([]string, 0, len(deps))
+		for _, d := range deps {
+			lines = append(lines, formatDependencyBullet(d))
+		}
+		sections = append(sections, "## Dependencies\n\n"+strings.Join(lines, "\n"))
+	}
+
 	tickets := ExtractTickets(in.SourceBranches, in.Commits)
 	if len(tickets) > 0 {
 		lines := make([]string, 0, len(tickets))
@@ -314,6 +325,135 @@ func formatTicketBullet(id, title, domain string) string {
 		return "- " + label
 	}
 	return "- " + label + " — " + title
+}
+
+// DependencyNote is one upstream dependency release linked from a bump commit's
+// `Release notes:` section (qits-6230).
+type DependencyNote struct {
+	Repository string
+	Version    string
+	URL        string
+	Ref        string
+}
+
+// ExtractDependencies parses `Release notes:` entries from bump commit bodies,
+// deduplicates them by (repository, version), and sorts them by repository then
+// versionOrder.
+func ExtractDependencies(commits []githost.Commit) []DependencyNote {
+	type key struct{ repo, version string }
+	byKey := map[key]DependencyNote{}
+	for _, c := range commits {
+		if isSynthetic(c) {
+			continue
+		}
+		if !isBumpSubject(subjectOf(c.Message)) {
+			continue
+		}
+		lines := strings.Split(strings.ReplaceAll(c.Message, "\r\n", "\n"), "\n")
+		inSection := false
+		for _, raw := range lines[1:] {
+			line := strings.TrimSpace(raw)
+			if !inSection {
+				if line == "Release notes:" {
+					inSection = true
+				}
+				continue
+			}
+			if line == "" {
+				inSection = false
+				continue
+			}
+			var note DependencyNote
+			switch {
+			case depLinkRe.MatchString(line):
+				m := depLinkRe.FindStringSubmatch(line)
+				note = DependencyNote{Repository: m[1], Version: m[2], URL: m[3]}
+			case depFallbackRe.MatchString(line):
+				m := depFallbackRe.FindStringSubmatch(line)
+				note = DependencyNote{Repository: m[1], Version: m[2], Ref: m[3]}
+			default:
+				inSection = false
+				continue
+			}
+			k := key{note.Repository, note.Version}
+			prev, exists := byKey[k]
+			if !exists || preferDependencyNote(note, prev) {
+				byKey[k] = note
+			}
+		}
+	}
+	if len(byKey) == 0 {
+		return nil
+	}
+	out := make([]DependencyNote, 0, len(byKey))
+	for _, n := range byKey {
+		out = append(out, n)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Repository != out[j].Repository {
+			return out[i].Repository < out[j].Repository
+		}
+		if c := versionOrder(out[i].Version, out[j].Version); c != 0 {
+			return c < 0
+		}
+		return out[i].Version < out[j].Version
+	})
+	return out
+}
+
+func preferDependencyNote(candidate, existing DependencyNote) bool {
+	rank := func(n DependencyNote) int {
+		switch {
+		case n.URL != "" && strings.Contains(n.URL, "/code?"):
+			return 3
+		case n.URL != "":
+			return 2
+		case n.Ref != "":
+			return 1
+		default:
+			return 0
+		}
+	}
+	return rank(candidate) > rank(existing)
+}
+
+func formatDependencyBullet(d DependencyNote) string {
+	if d.URL != "" {
+		return fmt.Sprintf("- `%s` [`%s`](%s)", d.Repository, d.Version, d.URL)
+	}
+	if d.Ref != "" {
+		return fmt.Sprintf("- `%s` `%s` (`%s`)", d.Repository, d.Version, d.Ref)
+	}
+	return fmt.Sprintf("- `%s` `%s`", d.Repository, d.Version)
+}
+
+func versionOrder(a, b string) int {
+	left, right := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < max(len(left), len(right)); i++ {
+		if i >= len(left) {
+			return -1
+		}
+		if i >= len(right) {
+			return 1
+		}
+		var c int
+		if numSegmentRe.MatchString(left[i]) && numSegmentRe.MatchString(right[i]) {
+			x, _ := strconv.ParseInt(left[i], 10, 64)
+			y, _ := strconv.ParseInt(right[i], 10, 64)
+			switch {
+			case x < y:
+				c = -1
+			case x > y:
+				c = 1
+			}
+		} else {
+			c = strings.Compare(left[i], right[i])
+		}
+		if c != 0 {
+			return c
+		}
+	}
+	return 0
 }
 
 func cleanSingleLine(s string) string {

@@ -121,7 +121,7 @@ func TestAReleaseCommitStepThatFails(t *testing.T) {
 	rel := f.cutting(r, sha, []release.Edit{{Path: "package.json", Bytes: 1, SHA256: "00"}})
 	out := f.commitUntil(r, rel)
 	if out.State != requests.PhaseFailed || !strings.Contains(out.Detail, "checkout/release commit failed") ||
-		!strings.Contains(out.Detail, "read differently than the plan") || f.repo.Head(r.FoldBranch) != sha {
+		!strings.Contains(out.Detail, "differ from the plan") || f.repo.Head(r.FoldBranch) != sha {
 		t.Fatalf("%+v\n%s", out, f.describe())
 	}
 	if again, _ := f.s.CommitRelease(f.ctx, r, rel); again.State != requests.PhasePending {

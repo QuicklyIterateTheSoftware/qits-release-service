@@ -7,6 +7,15 @@ join release_worktree w on w.id = s.worktree_id
 where s.nonce = @nonce::text and s.phase = @phase and s.step = @step and s.owner = @owner
   and s.state in ('STARTING', 'LEASED', 'RUNNING') and s.generation = w.generation and w.state <> 'LEFT';
 
+-- name: GetReleaseCommitStep :one
+-- The release commit step that runs now with nonce, of the newest move of its
+-- RELEASE_COMMIT worktree (qits-6230).
+select s.id, s.request_id, s.sha, w.name as version from release_step_run s
+join release_worktree w on w.id = s.worktree_id
+where s.nonce = @nonce::text and s.phase = @phase and s.step = @step and s.owner = @owner
+  and w.kind = @worktree_kind
+  and s.state in ('STARTING', 'LEASED', 'RUNNING') and s.generation = w.generation and w.state <> 'LEFT';
+
 -- name: PutStepReport :execrows
 -- The request's report, in the place of the one before; none in the place of
 -- a later step's.

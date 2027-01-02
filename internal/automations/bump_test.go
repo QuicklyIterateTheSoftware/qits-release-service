@@ -172,10 +172,10 @@ func TestVersionAndTicketOrder(t *testing.T) {
 
 // inputs is a plan's inputs with the given changes and nothing resolved.
 func inputs(changes ...Change) bumpInputs {
-	return bumpInputs{changes: changes, item: "qits-12", registry: "https://registry.qits.wohlben.eu",
+	return bumpInputs{changes: changes, item: "qits-12", domain: domain, projectSlug: "qits", registry: "https://registry.qits.wohlben.eu",
 		gitmodules: "[submodule \"qits-b\"]\n\tpath = components/b\n\turl = ../qits-b.git\n[submodule \"b\"]\n\tpath = b\n\turl = ../qits-b.git\n",
 		tags:       func(string, string) (string, error) { return "", errors.New("no tags here") },
-		changelog:  func(string, string) (string, error) { return "", changelogs.ErrNotFound },
+		changelog:  func(string, string) (changelogRead, error) { return changelogRead{}, changelogs.ErrNotFound },
 		read:       files(nil)}
 }
 
@@ -218,7 +218,9 @@ func TestPlanBump(t *testing.T) {
 		"qits-x 2026.10.1": "- fix b\n\nassociated tickets: `qits-9`\n\n",
 		"qits-ui 1.1.0":    "- ui\n\nassociated tickets: `qits-10`",
 	}
-	in.changelog = func(repo, v string) (string, error) { return logs[repo+" "+v], nil }
+	in.changelog = func(repo, v string) (changelogRead, error) {
+		return changelogRead{content: logs[repo+" "+v], inRepo: repo == "qits-x"}, nil
+	}
 	in.tree = []string{"pom.xml", "web/package.json", "go.mod", "Dockerfile"}
 	in.read = files(map[string]string{"pom.xml": usesPom("qits-x.version", "eu.wohlben.qits:qits-x"),
 		"web/package.json": `{"dependencies":{"@qits/ui":"1.0.0"}}`, "go.mod": "module m\n\nrequire qits.wohlben.eu/x v0.20261201.1\n"})
@@ -238,8 +240,10 @@ func TestPlanBump(t *testing.T) {
 		"- go qits.wohlben.eu/x v0.20261201.1 -> v0.20261204.81632 (go.mod)\n" +
 		"- gitlink qits-b 0000 -> 2026.1204.1 (components/b)\n" +
 		"- docker qits/y 1 -> 2 (Dockerfile)\n\n" +
-		"## qits-ui\n# 1.1.0\n- ui\n\nassociated tickets: `qits-10`\n\n" +
-		"## qits-x\n# 2026.9.1\n- fix a\n\nassociated tickets: `qits-10` `other-2`\n\n# 2026.10.1\n- fix b\n\nassociated tickets: `qits-9`\n"
+		"Release notes:\n" +
+		"- qits-ui 1.1.0: https://qits.wohlben.eu/projects/qits/components/qits-ui/docs/@changelog/qits-ui/-/1.1.0\n" +
+		"- qits-x 2026.9.1: https://qits.wohlben.eu/projects/qits/components/qits-x/code?tag=2026.9.1&path=docs%2Frelease-notes%2F2026.9.1%2FCHANGELOG.md\n" +
+		"- qits-x 2026.10.1: https://qits.wohlben.eu/projects/qits/components/qits-x/code?tag=2026.10.1&path=docs%2Frelease-notes%2F2026.10.1%2FCHANGELOG.md\n"
 	if rules.Message != want {
 		t.Fatalf("%q\n%q", rules.Message, want)
 	}
@@ -320,18 +324,24 @@ func TestPlanBumpRefuses(t *testing.T) {
 		{"no changelog", func() bumpInputs { return inputs(logged) }, "no changelog for qits-y 2"},
 		{"changelog unreadable", func() bumpInputs {
 			in := inputs(logged)
-			in.changelog = func(string, string) (string, error) { return "", down }
+			in.changelog = func(string, string) (changelogRead, error) { return changelogRead{}, down }
 			return in
 		}, "down"},
 		{"malformed changelog", func() bumpInputs {
 			in := inputs(logged)
-			in.changelog = func(string, string) (string, error) { return "no tickets", nil }
+			in.changelog = func(string, string) (changelogRead, error) { return changelogRead{content: "no tickets"}, nil }
 			return in
 		}, "is malformed"},
 		{"a message too long", func() bumpInputs {
-			in := inputs(logged)
-			in.changelog = func(string, string) (string, error) {
-				return strings.Repeat("x", maxBodyBytes) + "\nassociated tickets:", nil
+			many := chg(EcoDocker, "Dockerfile", "qits/y", "1", "2", "")
+			vs := make([]string, 600)
+			for i := range vs {
+				vs[i] = fmt.Sprintf("2026.101.%d", i)
+			}
+			many.Changelog = &Changelog{Repository: "qits-y", Versions: vs}
+			in := inputs(many)
+			in.changelog = func(string, string) (changelogRead, error) {
+				return changelogRead{content: "ok\nassociated tickets:", inRepo: true}, nil
 			}
 			return in
 		}, "commits at most"},
@@ -1822,5 +1832,62 @@ func TestRenderedChangelogParsesWithAssociatedTickets(t *testing.T) {
 	ids, err = associatedTickets(empty)
 	if err != nil || len(ids) != 0 {
 		t.Fatalf("empty: ids=%v err=%v\n%s", ids, err, empty)
+	}
+}
+
+// Dependency bumps read upstream docs/release-notes/<version>/CHANGELOG.md at
+// refs/tags/<version> first (preserving associated tickets: and linking directly
+// to the upstream repo Code viewer), fall back to @changelog artifacts for
+// legacy versions, and degrade cleanly when domain/projectSlug is absent (qits-6230).
+func TestBumpReadsInRepoReleaseNotesWithLegacyFallback(t *testing.T) {
+	c1 := chg(EcoGo, "go.mod", "qits.wohlben.eu/qits-lib", "v0.20261201.1", "2027.102.100000", "")
+	c1.Changelog = &Changelog{Repository: "qits-lib", Versions: []string{"2027.102.100000", "2026.1201.1"}}
+	w := bumpWorld(t, map[string]string{
+		"go.mod": "module qits.wohlben.eu/app\n\nrequire qits.wohlben.eu/qits-lib v0.20261201.1\n",
+	}, c1)
+	w.gh.repos = []githost.Repository{{ID: "lib-id", Name: ptr("qits-lib"), ProjectSlug: "qits"}}
+	// 2027.102.100000 has in-repo release notes at refs/tags/2027.102.100000.
+	w.gh.files["refs/tags/2027.102.100000"] = map[string]string{
+		"docs/release-notes/2027.102.100000/CHANGELOG.md": "# qits-lib 2027.102.100000\n\n- feat: secret body not copied\n\nassociated tickets: `qits-6230`\n",
+	}
+	// 2026.1201.1 is a legacy release only present in @changelog artifact store.
+	w.s.Changelogs = fakeChangelogs{
+		"qits-lib 2026.1201.1": "# qits-lib 2026.1201.1\n\n- legacy body not copied\n\nassociated tickets: `qits-100`\n",
+	}
+	w.pass()
+	a := w.row(sha1Fold, "dependency-bump")
+	if a.State != Running {
+		t.Fatalf("state=%s detail=%v", a.State, a.Detail)
+	}
+	rules, err := w.s.Rules(ctx, mustRequest(t, w), a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(rules.Message, "chore(qits-100, qits-6230): bump(platform): 1 dependencies\n") {
+		t.Fatalf("unexpected subject:\n%s", rules.Message)
+	}
+	if strings.Contains(rules.Message, "secret body not copied") || strings.Contains(rules.Message, "legacy body not copied") {
+		t.Fatalf("upstream changelog body should not be duplicated in bump commit:\n%s", rules.Message)
+	}
+	wantLinks := "Release notes:\n" +
+		"- qits-lib 2026.1201.1: https://qits.wohlben.eu/projects/qits/components/qits-lib/docs/@changelog/qits-lib/-/2026.1201.1\n" +
+		"- qits-lib 2027.102.100000: https://qits.wohlben.eu/projects/qits/components/qits-lib/code?tag=2027.102.100000&path=docs%2Frelease-notes%2F2027.102.100000%2FCHANGELOG.md\n"
+	if !strings.Contains(rules.Message, wantLinks) {
+		t.Fatalf("missing expected Release notes links:\n%s\nwant:\n%s", rules.Message, wantLinks)
+	}
+
+	// Fallback when domain/slug unavailable.
+	in := inputs(chg(EcoDocker, "Dockerfile", "qits/y", "1", "2", ""))
+	in.changes[0].Changelog = &Changelog{Repository: "qits-y", Versions: []string{"2027.102.1"}}
+	in.domain, in.projectSlug = "", ""
+	in.changelog = func(string, string) (changelogRead, error) {
+		return changelogRead{content: "ok\nassociated tickets: `qits-5`\n", inRepo: true}, nil
+	}
+	fallbackRules, err := planBump(in, modulePrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(fallbackRules.Message, "- qits-y 2027.102.1 (docs/release-notes/2027.102.1/CHANGELOG.md)\n") {
+		t.Fatalf("unexpected fallback message:\n%s", fallbackRules.Message)
 	}
 }

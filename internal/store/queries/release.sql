@@ -61,11 +61,14 @@ where request_id = $1 and fold_sha = $2
 
 -- name: SaveRelease :execrows
 -- Saves a release row only while it stands at the stage its writer read
--- (@from): no row means another driver moved it.
+-- (@from): no row means another driver moved it. Finalized and superseded
+-- releases clear generated_files so the database does not retain copies of
+-- files that are permanently committed in Git.
 update release_release set stage = $2, version = $3, go_version = $4, tag = $5, plan = $6, attempts = $7,
     release_sha = $8, tagged_at = $9, publish_state = $10, publish_detail = $11, deploy_state = $12,
     deploy_detail = $13, merged_sha = $14, merged_at = $15, detail = $16, due_at = $17, updated_at = $18,
-    tagging_sha = $19, failure = $20
+    tagging_sha = $19, failure = $20,
+    generated_files = case when $2::varchar in ('FINALIZED', 'SUPERSEDED') then null::jsonb else sqlc.narg('generated_files')::jsonb end
 where id = $1 and stage = @from_stage;
 
 -- name: ListInFlightReleasesOfRepository :many

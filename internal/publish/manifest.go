@@ -589,7 +589,8 @@ func hasTreePrefix(tree []string, prefix string) bool {
 
 // moduleFiles are the files of the Go module at dir, relative to it: the
 // tracked files below it (the CLI's git ls-files), less a vendored
-// package's, a VCS directory's and a nested module's (the CLI's omitted).
+// package's, a VCS directory's, a nested module's (the CLI's omitted), and
+// versioned docs/release-notes/ (qits-6230).
 func moduleFiles(tree []string, dir string) []string {
 	prefix := ""
 	if dir != "." {
@@ -597,6 +598,9 @@ func moduleFiles(tree []string, dir string) []string {
 	}
 	var rel []string
 	for _, p := range tree {
+		if p == "docs/release-notes" || strings.HasPrefix(p, "docs/release-notes/") {
+			continue
+		}
 		if strings.HasPrefix(p, prefix) {
 			rel = append(rel, p[len(prefix):])
 		}

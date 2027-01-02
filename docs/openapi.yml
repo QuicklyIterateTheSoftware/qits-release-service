@@ -103,6 +103,19 @@ components:
           type: integer
         read:
           type: boolean
+    # The answer of getReleaseCommitFiles: the generated docs/release-notes/<version>/*
+    # files a running release commit step writes into the release commit (qits-6230).
+    ReleaseCommitFilesDto:
+      type: object
+      additionalProperties: false
+      required: [version, files]
+      properties:
+        version:
+          type: string
+        files:
+          type: object
+          additionalProperties:
+            type: string
     # The body of putStepReport. Every text is as the step cut it: a line "… [qits-release: 1234 bytes
     # cut here] …" stands where something was left out.
     StepReport:
@@ -9128,6 +9141,35 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "413":
           description: "The body is larger than 16 MiB, compressed or not, or holds more than 50000 tests"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+        - Step Reports
+  /release/api/release-commit-files:
+    get:
+      summary: Read the generated files of a release commit
+      description: "Only the running step `release commit` of a CUTTING release calls it, with the nonce it was given (qits-6230): there is no sign-in, as the step authenticates with its step nonce. The nonce must be of a release commit step that runs now and belongs to the newest move of its RELEASE_COMMIT worktree; any other is one same 403. Returns the release version and the generated docs/release-notes/<version>/* files stored for that release. Supports Accept-Encoding: gzip."
+      operationId: getReleaseCommitFiles
+      x-qits-open: "The caller is a release commit step authenticating with its running step nonce."
+      x-qits-raw: "The response may be gzip-compressed and is checked strictly by the step's nonce."
+      parameters:
+        - name: Qits-Step-Nonce
+          in: header
+          description: The nonce of the step.
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The generated files of the release commit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseCommitFilesDto"
+        "403":
+          description: "The nonce is not of a release commit step that runs now"
           content:
             application/json:
               schema:

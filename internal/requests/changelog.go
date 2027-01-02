@@ -27,7 +27,8 @@ const (
 )
 
 // ChangelogRequest carries everything gathered for generating and publishing
-// one release's CHANGELOG.md.
+// one release's CHANGELOG.md. When Markdown is non-empty, Publish uploads that
+// exact committed Markdown without re-rendering (qits-6230).
 type ChangelogRequest struct {
 	RepoID         string
 	Repository     string
@@ -42,6 +43,7 @@ type ChangelogRequest struct {
 	Truncated      bool
 	SourceBranches []string
 	Report         *changelogs.ReportHighlights
+	Markdown       string
 }
 
 // ChangelogPublisher generates and publishes per-release Markdown release
@@ -81,25 +83,29 @@ type RegistryChangelogPublisher struct {
 	Log     *slog.Logger
 }
 
-// Publish generates and uploads req's changelog. Transient failures are
-// wrapped so changelogs.IsTransient reports true; permanent refusals are not.
+// Publish generates (or reuses req.Markdown when already committed) and
+// uploads req's changelog. Transient failures are wrapped so
+// changelogs.IsTransient reports true; permanent refusals are not.
 func (p *RegistryChangelogPublisher) Publish(ctx context.Context, req ChangelogRequest) error {
 	if p == nil || p.Store == nil || p.Tokens == nil {
 		return nil
 	}
-	tickets := changelogs.ExtractTickets(req.SourceBranches, req.Commits)
-	titles := p.fetchTicketTitles(ctx, tickets)
-	md := changelogs.Render(changelogs.Input{
-		Repository:     req.Repository,
-		Version:        req.Version,
-		PrevTag:        req.PrevTag,
-		Domain:         p.Domain,
-		Commits:        req.Commits,
-		Truncated:      req.Truncated,
-		SourceBranches: req.SourceBranches,
-		TicketTitles:   titles,
-		Report:         req.Report,
-	})
+	md := req.Markdown
+	if md == "" {
+		tickets := changelogs.ExtractTickets(req.SourceBranches, req.Commits)
+		titles := p.fetchTicketTitles(ctx, tickets)
+		md = changelogs.Render(changelogs.Input{
+			Repository:     req.Repository,
+			Version:        req.Version,
+			PrevTag:        req.PrevTag,
+			Domain:         p.Domain,
+			Commits:        req.Commits,
+			Truncated:      req.Truncated,
+			SourceBranches: req.SourceBranches,
+			TicketTitles:   titles,
+			Report:         req.Report,
+		})
+	}
 	claims := map[string]string{"project": req.ProjectID, "repository": req.RepoID}
 	contextID := "rel-" + req.QualifiedID + "-changelog-" + req.Version
 	issued, err := p.Tokens.Commission(ctx, changelogTokenKind, contextID, claims, []string{}, changelogTokenLifetime)
@@ -172,9 +178,10 @@ func classifyTokenErr(err error) error {
 	return changelogs.Transient(err)
 }
 
-// publishChangelog gathers commit history, source branches, and best-effort
-// report highlights for rel, then publishes its CHANGELOG.md through
-// s.ChangelogPublisher.
+// publishChangelog publishes rel's CHANGELOG.md through s.ChangelogPublisher,
+// reusing the exact committed docs/release-notes/<version>/CHANGELOG.md (from
+// rel.GeneratedFiles or githost at ReleaseSha) and falling back to legacy live
+// rendering only for in-flight releases tagged before qits-6230.
 func (s *Service) publishChangelog(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, p release.Plan) error {
 	repo := repoName(r)
 	if repo == "" && s.Githost != nil {
@@ -188,6 +195,23 @@ func (s *Service) publishChangelog(ctx context.Context, r store.ReleaseRequest, 
 	releaseSha := text(rel.ReleaseSha)
 	if releaseSha == "" {
 		releaseSha = rel.FoldSha
+	}
+	committedMD, err := s.committedChangelog(ctx, r.RepoID, rel, releaseSha)
+	if err != nil {
+		return err
+	}
+	if committedMD != "" {
+		return s.ChangelogPublisher.Publish(ctx, ChangelogRequest{
+			RepoID:      r.RepoID,
+			Repository:  repo,
+			ProjectID:   r.ProjectID,
+			ProjectSlug: text(r.ProjectSlug),
+			RequestID:   r.ID,
+			QualifiedID: r.QualifiedID,
+			Version:     rel.Version,
+			ReleaseSha:  releaseSha,
+			Markdown:    committedMD,
+		})
 	}
 	prevTag, prevTagSha, err := s.previousReleaseTag(ctx, r.RepoID, rel.Tag, p.LastRelease)
 	if err != nil {
@@ -225,9 +249,30 @@ func (s *Service) publishChangelog(ctx context.Context, r store.ReleaseRequest, 
 		Commits:        log.Commits,
 		Truncated:      log.Truncated,
 		SourceBranches: sourceBranches,
-		Report:         s.readReportHighlights(ctx, r, rel),
+		Report:         s.readReportHighlightsAt(ctx, r, rel.FoldSha),
 	}
 	return s.ChangelogPublisher.Publish(ctx, req)
+}
+
+func (s *Service) committedChangelog(ctx context.Context, repoID string, rel store.ReleaseRelease, releaseSha string) (string, error) {
+	changelogPath := release.ReleaseNotesPrefix(rel.Version) + "CHANGELOG.md"
+	if files, err := decodeGeneratedFiles(rel.GeneratedFiles); err == nil {
+		if md := files[changelogPath]; md != "" {
+			return md, nil
+		}
+	}
+	if s.Githost != nil && releaseSha != "" {
+		md, err := s.Githost.File(ctx, repoID, releaseSha, changelogPath)
+		switch {
+		case err == nil && md != "":
+			return md, nil
+		case err == nil, errors.Is(err, githost.ErrNotFound), errors.Is(err, githost.ErrNoSuchRev):
+			return "", nil
+		default:
+			return "", changelogs.Transient(fmt.Errorf("reading committed %s at %s: %w", changelogPath, short(releaseSha), err))
+		}
+	}
+	return "", nil
 }
 
 func (s *Service) previousReleaseTag(ctx context.Context, repoID, currentTag, plannedLast string) (tag, sha string, err error) {
@@ -258,10 +303,10 @@ func (s *Service) previousReleaseTag(ctx context.Context, repoID, currentTag, pl
 	return newest, byName[newest], nil
 }
 
-func (s *Service) readReportHighlights(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) *changelogs.ReportHighlights {
+func (s *Service) readReportHighlightsAt(ctx context.Context, r store.ReleaseRequest, foldSha string) *changelogs.ReportHighlights {
 	q := s.queries()
 	row, err := q.GetStepReport(ctx, r.ID)
-	if err != nil || row.Sha != rel.FoldSha {
+	if err != nil || row.Sha != foldSha {
 		return nil
 	}
 	lines, covered := int64Val(row.Lines), int64Val(row.Covered)

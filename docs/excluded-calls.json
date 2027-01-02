@@ -5,6 +5,16 @@
   "excluded": [
     {
       "kind": "call-site",
+      "name": "internal/automations.fetchReleaseCommitFiles",
+      "reason": "the tool half of this binary calls this service itself",
+      "where": [
+        "internal/automations/releasecommit.go"
+      ],
+      "count": 1,
+      "stale": false
+    },
+    {
+      "kind": "call-site",
       "name": "internal/mavenpoms.Client.read",
       "reason": "the Maven repository layout is a wire protocol with no golden masters",
       "where": [

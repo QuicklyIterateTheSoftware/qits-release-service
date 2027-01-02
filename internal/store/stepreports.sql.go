@@ -82,6 +82,49 @@ func (q *Queries) GetGreenNumbers(ctx context.Context, repoID string) (ReleaseRe
 	return i, err
 }
 
+const getReleaseCommitStep = `-- name: GetReleaseCommitStep :one
+select s.id, s.request_id, s.sha, w.name as version from release_step_run s
+join release_worktree w on w.id = s.worktree_id
+where s.nonce = $1::text and s.phase = $2 and s.step = $3 and s.owner = $4
+  and w.kind = $5
+  and s.state in ('STARTING', 'LEASED', 'RUNNING') and s.generation = w.generation and w.state <> 'LEFT'
+`
+
+type GetReleaseCommitStepParams struct {
+	Nonce        string
+	Phase        string
+	Step         string
+	Owner        string
+	WorktreeKind string
+}
+
+type GetReleaseCommitStepRow struct {
+	ID        int64
+	RequestID string
+	Sha       string
+	Version   string
+}
+
+// The release commit step that runs now with nonce, of the newest move of its
+// RELEASE_COMMIT worktree (qits-6230).
+func (q *Queries) GetReleaseCommitStep(ctx context.Context, arg GetReleaseCommitStepParams) (GetReleaseCommitStepRow, error) {
+	row := q.db.QueryRow(ctx, getReleaseCommitStep,
+		arg.Nonce,
+		arg.Phase,
+		arg.Step,
+		arg.Owner,
+		arg.WorktreeKind,
+	)
+	var i GetReleaseCommitStepRow
+	err := row.Scan(
+		&i.ID,
+		&i.RequestID,
+		&i.Sha,
+		&i.Version,
+	)
+	return i, err
+}
+
 const getReleasedNumbers = `-- name: GetReleasedNumbers :one
 select q.qualified_id, l.version, l.tagged_at::timestamptz as tagged_at, r.sha, r.tests, r.failed, r.skipped, r.duration_ms, r.lines, r.covered
 from release_report r

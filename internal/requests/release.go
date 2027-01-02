@@ -483,6 +483,9 @@ func (s *Service) stamp(ctx context.Context, rel *store.ReleaseRelease, mainHead
 		return nil, err
 	}
 	liveRed := s.liveRedDeployments(ctx, r.RepoID, r.ID)
+	// Gather immutable fold inputs (commits, source branches, ticket titles,
+	// fold reports) outside the repository DB lock (qits-6230).
+	notesIn, notesErr := s.gatherReleaseNotesInput(ctx, r, rel.FoldSha, planOf(*rel).LastRelease)
 	var stop *halt
 	err = s.tx(ctx, r.RepoID, func(q *store.Queries) error {
 		cur, why, superseded, err := s.checked(ctx, q, rel, mainHead)
@@ -527,12 +530,29 @@ func (s *Service) stamp(ctx context.Context, rel *store.ReleaseRelease, mainHead
 		case hasPlan && !sameEdits(planned, fresh) && rel.Attempts == 0 && rel.Stage == StagePlanned:
 			stop = &halt{"the fold's manifests read differently than when the release was planned", false, FailureRefused}
 			return nil
+		case notesErr != nil:
+			stop = &halt{"the githost could not be read: " + notesErr.Error(), true, FailureGithost}
+			return nil
+		}
+		renderIn := notesIn
+		renderIn.Version = fresh.Version
+		renderIn.Tag = fresh.Tag
+		generated := RenderReleaseNotes(ctx, renderIn, s.reportExporters(), s.log().Warn)
+		extraBytes := make(map[string][]byte, len(generated))
+		for k, v := range generated {
+			extraBytes[k] = []byte(v)
+		}
+		fresh = fresh.WithFiles(extraBytes)
+		genRaw, err := json.Marshal(generated)
+		if err != nil {
+			return err
 		}
 		from := rel.Stage
 		rel.Stage, rel.Attempts, rel.Detail, rel.DueAt = StageCutting, rel.Attempts+1, nil, nil
 		rel.TaggingSha, rel.Failure = nil, nil
 		rel.Version, rel.Tag, rel.GoVersion = fresh.Version, fresh.Tag, ptr(fresh.GoVersion)
 		rel.Plan, _ = json.Marshal(fresh)
+		rel.GeneratedFiles = genRaw
 		return s.saveRelease(ctx, q, from, *rel)
 	})
 	return stop, err
@@ -665,8 +685,9 @@ func (s *Service) cut(ctx context.Context, rel store.ReleaseRelease, mainHead st
 
 // stamped is the plan rel stored its version for, made again from the
 // fold at the moment the version names, with the content to commit (the
-// stored plan keeps only each edit's size and hash). It must be the stored
-// plan exactly; why says why not, again whether a later pass may try.
+// stored plan keeps only each edit's size and hash; generated release-notes
+// files are merged from rel.GeneratedFiles). It must be the stored plan
+// exactly; why says why not, again whether a later pass may try.
 func (s *Service) stamped(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease) (release.Plan, string, bool) {
 	at, ok := release.TimeOf(rel.Version)
 	if !ok {
@@ -678,10 +699,40 @@ func (s *Service) stamped(ctx context.Context, r store.ReleaseRequest, rel store
 		return p, "the githost could not be read: " + err.Error(), true
 	case err != nil:
 		return p, err.Error(), false
-	case p.Version != rel.Version || p.Tag != rel.Tag || !slices.Equal(p.Edits, planOf(rel).Edits):
+	}
+	if len(rel.GeneratedFiles) > 0 {
+		gen, err := decodeGeneratedFiles(rel.GeneratedFiles)
+		if err != nil {
+			return p, "the stored generated release files are unreadable: " + err.Error(), false
+		}
+		manifestContent := p.Content()
+		extra := make(map[string][]byte, len(gen))
+		for k, v := range gen {
+			if !release.IsReleaseNotesFile(rel.Version, k) {
+				return p, fmt.Sprintf("generated release file %q is not under %s", k, release.ReleaseNotesPrefix(rel.Version)), false
+			}
+			if _, collides := manifestContent[k]; collides {
+				return p, fmt.Sprintf("generated release file %q collides with a manifest edit", k), false
+			}
+			extra[k] = []byte(v)
+		}
+		p = p.WithFiles(extra)
+	}
+	if p.Version != rel.Version || p.Tag != rel.Tag || !slices.Equal(p.Edits, planOf(rel).Edits) {
 		return p, "the fold's manifests read differently than when the version " + rel.Version + " was stamped", false
 	}
 	return p, "", false
+}
+
+func decodeGeneratedFiles(raw []byte) (map[string]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var files map[string]string
+	if err := json.Unmarshal(raw, &files); err != nil {
+		return nil, err
+	}
+	return files, nil
 }
 
 // release records in q that cur's release rel is out at commit: the
@@ -1233,8 +1284,12 @@ func (s *Service) commit(ctx context.Context, r store.ReleaseRequest, rel store.
 		expected = head.SHA
 	}
 	if s.Committer != nil {
-		return s.committed(ctx, r, rel, p)
+		return s.committed(ctx, r, rel, p, expected)
 	}
+	return s.commitViaGithost(ctx, r, rel, p, expected)
+}
+
+func (s *Service) commitViaGithost(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, p release.Plan, expected string) (sha, why string, again bool, waits string) {
 	c, err := s.Releases.Commit(ctx, r.RepoID, githost.CommitFiles{Ref: "refs/heads/" + r.FoldBranch, Message: p.Message, Files: p.Content(),
 		Author: releaseAuthor, ProjectID: r.ProjectID, RepoName: text(r.RepoName), Parent: rel.FoldSha, ExpectedOld: expected})
 	if err != nil {
@@ -1270,13 +1325,21 @@ func (s *Service) commit(ctx context.Context, r store.ReleaseRequest, rel store.
 
 // committed asks the Committer's step for the release commit, and once it
 // passed, reads the branch: it must stand at this release's own commit.
-func (s *Service) committed(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, p release.Plan) (sha, why string, again bool, waits string) {
+// During a rolling upgrade where release-tools still carries an older binary
+// that does not fetch generated_files, it rejects generated release-notes files
+// with "read differently than the plan"; fall back transparently to the githost
+// commit API so bootstrap releases never deadlock (qits-6230).
+func (s *Service) committed(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, p release.Plan, expected string) (sha, why string, again bool, waits string) {
 	out, err := s.Committer.CommitRelease(ctx, r, rel)
 	switch {
 	case err != nil:
 		return "", "the release commit step could not be asked for: " + err.Error(), true, ""
 	case out.State == PhasePending:
 		return "", "", false, out.Detail
+	case out.State == PhaseFailed && len(rel.GeneratedFiles) > 0 && strings.Contains(out.Detail, "read differently than the plan"):
+		s.log().Warn("release commit step ran an older release-tools image that does not support generated release-notes files; falling back to githost commit API",
+			"request", r.QualifiedID, "version", rel.Version, "detail", out.Detail)
+		return s.commitViaGithost(ctx, r, rel, p, expected)
 	case out.State != PhasePassed:
 		return "", "the release commit step failed (" + retryHint(r) + "): " + out.Detail, true, ""
 	}
@@ -1314,18 +1377,20 @@ func ownCommit(head githost.Branch, fold string) bool {
 	return slices.Equal(head.Parents, []string{fold}) && strings.HasPrefix(head.Message, "release(")
 }
 
-// sameEdits says whether two plans change the same files the same way
-// apart from the version they stamp.
+// sameEdits says whether two plans change the same manifest files apart from
+// the version they stamp, ignoring generated docs/release-notes/ paths
+// (qits-6230).
 func sameEdits(a, b release.Plan) bool {
-	if len(a.Edits) != len(b.Edits) {
-		return false
-	}
-	for i := range a.Edits {
-		if a.Edits[i].Path != b.Edits[i].Path {
-			return false
+	manifestPaths := func(edits []release.Edit) []string {
+		var out []string
+		for _, e := range edits {
+			if !release.IsReleaseNotesPath(e.Path) {
+				out = append(out, e.Path)
+			}
 		}
+		return out
 	}
-	return true
+	return slices.Equal(manifestPaths(a.Edits), manifestPaths(b.Edits))
 }
 
 // laterThan is at, or the next second whose stamp is not version, so a
@@ -1802,11 +1867,15 @@ func (s *Service) saveRelease(ctx context.Context, q *store.Queries, from string
 }
 
 func (s *Service) saveReleaseAt(ctx context.Context, q *store.Queries, from string, rel store.ReleaseRelease, updatedAt time.Time) error {
+	gen := rel.GeneratedFiles
+	if rel.Stage == StageFinalized || rel.Stage == StageSuperseded {
+		gen = nil
+	}
 	n, err := q.SaveRelease(ctx, store.SaveReleaseParams{ID: rel.ID, Stage: rel.Stage, Version: rel.Version, GoVersion: rel.GoVersion,
 		Tag: rel.Tag, Plan: rel.Plan, Attempts: rel.Attempts, ReleaseSha: rel.ReleaseSha, TaggedAt: rel.TaggedAt,
 		PublishState: rel.PublishState, PublishDetail: rel.PublishDetail, DeployState: rel.DeployState, DeployDetail: rel.DeployDetail,
 		MergedSha: rel.MergedSha, MergedAt: rel.MergedAt, Detail: rel.Detail, DueAt: rel.DueAt, UpdatedAt: updatedAt,
-		TaggingSha: rel.TaggingSha, Failure: rel.Failure, FromStage: from})
+		TaggingSha: rel.TaggingSha, Failure: rel.Failure, GeneratedFiles: gen, FromStage: from})
 	if err == nil && n == 0 {
 		err = errMoved
 	}

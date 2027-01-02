@@ -85,7 +85,10 @@ func TestRealReleaseTagsMergesAndFinalizes(t *testing.T) {
 		t.Fatalf("tag %q, released %q, parents %v", sha, text(got.ReleasedSha), gh.Parents(repo, sha))
 	}
 	files := gh.Committed(sha)
-	if len(files) != 1 || files["pom.xml"] != strings.Replace(pomOnMain, "0-SNAPSHOT", version, 1) {
+	prefix := release.ReleaseNotesPrefix(version)
+	if files["pom.xml"] != strings.Replace(pomOnMain, "0-SNAPSHOT", version, 1) ||
+		!strings.Contains(files[prefix+"CHANGELOG.md"], "# qits-ci-service "+version) ||
+		!strings.Contains(files[prefix+"meta.json"], `"schemaVersion": 1`) {
 		t.Fatalf("the release commit holds %v", files)
 	}
 	merges := gh.Merges()
@@ -383,8 +386,18 @@ func (c *committer) CommitRelease(ctx context.Context, r store.ReleaseRequest, r
 		if err := json.Unmarshal(rel.Plan, &p); err != nil {
 			return requests.CommitOutcome{}, err
 		}
+		files := map[string]string{"pom.xml": strings.Replace(pomOnMain, "0-SNAPSHOT", p.Version, 1)}
+		if len(rel.GeneratedFiles) > 0 {
+			var gen map[string]string
+			if err := json.Unmarshal(rel.GeneratedFiles, &gen); err != nil {
+				return requests.CommitOutcome{}, err
+			}
+			for k, v := range gen {
+				files[k] = v
+			}
+		}
 		if _, err := c.s.Releases.Commit(ctx, r.RepoID, githost.CommitFiles{Ref: "refs/heads/" + r.FoldBranch, Message: p.Message,
-			Files: map[string]string{"pom.xml": strings.Replace(pomOnMain, "0-SNAPSHOT", p.Version, 1)}, Author: release.Author, ProjectID: r.ProjectID, Parent: rel.FoldSha, ExpectedOld: rel.FoldSha}); err != nil {
+			Files: files, Author: release.Author, ProjectID: r.ProjectID, Parent: rel.FoldSha, ExpectedOld: rel.FoldSha}); err != nil {
 			return requests.CommitOutcome{}, err
 		}
 		c.write = false

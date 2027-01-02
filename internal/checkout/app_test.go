@@ -273,3 +273,42 @@ func TestAppBundleMemoryDependsOnKeptBundle(t *testing.T) {
 		t.Fatalf("non-version release commit: mem=%v attempt=%d app=%q (want %d MB, release)", otherFile.MemoryMb, otherFile.Attempt, app, dsl.AppBundleMB)
 	}
 }
+
+// qits-6230: AppBundleStep reuses the fold's built app bundle (QITS_APP_FOLD)
+// when the release commit only edits version files plus
+// docs/release-notes/<version>/* — unless angular.json or package.json
+// references "release-notes", in which case it rebuilds from the release commit.
+func TestAppBundleReuseWithReleaseNotesFiles(t *testing.T) {
+	parallel(t)
+	for _, c := range []struct {
+		name        string
+		angularJSON string
+		wantApp     string
+	}{
+		{"ignores release-notes", `{"projects":{"x":{}}}` + "\n", "fold\n"},
+		{"bundles release-notes", `{"projects":{"x":{"assets":["docs/release-notes"]}}}` + "\n", "release\n"},
+	} {
+		t.Run(strings.ReplaceAll(c.name, " ", "-"), func(t *testing.T) {
+			f := newFixture(t)
+			files := appRepository("2026.1.1")
+			files["angular.json"] = c.angularJSON
+			r, fold := f.lendable(files)
+			relPath := release.ReleaseNotesPrefix(relVersion) + "CHANGELOG.md"
+			sha := f.repo.Commit(r.FoldBranch, relPath, "# x "+relVersion+"\n\nassociated tickets:\n")
+			r, rel := f.tagRelease(r, fold, sha, relPath)
+			b := &routedImages{states: map[string]checkout.ImageState{"qits/x": {State: checkout.ImageBuilding, Detail: "lease 7"}}}
+			f.s.Builds = worktreeImages{b}
+			f.until("the image is asked for", func() bool {
+				out, err := f.s.Publish(f.ctx, r, rel, release.Plan{})
+				if err != nil || out.State == requests.PhaseFailed || out.State == requests.PhaseBlocked {
+					t.Fatalf("%+v %v\n%s", out, err, f.describe())
+				}
+				return len(b.builds) > 0
+			})
+			at := filepath.Join(f.sys.volume, "fold", dsl.AppImageDir)
+			if app, _ := os.ReadFile(at + "/bundle/server/server.mjs"); string(app) != c.wantApp {
+				t.Fatalf("the image holds %q, want %q\n%s", app, c.wantApp, f.describe())
+			}
+		})
+	}
+}

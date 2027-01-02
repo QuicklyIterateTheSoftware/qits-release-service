@@ -14,6 +14,10 @@ import (
 // no token, only the nonce of its running step.
 const stateReporting = "a mirrored release request whose report step runs"
 
+// The provider state of the release commit step's generated files read
+// (qits-6230): the caller has no token, only the nonce of its running step.
+const stateReleaseCommitting = "a release request whose release commit step runs"
+
 // The provider states of the reads of a request's test report. In each the
 // build of the request ended; the report is what its step 105 stored.
 const (
@@ -70,6 +74,20 @@ func (s *states) stepReportStates() map[string]func() params {
 		s.building(apigen.ReleaseStepStateRunning.String(), 2048, true)
 		nonce := strings.Repeat("5", 32)
 		s.exec(`update release_step_run set state = $1, nonce = $2 where id = 105`, apigen.ReleaseStepStateRunning.String(), nonce)
+		return params{"projectId": projectID, "repoId": repoID, "requestId": requestID, "stepNonce": nonce}
+	}, stateReleaseCommitting: func() params {
+		s.green()
+		nonce := strings.Repeat("6", 32)
+		const genFiles = `{"docs/release-notes/2026.1209.104500/CHANGELOG.md":"# contract-suite-app 2026.1209.104500\n\n_Initial release._\n\nassociated tickets:\n","docs/release-notes/2026.1209.104500/meta.json":"{\n  \"schemaVersion\": 1\n}\n"}`
+		s.exec(`insert into release_release (request_id, fold_sha, mode, stage, version, tag, plan, attempts, generated_files, created_at, updated_at)
+			values ($1, $2, $3, $4, $5, $5, '{}', 1, $6, $7, $7)`,
+			requestID, foldSHA, requests.ModeReal, requests.StageCutting, appVersion, genFiles, instant(400))
+		s.exec(`insert into release_worktree (id, request_id, kind, name, path, branch, wanted_sha, generation, planned, state, updated_at)
+			values (201, $1, 'RELEASE_COMMIT', $2, $3, $4, $5, 1, 1, 'CHECKOUT', $6)`,
+			requestID, appVersion, "/workspace/rel/"+appVersion+"-commit", "rel/"+qualifiedID+"/fold", foldSHA, instant(401))
+		s.exec(`insert into release_step_run (id, request_id, worktree_id, generation, position, phase, step, owner, sha, digest, state, nonce, created_at, updated_at)
+			values (205, $1, 201, 1, 0, 'checkout', 'release commit', 'platform', $2, 'd', 'RUNNING', $3, $4, $4)`,
+			requestID, foldSHA, nonce, instant(401))
 		return params{"projectId": projectID, "repoId": repoID, "requestId": requestID, "stepNonce": nonce}
 	}}
 }

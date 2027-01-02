@@ -847,6 +847,10 @@ func TestEveryCallHasAPact(t *testing.T) {
 		// golden master of putStepReport is the contract, and the round trip
 		// is internal/api's TestAReportGoesFromTheStepToTheStore.
 		"internal/reports.put": "the tool half of this binary calls this service itself",
+		// The release commit step fetches generated release-notes files from
+		// this service itself (qits-6230); the golden master of
+		// getReleaseCommitFiles is the contract.
+		"internal/automations.fetchReleaseCommitFiles": "the tool half of this binary calls this service itself",
 	}})
 }
 

@@ -13,6 +13,7 @@ import (
 
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/cors"
+	"qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/reports"
 )
 
@@ -26,10 +27,13 @@ var HealthPaths = []string{
 	"/release/q/health/started",
 }
 
-// openPaths are HealthPaths and the one door that checks its caller itself:
-// a build's report step has no token and sends its nonce (qits-5225,
-// api.PutStepReport).
-func openPaths() []string { return append([]string{reports.Path}, HealthPaths...) }
+// openPaths are HealthPaths and the doors that check their caller themselves:
+// a build's report step (qits-5225, api.PutStepReport) and a release commit
+// step reading its generated files (qits-6230, api.GetReleaseCommitFiles)
+// authenticate strictly by their step nonce.
+func openPaths() []string {
+	return append([]string{reports.Path, release.CommitFilesPath}, HealthPaths...)
+}
 
 // Options say what to put in front of the handler.
 type Options struct {

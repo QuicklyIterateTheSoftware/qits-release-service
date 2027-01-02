@@ -64,6 +64,12 @@ type ReleaseThreadCommentDto struct {
 	Read          bool    `json:"read"`
 }
 
+// ReleaseCommitFilesDto is the document's schema.
+type ReleaseCommitFilesDto struct {
+	Version string            `json:"version"`
+	Files   map[string]string `json:"files"`
+}
+
 // StepReport is the document's schema.
 type StepReport struct {
 	Tests                []StepReportTest     `json:"tests"`
@@ -9167,6 +9173,9 @@ func RetireDaemonSigningKey409(body APIError) RetireDaemonSigningKeyAnswer {
 // OpPutStepReport is the operation putStepReport.
 var OpPutStepReport = apicall.Operation{ID: "putStepReport", Pattern: "PUT /release/api/step-report"}
 
+// OpGetReleaseCommitFiles is the operation getReleaseCommitFiles.
+var OpGetReleaseCommitFiles = apicall.Operation{ID: "getReleaseCommitFiles", Pattern: "GET /release/api/release-commit-files"}
+
 // BranchDeliveriesControllerEndpoints are the operations of the tag Branch Deliveries Controller.
 type BranchDeliveriesControllerEndpoints interface {
 	// GetBranchDeliveries answers GET /release/api/branch-deliveries.
@@ -9813,10 +9822,15 @@ type StepReportsEndpoints interface {
 	// Store the full report of a build
 	// It is raw: The body may be compressed, and is read as a stream within limits of its own.
 	PutStepReport(w http.ResponseWriter, r *http.Request)
+	// GetReleaseCommitFiles answers GET /release/api/release-commit-files.
+	// Read the generated files of a release commit
+	// It is raw: The response may be gzip-compressed and is checked strictly by the step's nonce.
+	GetReleaseCommitFiles(w http.ResponseWriter, r *http.Request)
 }
 
 // RegisterStepReports registers them on mux, each behind gate. fail is the body of a 500.
 // options, one at most, say how calls are read and answers written.
 func RegisterStepReports(mux apicall.Mux, h StepReportsEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
 	mux.Handle(OpPutStepReport.Pattern, gate(OpPutStepReport, http.HandlerFunc(h.PutStepReport)))
+	mux.Handle(OpGetReleaseCommitFiles.Pattern, gate(OpGetReleaseCommitFiles, http.HandlerFunc(h.GetReleaseCommitFiles)))
 }

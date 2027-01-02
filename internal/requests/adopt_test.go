@@ -2,10 +2,12 @@ package requests_test
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 )
@@ -212,15 +214,25 @@ func TestManifestsThatChangedSincePlanning(t *testing.T) {
 	}
 }
 
-// A fold with no manifest is tagged itself: no release commit.
-func TestAFoldWithNoManifestIsTaggedItself(t *testing.T) {
+// A fold with no manifest still receives a release commit containing
+// docs/release-notes/<version>/ before tagging (qits-6230).
+func TestAFoldWithNoManifestCommitsReleaseNotes(t *testing.T) {
 	_, s, gh := setup(t)
 	s.Releases = githost.New(gh.URL, testkit.Tokens("service-bearer"))
 	s.Releaser = &releaser{}
 	v := toReady(t, s, gh)
 	pass(t, s)
 	got := get(t, s, v.ID)
-	if got.State != requests.Finalized || *got.ReleasedSha != *v.MergedSha || gh.Tag(repo, *got.Version) != *v.MergedSha {
+	if got.State != requests.Finalized || got.ReleasedSha == nil || got.Version == nil {
 		t.Fatalf("%s %+v", got.State, got.Release)
+	}
+	sha := *got.ReleasedSha
+	if sha == *v.MergedSha || gh.Tag(repo, *got.Version) != sha || !slices.Equal(gh.Parents(repo, sha), []string{*v.MergedSha}) {
+		t.Fatalf("sha=%s fold=%s tag=%s parents=%v", sha, *v.MergedSha, gh.Tag(repo, *got.Version), gh.Parents(repo, sha))
+	}
+	prefix := release.ReleaseNotesPrefix(*got.Version)
+	files := gh.Committed(sha)
+	if files[prefix+"CHANGELOG.md"] == "" || files[prefix+"meta.json"] == "" {
+		t.Fatalf("expected release notes files under %s, got %v", prefix, sortedMapKeys(files))
 	}
 }

@@ -2,16 +2,22 @@ package automations
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	rel "qits.wohlben.eu/qits-release-service/internal/release"
+	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 const releaseVersion = "2026.1209.120000"
@@ -153,7 +159,7 @@ func editsAt(t *testing.T, f *releaseFixture, version string) string {
 func TestWhatTheReleaseCommitRefuses(t *testing.T) {
 	f := newReleaseFixture(t)
 	f.env[EnvReleaseEdits] = `[{"path":"package.json","bytes":1,"sha256":"00"}]`
-	if code := f.run(); code != 1 || !strings.Contains(f.stderr.String(), "read differently than the plan") {
+	if code := f.run(); code != 1 || !strings.Contains(f.stderr.String(), "differ from the plan") {
 		t.Fatalf("%d %s", code, f.stderr.String())
 	}
 	f.env[EnvReleaseEdits] = `[{"path":"run.sh","bytes":1,"sha256":"00"}]`
@@ -208,11 +214,11 @@ func TestWhatTheReleaseCommitRefuses(t *testing.T) {
 func TestBuildReleaseRefusals(t *testing.T) {
 	f := newReleaseFixture(t)
 	r := &repo{dir: f.store, timeout: time.Minute}
-	if _, err := buildRelease(r, strings.Repeat("ab", 20), releaseVersion, "m", nil); err == nil || !strings.Contains(err.Error(), "lacks the fold") {
+	if _, err := buildRelease(r, strings.Repeat("ab", 20), releaseVersion, "m", nil, "", ""); err == nil || !strings.Contains(err.Error(), "lacks the fold") {
 		t.Fatalf("%v", err)
 	}
 	gitserver.Git(t, f.store, "fetch", "--quiet", f.remote.Bare(), "+refs/heads/"+foldBranch+":refs/qits/x")
-	if _, err := buildRelease(r, f.fold, "x", "m", nil); err == nil {
+	if _, err := buildRelease(r, f.fold, "x", "m", nil, "", ""); err == nil {
 		t.Fatal("a bad version was stamped")
 	}
 	if _, _, err := commitOf(r, strings.Repeat("ab", 20)); err == nil {
@@ -231,5 +237,116 @@ func TestTheReleaseCommitMakesAMissingStore(t *testing.T) {
 	}
 	if code := f.run(); code != 0 || f.remote.Head(foldBranch) == f.fold {
 		t.Fatalf("%d %s", code, f.stderr.String())
+	}
+}
+
+// ReleaseCommitMain fetches generated docs/release-notes/<version>/* files
+// over nonce-authenticated HTTP (with gzip and transient retry), validates
+// paths and digests, and creates new 100644 blobs — including for repositories
+// with zero manifest edits (qits-6230).
+func TestReleaseCommitFetchesGeneratedReleaseNotesFiles(t *testing.T) {
+	prevPause := releaseFilesRetryPause
+	releaseFilesRetryPause = time.Millisecond
+	t.Cleanup(func() { releaseFilesRetryPause = prevPause })
+
+	nonce := strings.Repeat("ab", 16)
+	prefix := rel.ReleaseNotesPrefix(releaseVersion)
+	genFiles := map[string]string{
+		prefix + "CHANGELOG.md": "# x " + releaseVersion + "\n\n_Initial release._\n\nassociated tickets:\n",
+		prefix + "meta.json":    "{\n  \"schemaVersion\": 1\n}\n",
+	}
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(reports.NonceHeader) != nonce {
+			http.Error(w, `{"message":"bad nonce"}`, http.StatusForbidden)
+			return
+		}
+		if calls.Add(1) == 1 {
+			http.Error(w, `{"message":"transient"}`, http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Encoding", "gzip")
+		gz := gzip.NewWriter(w)
+		_ = json.NewEncoder(gz).Encode(map[string]any{"version": releaseVersion, "files": genFiles})
+		_ = gz.Close()
+	}))
+	t.Cleanup(srv.Close)
+
+	// 1. Repository with manifest edit + generated release notes.
+	f := newReleaseFixture(t)
+	merged := map[string][]byte{"package.json": f.content["package.json"]}
+	for k, v := range genFiles {
+		merged[k] = []byte(v)
+	}
+	edits, _ := json.Marshal(rel.Edits(merged))
+	f.env[EnvReleaseEdits] = string(edits)
+	f.env[EnvReleaseFilesURL] = srv.URL
+	f.env[tool.EnvNonce] = nonce
+	if code := f.run(); code != 0 {
+		t.Fatalf("%d %s", code, f.stderr.String())
+	}
+	commit := f.remote.Head(foldBranch)
+	for path, want := range genFiles {
+		got, err := fileAt(f.remote.Bare(), commit, path)
+		if err != nil || string(got) != want {
+			t.Fatalf("%s: got %q (%v), want %q", path, got, err, want)
+		}
+		if mode := gitserver.Git(t, f.remote.Bare(), "ls-tree", commit, path); !strings.HasPrefix(mode, "100644 ") {
+			t.Fatalf("%s mode: %s", path, mode)
+		}
+	}
+
+	// 2. Repository with ZERO manifest edits (only generated release notes).
+	g := gitserver.New(t)
+	caFile = g.CAFile
+	zeroRepo := g.Repo(t, "p", "z")
+	gitserver.Git(t, zeroRepo.Bare(), "config", "http.receivepack", "true")
+	zeroFold := zeroRepo.Commit(foldBranch, "go.mod", "module qits.example.test/z\n")
+	vol := t.TempDir()
+	zeroEdits, _ := json.Marshal(rel.Edits(map[string][]byte{
+		prefix + "CHANGELOG.md": []byte(genFiles[prefix+"CHANGELOG.md"]),
+		prefix + "meta.json":    []byte(genFiles[prefix+"meta.json"]),
+	}))
+	env := map[string]string{
+		"QITS_WORKTREE":          filepath.Join(vol, "rel", releaseVersion+"-commit"),
+		"QITS_CI_SHA":            zeroFold,
+		"QITS_CI_BRANCH":         foldBranch,
+		"QITS_VERSION":           releaseVersion,
+		EnvReleaseRequest:        "z-rr-1",
+		EnvReleaseEdits:          string(zeroEdits),
+		EnvReleaseFilesURL:       srv.URL,
+		tool.EnvNonce:            nonce,
+		"QITS_CI_REPOSITORY_URL": zeroRepo.URL,
+		"QITS_TOKEN":             gitserver.Token,
+		"QITS_TOKEN_SUBJECT":     "ci-run-1",
+	}
+	var out, errBuf bytes.Buffer
+	if code := ReleaseCommitMain(func(k string) string { return env[k] }, &out, &errBuf); code != 0 {
+		t.Fatalf("zero-edit commit: %d %s", code, errBuf.String())
+	}
+	zCommit := zeroRepo.Head(foldBranch)
+	if zCommit == zeroFold || gitserver.Git(t, zeroRepo.Bare(), "rev-parse", zCommit+"^") != zeroFold {
+		t.Fatalf("zero-edit commit head=%s fold=%s", zCommit, zeroFold)
+	}
+	if changed := gitserver.Git(t, zeroRepo.Bare(), "diff-tree", "-r", "--name-only", "--no-commit-id", zeroFold, zCommit); !strings.Contains(changed, prefix+"CHANGELOG.md") || !strings.Contains(changed, prefix+"meta.json") {
+		t.Fatalf("zero-edit changed=%q", changed)
+	}
+
+	// 3. Refuses path traversal or collision in fetched files.
+	badSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"version": releaseVersion,
+			"files":   map[string]string{"docs/release-notes/" + releaseVersion + "/../evil.txt": "bad"},
+		})
+	}))
+	t.Cleanup(badSrv.Close)
+	f2 := newReleaseFixture(t)
+	f2.env[EnvReleaseEdits] = string(edits)
+	f2.env[EnvReleaseFilesURL] = badSrv.URL
+	f2.env[tool.EnvNonce] = nonce
+	if code := f2.run(); code != 1 || !strings.Contains(f2.stderr.String(), "is not under") {
+		t.Fatalf("traversal: %d %s", code, f2.stderr.String())
 	}
 }

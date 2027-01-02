@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
+	"qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/testkit"
 	"qits.wohlben.eu/qits-release-service/internal/tool"
@@ -159,5 +161,99 @@ func TestTheStepReportsDoor(t *testing.T) {
 	}
 	if got := value(t, env, `select string_agg(output, '|') from release_report_test`); got != "ab\uFFFD" {
 		t.Fatalf("%q", got)
+	}
+}
+
+// GET /release/api/release-commit-files authenticates strictly by Qits-Step-Nonce
+// against a running checkout/release commit step on a RELEASE_COMMIT worktree,
+// returns the generated files (with optional gzip), and answers the same 403
+// for every other caller (qits-6230).
+func TestTheReleaseCommitFilesDoor(t *testing.T) {
+	if apigen.OpGetReleaseCommitFiles.Pattern != "GET "+release.CommitFilesPath {
+		t.Fatal(apigen.OpGetReleaseCommitFiles.Pattern)
+	}
+	env := testkit.Start(t)
+	env.Githost.AddRepository(testkit.Repo{ID: "r1", ProjectID: "p1", ProjectSlug: "qits", Name: "qits-ci-service", ShortSlug: "ci"})
+	env.Githost.Push("r1", "ticket/qits-1")
+	code, body := client{t, env, env.Idp.Mint(t, "qits:system")}.do("POST", base, `{"branch":"ticket/qits-1"}`)
+	if code != http.StatusOK {
+		t.Fatalf("open: %d %v", code, body)
+	}
+	reqID := requestID(t, env, body)
+	const version = "2027.102.120000"
+	const genFiles = `{"docs/release-notes/2027.102.120000/CHANGELOG.md":"# qits-ci-service 2027.102.120000\n\nassociated tickets:\n","docs/release-notes/2027.102.120000/meta.json":"{\"schemaVersion\":1}\n"}`
+	nonce := strings.Repeat("0b", 16)
+	run := stepRun(t, env, reqID, "RUNNING", "lease-2")
+	exec(t, env, `update release_worktree set kind = 'RELEASE_COMMIT', name = $1, generation = 1`, version)
+	exec(t, env, `update release_step_run set phase = 'checkout', step = 'release commit', owner = 'platform', nonce = $1 where id = $2`, nonce, run)
+	exec(t, env, `insert into release_release (request_id, fold_sha, mode, stage, version, tag, plan, attempts, generated_files, created_at, updated_at)
+		values ($1, 'abc', 'REAL', 'CUTTING', $2, $2, '{}', 1, $3, now(), now())`, reqID, version, genFiles)
+
+	getFiles := func(n, acceptEncoding string) (int, string, string) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, env.URL+release.CommitFilesPath, nil)
+		if n != "" {
+			req.Header.Set(reports.NonceHeader, n)
+		}
+		if acceptEncoding != "" {
+			req.Header.Set("Accept-Encoding", acceptEncoding)
+		}
+		// Disable default Transport transparent gzip decompression so we observe Content-Encoding directly.
+		tr := &http.Transport{DisableCompression: true}
+		res, err := (&http.Client{Transport: tr}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var r io.Reader = res.Body
+		if res.Header.Get("Content-Encoding") == "gzip" {
+			gz, err := gzip.NewReader(res.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer gz.Close()
+			r = gz
+		}
+		b, _ := io.ReadAll(r)
+		return res.StatusCode, res.Header.Get("Content-Encoding"), string(b)
+	}
+
+	var one string
+	refused := func(why, n string) {
+		t.Helper()
+		st, _, ans := getFiles(n, "")
+		if one == "" {
+			one = ans
+		}
+		if st != http.StatusForbidden || ans != one {
+			t.Fatalf("%s: %d %s", why, st, ans)
+		}
+	}
+	refused("no nonce", "")
+	refused("bad shape", "x")
+	refused("unknown nonce", strings.Repeat("0", 32))
+
+	exec(t, env, `update release_step_run set state = 'SUCCEEDED' where id = $1`, run)
+	refused("ended step", nonce)
+	exec(t, env, `update release_step_run set state = 'RUNNING', step = 'submit reports' where id = $1`, run)
+	refused("wrong step", nonce)
+	exec(t, env, `update release_step_run set step = 'release commit' where id = $1`, run)
+	exec(t, env, `update release_worktree set generation = 2`)
+	refused("superseded move", nonce)
+	exec(t, env, `update release_worktree set generation = 1`)
+
+	// Plain JSON and gzip responses both return exact generated files.
+	for _, ae := range []string{"", "gzip"} {
+		st, ce, raw := getFiles(nonce, ae)
+		if st != http.StatusOK || ce != ae {
+			t.Fatalf("ae=%q: status=%d ce=%q body=%s", ae, st, ce, raw)
+		}
+		var dto apigen.ReleaseCommitFilesDto
+		if err := json.Unmarshal([]byte(raw), &dto); err != nil {
+			t.Fatalf("ae=%q decode: %v", ae, err)
+		}
+		if dto.Version != version || len(dto.Files) != 2 || dto.Files["docs/release-notes/"+version+"/CHANGELOG.md"] == "" {
+			t.Fatalf("ae=%q dto=%+v", ae, dto)
+		}
 	}
 }

@@ -448,32 +448,33 @@ type ReleaseQueueWait struct {
 }
 
 type ReleaseRelease struct {
-	ID            int64
-	RequestID     string
-	FoldSha       string
-	Mode          string
-	Stage         string
-	Version       string
-	GoVersion     *string
-	Tag           string
-	Plan          []byte
-	Attempts      int32
-	ReleaseSha    *string
-	TaggedAt      *time.Time
-	PublishState  *string
-	PublishDetail *string
-	DeployState   *string
-	DeployDetail  *string
-	MergedSha     *string
-	MergedAt      *time.Time
-	Detail        *string
-	DueAt         *time.Time
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-	Application   *string
-	TaggingSha    *string
-	Failure       *string
-	Redeploy      bool
+	ID             int64
+	RequestID      string
+	FoldSha        string
+	Mode           string
+	Stage          string
+	Version        string
+	GoVersion      *string
+	Tag            string
+	Plan           []byte
+	Attempts       int32
+	ReleaseSha     *string
+	TaggedAt       *time.Time
+	PublishState   *string
+	PublishDetail  *string
+	DeployState    *string
+	DeployDetail   *string
+	MergedSha      *string
+	MergedAt       *time.Time
+	Detail         *string
+	DueAt          *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	Application    *string
+	TaggingSha     *string
+	Failure        *string
+	Redeploy       bool
+	GeneratedFiles []byte
 }
 
 type ReleaseReport struct {

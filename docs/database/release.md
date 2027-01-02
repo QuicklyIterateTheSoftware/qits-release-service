@@ -456,6 +456,7 @@ erDiagram
     timestamptz due_at
     varchar failure "length 16"
     varchar fold_sha "not null, length 40"
+    jsonb generated_files
     varchar go_version "length 64"
     timestamptz merged_at
     varchar merged_sha "length 40"

@@ -1,6 +1,7 @@
 package checkout
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -791,10 +792,11 @@ func (s *Service) releaseEnv(ctx context.Context, r store.ReleaseRequest, run st
 		}
 	}
 	if step.Name == dsl.AppBundleStep && step.Owner == dsl.OwnerPlatform {
-		// The fold's app is the release's when nothing but the version
-		// changed since (qits-5522). What cannot be read says no: the step
-		// builds the app itself.
-		if files, why := s.releaseChanges(ctx, r, rel); why == "" && !slices.ContainsFunc(files, func(f string) bool { return !slices.Contains(dsl.AppVersionFiles, f) }) {
+		// The fold's app is the release's when nothing but the version (and
+		// generated docs/release-notes/<version>/* unless angular.json or
+		// package.json references release-notes) changed since (qits-5522,
+		// qits-6230). What cannot be read says no: the step builds the app itself.
+		if files, why := s.releaseChanges(ctx, r, rel); why == "" && s.appCanReuseFold(ctx, r, rel, files) {
 			env[dsl.AppFoldEnv] = rel.FoldSha
 		}
 	}
@@ -843,6 +845,42 @@ func (s *Service) releaseEnv(ctx context.Context, r store.ReleaseRequest, run st
 		}
 	}
 	return env, nil
+}
+
+// appCanReuseFold reports whether AppBundleStep may reuse the fold's built app
+// bundle (QITS_APP_FOLD) when the release commit changed files: allowed when
+// changes consist only of dsl.AppVersionFiles plus docs/release-notes/<version>/*,
+// unless angular.json or package.json references "release-notes" (in which case
+// the release build must rebuild so the new release notes are bundled, qits-6230).
+func (s *Service) appCanReuseFold(ctx context.Context, r store.ReleaseRequest, rel store.ReleaseRelease, files []string) bool {
+	hasReleaseNotes := false
+	for _, f := range files {
+		if slices.Contains(dsl.AppVersionFiles, f) {
+			continue
+		}
+		if release.IsReleaseNotesFile(rel.Version, f) {
+			hasReleaseNotes = true
+			continue
+		}
+		return false
+	}
+	if !hasReleaseNotes {
+		return true
+	}
+	sha := text(rel.ReleaseSha)
+	if sha == "" {
+		return false
+	}
+	for _, cfg := range []string{"angular.json", "package.json"} {
+		content, err := s.file(ctx, r.RepoID, sha, cfg)
+		if err != nil {
+			return false
+		}
+		if bytes.Contains(content, []byte("release-notes")) {
+			return false
+		}
+	}
+	return true
 }
 
 // Republish runs a release's publish phase again from its start: its

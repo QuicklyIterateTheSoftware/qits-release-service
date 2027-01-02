@@ -74,7 +74,7 @@ func (q *Queries) GetLaterRelease(ctx context.Context, arg GetLaterReleaseParams
 }
 
 const getLatestRelease = `-- name: GetLatestRelease :one
-select id, request_id, fold_sha, mode, stage, version, go_version, tag, plan, attempts, release_sha, tagged_at, publish_state, publish_detail, deploy_state, deploy_detail, merged_sha, merged_at, detail, due_at, created_at, updated_at, application, tagging_sha, failure, redeploy from release_release where request_id = $1 order by id desc limit 1
+select id, request_id, fold_sha, mode, stage, version, go_version, tag, plan, attempts, release_sha, tagged_at, publish_state, publish_detail, deploy_state, deploy_detail, merged_sha, merged_at, detail, due_at, created_at, updated_at, application, tagging_sha, failure, redeploy, generated_files from release_release where request_id = $1 order by id desc limit 1
 `
 
 func (q *Queries) GetLatestRelease(ctx context.Context, requestID string) (ReleaseRelease, error) {
@@ -107,6 +107,7 @@ func (q *Queries) GetLatestRelease(ctx context.Context, requestID string) (Relea
 		&i.TaggingSha,
 		&i.Failure,
 		&i.Redeploy,
+		&i.GeneratedFiles,
 	)
 	return i, err
 }
@@ -154,7 +155,7 @@ func (q *Queries) GetPreviousPublishedVersion(ctx context.Context, arg GetPrevio
 }
 
 const getReleaseOfFold = `-- name: GetReleaseOfFold :one
-select id, request_id, fold_sha, mode, stage, version, go_version, tag, plan, attempts, release_sha, tagged_at, publish_state, publish_detail, deploy_state, deploy_detail, merged_sha, merged_at, detail, due_at, created_at, updated_at, application, tagging_sha, failure, redeploy from release_release where request_id = $1 and fold_sha = $2
+select id, request_id, fold_sha, mode, stage, version, go_version, tag, plan, attempts, release_sha, tagged_at, publish_state, publish_detail, deploy_state, deploy_detail, merged_sha, merged_at, detail, due_at, created_at, updated_at, application, tagging_sha, failure, redeploy, generated_files from release_release where request_id = $1 and fold_sha = $2
 `
 
 type GetReleaseOfFoldParams struct {
@@ -192,6 +193,7 @@ func (q *Queries) GetReleaseOfFold(ctx context.Context, arg GetReleaseOfFoldPara
 		&i.TaggingSha,
 		&i.Failure,
 		&i.Redeploy,
+		&i.GeneratedFiles,
 	)
 	return i, err
 }
@@ -213,7 +215,7 @@ const insertRelease = `-- name: InsertRelease :one
 insert into release_release (request_id, fold_sha, mode, stage, version, go_version, tag, plan, created_at, updated_at)
 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
 on conflict (request_id, fold_sha) do nothing
-returning id, request_id, fold_sha, mode, stage, version, go_version, tag, plan, attempts, release_sha, tagged_at, publish_state, publish_detail, deploy_state, deploy_detail, merged_sha, merged_at, detail, due_at, created_at, updated_at, application, tagging_sha, failure, redeploy
+returning id, request_id, fold_sha, mode, stage, version, go_version, tag, plan, attempts, release_sha, tagged_at, publish_state, publish_detail, deploy_state, deploy_detail, merged_sha, merged_at, detail, due_at, created_at, updated_at, application, tagging_sha, failure, redeploy, generated_files
 `
 
 type InsertReleaseParams struct {
@@ -268,6 +270,7 @@ func (q *Queries) InsertRelease(ctx context.Context, arg InsertReleaseParams) (R
 		&i.TaggingSha,
 		&i.Failure,
 		&i.Redeploy,
+		&i.GeneratedFiles,
 	)
 	return i, err
 }
@@ -386,7 +389,7 @@ func (q *Queries) ListInFlightReleasesOfRepository(ctx context.Context, arg List
 }
 
 const listLiveReleases = `-- name: ListLiveReleases :many
-select id, request_id, fold_sha, mode, stage, version, go_version, tag, plan, attempts, release_sha, tagged_at, publish_state, publish_detail, deploy_state, deploy_detail, merged_sha, merged_at, detail, due_at, created_at, updated_at, application, tagging_sha, failure, redeploy from release_release
+select id, request_id, fold_sha, mode, stage, version, go_version, tag, plan, attempts, release_sha, tagged_at, publish_state, publish_detail, deploy_state, deploy_detail, merged_sha, merged_at, detail, due_at, created_at, updated_at, application, tagging_sha, failure, redeploy, generated_files from release_release
 where stage not in ('FINALIZED', 'FAILED', 'SUPERSEDED') and (due_at is null or due_at <= $1::timestamptz)
 order by id limit 100
 `
@@ -428,6 +431,7 @@ func (q *Queries) ListLiveReleases(ctx context.Context, now time.Time) ([]Releas
 			&i.TaggingSha,
 			&i.Failure,
 			&i.Redeploy,
+			&i.GeneratedFiles,
 		); err != nil {
 			return nil, err
 		}
@@ -571,7 +575,7 @@ func (q *Queries) ListReadyWithoutRelease(ctx context.Context) ([]ReleaseRequest
 }
 
 const listReleasesDeploying = `-- name: ListReleasesDeploying :many
-select id, request_id, fold_sha, mode, stage, version, go_version, tag, plan, attempts, release_sha, tagged_at, publish_state, publish_detail, deploy_state, deploy_detail, merged_sha, merged_at, detail, due_at, created_at, updated_at, application, tagging_sha, failure, redeploy from release_release where stage = 'DEPLOYING' and tag = $1 and application = $2 order by id
+select id, request_id, fold_sha, mode, stage, version, go_version, tag, plan, attempts, release_sha, tagged_at, publish_state, publish_detail, deploy_state, deploy_detail, merged_sha, merged_at, detail, due_at, created_at, updated_at, application, tagging_sha, failure, redeploy, generated_files from release_release where stage = 'DEPLOYING' and tag = $1 and application = $2 order by id
 `
 
 type ListReleasesDeployingParams struct {
@@ -616,6 +620,7 @@ func (q *Queries) ListReleasesDeploying(ctx context.Context, arg ListReleasesDep
 			&i.TaggingSha,
 			&i.Failure,
 			&i.Redeploy,
+			&i.GeneratedFiles,
 		); err != nil {
 			return nil, err
 		}
@@ -628,7 +633,7 @@ func (q *Queries) ListReleasesDeploying(ctx context.Context, arg ListReleasesDep
 }
 
 const listReleasesOfRequest = `-- name: ListReleasesOfRequest :many
-select id, request_id, fold_sha, mode, stage, version, go_version, tag, plan, attempts, release_sha, tagged_at, publish_state, publish_detail, deploy_state, deploy_detail, merged_sha, merged_at, detail, due_at, created_at, updated_at, application, tagging_sha, failure, redeploy from release_release where request_id = $1 order by id desc
+select id, request_id, fold_sha, mode, stage, version, go_version, tag, plan, attempts, release_sha, tagged_at, publish_state, publish_detail, deploy_state, deploy_detail, merged_sha, merged_at, detail, due_at, created_at, updated_at, application, tagging_sha, failure, redeploy, generated_files from release_release where request_id = $1 order by id desc
 `
 
 // Every release of the request, one per fold, newest first (qits-3929).
@@ -668,6 +673,7 @@ func (q *Queries) ListReleasesOfRequest(ctx context.Context, requestID string) (
 			&i.TaggingSha,
 			&i.Failure,
 			&i.Redeploy,
+			&i.GeneratedFiles,
 		); err != nil {
 			return nil, err
 		}
@@ -680,7 +686,7 @@ func (q *Queries) ListReleasesOfRequest(ctx context.Context, requestID string) (
 }
 
 const listReleasesToRetry = `-- name: ListReleasesToRetry :many
-select rr.id, rr.request_id, rr.fold_sha, rr.mode, rr.stage, rr.version, rr.go_version, rr.tag, rr.plan, rr.attempts, rr.release_sha, rr.tagged_at, rr.publish_state, rr.publish_detail, rr.deploy_state, rr.deploy_detail, rr.merged_sha, rr.merged_at, rr.detail, rr.due_at, rr.created_at, rr.updated_at, rr.application, rr.tagging_sha, rr.failure, rr.redeploy from release_release rr join release_request r on r.id = rr.request_id
+select rr.id, rr.request_id, rr.fold_sha, rr.mode, rr.stage, rr.version, rr.go_version, rr.tag, rr.plan, rr.attempts, rr.release_sha, rr.tagged_at, rr.publish_state, rr.publish_detail, rr.deploy_state, rr.deploy_detail, rr.merged_sha, rr.merged_at, rr.detail, rr.due_at, rr.created_at, rr.updated_at, rr.application, rr.tagging_sha, rr.failure, rr.redeploy, rr.generated_files from release_release rr join release_request r on r.id = rr.request_id
 where r.merged_sha = rr.fold_sha
   and (rr.due_at is null or rr.due_at <= $1::timestamptz)
   and (
@@ -731,6 +737,7 @@ func (q *Queries) ListReleasesToRetry(ctx context.Context, now time.Time) ([]Rel
 			&i.TaggingSha,
 			&i.Failure,
 			&i.Redeploy,
+			&i.GeneratedFiles,
 		); err != nil {
 			return nil, err
 		}
@@ -854,36 +861,40 @@ const saveRelease = `-- name: SaveRelease :execrows
 update release_release set stage = $2, version = $3, go_version = $4, tag = $5, plan = $6, attempts = $7,
     release_sha = $8, tagged_at = $9, publish_state = $10, publish_detail = $11, deploy_state = $12,
     deploy_detail = $13, merged_sha = $14, merged_at = $15, detail = $16, due_at = $17, updated_at = $18,
-    tagging_sha = $19, failure = $20
-where id = $1 and stage = $21
+    tagging_sha = $19, failure = $20,
+    generated_files = case when $2::varchar in ('FINALIZED', 'SUPERSEDED') then null::jsonb else $21::jsonb end
+where id = $1 and stage = $22
 `
 
 type SaveReleaseParams struct {
-	ID            int64
-	Stage         string
-	Version       string
-	GoVersion     *string
-	Tag           string
-	Plan          []byte
-	Attempts      int32
-	ReleaseSha    *string
-	TaggedAt      *time.Time
-	PublishState  *string
-	PublishDetail *string
-	DeployState   *string
-	DeployDetail  *string
-	MergedSha     *string
-	MergedAt      *time.Time
-	Detail        *string
-	DueAt         *time.Time
-	UpdatedAt     time.Time
-	TaggingSha    *string
-	Failure       *string
-	FromStage     string
+	ID             int64
+	Stage          string
+	Version        string
+	GoVersion      *string
+	Tag            string
+	Plan           []byte
+	Attempts       int32
+	ReleaseSha     *string
+	TaggedAt       *time.Time
+	PublishState   *string
+	PublishDetail  *string
+	DeployState    *string
+	DeployDetail   *string
+	MergedSha      *string
+	MergedAt       *time.Time
+	Detail         *string
+	DueAt          *time.Time
+	UpdatedAt      time.Time
+	TaggingSha     *string
+	Failure        *string
+	GeneratedFiles []byte
+	FromStage      string
 }
 
 // Saves a release row only while it stands at the stage its writer read
-// (@from): no row means another driver moved it.
+// (@from): no row means another driver moved it. Finalized and superseded
+// releases clear generated_files so the database does not retain copies of
+// files that are permanently committed in Git.
 func (q *Queries) SaveRelease(ctx context.Context, arg SaveReleaseParams) (int64, error) {
 	result, err := q.db.Exec(ctx, saveRelease,
 		arg.ID,
@@ -906,6 +917,7 @@ func (q *Queries) SaveRelease(ctx context.Context, arg SaveReleaseParams) (int64
 		arg.UpdatedAt,
 		arg.TaggingSha,
 		arg.Failure,
+		arg.GeneratedFiles,
 		arg.FromStage,
 	)
 	if err != nil {

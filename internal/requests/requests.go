@@ -145,6 +145,15 @@ type Service struct {
 	OnChange func()
 	// GoModulePrefix is what the Go modules a bump moves start with.
 	GoModulePrefix string
+	// Domain is QITS_DOMAIN, used for links in release notes and metadata
+	// (qits-6230); falls back to RegistryChangelogPublisher.Domain when empty.
+	Domain string
+	// Tickets reads work-item titles for release notes (qits-6230); falls back
+	// to RegistryChangelogPublisher.Tickets or Work when nil.
+	Tickets TicketReader
+	// ReportExporters overrides the default dynamic report exporter registry
+	// used to generate docs/release-notes/<version>/* report files (qits-6230).
+	ReportExporters []ReportExporter
 	// The seams of the gates (qits-3377); each is a stand-in when nil:
 	// NoAutomations, UnknownDownstream and HoldAtReady.
 	Automations Automations

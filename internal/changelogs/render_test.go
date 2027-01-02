@@ -225,3 +225,52 @@ func TestRenderTicketWithoutDomainAndReportNoChange(t *testing.T) {
 		t.Errorf("expected no-change report highlights:\n%s", md)
 	}
 }
+
+func TestRenderDependenciesSectionDeduplicatedAndWithoutTransitiveTickets(t *testing.T) {
+	commits := []githost.Commit{
+		{
+			Hash: "aaaa111",
+			Message: "chore(qits-900, qits-901): bump(platform): 2 dependencies\n\n" +
+				"- go qits.example.test/qits-lib v0.20261231.1 -> v0.20270102.100 (go.mod)\n\n" +
+				"Release notes:\n" +
+				"- qits-lib 2027.102.100: https://qits.example.test/projects/qits/components/qits-lib/code?tag=2027.102.100&path=docs%2Frelease-notes%2F2027.102.100%2FCHANGELOG.md\n" +
+				"- qits-lib 2027.102.20: https://qits.example.test/projects/qits/components/qits-lib/code?tag=2027.102.20&path=docs%2Frelease-notes%2F2027.102.20%2FCHANGELOG.md\n" +
+				"- alpha-lib 2026.1201.1: https://qits.example.test/projects/qits/components/alpha-lib/docs/@changelog/alpha-lib/-/2026.1201.1\n",
+		},
+		{
+			Hash: "bbbb222",
+			Message: "chore(qits-902): bump(platform): 1 dependencies\n\n" +
+				"Release notes:\n" +
+				"- qits-lib 2027.102.20: https://qits.example.test/projects/qits/components/qits-lib/docs/@changelog/qits-lib/-/2027.102.20\n" +
+				"- beta-lib 2027.102.5 (docs/release-notes/2027.102.5/CHANGELOG.md)\n",
+		},
+		{
+			Hash:    "cccc333",
+			Message: "feat(qits-6230): direct change",
+		},
+	}
+	md := Render(Input{
+		Repository:     "qits-consumer-service",
+		Version:        "2027.102.140000",
+		Domain:         "example.test",
+		Commits:        commits,
+		SourceBranches: []string{"ticket/qits-6230"},
+	})
+	wantDeps := "## Dependencies\n\n" +
+		"- `alpha-lib` [`2026.1201.1`](https://qits.example.test/projects/qits/components/alpha-lib/docs/@changelog/alpha-lib/-/2026.1201.1)\n" +
+		"- `beta-lib` `2027.102.5` (`docs/release-notes/2027.102.5/CHANGELOG.md`)\n" +
+		"- `qits-lib` [`2027.102.20`](https://qits.example.test/projects/qits/components/qits-lib/code?tag=2027.102.20&path=docs%2Frelease-notes%2F2027.102.20%2FCHANGELOG.md)\n" +
+		"- `qits-lib` [`2027.102.100`](https://qits.example.test/projects/qits/components/qits-lib/code?tag=2027.102.100&path=docs%2Frelease-notes%2F2027.102.100%2FCHANGELOG.md)"
+	if !strings.Contains(md, wantDeps) {
+		t.Fatalf("missing or misordered ## Dependencies section:\n%s", md)
+	}
+	// Transitive bump tickets qits-900/901/902 must never leak into ## Tickets or associated tickets:.
+	for _, leaked := range []string{"qits-900", "qits-901", "qits-902"} {
+		if strings.Contains(md, "[`"+leaked+"`]") || strings.Contains(lastNonEmptyLine(md), leaked) {
+			t.Fatalf("transitive bump ticket %s leaked:\n%s", leaked, md)
+		}
+	}
+	if got := lastNonEmptyLine(md); got != "associated tickets: `qits-6230`" {
+		t.Fatalf("footer = %q, want associated tickets: `qits-6230`", got)
+	}
+}

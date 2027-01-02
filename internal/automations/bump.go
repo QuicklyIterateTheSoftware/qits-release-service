@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"path"
 	"regexp"
 	"slices"
@@ -14,6 +15,7 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/changelogs"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	rel "qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -264,10 +266,23 @@ const (
 // maxRunEnv bounds the change list the run step's environment carries.
 const maxRunEnv = 96 << 10
 
+// changelogRead is one upstream release's changelog Markdown and how it was
+// found, so bumpMessage can link directly to the upstream repository's
+// docs/release-notes/<version>/CHANGELOG.md or fall back to its legacy docs
+// artifact (qits-6230).
+type changelogRead struct {
+	content     string
+	projectSlug string
+	inRepo      bool
+}
+
 // bumpInputs are what a bump is planned from, read by the service.
 type bumpInputs struct {
 	changes []Change
 	item    string
+	// domain and projectSlug build direct links to upstream release notes.
+	domain      string
+	projectSlug string
 	// tree is the fold's files; poms the content of each tracked pom.xml
 	// (read only when a pact adopt needs them).
 	tree []string
@@ -277,8 +292,9 @@ type bumpInputs struct {
 	// tags resolves a gitlink: the commit of the sibling's tag, "" when the
 	// sibling or the tag is not there.
 	tags func(sibling, tag string) (string, error)
-	// changelog reads one published changelog.
-	changelog func(repository, version string) (string, error)
+	// changelog reads one upstream changelog (in-repo release notes or legacy
+	// @changelog artifact fallback).
+	changelog func(repository, version string) (changelogRead, error)
 	// registry is the platform's npm origin.
 	registry string
 	wrapper  bool
@@ -429,10 +445,12 @@ func planBump(in bumpInputs, goModulePrefix string) (Rules, error) {
 	return rules, nil
 }
 
-// bumpMessage is the commit message Java's step and postlude wrote:
+// bumpMessage is the commit message of a dependency bump:
 // `[chore(<tickets>): ]bump(<item>): N dependencies`, then the body lines
-// of what was applied and the changelogs `qits changelog bump-message`
-// read, each repository by name and its versions in version order.
+// of what was applied and a `Release notes:` section linking directly to each
+// bumped upstream version's release notes in its own repository (or legacy
+// @changelog artifact fallback), without copying upstream changelog bodies
+// (qits-6230).
 func bumpMessage(in bumpInputs, n int, body []string, applied map[string]bool) (string, error) {
 	versions := map[string][]string{}
 	for _, c := range in.changes {
@@ -451,20 +469,19 @@ func bumpMessage(in bumpInputs, n int, body []string, applied map[string]bool) (
 	}
 	sort.Strings(repos)
 	tickets := map[string]bool{}
-	var sections []string
+	var notes []string
 	for _, repo := range repos {
 		vs := versions[repo]
 		sort.SliceStable(vs, func(i, j int) bool { return versionOrder(vs[i], vs[j]) < 0 })
-		var blocks []string
 		for _, v := range vs {
-			content, err := in.changelog(repo, v)
+			entry, err := in.changelog(repo, v)
 			if errors.Is(err, changelogs.ErrNotFound) {
 				return "", refusef("no changelog for %s %s", repo, v)
 			}
 			if err != nil {
 				return "", err
 			}
-			content = strings.TrimRight(content, "\r\n")
+			content := strings.TrimRight(entry.content, "\r\n")
 			ids, err := associatedTickets(content)
 			if err != nil {
 				return "", refusef("the changelog of %s %s is malformed: %v", repo, v, err)
@@ -472,9 +489,12 @@ func bumpMessage(in bumpInputs, n int, body []string, applied map[string]bool) (
 			for _, id := range ids {
 				tickets[id] = true
 			}
-			blocks = append(blocks, "# "+v+"\n"+content)
+			slug := strings.TrimSpace(entry.projectSlug)
+			if slug == "" {
+				slug = strings.TrimSpace(in.projectSlug)
+			}
+			notes = append(notes, formatReleaseNoteLink(strings.TrimSpace(in.domain), slug, repo, v, entry.inRepo))
 		}
-		sections = append(sections, "## "+repo+"\n"+strings.Join(blocks, "\n\n"))
 	}
 	subject := BumpSubject(in.item, n)
 	if len(tickets) > 0 {
@@ -489,7 +509,9 @@ func bumpMessage(in bumpInputs, n int, body []string, applied map[string]bool) (
 	if b := strings.TrimRight(strings.Join(body, "\n"), "\n"); b != "" {
 		rest = append(rest, b)
 	}
-	rest = append(rest, sections...)
+	if len(notes) > 0 {
+		rest = append(rest, "Release notes:\n"+strings.Join(notes, "\n"))
+	}
 	msg := subject + "\n"
 	if r := strings.TrimRight(strings.Join(rest, "\n\n"), "\n"); r != "" {
 		msg += "\n" + r + "\n"
@@ -498,6 +520,21 @@ func bumpMessage(in bumpInputs, n int, body []string, applied map[string]bool) (
 		return "", refusef("the bump's commit message is %d bytes; an automation commits at most %d", len(msg), maxBodyBytes)
 	}
 	return msg, nil
+}
+
+func formatReleaseNoteLink(domain, slug, repo, version string, inRepo bool) string {
+	if domain != "" && slug != "" {
+		if inRepo {
+			relPath := rel.ReleaseNotesPrefix(version) + "CHANGELOG.md"
+			u := fmt.Sprintf("https://qits.%s/projects/%s/components/%s/code?tag=%s&path=%s",
+				domain, url.PathEscape(slug), url.PathEscape(repo), url.QueryEscape(version), url.QueryEscape(relPath))
+			return fmt.Sprintf("- %s %s: %s", repo, version, u)
+		}
+		u := fmt.Sprintf("https://qits.%s/projects/%s/components/%s/docs/@changelog/%s/-/%s",
+			domain, url.PathEscape(slug), url.PathEscape(repo), url.PathEscape(repo), url.PathEscape(version))
+		return fmt.Sprintf("- %s %s: %s", repo, version, u)
+	}
+	return fmt.Sprintf("- %s %s (%sCHANGELOG.md)", repo, version, rel.ReleaseNotesPrefix(version))
 }
 
 // associatedTickets are the ids the last non-empty line of a changelog
@@ -778,7 +815,8 @@ func (s *Service) bumpRules(ctx context.Context, r store.ReleaseRequest, a store
 	if err := json.Unmarshal(a.Changes, &changes); err != nil {
 		return Rules{}, refusef("the change list of the bump is unreadable: %v", err)
 	}
-	in := bumpInputs{changes: changes, item: item, tree: f.tree, poms: map[string]string{}, wrapper: f.wrapper, gitmodules: f.files[".gitmodules"],
+	in := bumpInputs{changes: changes, item: item, domain: s.Domain, projectSlug: text(r.ProjectSlug),
+		tree: f.tree, poms: map[string]string{}, wrapper: f.wrapper, gitmodules: f.files[".gitmodules"],
 		registry: "https://registry.qits." + s.Domain}
 	if s.Registries != nil {
 		in.registry = s.Registries()
@@ -793,6 +831,22 @@ func (s *Service) bumpRules(ctx context.Context, r store.ReleaseRequest, a store
 				in.poms[p] = content
 			}
 		}
+	}
+	var (
+		cachedRepos []githost.Repository
+		reposLoaded bool
+	)
+	projectRepos := func() ([]githost.Repository, error) {
+		if reposLoaded {
+			return cachedRepos, nil
+		}
+		repos, err := s.Githost.ProjectRepositories(ctx, r.ProjectID)
+		if err != nil {
+			return nil, githostErr("the project's repositories", err)
+		}
+		cachedRepos = repos
+		reposLoaded = true
+		return cachedRepos, nil
 	}
 	read := map[string][]byte{}
 	in.read = func(p string) ([]byte, error) {
@@ -810,9 +864,9 @@ func (s *Service) bumpRules(ctx context.Context, r store.ReleaseRequest, a store
 		return read[p], nil
 	}
 	in.tags = func(sibling, tag string) (string, error) {
-		repos, err := s.Githost.ProjectRepositories(ctx, r.ProjectID)
+		repos, err := projectRepos()
 		if err != nil {
-			return "", githostErr("the project's repositories", err)
+			return "", err
 		}
 		for _, row := range repos {
 			if row.Name == nil || *row.Name != sibling || row.Archived {
@@ -845,9 +899,9 @@ func (s *Service) bumpRules(ctx context.Context, r store.ReleaseRequest, a store
 		if current == "" {
 			return "", nil
 		}
-		repos, err := s.Githost.ProjectRepositories(ctx, r.ProjectID)
+		repos, err := projectRepos()
 		if err != nil {
-			return "", githostErr("the project's repositories", err)
+			return "", err
 		}
 		for _, row := range repos {
 			if row.Name == nil || *row.Name != sibling || row.Archived {
@@ -867,15 +921,38 @@ func (s *Service) bumpRules(ctx context.Context, r store.ReleaseRequest, a store
 		}
 		return "", nil
 	}
-	in.changelog = func(repository, version string) (string, error) {
+	in.changelog = func(repository, version string) (changelogRead, error) {
+		slug := text(r.ProjectSlug)
+		repos, err := projectRepos()
+		if err != nil {
+			return changelogRead{}, err
+		}
+		for _, row := range repos {
+			if row.Name == nil || *row.Name != repository || row.Archived {
+				continue
+			}
+			if row.ProjectSlug != "" {
+				slug = row.ProjectSlug
+			}
+			content, err := s.Githost.File(ctx, row.ID, "refs/tags/"+version, rel.ReleaseNotesPrefix(version)+"CHANGELOG.md")
+			switch {
+			case err == nil:
+				return changelogRead{content: content, projectSlug: slug, inRepo: true}, nil
+			case errors.Is(err, githost.ErrNotFound), errors.Is(err, githost.ErrNoSuchRev):
+				// Legacy upstream release without in-repo release notes: fall back to qits-artifacts.
+			default:
+				return changelogRead{}, fmt.Errorf("%w: the release notes of %s %s: %v", errGithost, repository, version, err)
+			}
+			break
+		}
 		if s.Changelogs == nil {
-			return "", refusef("no docs store is configured to read the changelog of %s %s", repository, version)
+			return changelogRead{}, refusef("no docs store is configured to read the changelog of %s %s", repository, version)
 		}
 		content, err := s.Changelogs.Changelog(ctx, repository, version)
 		if err != nil && !errors.Is(err, changelogs.ErrNotFound) {
-			return "", fmt.Errorf("%w: the changelog of %s %s: %v", errGithost, repository, version, err)
+			return changelogRead{}, fmt.Errorf("%w: the changelog of %s %s: %v", errGithost, repository, version, err)
 		}
-		return content, err
+		return changelogRead{content: content, projectSlug: slug, inRepo: false}, err
 	}
 	return planBump(in, s.GoModulePrefix)
 }

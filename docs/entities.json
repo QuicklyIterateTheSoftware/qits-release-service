@@ -855,6 +855,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "getReleaseCommitFiles",
+          "method": "GET",
+          "path": "/release/api/release-commit-files",
+          "dto": "ReleaseCommitFilesDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "getReleaseRequest",
           "method": "GET",
           "path": "/release/api/repositories/{repoId}/release-requests/{requestId}",

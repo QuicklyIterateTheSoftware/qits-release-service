@@ -211,7 +211,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	}
 	gh := githost.New(cfg.GithostURL, tokens)
 	// The release (qits-3379).
-	rr := &requests.Service{DB: pool, Githost: gh, Log: log, Lifetime: ctx, GoModulePrefix: cfg.GoModulePrefix, Releases: gh,
+	rr := &requests.Service{DB: pool, Githost: gh, Log: log, Lifetime: ctx, GoModulePrefix: cfg.GoModulePrefix, Domain: cfg.Domain, Releases: gh,
 		StallPending: cfg.StallPending, StallReady: cfg.StallReady, StallReleased: cfg.StallReleased}
 	credentials := idptokens.New(auth.IdpURL(), tokens.ClientID, tokens.ClientSecret)
 	co := &checkout.Service{
@@ -222,7 +222,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	// The review threads (qits-3639): an unattended thread's ticket goes
 	// through qits-projects' work API with the service's own client.
 	atProjects := projects.New(cfg.ProjectsURL, tokens)
-	rr.Work, rr.Projects, co.Tickets = atProjects, atProjects, atProjects
+	rr.Work, rr.Projects, rr.Tickets, co.Tickets = atProjects, atProjects, atProjects, atProjects
 	// Downstream closure (qits-3381): qits-maintenance answers which
 	// repositories pin a repository, cached 5 minutes per repository.
 	if cfg.MaintenanceURL != "" {

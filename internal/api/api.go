@@ -68,7 +68,7 @@ var (
 	admins = []string{Admin, AdminAgent}
 )
 
-// Routes are the operations of docs/openapi.yml, all but putStepReport.
+// Routes are the operations of docs/openapi.yml, all but the step-nonce doors.
 var Routes = []Route{
 	// ReleaseRequestController: /repositories/{repoId}/release-requests.
 	op(apigen.OpCreateReleaseRequest, callers...),

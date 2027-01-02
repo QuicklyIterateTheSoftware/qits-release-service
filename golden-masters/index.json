@@ -4512,6 +4512,36 @@
       ]
     },
     {
+      "name": "a release request whose release commit step runs",
+      "slug": "a-release-request-whose-release-commit-step-runs",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "qualifiedId": "csa-rr-1",
+        "repoId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000011",
+        "stepNonce": "66666666666666666666666666666666"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getReleaseCommitFiles",
+          "method": "GET",
+          "path": "/release/api/release-commit-files",
+          "headers": {
+            "Qits-Step-Nonce": "{stepNonce}"
+          },
+          "status": 200,
+          "file": "a-release-request-whose-release-commit-step-runs/getReleaseCommitFiles.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a folded release request on a released version",
       "slug": "a-folded-release-request-on-a-released-version",
       "params": {

@@ -3,15 +3,18 @@ package checkout
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
 	"qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/requests"
 	"qits.wohlben.eu/qits-release-service/internal/store"
+	"qits.wohlben.eu/qits-release-service/internal/tool"
 )
 
 // The release commit's side of the standing checkout (qits-3545, the
@@ -84,7 +87,8 @@ func isReleaseCommit(step dsl.PlanStep) bool {
 }
 
 // releaseCommitEnv is what the release commit step is told: the version,
-// the request, and the plan's edits, read from the release it commits.
+// the request, the plan's edits, and where to fetch generated release-notes
+// files, read from the release it commits.
 func (s *Service) releaseCommitEnv(ctx context.Context, r store.ReleaseRequest, run store.ReleaseStepRun, step dsl.PlanStep) (map[string]string, error) {
 	if !isReleaseCommit(step) {
 		return nil, nil
@@ -103,6 +107,53 @@ func (s *Service) releaseCommitEnv(ctx context.Context, r store.ReleaseRequest, 
 		return nil, fmt.Errorf("the release commit worktree %s is not the request's release %s at %s, with edits", w.Name, rel.Version, short(run.Sha))
 	}
 	edits, _ := json.Marshal(p.Edits)
-	return map[string]string{"QITS_VERSION": rel.Version, automations.EnvReleaseEdits: string(edits),
-		automations.EnvReleaseRequest: r.QualifiedID}, nil
+	env := map[string]string{
+		"QITS_VERSION":                rel.Version,
+		automations.EnvReleaseEdits:   string(edits),
+		automations.EnvReleaseRequest: r.QualifiedID,
+	}
+	if address := s.Platform.ReleaseCommitFilesURL(); address != "" {
+		env[automations.EnvReleaseFilesURL] = address
+	}
+	return env, nil
+}
+
+// ErrNoReleaseCommitStep is a release-commit-files read from a caller that is
+// not an active release commit step.
+var ErrNoReleaseCommitStep = errors.New("no release commit step runs with this nonce")
+
+// ReleaseCommitFiles returns the version and generated docs/release-notes/<version>/*
+// files stored for the running release commit step identified by nonce (qits-6230).
+func (s *Service) ReleaseCommitFiles(ctx context.Context, nonce string) (apigen.ReleaseCommitFilesDto, error) {
+	if !tool.IsNonce(nonce) {
+		return apigen.ReleaseCommitFilesDto{}, ErrNoReleaseCommitStep
+	}
+	q := s.queries()
+	step, err := q.GetReleaseCommitStep(ctx, store.GetReleaseCommitStepParams{
+		Nonce:        nonce,
+		Phase:        string(dsl.Checkout),
+		Step:         automations.ReleaseCommitStepName,
+		Owner:        string(dsl.OwnerPlatform),
+		WorktreeKind: apigen.ReleaseWorktreeKindReleaseCommit.String(),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return apigen.ReleaseCommitFilesDto{}, ErrNoReleaseCommitStep
+	}
+	if err != nil {
+		return apigen.ReleaseCommitFilesDto{}, err
+	}
+	rel, err := q.GetReleaseOfFold(ctx, store.GetReleaseOfFoldParams{RequestID: step.RequestID, FoldSha: step.Sha})
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && rel.Version != step.Version) {
+		return apigen.ReleaseCommitFilesDto{}, ErrNoReleaseCommitStep
+	}
+	if err != nil {
+		return apigen.ReleaseCommitFilesDto{}, err
+	}
+	files := map[string]string{}
+	if len(rel.GeneratedFiles) > 0 {
+		if err := json.Unmarshal(rel.GeneratedFiles, &files); err != nil {
+			return apigen.ReleaseCommitFilesDto{}, err
+		}
+	}
+	return apigen.ReleaseCommitFilesDto{Version: rel.Version, Files: files}, nil
 }

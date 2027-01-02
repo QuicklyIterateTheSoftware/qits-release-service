@@ -201,7 +201,7 @@ func (q *Queries) ListPhaseRunsOf(ctx context.Context, arg ListPhaseRunsOfParams
 }
 
 const listReleasesOfFolds = `-- name: ListReleasesOfFolds :many
-select id, request_id, fold_sha, mode, stage, version, go_version, tag, plan, attempts, release_sha, tagged_at, publish_state, publish_detail, deploy_state, deploy_detail, merged_sha, merged_at, detail, due_at, created_at, updated_at, application, tagging_sha, failure, redeploy from release_release where request_id = any($1::text[]) and fold_sha = any($2::text[])
+select id, request_id, fold_sha, mode, stage, version, go_version, tag, plan, attempts, release_sha, tagged_at, publish_state, publish_detail, deploy_state, deploy_detail, merged_sha, merged_at, detail, due_at, created_at, updated_at, application, tagging_sha, failure, redeploy, generated_files from release_release where request_id = any($1::text[]) and fold_sha = any($2::text[])
 `
 
 type ListReleasesOfFoldsParams struct {
@@ -245,6 +245,7 @@ func (q *Queries) ListReleasesOfFolds(ctx context.Context, arg ListReleasesOfFol
 			&i.TaggingSha,
 			&i.Failure,
 			&i.Redeploy,
+			&i.GeneratedFiles,
 		); err != nil {
 			return nil, err
 		}

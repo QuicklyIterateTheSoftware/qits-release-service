@@ -78,6 +78,42 @@ type Artifact struct {
 	Why          string `json:"why"`
 }
 
+// ReleaseNotesDir is the repository directory holding versioned release notes
+// and dynamic reports committed with each release (qits-6230).
+const ReleaseNotesDir = "docs/release-notes"
+
+// CommitFilesPath is the nonce-authenticated endpoint serving generated
+// release-commit files to the release commit step (qits-6230).
+const CommitFilesPath = "/release/api/release-commit-files"
+
+// ReleaseNotesPrefix is the directory prefix for version's generated release
+// notes and reports: "docs/release-notes/<version>/".
+func ReleaseNotesPrefix(version string) string {
+	return ReleaseNotesDir + "/" + version + "/"
+}
+
+// IsReleaseNotesPath reports whether p lies under docs/release-notes/.
+func IsReleaseNotesPath(p string) bool {
+	return strings.HasPrefix(p, ReleaseNotesDir+"/")
+}
+
+// IsReleaseNotesFile reports whether p is a clean relative file strictly under
+// docs/release-notes/<version>/ with no traversal.
+func IsReleaseNotesFile(version, p string) bool {
+	if version == "" {
+		return false
+	}
+	prefix := ReleaseNotesPrefix(version)
+	if !strings.HasPrefix(p, prefix) || len(p) <= len(prefix) {
+		return false
+	}
+	if path.Clean(p) != p || strings.Contains(p, "..") {
+		return false
+	}
+	rel := strings.TrimPrefix(p, prefix)
+	return !strings.HasPrefix(rel, "/") && !strings.HasSuffix(rel, "/") && rel != "." && rel != ".."
+}
+
 // Content is the release commit's files and their new content.
 func (p Plan) Content() map[string]string {
 	out := map[string]string{}
@@ -85,6 +121,21 @@ func (p Plan) Content() map[string]string {
 		out[k] = string(v)
 	}
 	return out
+}
+
+// WithFiles returns a copy of p with extra files merged into its content and
+// Edits recomputed in sorted path order.
+func (p Plan) WithFiles(extra map[string][]byte) Plan {
+	merged := make(map[string][]byte, len(p.content)+len(extra))
+	for k, v := range p.content {
+		merged[k] = v
+	}
+	for k, v := range extra {
+		merged[k] = v
+	}
+	p.content = merged
+	p.Edits = Edits(merged)
+	return p
 }
 
 // Input is what a plan is made for.

@@ -1,8 +1,11 @@
 package api
 
 import (
+	"compress/gzip"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"qits.wohlben.eu/qits-release-service/internal/apigen"
@@ -61,4 +64,41 @@ func (a API) PutStepReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// GetReleaseCommitFiles answers GET /release/api/release-commit-files: the
+// generated docs/release-notes/<version>/* files for a running release commit
+// step, authenticated strictly by Qits-Step-Nonce (qits-6230).
+func (a API) GetReleaseCommitFiles(w http.ResponseWriter, r *http.Request) {
+	nonce := r.Header.Get(reports.NonceHeader)
+	files, err := a.Checkout.ReleaseCommitFiles(r.Context(), nonce)
+	if err != nil {
+		if errors.Is(err, checkout.ErrNoReleaseCommitStep) {
+			app.JSON(w, http.StatusForbidden, apigen.APIError{Message: "Only the running release commit step may read its generated files."})
+			return
+		}
+		app.JSON(w, http.StatusInternalServerError, calls.Failed(a.Log)(r, err))
+		return
+	}
+	if acceptsGzip(r.Header.Get("Accept-Encoding")) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("Vary", "Accept-Encoding")
+		w.WriteHeader(http.StatusOK)
+		gz := gzip.NewWriter(w)
+		_ = json.NewEncoder(gz).Encode(files)
+		_ = gz.Close()
+		return
+	}
+	app.JSON(w, http.StatusOK, files)
+}
+
+func acceptsGzip(header string) bool {
+	for part := range strings.SplitSeq(header, ",") {
+		enc, _, _ := strings.Cut(strings.TrimSpace(part), ";")
+		if strings.EqualFold(strings.TrimSpace(enc), "gzip") {
+			return true
+		}
+	}
+	return false
 }

@@ -12,6 +12,7 @@ import (
 
 	"qits.wohlben.eu/qits-release-service/internal/automations"
 	"qits.wohlben.eu/qits-release-service/internal/dsl"
+	"qits.wohlben.eu/qits-release-service/internal/release"
 	"qits.wohlben.eu/qits-release-service/internal/reports"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 	"qits.wohlben.eu/qits-release-service/internal/system"
@@ -73,6 +74,15 @@ func (p Platform) ReportURL() string {
 		return ""
 	}
 	return "https://release.qits." + p.Domain + reports.Path
+}
+
+// ReleaseCommitFilesURL is where the release commit step reads its generated
+// docs/release-notes/<version>/* files (qits-6230); "" without a domain.
+func (p Platform) ReleaseCommitFilesURL() string {
+	if p.Domain == "" {
+		return ""
+	}
+	return "https://release.qits." + p.Domain + release.CommitFilesPath
 }
 
 // Check says what is wrong with the platform's settings, or nil.

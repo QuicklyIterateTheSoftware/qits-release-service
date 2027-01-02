@@ -53,7 +53,7 @@ var entityDocs = entitydocs.Options{
 		"release_pipeline":          entitydocs.Domain("getReleaseRequestPipelines", "rerunReleasePipelinePhase"),
 		"release_preparer_spec":     entitydocs.Domain("getReleasePreparers"),
 		"release_queue_wait":        entitydocs.Technical("Recorded queue wait durations for release-time metrics; bookkeeping no API hands it out"),
-		"release_release":           entitydocs.Domain("listProjectLastReleases", "getReleaseRequest", "getProjectReleaseRequest", "listReleaseRequests", "listProjectReleaseRequests", "listRepositoryReleaseRequests", "getReleaseRequestArtifacts"),
+		"release_release":           entitydocs.Domain("listProjectLastReleases", "getReleaseRequest", "getProjectReleaseRequest", "listReleaseRequests", "listProjectReleaseRequests", "listRepositoryReleaseRequests", "getReleaseRequestArtifacts", "getReleaseCommitFiles"),
 		"release_report":            entitydocs.Domain("getReleaseRequestReports", "getReleaseRequestTestReport", "getReleaseRequestTestReportDetails", "getReleaseRequestChangedCoverage", "getReleaseRequestSizeReport", "putStepReport"),
 		"release_report_test": entitydocs.Domain("listReleaseRequestTests", "getReleaseRequestTest", "getReleaseRequestTestReportDetails").
 			NotBackedUp("history of individual test results, nothing needs it to run"),

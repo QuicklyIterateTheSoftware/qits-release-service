@@ -50,8 +50,8 @@ func TestRoutesAreTheOperations(t *testing.T) {
 			t.Errorf("%s: outside %s", r.Pattern(), api.Prefix)
 		}
 	}
-	// The one operation without roles: its caller has a step's nonce only.
-	routes = append(routes, apigen.OpPutStepReport.Pattern)
+	// The two operations without roles: their callers have a step's nonce only.
+	routes = append(routes, apigen.OpPutStepReport.Pattern, apigen.OpGetReleaseCommitFiles.Pattern)
 	slices.Sort(routes)
 	slices.Sort(rec.patterns)
 	if !slices.Equal(routes, rec.patterns) {
