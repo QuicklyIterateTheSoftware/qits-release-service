@@ -138,19 +138,19 @@ func (now reading) asksMoreThan(shown reading) bool {
 	})
 }
 
-// configItems are a fold's changes under .config/qits/: each path with the
-// hash of its change, its modes and its blobs before and after (qits-5125). A
-// file changed again, or changed the same way on top of another content, is
+// changeItems are a fold's changes matching match: each path with the hash of
+// its change, its modes and its blobs before and after (qits-5125, qits-6232).
+// A file changed again, or changed the same way on top of another content, is
 // another item; a main that moved elsewhere does not matter. nil when the
 // changes cannot be told whole: a cut-off list, or a side whose blob is not
 // named.
-func configItems(changes githost.Changes) []string {
+func changeItems(changes githost.Changes, match func(githost.FileChange) bool) []string {
 	if changes.Truncated {
 		return nil
 	}
 	items := []string{}
 	for _, f := range changes.Files {
-		if !strings.HasPrefix(f.Path, configDir) && (f.OldPath == nil || !strings.HasPrefix(*f.OldPath, configDir)) {
+		if !match(f) {
 			continue
 		}
 		if f.OldSha == nil && f.ChangeType != "ADDED" || f.NewSha == nil && f.ChangeType != "DELETED" {
@@ -164,6 +164,13 @@ func configItems(changes githost.Changes) []string {
 		items = append(items, f.Path+" "+hex.EncodeToString(sum[:]))
 	}
 	return items
+}
+
+// configItems are a fold's changes under .config/qits/.
+func configItems(changes githost.Changes) []string {
+	return changeItems(changes, func(f githost.FileChange) bool {
+		return strings.HasPrefix(f.Path, configDir) || f.OldPath != nil && strings.HasPrefix(*f.OldPath, configDir)
+	})
 }
 
 // ApprovalCarryPolicy is the one place that decides whether a REQUEST

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"gopkg.in/yaml.v3"
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/reviewpaths"
 	"qits.wohlben.eu/qits-release-service/internal/store"
 )
 
@@ -24,9 +25,9 @@ type Requirement struct {
 	// Detail names what made it: the paths, as Java's detail list.
 	Detail []string `json:"detail"`
 	// Items are the whole of what made it, which Detail may cut short: the
-	// paths, for config-directory each with the hash of its change (configItems).
-	// Empty where nothing but the requirement itself is approved, nil where
-	// the list of changes was cut off (qits-5220).
+	// paths, for config-directory and review-paths each with the hash of its
+	// change (changeItems). Empty where nothing but the requirement itself is
+	// approved, nil where the list of changes was cut off or invalid (qits-5220).
 	Items []string `json:"-"`
 	// Position orders the requirements, as Java's source order.
 	Position int `json:"-"`
@@ -40,6 +41,7 @@ type Requirement struct {
 const (
 	reqManualReview    = "manual-review"
 	reqConfigDirectory = "config-directory"
+	reqReviewPaths     = "review-paths"
 	reqNoChanges       = "no-changes"
 	reqContractPrefix  = "contract:"
 )
@@ -212,11 +214,21 @@ func (s *Service) readRequirements(ctx context.Context, r store.ReleaseRequest, 
 	deskApproves := s.deskApprovesOf(ctx)
 
 	var reqs []Requirement
-	manual, err := s.manualReview(ctx, r)
+	settings, found, err := s.readRepositorySettings(ctx, r)
 	if err != nil {
 		return nil, err
 	}
-	if manual {
+	if found && settings.ParseErr != nil {
+		// Fail closed to strictly person-only review with nil Items so desk
+		// cannot bypass a broken settings file that may have held review-paths.
+		reqs = append(reqs, Requirement{
+			ID:       reqManualReview,
+			Reason:   "could not parse " + repositorySettings + "; failing closed to manual person review",
+			Admits:   []string{rolePerson},
+			Items:    nil,
+			Position: 100,
+		})
+	} else if settings.ManualReview {
 		reqs = append(reqs, Requirement{ID: reqManualReview, Reason: "the repository asks a person to review every release (" + repositorySettings + ")",
 			Admits: admitDesk([]string{rolePerson}, deskApproves[reqManualReview]), Items: []string{}, Position: 100})
 	}
@@ -251,6 +263,47 @@ func (s *Service) readRequirements(ctx context.Context, r store.ReleaseRequest, 
 		}
 		reqs = append(reqs, Requirement{ID: reqConfigDirectory, Reason: "changes " + configDir + ", which decides how the repository releases",
 			Admits: admitDesk([]string{rolePerson}, !changes.Truncated && deskApproves[reqConfigDirectory]), Detail: touched, Items: configItems(changes), Position: 200})
+	}
+	if settings.ParseErr == nil {
+		if settings.ReviewPathsErr != nil {
+			reqs = append(reqs, Requirement{
+				ID:              reqReviewPaths,
+				Reason:          "invalid review-paths in " + repositorySettings,
+				Admits:          []string{rolePerson},
+				ExcludesAuthors: false,
+				Detail:          []string{settings.ReviewPathsErr.Error()},
+				Items:           nil,
+				Position:        300,
+			})
+		} else if effective := reviewpaths.EffectivePaths(settings.ReviewPaths); len(effective) > 0 {
+			var matched []string
+			seenMatched := map[string]bool{}
+			for _, p := range paths {
+				if reviewpaths.Matches(effective, p) && !seenMatched[p] {
+					seenMatched[p] = true
+					matched = append(matched, p)
+				}
+			}
+			slices.Sort(matched)
+			if len(matched) > 0 || changes.Truncated {
+				detail := matched
+				if changes.Truncated {
+					detail = append(detail, "(the list of changes is cut off)")
+				}
+				matchChange := func(f githost.FileChange) bool {
+					return reviewpaths.Matches(effective, f.Path) || f.OldPath != nil && reviewpaths.Matches(effective, *f.OldPath)
+				}
+				reqs = append(reqs, Requirement{
+					ID:              reqReviewPaths,
+					Reason:          "changes paths requiring manual review (" + repositorySettings + ")",
+					Admits:          []string{rolePerson},
+					ExcludesAuthors: false,
+					Detail:          detail,
+					Items:           changeItems(changes, matchChange),
+					Position:        300,
+				})
+			}
+		}
 	}
 	if len(paths) == 0 && !changes.Truncated {
 		reqs = append(reqs, Requirement{ID: reqNoChanges, Reason: "the fold adds nothing to " + r.MainBranch,
@@ -384,24 +437,18 @@ func (s *Service) needsContractReview(ctx context.Context, r store.ReleaseReques
 	return false
 }
 
-// manualReview reads manual-review: true from the repository's
-// .config/qits/release-requests.yml at main (Java ManualReviewSource,
-// ReleaseRequestSettingsParser.java:35-106). A file that does not parse
-// asks for the review: it fails closed.
-func (s *Service) manualReview(ctx context.Context, r store.ReleaseRequest) (bool, error) {
+// readRepositorySettings reads and parses .config/qits/release-requests.yml at
+// the repository's main branch once per requirement reading (qits-6232).
+// Transient githost errors (other than ErrNotFound) return wrapped ErrGithost.
+func (s *Service) readRepositorySettings(ctx context.Context, r store.ReleaseRequest) (reviewpaths.ParseResult, bool, error) {
 	content, err := s.Githost.File(ctx, r.RepoID, r.MainBranch, repositorySettings)
 	if errors.Is(err, githost.ErrNotFound) {
-		return false, nil
+		return reviewpaths.ParseResult{}, false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("%w: %s: %v", ErrGithost, repositorySettings, err)
+		return reviewpaths.ParseResult{}, false, fmt.Errorf("%w: %s: %v", ErrGithost, repositorySettings, err)
 	}
-	var doc map[string]any
-	if err := yaml.Unmarshal([]byte(content), &doc); err != nil {
-		return true, nil
-	}
-	on, _ := doc["manual-review"].(bool)
-	return on, nil
+	return reviewpaths.Parse([]byte(content)), true, nil
 }
 
 // headsOf are the sources the fold at sha took.

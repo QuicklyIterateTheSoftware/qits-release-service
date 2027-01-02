@@ -31,11 +31,13 @@
 //
 // It also validates backup declarations in .config/qits/backup[.variant].yml
 // against their corresponding deployments[.variant].yml (qits-6000, backup.go),
-// and verifies that every Go service with SQL migrations (archetype: go-service
+// verifies that every Go service with SQL migrations (archetype: go-service
 // or a deployments.yml, a root go.mod, and migrations/V<n>__*.sql) declares and
 // commits both contracts.entities (a non-empty valid JSON file) and
 // contracts.database (a directory with at least one .md diagram) in release.yml
-// (qits-6208, entitydocs.go), skipping Go libraries like qits-eventstream-golib.
+// (qits-6208, entitydocs.go), skipping Go libraries like qits-eventstream-golib,
+// and validates .config/qits/release-requests.yml review-paths when present
+// (qits-6232, reviewpaths.go).
 //
 // Before the step runs, the service asks qits-deployments whether the
 // fold's deployments.yml would be refused at deploy for its host
@@ -140,6 +142,17 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 		}
 		refusal += entityDocsRefusal
 	}
+	releaseRequestsChecked, releaseRequestsRefusal, err := releaseRequestsOf(root)
+	if err != nil {
+		fmt.Fprintln(stderr, "qits-release: the consistency check cannot read the fold:", err)
+		return 1
+	}
+	if releaseRequestsRefusal != "" {
+		if refusal != "" {
+			refusal += "; "
+		}
+		refusal += releaseRequestsRefusal
+	}
 	if refusal != "" {
 		fmt.Fprintln(stderr, "qits-release: this fold is refused: "+refusal)
 		return 1
@@ -159,6 +172,9 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 	}
 	if entityDocsChecked {
 		fmt.Fprintln(stdout, "qits-release: entity and database reports are declared and present")
+	}
+	if releaseRequestsChecked {
+		fmt.Fprintln(stdout, "qits-release: release-requests.yml review-paths is valid")
 	}
 	return 0
 }

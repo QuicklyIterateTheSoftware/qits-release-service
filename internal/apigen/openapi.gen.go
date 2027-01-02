@@ -1690,9 +1690,10 @@ type ApproveReleaseRequest struct {
 // same release request, for as long as the service's approval carry policy keeps it (today it
 // always does). Either kind covers what it was given on (qits-5220): a requirement that was
 // not there, or a new path in one, asks for an approval again, on a later fold and on the
-// same one; a shorter list does not. Under .config/qits/ an approved file that changes again
-// asks again too (qits-5125). Only the approval decision carries: the build, the automations
-// and every other gate run again on each fold. A decline is always SHA.
+// same one; a shorter list does not. Under .config/qits/ and configured review-paths
+// (qits-5125, qits-6232), an approved file that changes again asks again too. Only the
+// approval decision carries: the build, the automations and every other gate run again on
+// each fold. A decline is always SHA.
 type ApprovalKind struct{ isApprovalKind string }
 
 // The values of ApprovalKind. There are no others: the zero ApprovalKind is no value, and is not written.

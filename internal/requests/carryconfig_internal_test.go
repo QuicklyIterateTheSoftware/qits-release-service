@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"qits.wohlben.eu/qits-release-service/internal/githost"
+	"qits.wohlben.eu/qits-release-service/internal/reviewpaths"
 )
 
 // A change under .config/qits/ is the same item only when its path, modes and
@@ -58,5 +59,81 @@ func TestConfigItems(t *testing.T) {
 		if got := configItems(c); got != nil {
 			t.Errorf("%s has the items %q", name, got)
 		}
+	}
+}
+
+// changeItems hashes every matching FileChange (including renames, deletes, and
+// mode changes) and returns nil when truncated or missing a required blob SHA.
+func TestChangeItems(t *testing.T) {
+	change := func(path, kind, from, to string) githost.FileChange {
+		f := githost.FileChange{Path: path, ChangeType: kind}
+		if from != "" {
+			f.OldSha, f.OldMode = &from, ptr("100644")
+		}
+		if to != "" {
+			f.NewSha, f.NewMode = &to, ptr("100644")
+		}
+		return f
+	}
+	entries := reviewpaths.EffectivePaths([]string{"internal/policy/", "cmd/secrets.go"})
+	match := func(f githost.FileChange) bool {
+		return reviewpaths.Matches(entries, f.Path) || f.OldPath != nil && reviewpaths.Matches(entries, *f.OldPath)
+	}
+	of := func(files ...githost.FileChange) []string {
+		return changeItems(githost.Changes{Files: files}, match)
+	}
+
+	acl := "internal/policy/acl.go"
+	sec := "cmd/secrets.go"
+	base := of(
+		change(acl, "MODIFIED", "111", "222"),
+		change(sec, "ADDED", "", "333"),
+		change("internal/policy2/ignored.go", "ADDED", "", "444"),
+	)
+	if len(base) != 2 || !strings.HasPrefix(base[0], acl+" ") || !strings.HasPrefix(base[1], sec+" ") {
+		t.Fatalf("unexpected items: %q", base)
+	}
+	// Unrelated files and order do not change hashes.
+	if got := of(change("README.md", "MODIFIED", "a", "b"), change(sec, "ADDED", "", "333"), change(acl, "MODIFIED", "111", "222")); !slices.Equal(got, []string{base[1], base[0]}) {
+		t.Fatalf("unrelated file changed items: got %q", got)
+	}
+	// No matching files -> empty non-nil slice.
+	if got := of(change("internal/policy2/x.go", "ADDED", "", "999")); got == nil || len(got) != 0 {
+		t.Fatalf("no matching files read %#v", got)
+	}
+	// Rename out of protected path matches via OldPath; mode/blob/delete changes produce different hashes.
+	renameOut := change("docs/acl.go", "RENAMED", "111", "111")
+	renameOut.OldPath = &acl
+	renameIn := change(acl, "RENAMED", "111", "111")
+	renameIn.OldPath = ptr("docs/acl.go")
+	modeChanged := change(acl, "MODIFIED", "111", "222")
+	modeChanged.NewMode = ptr("100755")
+	deleted := change(acl, "DELETED", "111", "")
+	for name, got := range map[string][]string{
+		"rename out":   of(renameOut),
+		"rename in":    of(renameIn),
+		"mode changed": of(modeChanged),
+		"deleted":      of(deleted),
+		"blob changed": of(change(acl, "MODIFIED", "111", "999")),
+	} {
+		if len(got) != 1 || got[0] == base[0] {
+			t.Errorf("%s: got %q", name, got)
+		}
+	}
+	// Missing blob SHA or truncation returns nil.
+	for name, c := range map[string]githost.Changes{
+		"truncated":      {Truncated: true, Files: []githost.FileChange{change(acl, "MODIFIED", "111", "222")}},
+		"missing oldSha": {Files: []githost.FileChange{change(acl, "MODIFIED", "", "222")}},
+		"missing newSha": {Files: []githost.FileChange{change(acl, "MODIFIED", "111", "")}},
+		"missing delSha": {Files: []githost.FileChange{change(acl, "DELETED", "", "")}},
+		"missing addSha": {Files: []githost.FileChange{change(acl, "ADDED", "", "")}},
+	} {
+		if got := changeItems(c, match); got != nil {
+			t.Errorf("%s: got %q, want nil", name, got)
+		}
+	}
+	// Non-matching file with missing SHA does not poison matching items.
+	if got := of(change("README.md", "MODIFIED", "", ""), change(acl, "MODIFIED", "111", "222")); !slices.Equal(got, []string{base[0]}) {
+		t.Fatalf("unmatched missing SHA poisoned items: %q", got)
 	}
 }
