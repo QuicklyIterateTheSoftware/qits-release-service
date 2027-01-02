@@ -21,7 +21,7 @@ update release_node_directory set made_at = @made_at::timestamptz, problem = '' 
 
 -- name: SeeNodeDirectory :exec
 -- What the next container of the request can mount.
-update release_node_directory set git_objects = @git_objects, socket = @socket where id = @id;
+update release_node_directory set socket = @socket where id = @id;
 
 -- name: EndNodeDirectory :execrows
 update release_node_directory set ended_at = @ended_at::timestamptz where node_id = @node_id and work_key = @work_key and ended_at is null;

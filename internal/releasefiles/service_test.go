@@ -658,11 +658,11 @@ func TestPrepareAndRequest(t *testing.T) {
 	}
 	w.disk.wants(true, w.disk.root+"/rel-a-rr-1/git")
 	r, err := w.s.Request(t.Context(), ask())
-	if err != nil || r.Environment["QITS_NODE_GIT_OBJECTS"] != "" || slices.ContainsFunc(r.Directories, func(d nodescontrol.Directory) bool { return strings.Contains(d.Source, "objects") }) {
+	if err != nil || slices.ContainsFunc(r.Directories, func(d nodescontrol.Directory) bool { return strings.Contains(d.Source, "objects") }) {
 		t.Errorf("a repository that the mirror has not: %v, %v", r.Directories, err)
 	}
 	// The mirror has the repo now, and the builder a socket: an existing directory keeps its
-	// files and the next container gets the socket, never QITS_NODE_GIT_OBJECTS.
+	// files and the next container gets the socket, never the mirror's objects mount.
 	w.disk.seedMirror("project", "repo")
 	w.builder = true
 	w.disk.write(w.disk.root+"/rel-a-rr-1/fold/x", "")
@@ -672,8 +672,8 @@ func TestPrepareAndRequest(t *testing.T) {
 	}
 	w.disk.wants(true, w.disk.root+"/rel-a-rr-1/fold/x")
 	w.disk.wants(false, w.disk.root+"/rel-a-rr-1/cache")
-	if r, err = w.s.Request(t.Context(), ask()); err != nil || r.Environment["QITS_NODE_GIT_OBJECTS"] != "" || slices.ContainsFunc(r.Directories, func(d nodescontrol.Directory) bool { return strings.Contains(d.Source, "objects") }) {
-		t.Errorf("request container must not mount QITS_NODE_GIT_OBJECTS: %v, %v", r.Directories, err)
+	if r, err = w.s.Request(t.Context(), ask()); err != nil || slices.ContainsFunc(r.Directories, func(d nodescontrol.Directory) bool { return strings.Contains(d.Source, "objects") }) {
+		t.Errorf("request container must not mount node mirror objects: %v, %v", r.Directories, err)
 	}
 	if !slices.Contains(r.Directories, nodescontrol.Directory{Name: "image-builder-socket", Path: "/builder", ReadOnly: true, Cache: true}) {
 		t.Errorf("no socket: %v", r.Directories)

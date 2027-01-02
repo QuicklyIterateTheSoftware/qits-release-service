@@ -109,7 +109,7 @@ func (s *Service) prepare(ctx context.Context, a Ask) error {
 	if made != nil {
 		return notYet("the directory of the request is being made", made)
 	}
-	return q.SeeNodeDirectory(ctx, store.SeeNodeDirectoryParams{ID: d.ID, GitObjects: false,
+	return q.SeeNodeDirectory(ctx, store.SeeNodeDirectoryParams{ID: d.ID,
 		Socket: s.Builder != nil && s.Builder.HasSocket(ctx, a.NodeID)})
 }
 

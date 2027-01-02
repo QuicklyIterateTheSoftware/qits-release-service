@@ -24,11 +24,11 @@ func nodeEnvironment() map[string]string {
 // only by slowness.
 func TestRequestHasWhatALeaseHas(t *testing.T) {
 	w := newWorld(t)
-	w.exec(`insert into release_node_directory (id, node_id, work_key, created_at, made_at, git_objects) values ('d', $1, 'rel-a-rr-1', now(), now(), true)`, nodeID)
+	w.exec(`insert into release_node_directory (id, node_id, work_key, created_at, made_at) values ('d', $1, 'rel-a-rr-1', now(), now())`, nodeID)
 	a := ask()
 	a.Spec.Requires = []string{"kvm"}
 	// What only the node knows does not come from the caller.
-	a.Spec.Env["QITS_NODE_GOPROXY"], a.Spec.Env["QITS_NODE_GIT_OBJECTS"], a.Spec.Env["QITS_NODE_GIT_MIRROR"] = "http://elsewhere", "/elsewhere", "/elsewhere"
+	a.Spec.Env["QITS_NODE_GOPROXY"], a.Spec.Env["QITS_NODE_GIT_MIRROR"] = "http://elsewhere", "/elsewhere"
 	before := maps.Clone(a.Spec.Env)
 	r, err := w.s.Request(t.Context(), a)
 	if err != nil {
@@ -77,9 +77,6 @@ func TestRequestHasWhatALeaseHas(t *testing.T) {
 	if !maps.Equal(r.Environment, want) {
 		t.Errorf("the environment is\n%v, want\n%v", r.Environment, want)
 	}
-	if _, has := r.Environment["QITS_NODE_GIT_OBJECTS"]; has {
-		t.Errorf("QITS_NODE_GIT_OBJECTS must not be set on request containers: %q", r.Environment["QITS_NODE_GIT_OBJECTS"])
-	}
 	if !maps.Equal(r.Secrets, map[string]string{daemonproto.EnvToken: secret}) {
 		t.Errorf("%d secrets, want the token of the step daemon alone", len(r.Secrets))
 	}
@@ -98,7 +95,7 @@ func TestRequestWithoutWhatIsNotAskedFor(t *testing.T) {
 	if r.ImageBuilds || !r.NoNewPrivileges || len(r.Devices) != 0 || len(r.Directories) != 4 || r.User != "1001" {
 		t.Errorf("the request is %s", r)
 	}
-	for _, k := range []string{"QITS_LEASE_ID", "QITS_NODE_GIT_OBJECTS", "QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG"} {
+	for _, k := range []string{"QITS_LEASE_ID", "QITS_RELEASE_BUILDKIT_REGISTRY_CONFIG"} {
 		if v, has := r.Environment[k]; has {
 			t.Errorf("%s is set to %q", k, v)
 		}

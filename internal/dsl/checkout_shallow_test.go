@@ -85,9 +85,9 @@ func TestAReleaseWorksOnAShallowStore(t *testing.T) {
 	v.noToken()
 }
 
-// A checkout that sees the node mirror borrows it for a shallow store too:
-// for the release, and for the fold that completes the history.
-func TestAShallowStoreBorrowsTheNodeMirror(t *testing.T) {
+// A checkout that sees the node mirror unshallows a shallow store using the
+// mirror's objects when completing the history for a fold.
+func TestAShallowStoreUsesTheNodeMirror(t *testing.T) {
 	t.Parallel()
 	v, srv, repo, release := shallowStore(t)
 	v.borrowing(newNodeGit(t, repo))
@@ -103,16 +103,5 @@ func TestAShallowStoreBorrowsTheNodeMirror(t *testing.T) {
 		t.Fatal("the fold's history is not whole")
 	}
 	t.Logf("the githost sent %d bytes", bytesSince(srv, n))
-
-	// Where a store borrowed before it was cut, and the mirror is gone, both
-	// are fetched: the borrowed objects and the history.
-	v, _, repo, _ = shallowStore(t)
-	write(t, v.root+"/git/objects/info/alternates", NodeGitObjects(borrowProject, "qits-x")+"\n", 0o644)
-	if out, code := v.checkoutOf(repo.URL, fold, repo.Head(fold), "/workspace/fold"); code != 0 || !strings.Contains(out, "fetches what it borrowed") {
-		t.Fatalf("(%d):\n%s", code, out)
-	}
-	if v.git("/workspace/fold", "rev-list", "HEAD") != gitserver.Git(t, repo.Bare(), "rev-list", fold) {
-		t.Fatal("the fold's history is not whole")
-	}
 	v.git("/workspace/git", "fsck", "--connectivity-only")
 }

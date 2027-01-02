@@ -22,9 +22,9 @@ import (
 // The publish step of an automation (feature qits-3378): a platform step
 // of the tools image with a token whose only git ref is the kind's own
 // rel/<request>/auto/<kind>. It works in the request's object store on the
-// volume (qits-3545), which borrows the node git mirror's objects where the
-// checkout found them, so little comes over the wire and nothing is
-// written to the mirror:
+// volume (qits-3545, qits-5405), which holds the repository's packs
+// hardlinked from the node mirror, so little comes over the wire and
+// nothing is written to the mirror:
 //
 //  1. With the token, it fetches the fold from the githost into the store
 //     (refs/qits/auto/<kind>/fold), and stops unless the fold branch still
@@ -125,7 +125,7 @@ func PublishMain(getenv func(string) string, stdout, stderr io.Writer) int {
 	// 1. The fold, from the githost, into the store.
 	foldRef := "refs/qits/auto/" + rules.Kind + "/fold"
 	// Its worktree's checkout filled the store, so only the fold's news come.
-	if err := r.fetchFold(getenv, withToken, remote, "refs/heads/"+branch, foldRef, stderr); err != nil {
+	if err := r.fetchFold(withToken, remote, "refs/heads/"+branch, foldRef, stderr); err != nil {
 		fmt.Fprintln(stderr, "qits-release: the fold could not be fetched from the githost: "+redact(err.Error()))
 		return ExitPushRefused
 	}

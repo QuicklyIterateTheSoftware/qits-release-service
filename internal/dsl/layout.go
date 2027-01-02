@@ -224,13 +224,12 @@ var StepEnv = []string{
 	"QITS_APK_VERSION_CODE",                                            // publish only: the release's Android versionCode (apkversion.FromCalver)
 	AndroidKeystoreEnv + "_FILE", AndroidKeystorePasswordEnv + "_FILE", // sign apk only: the platform's keystore (base64) and password, as secret files (qits-4187)
 	AndroidCertificateEnv, SignApkPathsEnv, // sign apk only: the stored certificate SHA-256, the apk artifacts' paths
-	DaemonSigningKeyEnv + "_FILE", // publish-artifacts only: the Ed25519 daemon signing seed (base64), as a secret file (qits-6018)
+	DaemonSigningKeyEnv + "_FILE",                                                                        // publish-artifacts only: the Ed25519 daemon signing seed (base64), as a secret file (qits-6018)
 	"QITS_IMAGE_REPOSITORY",                                                                              // the image namespace (qits)
 	"QITS_MAVEN_REPOSITORY_URL", "QITS_MAVEN_CENTRAL_URL", "QITS_NPM_REGISTRY_URL", "QITS_NPM_PROXY_URL", // reads, may name the node's mirror
 	"GOPROXY", "GONOSUMDB", "GOAUTH",
 	"QITS_MAVEN_GOOGLE_URL", // the Google Maven read (Gradle's init script), may name the node's mirror
 	"QITS_NODE_GOPROXY",     // set by the runner on a release lease: the node's Go module mirror, which go-origins.sh admits in GOPROXY
-	"QITS_NODE_GIT_OBJECTS", // set by the runner on a request's lease that names its repository: that repository's mirrored objects, mounted read-only (NodeGitObjects)
 	"QITS_NODE_GIT_MIRROR",  // set by the runner on the preparer: the whole node git mirror, mounted read-only at NodeGitDir
 	ConfineGitEnv,           // the platform's checkout steps only, and only "false": git runs without the kernel's confinement (within.sh)
 	// Never BUILDKIT_HOST: qits-system and the runner refuse a release lease
@@ -238,14 +237,6 @@ var StepEnv = []string{
 	// "Image builds").
 }
 
-// NodeGitDir is where the runner mounts its node git mirror, read-only
-// (qits-3545): whole in the preparer (QITS_NODE_GIT_MIRROR), and one
-// repository's objects in a request's lease (QITS_NODE_GIT_OBJECTS), at the
-// same path in both.
+// NodeGitDir is where the preparer mounts its node git mirror, read-only
+// (QITS_NODE_GIT_MIRROR, qits-5405, qits-6037).
 const NodeGitDir = "/qits-node-git"
-
-// NodeGitObjects is the path of a repository's mirrored objects, which the
-// checkout names as its store's alternate when the path is there.
-func NodeGitObjects(projectID, name string) string {
-	return NodeGitDir + "/" + projectID + "/" + name + ".git/objects"
-}

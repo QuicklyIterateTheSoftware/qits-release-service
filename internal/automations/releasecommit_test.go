@@ -17,7 +17,7 @@ import (
 const releaseVersion = "2026.1209.120000"
 
 // releaseFixture is a githost whose fold holds an npm package, and a
-// volume whose object store borrows a read-only node mirror's objects.
+// volume whose object store is hardlinked from a read-only node mirror.
 type releaseFixture struct {
 	t              *testing.T
 	remote         *gitserver.Repo
@@ -37,18 +37,12 @@ func newReleaseFixture(t *testing.T) *releaseFixture {
 	gitserver.Git(t, f.remote.Bare(), "config", "http.receivepack", "true")
 	f.remote.Commit(foldBranch, "package.json", "{\n  \"name\": \"x\",\n  \"version\": \"0.0.0\"\n}\n")
 	f.fold = f.remote.CommitMode(foldBranch, "run.sh", "#!/bin/sh\n", 0o755)
-	// The node mirror holds the fold, read-only; the store borrows it.
+	// The node mirror holds the fold, read-only; the store is hardlinked from it.
 	f.mirror = filepath.Join(t.TempDir(), "x.git")
 	gitserver.Git(t, "", "clone", "--quiet", "--mirror", "--", f.remote.Bare(), f.mirror)
 	volume := t.TempDir()
 	f.store = filepath.Join(volume, "git")
-	gitserver.Git(t, "", "init", "--quiet", "--bare", "--template=", f.store)
-	if err := os.MkdirAll(filepath.Join(f.store, "objects", "info"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(f.store, "objects", "info", "alternates"), []byte(f.mirror+"/objects\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	gitserver.Git(t, "", "clone", "--quiet", "--bare", "--local", "--", f.mirror, f.store)
 	setWritable(t, f.mirror, false)
 	t.Cleanup(func() { setWritable(t, f.mirror, true) })
 

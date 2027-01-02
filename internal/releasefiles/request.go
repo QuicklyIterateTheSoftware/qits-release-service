@@ -222,7 +222,7 @@ func environment(env map[string]string, m nodescontrol.ReportedMirror) map[strin
 	if out == nil {
 		out = map[string]string{}
 	}
-	for _, k := range []string{"QITS_NODE_GOPROXY", "QITS_NODE_GIT_OBJECTS", "QITS_NODE_GIT_MIRROR", dsl.NodeGoCacheEnv, checkout.RegistryConfigEnv} {
+	for _, k := range []string{"QITS_NODE_GOPROXY", "QITS_NODE_GIT_MIRROR", dsl.NodeGoCacheEnv, checkout.RegistryConfigEnv} {
 		delete(out, k)
 	}
 	for k, v := range packages(m) {

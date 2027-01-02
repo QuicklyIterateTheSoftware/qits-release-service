@@ -170,10 +170,9 @@ type Spec struct {
 	// asking for it again.
 	Priority int
 	// ProjectID (a UUID) and Repository name the request's repository
-	// (qits-3545). The target mounts that repository's objects from its
-	// node git mirror, read-only, at the path the checkout borrows them
-	// from (dsl.NodeGitObjects), when the mirror holds it. Either empty:
-	// nothing is mounted.
+	// (qits-5405). The keeper hardlinks that repository's bare object store
+	// from the node git mirror when the mirror holds it. Either empty:
+	// nothing is linked.
 	ProjectID  string
 	Repository string
 	// GitReadOnly mounts the request's git store (<root>/git) read-only in

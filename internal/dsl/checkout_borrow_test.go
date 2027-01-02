@@ -1,6 +1,8 @@
 package dsl
 
 import (
+	"crypto/sha256"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -12,8 +14,38 @@ import (
 	"qits.wohlben.eu/qits-release-service/internal/testkit/gitserver"
 )
 
-// The project and repository of the borrow tests: the node mirror keeps the
-// repository at NodeGitObjects(borrowProject, "qits-x").
+// treeHash is a digest of every path, mode and byte under dir.
+func treeHash(t *testing.T, dir string) string {
+	t.Helper()
+	h := sha256.New()
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		_, _ = io.WriteString(h, strings.TrimPrefix(p, dir)+"\x00"+info.Mode().String()+"\x00")
+		if info.Mode().IsRegular() {
+			f, err := os.Open(p)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			_, err = io.Copy(h, f)
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(h.Sum(nil))
+}
+
+// The project and repository of the node-mirror tests: the node mirror keeps
+// the repository at <NodeGitDir>/<borrowProject>/qits-x.git.
 const borrowProject = "0b6c1f2e-4d3a-4b5c-8d9e-0f1a2b3c4d5e"
 
 // nodeGit is a node git mirror on disk, as the runner mounts it read-only at
@@ -43,11 +75,6 @@ func newNodeGitAs(t *testing.T, name string, repo *gitserver.Repo) *nodeGit {
 // repo is the mirror's repository directory.
 func (n *nodeGit) repo() string {
 	return filepath.Join(n.dir, borrowProject, "qits-x.git")
-}
-
-// objects is the line the store's alternates file holds.
-func (n *nodeGit) objects() string {
-	return strings.Replace(NodeGitObjects(borrowProject, "qits-x"), NodeGitDir, n.dir, 1)
 }
 
 // sync makes the mirror what repo is now, and unwritable.
@@ -96,27 +123,12 @@ func (v *volume) borrowing(n *nodeGit) *volume {
 	return v
 }
 
-// checkoutOf runs the checkout step of the borrow tests' repository.
+// checkoutOf runs the checkout step of the node-mirror tests' repository.
 func (v *volume) checkoutOf(url, branch, sha, worktree string) (string, int) {
 	v.t.Helper()
 	step := platformFileStep(Checkout, "checkout", "checkout.sh", checkoutTimeout)
 	return v.run(step, map[string]string{"QITS_CI_REPOSITORY_URL": url, "QITS_CI_BRANCH": branch, "QITS_CI_SHA": sha,
 		"QITS_WORKTREE": worktree, "QITS_CI_PROJECT_ID": borrowProject, "QITS_CI_REPO_NAME": "qits-x"})
-}
-
-// ownBytes is the size of the store's own packs: what it does not borrow.
-func (v *volume) ownBytes() int64 {
-	v.t.Helper()
-	var total int64
-	matches, _ := filepath.Glob(v.root + "/git/objects/pack/*.pack")
-	for _, m := range matches {
-		fi, err := os.Stat(m)
-		if err != nil {
-			v.t.Fatal(err)
-		}
-		total += fi.Size()
-	}
-	return total
 }
 
 // hardlinkFrom populates v's bare git store from n using workspacefill.BareCommand,
@@ -363,41 +375,5 @@ func TestABorrowNeedsAProjectIDAndARepositoryName(t *testing.T) {
 		if _, err := os.Lstat(v.root + "/git/objects/info/alternates"); err == nil {
 			t.Fatalf("%s: the store names an alternate", name)
 		}
-	}
-}
-
-// A pre-cutover store that borrowed via alternates, checked out where the
-// mirror is not mounted, still drops its line and fetches what the commit
-// needs from the githost during Stage 2.
-func TestAStoreDropsItsLineWhereTheMirrorIsNotMounted(t *testing.T) {
-	t.Parallel()
-	srv := gitserver.New(t)
-	repo := srv.Repo(t, "qits", "qits-x")
-	big(t, repo, "main", "blob1")
-	sha := repo.Commit(fold, "f", "1\n")
-	node := newNodeGit(t, repo)
-	v := newVolume(t, srv).borrowing(node)
-	v.git("", "init", "--quiet", "--bare", "--template=", v.root+"/git")
-	write(t, v.root+"/git/objects/info/alternates", node.objects()+"\n", 0o644)
-	if out, code := v.checkoutOf(repo.URL, fold, sha, "/workspace/fold"); code != 0 {
-		t.Fatalf("(%d):\n%s", code, out)
-	}
-	if own := v.ownBytes(); own > 100<<10 {
-		t.Fatalf("the store holds %d bytes of its own", own)
-	}
-	node.writable(true)
-	if err := os.Rename(node.dir, node.dir+".unmounted"); err != nil {
-		t.Fatal(err)
-	}
-	next := repo.Commit(fold, "f", "2\n")
-	out, code := v.checkoutOf(repo.URL, fold, next, "/workspace/fold")
-	if code != 0 || !strings.Contains(out, "the node mirror's objects are not mounted here") {
-		t.Fatalf("(%d):\n%s", code, out)
-	}
-	if _, err := os.Lstat(v.root + "/git/objects/info/alternates"); err == nil {
-		t.Fatal("the store still names the mirror")
-	}
-	if got := v.git("/workspace/fold", "cat-file", "-t", next+":blob1"); got != "blob" {
-		t.Fatalf("the store lacks a file of the commit: %s", got)
 	}
 }

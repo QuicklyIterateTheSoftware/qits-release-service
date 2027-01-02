@@ -34,54 +34,19 @@ var (
 )
 
 // fetchFold fetches the githost's branch src into the store's ref dst, and
-// tries again after a cut-off, all within r.timeout. Where the store borrowed
-// from a mirror that is not here, it first makes the store whole without it
-// (qits-5090, lost.go).
-func (r *repo) fetchFold(getenv func(string) string, withToken []string, remote, src, dst string, stderr io.Writer) error {
+// tries again after a cut-off, all within r.timeout.
+func (r *repo) fetchFold(withToken []string, remote, src, dst string, stderr io.Writer) error {
 	r.end = time.Now().Add(r.timeout)
-	defer func() { r.end, r.intact = time.Time{}, nil }()
-	fetch := func(what string, opts ...string) error {
-		args := append([]string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head"}, opts...)
-		return r.fetchAgain(withToken, append(args, remote, what), stderr)
-	}
-
-	tried, err := r.restoreLost()
-	if err != nil {
-		return err
-	}
+	defer func() { r.end = time.Time{} }()
 	shallow, err := r.prepareStore()
 	if err != nil {
 		return err
 	}
-	var opts []string
+	args := []string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head"}
 	if shallow {
-		opts = append(opts, foldDepth)
+		args = append(args, foldDepth)
 	}
-	gone := r.mirrorGone()
-	if !gone && !tried {
-		return fetch("+"+src+":"+dst, opts...)
-	}
-
-	if gone {
-		fmt.Fprintln(stderr, "qits-release: the node mirror's objects are not mounted here; the store fetches what it borrowed")
-		opts = append(opts, "--refetch")
-	}
-	lost, err := r.takeOut()
-	if err != nil {
-		return err
-	}
-	if err := fetch("+"+src+":"+dst, opts...); err != nil {
-		return err
-	}
-	if err := r.bringBack(lost, dst, func(commit string) error { return fetch(commit) }, stderr); err != nil {
-		return err
-	}
-	// The record first: with the line still there, a step killed in between
-	// repairs again. A record alone would put back what the githost lacks.
-	if err := r.remove(filepath.Join(r.dir, lostFile)); err != nil || !gone {
-		return err
-	}
-	return r.remove(r.alternates())
+	return r.fetchAgain(withToken, append(args, remote, "+"+src+":"+dst), stderr)
 }
 
 // fetchAgain runs a fetch, again after a cut-off.
@@ -101,7 +66,6 @@ func (r *repo) fetchAgain(withToken, args []string, stderr io.Writer) error {
 // (a volume made anew without a linked mirror), or into one that is shallow
 // already. A store with history is left alone: a depth would cut it.
 func (r *repo) prepareStore() (shallow bool, err error) {
-	// The default format reads the object, which the store may lack (qits-5090).
 	refs, err := r.git(nil, "for-each-ref", "--count=1", "--format=%(refname)")
 	if err != nil {
 		return false, nil // no store: the fetch says so
@@ -110,10 +74,6 @@ func (r *repo) prepareStore() (shallow bool, err error) {
 		fi, err := os.Stat(filepath.Join(r.dir, "shallow"))
 		shallow = err == nil && fi.Size() > 0
 	} else {
-		// What a checkout that failed borrowed, and this container lacks.
-		if err := os.Remove(r.alternates()); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return false, err
-		}
 		shallow = true
 	}
 	if shallow {

@@ -173,9 +173,6 @@ func TestTheSecondRoundOfARequest(t *testing.T) {
 	r.disk.seedMirror("project", "repo")
 	r.prepared(r.s, "the second round")
 	r.disk.wants(true, key+"/git/HEAD")
-	if d, err := r.s.q().GetNodeDirectory(t.Context(), directoryOfAsk()); err != nil || d.GitObjects {
-		t.Errorf("node directory recorded GitObjects=%v (%v), want false", d.GitObjects, err)
-	}
 
 	r.prepared(r.again(), "after a restart of qits-release")
 

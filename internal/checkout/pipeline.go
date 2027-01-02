@@ -500,21 +500,6 @@ func (s *Service) refusedFull(ctx context.Context, v store.ReleaseVolume) (bool,
 	return text(cs[0].Detail) == nodeFull && (v.HeldAt == nil || cs[0].CreatedAt.After(*v.HeldAt)), nil
 }
 
-// moveOff asks the request to move off its node: to a node with a
-// free place, by the rule every move keeps (qits-4022, the moves on their
-// way counted), or with none to no node named, so its volume is purged
-// and held again without one and it waits in the queue at its place.
-func (p *pipeline) moveOff(ctx context.Context, v store.ReleaseVolume) error {
-	if p.s.System == nil || v.TargetID == nil {
-		return p.askMove(ctx, v, nil)
-	}
-	rooms, free, err := p.s.roomsAndPlaces(ctx, v.RequestID)
-	if err != nil {
-		return err
-	}
-	return p.askMove(ctx, v, p.freePlace(ctx, v, rooms, free))
-}
-
 // freePlace is the node other than v's own with a free place and the most
 // room; nil when none has one.
 func (p *pipeline) freePlace(ctx context.Context, v store.ReleaseVolume, rooms []system.Room, free map[string]int) *string {

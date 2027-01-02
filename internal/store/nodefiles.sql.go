@@ -648,18 +648,17 @@ func (q *Queries) SeeNodeCommandRun(ctx context.Context, arg SeeNodeCommandRunPa
 }
 
 const seeNodeDirectory = `-- name: SeeNodeDirectory :exec
-update release_node_directory set git_objects = $1, socket = $2 where id = $3
+update release_node_directory set socket = $1 where id = $2
 `
 
 type SeeNodeDirectoryParams struct {
-	GitObjects bool
-	Socket     bool
-	ID         string
+	Socket bool
+	ID     string
 }
 
 // What the next container of the request can mount.
 func (q *Queries) SeeNodeDirectory(ctx context.Context, arg SeeNodeDirectoryParams) error {
-	_, err := q.db.Exec(ctx, seeNodeDirectory, arg.GitObjects, arg.Socket, arg.ID)
+	_, err := q.db.Exec(ctx, seeNodeDirectory, arg.Socket, arg.ID)
 	return err
 }
 

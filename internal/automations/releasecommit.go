@@ -105,7 +105,7 @@ func ReleaseCommitMain(getenv func(string) string, stdout, stderr io.Writer) int
 
 	// 1. The fold branch, from the githost, into the store.
 	const foldRef = "refs/qits/release/fold"
-	if err := r.fetchFold(getenv, withToken, remote, ref, foldRef, stderr); err != nil {
+	if err := r.fetchFold(withToken, remote, ref, foldRef, stderr); err != nil {
 		fmt.Fprintln(stderr, "qits-release: the fold branch could not be fetched from the githost: "+redact(err.Error()))
 		return ExitPushRefused
 	}

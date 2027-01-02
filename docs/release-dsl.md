@@ -236,55 +236,27 @@ command line, in the volume or in a log. Every git call runs with no system or u
 its token. A process starts a held command only while the step still has the token it was given: during
 a deploy two processes may each have asked for the step.
 
-**The store borrows the node mirror's objects** (qits-3545). A request's container has its repository's objects from the node git
-mirror mounted read-only at `/qits-node-git/<project id>/<name>.git/objects` (`QITS_NODE_GIT_OBJECTS`); the
-preparer gets the whole mirror at `/qits-node-git` (`QITS_NODE_GIT_MIRROR`), so the path is the same
-in both. The step is told the project's UUID in `QITS_CI_PROJECT_ID`. Where that path is a directory
-in the container, the checkout:
+**The store is hardlinked from the node git mirror** (qits-5405, qits-6037). When the keeper makes a
+request's directory on a node, it hardlinks the repository's bare object store from the node git
+mirror (`workspacefill.BareCommand`). The store owns its own hardlinked packs and never writes
+`objects/info/alternates`, so request containers do not mount the node git mirror and resetting or
+deleting the mirror never breaks an existing store.
 
-- writes it as the store's `objects/info/alternates` line. git then reads the mirror's refs as
-  "haves" where the whole repository is mounted, so the githost sends only the fold and what the
-  mirror lacks;
-- writes nothing to the mirror: every write (packs, refs, worktrees, commits, a derived branch, a
-  push) goes to the store, and the mount is read-only.
+The preparer mounts the whole node git mirror read-only at `/qits-node-git` (`QITS_NODE_GIT_MIRROR`),
+and checkout steps are told the project's UUID in `QITS_CI_PROJECT_ID`. When a commit is not yet in
+the store and `/qits-node-git/<project id>/<name>.git/objects` is present:
 
-Where the path is not there (a node without the mirror, a lease made before the mirror held the
-repository) and the store borrowed before, the store is made whole without the mirror (qits-5090):
-
-- the checkout looks for every ref and every worktree's `HEAD` whose history is not whole. It writes
-  them to `qits-lost` in the store, a line `<commit> <ref or worktrees/<entry>/HEAD>` each, and takes
-  them out, since git's fetch fails at one that is not whole;
-- it fetches the branch again in full (`git fetch --refetch`), and `main` for a release. Then it
-  fetches each commit in `qits-lost` that is still not whole by its id, and puts its ref or `HEAD`
-  back. This worktree's own ref and the release's `main` are not put back but set anew;
-- a commit the githost no longer has is logged and left out. The next checkout of that worktree says
-  `moved from an unknown commit` and keeps the installed packages;
-- `qits-lost` and then the line are removed last. Where a fetch fails or the step is killed, the next
-  checkout puts back what `qits-lost` names, with the mirror or without it. If the mirror is still
-  not there, it repairs the store again from the start.
-
-The search reads the whole history, so it runs only here and at no ordinary checkout.
-
-A request's container that does not see a path the store borrows (qits-4030) would fail every git read, on every rerun. Every step outside the preparer
-checks the store's `objects/info/alternates` lines under `/qits-node-git` first, and where one is
-not a directory it stops before its script (exit 76, `dsl.LacksBorrowedExit`), naming it. A line
-anywhere else is no mount of the node's mirror and is left to git. That is no failure of the step: its
-container ends and the step runs again in a new one. When a new container lacks them too, the
-request moves to a node with a free place, or with none it waits in the queue at its place. The
-count is kept on the step's runs (`borrow_retries`) and adds up over the move: the third time the
-step fails, naming the missing mount.
+- the checkout fetches the commit from the local mirror's objects directory first through a clean
+  temporary bare repository (never mirror configuration, hooks or alternates);
+- if the mirror does not yet hold the commit, the checkout falls back to the githost, which sends
+  only the delta because the hardlinked store already holds the repository's packs and refs;
+- nothing is ever written to the mirror: every write (packs, refs, worktrees, commits, a derived
+  branch, a push) goes to the store, and the mount is read-only.
 
 A build step in which only tests failed also runs again, on the same commit, to find out whether they
 are flaky (`test_retries`, at most two; qits-4741). See "Flaky tests" in the README.
 
-The mirror prunes what its refs no longer reach (`fetch --prune` and git's gc). That is a matter of
-correctness, so each checkout copies into the store's own packs what its commit needs that no tip
-of the mirror reaches and that the store does not hold (`pack-objects --revs --honor-pack-keep`,
-the store's packs kept for that call). As a rule that is nothing. Where the mirror's refs are not
-mounted (a request's own lease), no tip is known, and the commit's whole history is copied:
-correct, but not small.
-
-A shallow store is one the release commit step made with no mirror to borrow from (qits-5087). A
+A shallow store is one the release commit step made without a linked mirror (qits-5087). A
 release's checkout leaves it shallow and fetches main with `--depth=1`, since the migration check
 reads only main's files. The next checkout of any other worktree fetches the whole history
 (`--unshallow`), so a fold's steps never see a cut one.

@@ -327,22 +327,18 @@ func TestWhatTheRulesRefuse(t *testing.T) {
 	}
 }
 
-// The store borrows the node git mirror's objects (qits-3545): the publish
+// The store is hardlinked from the node git mirror (qits-5405): the publish
 // fetches, commits and pushes from it, and the mirror, made unwritable, is
 // byte for byte what it was.
-func TestThePublishBorrowsTheNodeMirror(t *testing.T) {
+func TestThePublishWorksOnHardlinkedNodeMirror(t *testing.T) {
 	f := newFixture(t, "entity-diagram", []string{"docs/database/**"}, "docs/database/a.md", "old\n")
 	mirror := filepath.Join(t.TempDir(), "x.git")
 	gitserver.Git(t, "", "clone", "--quiet", "--mirror", "--", f.remote.Bare(), mirror)
-	objects := filepath.Join(mirror, "objects")
 	store := filepath.Join(f.volume, "git")
-	// The store as a borrowing checkout leaves it: its own objects gone, the
-	// mirror's named.
-	for _, p := range []string{"objects", "refs"} {
-		os.RemoveAll(filepath.Join(store, p))
-		os.MkdirAll(filepath.Join(store, p), 0o755)
+	if err := os.RemoveAll(store); err != nil {
+		t.Fatal(err)
 	}
-	f.write(store, "objects/info/alternates", objects+"\n")
+	gitserver.Git(t, "", "clone", "--quiet", "--bare", "--local", "--", mirror, store)
 	setWritable(t, mirror, false)
 	t.Cleanup(func() { setWritable(t, mirror, true) })
 	before := tree(t, mirror)
