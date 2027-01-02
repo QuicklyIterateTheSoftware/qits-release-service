@@ -7,23 +7,16 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"time"
-
-	"qits.wohlben.eu/qits-release-service/internal/dsl"
 )
 
 // The fold's fetch from the githost into the request's object store
-// (qits-5087). A store that holds something is fetched into as it is. An
-// empty one (a volume made anew) never gets the repository's whole history:
-// where this container sees the node git mirror's copy of the repository,
-// the store borrows its objects, as the checkout does (checkout.sh), and the
-// githost sends only what the mirror lacks; else only the branch's head and
-// its parents come, and the store is shallow until the next checkout of a
-// worktree that is no release's completes it.
-
-// nodeGitDir is where the preparer sees the node git mirror; a test's own.
-var nodeGitDir = dsl.NodeGitDir
+// (qits-5087, qits-5405). A store that holds something (for instance one
+// hardlinked from the node mirror by the keeper) is fetched into as it is.
+// An empty one (a volume made anew without a linked mirror) never gets the
+// repository's whole history: only the branch's head and its parents come,
+// and the store is shallow until the next checkout of a worktree that is no
+// release's completes it.
 
 // foldDepth covers the fold and a release commit on it.
 const foldDepth = "--depth=2"
@@ -32,8 +25,6 @@ const foldDepth = "--depth=2"
 var fetchPauses = []time.Duration{3 * time.Second, 6 * time.Second, 12 * time.Second}
 
 var (
-	projectRule  = regexp.MustCompile(`^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$`)
-	repoNameRule = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$`)
 	// refusedRule is an answer that stays: a refusal, a repository, a ref
 	// or a commit that is not there, a full disk.
 	refusedRule = regexp.MustCompile(`(?i)returned error: 4(0[0-79]|1\d|2[0-8])|authentication failed|repository .* not found|couldn't find remote ref|not our ref|no space left`)
@@ -58,7 +49,7 @@ func (r *repo) fetchFold(getenv func(string) string, withToken []string, remote,
 	if err != nil {
 		return err
 	}
-	shallow, err := r.prepareStore(getenv)
+	shallow, err := r.prepareStore()
 	if err != nil {
 		return err
 	}
@@ -107,10 +98,9 @@ func (r *repo) fetchAgain(withToken, args []string, stderr io.Writer) error {
 }
 
 // prepareStore says whether the fetch is to be shallow: into an empty store
-// with no mirror to borrow from, or into one that is shallow already. An
-// empty store borrows the mirror where it is there. A store with history is
-// left alone: a depth would cut it.
-func (r *repo) prepareStore(getenv func(string) string) (shallow bool, err error) {
+// (a volume made anew without a linked mirror), or into one that is shallow
+// already. A store with history is left alone: a depth would cut it.
+func (r *repo) prepareStore() (shallow bool, err error) {
 	// The default format reads the object, which the store may lack (qits-5090).
 	refs, err := r.git(nil, "for-each-ref", "--count=1", "--format=%(refname)")
 	if err != nil {
@@ -120,15 +110,8 @@ func (r *repo) prepareStore(getenv func(string) string) (shallow bool, err error
 		fi, err := os.Stat(filepath.Join(r.dir, "shallow"))
 		shallow = err == nil && fi.Size() > 0
 	} else {
-		alternates := r.alternates()
-		if mirror := mirrorOf(getenv); mirror != "" {
-			if err := os.MkdirAll(filepath.Dir(alternates), 0o755); err != nil {
-				return false, err
-			}
-			return false, os.WriteFile(alternates, []byte(mirror+"/objects\n"), 0o644)
-		}
 		// What a checkout that failed borrowed, and this container lacks.
-		if err := os.Remove(alternates); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(r.alternates()); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return false, err
 		}
 		shallow = true
@@ -141,22 +124,6 @@ func (r *repo) prepareStore(getenv func(string) string) (shallow bool, err error
 		}
 	}
 	return shallow, nil
-}
-
-// mirrorOf is the node git mirror's copy of the step's repository where this
-// container sees all of it, its refs too; else "".
-func mirrorOf(getenv func(string) string) string {
-	project, name := getenv("QITS_CI_PROJECT_ID"), getenv("QITS_CI_REPO_NAME")
-	if !projectRule.MatchString(project) || !repoNameRule.MatchString(name) || strings.Contains(name, "..") {
-		return ""
-	}
-	dir := filepath.Join(nodeGitDir, project, name+".git")
-	for _, p := range []string{"HEAD", "objects"} {
-		if _, err := os.Stat(filepath.Join(dir, p)); err != nil {
-			return ""
-		}
-	}
-	return dir
 }
 
 // cutOff says whether a git call failed on its way, so that the same call

@@ -17,17 +17,18 @@ const (
 	idB = "22222222-2222-4222-8222-222222222222"
 )
 
-// disk is a node's Root and Go cache, and beside them what no script may touch.
+// disk is a node's workspacefill.Root (holding releases and mirror/githost), Go cache,
+// legacy releases directory, and beside them what no script may touch.
 type disk struct {
-	t              *testing.T
-	root, go_, out string
+	t                            *testing.T
+	fill, root, go_, legacy, out string
 }
 
 func newDisk(t *testing.T) *disk {
 	t.Helper()
 	top := t.TempDir()
-	d := &disk{t: t, root: top + "/releases", go_: top + "/go", out: top + "/outside"}
-	for _, dir := range []string{d.root, d.go_, d.out + "/cache/pnpm/v11/files/00", d.out + "/build", d.out + "/git"} {
+	d := &disk{t: t, fill: top, root: top + "/releases", go_: top + "/go", legacy: top + "/legacy-releases", out: top + "/outside"}
+	for _, dir := range []string{d.root, d.go_, d.legacy, d.fill + "/mirror/githost", d.out + "/cache/pnpm/v11/files/00", d.out + "/build", d.out + "/git"} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -82,7 +83,8 @@ func (d *disk) age(path string, by time.Duration) {
 }
 
 func (d *disk) env(key, id string) map[string]string {
-	return map[string]string{"QITS_FILES_ROOT": d.root, "QITS_FILES_GO": d.go_, "QITS_FILES_KEY": key, "QITS_FILES_ID": id, "QITS_FILES_STORE": storeOf(key),
+	return map[string]string{"QITS_FILES_ROOT": d.root, "QITS_FILL_ROOT": d.fill, "QITS_FILES_GO": d.go_, "QITS_FILES_LEGACY": d.legacy, "QITS_FILES_LEGACY_MINUTES": "1440",
+		"QITS_FILES_KEY": key, "QITS_FILES_ID": id, "QITS_FILES_STORE": storeOf(key),
 		"QITS_FILES_USER": fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "QITS_FILES_DAY": "20261229", "QITS_FILES_GO_MINUTES": "180", "QITS_FILES_STORE_MINUTES": "1440", "QITS_FILES_LINK_SECONDS": "30"}
 }
 
@@ -641,16 +643,169 @@ func TestSweep(t *testing.T) {
 	d.write(d.root+"/rel-a-rr-1/x", "")
 	d.age(d.root+"/.pnpm/old one", 25*time.Hour)
 	d.age(d.root+"/rel-a-rr-1", 25*time.Hour)
+	// Legacy releases: entries older than 24h are drained; active/recent ones stay.
+	d.write(d.legacy+"/rel-old-rr-1/x", "old")
+	d.age(d.legacy+"/rel-old-rr-1/x", 25*time.Hour)
+	d.age(d.legacy+"/rel-old-rr-1", 25*time.Hour)
+	d.write(d.legacy+"/rel-active-rr-2/fold/recent", "active")
+	d.age(d.legacy+"/rel-active-rr-2", 25*time.Hour)
+	d.write(d.legacy+"/rel-fresh-rr-3/x", "fresh")
+	d.link(d.out, d.legacy+"/old-link")
 	said := strings.Split(d.run(sweepScript, "", ""), "\n")
 	slices.Sort(said)
-	if want := []string{"day 20261227", `store old\ one`}; !slices.Equal(said, want) {
+	if want := []string{"day 20261227", "legacy rel-old-rr-1", `store old\ one`}; !slices.Equal(said, want) {
 		t.Errorf("deleted %q, want %q", said, want)
 	}
-	d.wants(false, d.go_+"/20261227", d.go_+"/20261229/build/00/old", d.root+"/.pnpm/old one")
-	d.wants(true, d.go_+"/20261229/build/00/new", d.go_+"/20261229/mod/y@v1/go.mod", d.go_+"/pnpm/x", d.root+"/.pnpm/a/x", d.root+"/rel-a-rr-1/x")
+	d.wants(false, d.go_+"/20261227", d.go_+"/20261229/build/00/old", d.root+"/.pnpm/old one", d.legacy+"/rel-old-rr-1")
+	d.wants(true, d.go_+"/20261229/build/00/new", d.go_+"/20261229/mod/y@v1/go.mod", d.go_+"/pnpm/x", d.root+"/.pnpm/a/x", d.root+"/rel-a-rr-1/x",
+		d.legacy+"/rel-active-rr-2/fold/recent", d.legacy+"/rel-fresh-rr-3/x")
 
 	empty := newDisk(t)
 	if out := empty.run(sweepScript, "", ""); out != "" {
 		t.Errorf("an empty node: %q", out)
+	}
+}
+
+// seedMirror creates a repacked bare repository in d.fill/mirror/githost/<project>/<repo>.git
+// with read-only (0444) packfiles, as the node mirror holds it.
+func (d *disk) seedMirror(project, repo string) (mirrorRepo, headSHA string) {
+	d.t.Helper()
+	src := d.t.TempDir()
+	runGit := func(dir string, args ...string) string {
+		d.t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.test",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.test",
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			d.t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit(src, "init", "-q", "-b", "main")
+	d.write(src+"/hello.txt", "hello world\n")
+	runGit(src, "add", "hello.txt")
+	runGit(src, "commit", "-q", "-m", "init")
+	headSHA = runGit(src, "rev-parse", "HEAD")
+
+	mirrorRepo = filepath.Join(d.fill, "mirror", "githost", project, repo+".git")
+	if err := os.MkdirAll(filepath.Dir(mirrorRepo), 0o755); err != nil {
+		d.t.Fatal(err)
+	}
+	runGit(src, "clone", "-q", "--mirror", src, mirrorRepo)
+	runGit(mirrorRepo, "repack", "-a", "-d", "-q")
+	packs, err := filepath.Glob(filepath.Join(mirrorRepo, "objects", "pack", "*.pack"))
+	if err != nil || len(packs) == 0 {
+		d.t.Fatalf("expected mirror packfiles: %v %v", packs, err)
+	}
+	for _, p := range packs {
+		if err := os.Chmod(p, 0o444); err != nil {
+			d.t.Fatal(err)
+		}
+	}
+	return mirrorRepo, headSHA
+}
+
+// makeScript hardlinks the bare store from the node mirror (sharing packfile inodes,
+// leaving mirror bytes/owner/mode untouched, and writing no alternates) and falls back
+// cleanly to an empty git/ directory when the mirror does not hold the repository (qits-5405).
+func TestMakeHardlinksBareStoreFromMirror(t *testing.T) {
+	d := newDisk(t)
+	const project, repo = "0198c0de-0000-4000-8000-000000000001", "qits-x"
+	mirrorRepo, headSHA := d.seedMirror(project, repo)
+	mirrorPacks, err := filepath.Glob(filepath.Join(mirrorRepo, "objects", "pack", "*.pack"))
+	if err != nil || len(mirrorPacks) == 0 {
+		t.Fatalf("mirror packs: %v %v", mirrorPacks, err)
+	}
+	beforeStat := map[string]syscall.Stat_t{}
+	beforeBytes := map[string][]byte{}
+	for _, p := range mirrorPacks {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		beforeStat[filepath.Base(p)] = *fi.Sys().(*syscall.Stat_t)
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		beforeBytes[filepath.Base(p)] = b
+	}
+
+	env := d.env("rel-a-rr-1", idA)
+	env["QITS_FILES_PROJECT_ID"] = project
+	env["QITS_FILES_REPO"] = repo
+	out, err := d.try(makeScript, env)
+	if err != nil || strings.TrimSpace(out) != "made" {
+		t.Fatalf("makeScript failed (%v):\n%s", err, out)
+	}
+
+	gitDir := filepath.Join(d.root, "rel-a-rr-1", "git")
+	if _, err := os.Lstat(filepath.Join(gitDir, "objects", "info", "alternates")); err == nil {
+		t.Fatal("hardlinked bare store must not write objects/info/alternates")
+	}
+	for _, mp := range mirrorPacks {
+		base := filepath.Base(mp)
+		rp := filepath.Join(gitDir, "objects", "pack", base)
+		rfi, err := os.Stat(rp)
+		if err != nil {
+			t.Fatalf("release packfile missing: %v", err)
+		}
+		rst := *rfi.Sys().(*syscall.Stat_t)
+		mst := beforeStat[base]
+		if rst.Ino != mst.Ino || rst.Dev != mst.Dev {
+			t.Errorf("packfile %s was copied, not hardlinked: release ino=%d mirror ino=%d", base, rst.Ino, mst.Ino)
+		}
+		if rst.Nlink != 2 {
+			t.Errorf("packfile %s nlink = %d, want 2", base, rst.Nlink)
+		}
+		mfi, err := os.Stat(mp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		afterSt := *mfi.Sys().(*syscall.Stat_t)
+		if afterSt.Uid != mst.Uid || afterSt.Gid != mst.Gid || mfi.Mode().Perm() != 0o444 {
+			t.Errorf("mirror packfile %s owner/mode mutated: uid=%d->%d gid=%d->%d mode=%o", base, mst.Uid, afterSt.Uid, mst.Gid, afterSt.Gid, mfi.Mode().Perm())
+		}
+		afterBytes, err := os.ReadFile(mp)
+		if err != nil || string(afterBytes) != string(beforeBytes[base]) {
+			t.Errorf("mirror packfile %s bytes changed", base)
+		}
+	}
+
+	// Deleting the mirror leaves the hardlinked store self-contained and intact.
+	if err := os.RemoveAll(mirrorRepo); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("git", "-C", gitDir, "rev-parse", "HEAD")
+	got, err := cmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(got)) != headSHA {
+		t.Fatalf("hardlinked store HEAD after mirror removal = %q (%v), want %s", got, err, headSHA)
+	}
+	if out, err := exec.Command("git", "-C", gitDir, "fsck", "--no-progress", "--no-dangling").CombinedOutput(); err != nil {
+		t.Fatalf("git fsck after mirror removal failed: %v\n%s", err, out)
+	}
+}
+
+func TestMakeFallsBackWhenMirrorLacksRepo(t *testing.T) {
+	d := newDisk(t)
+	env := d.env("rel-a-rr-1", idA)
+	env["QITS_FILES_PROJECT_ID"] = "0198c0de-0000-4000-8000-000000000001"
+	env["QITS_FILES_REPO"] = "missing-repo"
+	out, err := d.try(makeScript, env)
+	if err != nil {
+		t.Fatalf("makeScript must not fail when mirror lacks repo: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "made\n") || !strings.Contains(out, "the git store was not linked") {
+		t.Errorf("unexpected output:\n%s", out)
+	}
+	gitDir := filepath.Join(d.root, "rel-a-rr-1", "git")
+	entries, err := os.ReadDir(gitDir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("fallback git/ = %v (%v), want empty directory", entries, err)
 	}
 }

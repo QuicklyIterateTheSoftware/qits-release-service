@@ -170,14 +170,11 @@ func TestTheSecondRoundOfARequest(t *testing.T) {
 	if err := os.RemoveAll(key); err != nil { // so that it shows whether the command ran
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(r.disk.out+"/project/repo.git/objects", 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(r.disk.out + "/project") })
+	r.disk.seedMirror("project", "repo")
 	r.prepared(r.s, "the second round")
-	r.disk.wants(true, key+"/git")
-	if d, err := r.s.q().GetNodeDirectory(t.Context(), directoryOfAsk()); err != nil || !d.GitObjects {
-		t.Errorf("the second look at the objects saw nothing: %+v, %v", d, err)
+	r.disk.wants(true, key+"/git/HEAD")
+	if d, err := r.s.q().GetNodeDirectory(t.Context(), directoryOfAsk()); err != nil || d.GitObjects {
+		t.Errorf("node directory recorded GitObjects=%v (%v), want false", d.GitObjects, err)
 	}
 
 	r.prepared(r.again(), "after a restart of qits-release")
@@ -206,10 +203,11 @@ func TestTheSecondRoundOfARequest(t *testing.T) {
 func TestEachCommandRunsAgain(t *testing.T) {
 	r := realUp(t)
 	keeper := r.row(Keeper).ContainerID
-	for _, c := range []struct{ name, script, says string }{{"files-make-x", makeScript, "made"}, {"files-objects-x", objectsScript, "missing"},
+	for _, c := range []struct{ name, script, says string }{{"files-make-x", makeScript, "made"},
 		{"files-move-x", moveScript, "moved"}, {"files-delete-x", deleteScript, "deleted"}, {"files-sweep", sweepScript, ""}} {
 		env := directoryEnv(store.ReleaseNodeDirectory{ID: uuid.NewString(), WorkKey: "rel-a-rr-1"})
-		for k, v := range map[string]string{"QITS_FILES_OBJECTS": "/nowhere", "QITS_FILES_GO": goCachePath, "QITS_FILES_DAY": "20260101", "QITS_FILES_GO_MINUTES": "1", "QITS_FILES_STORE_MINUTES": "1"} {
+		for k, v := range map[string]string{"QITS_FILES_GO": goCachePath, "QITS_FILES_DAY": "20260101", "QITS_FILES_GO_MINUTES": "1", "QITS_FILES_STORE_MINUTES": "1",
+			"QITS_FILES_LEGACY": legacyReleasesPath, "QITS_FILES_LEGACY_MINUTES": "1440"} {
 			env[k] = v
 		}
 		for n := 1; n <= 3; n++ {

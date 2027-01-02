@@ -8,10 +8,13 @@
 # holds (qits-3960). The shared caches live outside the worktree ($QITS_RELEASE_ROOT/cache) and
 # stay. A move to the commit the worktree is at (a rerun) removes nothing.
 #
-# Where the runner mounts the node mirror's objects of this repository read-only at
-# /qits-node-git/<project id>/<name>.git/objects (qits-3545), the store borrows them: that path
-# is the line of its objects/info/alternates, and the githost sends only what the mirror lacks.
-# Nothing is ever written there.
+# When the keeper makes a request's directory it hardlinks the bare object store from the node's
+# git mirror (qits-5405), so the store already holds the repository's packs and never writes
+# objects/info/alternates. When a commit is not yet in the store and the preparer mounts the node
+# mirror read-only at /qits-node-git/<project id>/<name>.git/objects (qits-6037), git fetches
+# from the local mirror's objects directory first through a clean temporary bare repository, and
+# only falls back to the githost (sending only the delta) when the mirror lacks the commit.
+# Nothing is ever written to the mirror.
 #
 # The token reaches git only through the prologue's credential helper, never a command line or
 # a file of the volume. qits-release runs one step that writes a request's store at a time
@@ -71,20 +74,25 @@ rel=${wt#"$volume"/}
 ref=refs/qits/worktrees/$rel
 fetched=refs/qits/fetched/$rel
 
-# The node mirror's objects of this repository (qits-3545), borrowed where the path is in this
-# container: the runner mounts it read-only where its mirror holds the repository, the whole
-# mirror in the preparer and the repository's objects alone in a request's lease, at the same
-# path. Mounts are fixed when a container is made, so the path is looked for in this one.
-qits_borrow=
+# The node mirror's objects of this repository (qits-5405, qits-6037), read where the preparer
+# mounts the node git mirror read-only at /qits-node-git/<project id>/<name>.git/objects. Only
+# its objects directory is read, through a clean bare repository made here: never mirror
+# configuration, hooks or alternates.
+qits_mirror_root=/qits-node-git
 qits_mirror_repo=
+qits_mirror_objects=
 case "$project_id" in
   *[!0-9a-f-]*) ;;
   ????????-????-????-????-????????????)
     case "$repo_name" in
       '' | .* | *..* | *[!A-Za-z0-9._-]*) ;;
       *)
-        qits_mirror_repo=/qits-node-git/$project_id/$repo_name.git
-        [ "${#repo_name}" -le 100 ] && [ -d "$qits_mirror_repo/objects" ] && qits_borrow=$qits_mirror_repo/objects ;;
+        qits_mirror_repo=$qits_mirror_root/$project_id/$repo_name.git
+        if [ "${#repo_name}" -le 100 ] && [ ! -L "$qits_mirror_root/$project_id" ] &&
+          [ ! -L "$qits_mirror_repo" ] && [ -d "$qits_mirror_repo/objects" ] &&
+          [ ! -L "$qits_mirror_repo/objects" ]; then
+          qits_mirror_objects=$qits_mirror_repo/objects
+        fi ;;
     esac ;;
 esac
 
@@ -222,13 +230,7 @@ if [ -f "$lost" ]; then
     qits_put_back "$o" "$r" || exit 1
   done < "$lost"
 fi
-if [ -n "$qits_borrow" ]; then
-  printf '%s\n' "$qits_borrow" > "$alternates" || exit 1
-  if [ -f "$qits_mirror_repo/HEAD" ]; then
-    echo "qits-release: borrowing the node mirror's objects of $repo_name; the git host sends only what the mirror lacks"
-  else
-    echo "qits-release: borrowing the node mirror's objects of $repo_name"
-  fi
+if [ -n "$qits_mirror_objects" ]; then
   rm -f -- "$lost" "$lost.new" || exit 1
 elif [ -s "$alternates" ] || [ -f "$lost" ]; then
   # The store borrowed where the mirror was mounted, and it is not here: what it borrowed is
@@ -275,16 +277,40 @@ if [ -s "$git_dir/shallow" ]; then
   fi
 fi
 
-# --- The githost, with the token. ---
-start=$(qits_objects)
-# shellcheck disable=SC2086 # --refetch, --unshallow, --depth=1 or nothing
-qits_retry qits_githost_git -C "$git_dir" fetch --quiet --no-tags --no-write-fetch-head $refetch $deepen -- "$url" "+refs/heads/$branch:$fetched" || exit 1
-if [ -n "${QITS_VERSION:-}" ]; then
-  # shellcheck disable=SC2086
-  qits_retry qits_githost_git -C "$git_dir" fetch --quiet --no-tags --no-write-fetch-head $main_depth -- "$url" '+refs/heads/main:refs/qits/migration-check-main' || exit 1
+# --- Local mirror first (qits-5405, qits-6037). ---
+# If the store already holds $sha and does not need --unshallow or --refetch, skip fetching
+# $branch. Otherwise try the node mirror's objects through a clean temporary bare repository
+# first before asking the githost.
+if [ -z "$refetch" ] && [ -n "$qits_mirror_objects" ] &&
+  { [ -n "$deepen" ] || ! qits_git -C "$git_dir" cat-file -e "$sha^{commit}" 2>/dev/null; }; then
+  mirror_tmp=${QITS_STEP_TMP:?the prologue makes no step directory}/mirror-fetch
+  rm -rf -- "$mirror_tmp"
+  if qits_git init --quiet --bare --template= -- "$mirror_tmp"; then
+    rm -rf -- "$mirror_tmp/objects"
+    ln -s -- "$qits_mirror_objects" "$mirror_tmp/objects" # git only reads there
+    if qits_git -C "$mirror_tmp" cat-file -e "$sha^{commit}" 2>/dev/null &&
+      qits_git -C "$mirror_tmp" update-ref refs/qits/pin "$sha" 2>/dev/null; then
+      # shellcheck disable=SC2086 # --unshallow or nothing
+      if qits_git -C "$git_dir" -c protocol.file.allow=always fetch --quiet --no-tags --no-write-fetch-head $deepen \
+        --upload-pack=git-upload-pack -- "$mirror_tmp" "refs/qits/pin:$fetched" 2>/dev/null; then
+        [ -s "$git_dir/shallow" ] || deepen=
+        if [ -z "$deepen" ] && qits_git -C "$git_dir" cat-file -e "$sha^{commit}" 2>/dev/null; then
+          echo "qits-release: fetched $sha from the node mirror"
+        fi
+      fi
+    fi
+  fi
+  rm -rf -- "$mirror_tmp"
 fi
-if [ -n "$qits_borrow" ]; then
-  echo "qits-release: fetched $(($(qits_objects) - start)) objects from the git host"
+
+# --- The githost, with the token. ---
+if [ -n "$refetch" ] || [ -n "$deepen" ] || ! qits_git -C "$git_dir" cat-file -e "$sha^{commit}" 2>/dev/null; then
+  # shellcheck disable=SC2086 # --refetch, --unshallow or nothing
+  qits_retry qits_githost_git -C "$git_dir" fetch --quiet --no-tags --no-write-fetch-head $refetch $deepen -- "$url" "+refs/heads/$branch:$fetched" || exit 1
+fi
+if [ -n "${QITS_VERSION:-}" ]; then
+  # shellcheck disable=SC2086 # --depth=1 or nothing
+  qits_retry qits_githost_git -C "$git_dir" fetch --quiet --no-tags --no-write-fetch-head $main_depth -- "$url" '+refs/heads/main:refs/qits/migration-check-main' || exit 1
 fi
 if ! qits_git -C "$git_dir" cat-file -e "$sha^{commit}" 2>/dev/null || { [ -n "$refetch" ] && ! qits_whole "$sha"; }; then
   echo "qits-release: $branch moved past $sha; fetching the commit itself"
@@ -322,35 +348,6 @@ if [ -n "$refetch" ]; then
   qits_git_by=
 fi
 qits_git -C "$git_dir" update-ref -d "$fetched"
-
-# --- What the mirror may prune. ---
-# The mirror drops what its refs no longer reach (a deleted or rewritten branch). So what the
-# commit needs that no tip of the mirror reaches, and that the store does not hold, is copied
-# into the store's own packs: as a rule nothing, and the whole history where the mirror's refs
-# are not mounted here (a request's lease).
-if [ -n "$qits_borrow" ]; then
-  kept=$(mktemp) || exit 1
-  for pack in "$git_dir"/objects/pack/pack-*.pack; do
-    [ -f "$pack" ] && [ ! -e "${pack%.pack}.keep" ] && : > "${pack%.pack}.keep" && printf '%s\n' "${pack%.pack}.keep" >> "$kept"
-  done
-  {
-    echo "$sha"
-    [ ! -f "$qits_mirror_repo/HEAD" ] || qits_git --git-dir="$qits_mirror_repo" for-each-ref --format='^%(objectname)'
-  } | qits_git -C "$git_dir" pack-objects --revs --honor-pack-keep --quiet "$git_dir/objects/pack/pack" > "$kept.new"
-  status=$?
-  xargs -r rm -f -- < "$kept"
-  [ "$status" -eq 0 ] || exit 1
-  new=$git_dir/objects/pack/pack-$(cat "$kept.new").idx
-  rm -f -- "$kept" "$kept.new"
-  if [ -f "$new" ]; then
-    count=$(qits_git show-index < "$new" | wc -l)
-    if [ "$count" -eq 0 ]; then
-      rm -f -- "${new%.idx}".*
-    else
-      echo "qits-release: copied $count objects into the store that no tip of the node mirror keeps"
-    fi
-  fi
-fi
 
 # --- The worktree. ---
 # Nothing below asks the githost: the token goes before git looks at the worktree.

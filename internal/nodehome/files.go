@@ -3,6 +3,7 @@ package nodehome
 import (
 	"context"
 
+	"qits.wohlben.eu/qits-integrations-golib/workspacefill"
 	"qits.wohlben.eu/qits-release-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-release-service/internal/target"
 )
@@ -69,8 +70,8 @@ type Files interface {
 }
 
 // Root is where the directories of the requests are on a node.
-const Root = "/srv/qits/qits-release/releases"
+const Root = workspacefill.Releases
 
 // Directory is the directory of a request on its node, and the name of its volume. It
 // begins with a slash, which no name of a Docker volume does.
-func Directory(workKey string) string { return Root + "/" + workKey }
+func Directory(workKey string) string { return workspacefill.ReleaseDirectory(workKey) }
